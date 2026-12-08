@@ -2490,15 +2490,17 @@ export default function ClinicPortalPage() {
         }}
       >
         <DialogContent
-          className="max-h-[92dvh] overflow-y-auto sm:max-w-4xl"
+          className="max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl p-4 sm:w-[calc(100vw-3rem)] sm:max-w-3xl sm:p-6 lg:max-w-5xl xl:max-w-[1120px]"
           data-testid="dialog-doctor-qr"
         >
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg font-extrabold text-[#172B4D]">
-              <QrCode className="h-5 w-5 text-[#315CEB]" />
-              Doctor QR Code — {qrModalDoctor?.fullName}
+          <DialogHeader className="pr-8 text-left">
+            <DialogTitle className="flex items-start gap-2 text-base font-extrabold leading-snug text-[#172B4D] sm:items-center sm:text-lg">
+              <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-[#315CEB] sm:mt-0" />
+              <span className="min-w-0 break-words">
+                Doctor QR Code — {qrModalDoctor?.fullName}
+              </span>
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-left text-xs sm:text-sm">
               Share or print this doctor’s individual QR code so patients can scan directly to their
               weekly slots and live date availability.
             </DialogDescription>
