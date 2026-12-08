@@ -16,6 +16,9 @@ from app.models import CommunicationChannelSetting, CommunicationTemplate
 from app.services.audit_service import record_audit_log
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import (
+    DEFAULT_CLINIC_LOGIN_SMS_BODY,
+    DEFAULT_CLINIC_PASSWORD_RESET_EMAIL_HTML,
+    DEFAULT_CLINIC_PASSWORD_RESET_SMS_BODY,
     DEFAULT_CLINIC_REG_EMAIL_HTML,
     DEFAULT_CLINIC_REG_SMS_BODY,
     DEFAULT_CLINIC_WELCOME_EMAIL_HTML,
@@ -31,6 +34,9 @@ router = APIRouter(prefix="/communication-templates", tags=["communication-templ
 
 __all__ = [
     "router",
+    "DEFAULT_CLINIC_LOGIN_SMS_BODY",
+    "DEFAULT_CLINIC_PASSWORD_RESET_EMAIL_HTML",
+    "DEFAULT_CLINIC_PASSWORD_RESET_SMS_BODY",
     "DEFAULT_CLINIC_REG_EMAIL_HTML",
     "DEFAULT_CLINIC_REG_SMS_BODY",
     "DEFAULT_CLINIC_WELCOME_EMAIL_HTML",

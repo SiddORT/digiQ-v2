@@ -39,9 +39,11 @@ const QUERY_KEY = ['communication-templates', 'email'] as const;
 
 const SAMPLE_VALUES: Record<string, string> = {
   clinic_name: 'Apex Care Clinic',
+  clinic_slug: 'apex-care-clinic',
   clinic_code: 'DIGIQ-0042',
   owner_name: 'Dr. Ananya Sharma',
   login_url: 'https://app.digi-q.in/clinic-login',
+  reset_url: 'https://app.digi-q.in/clinic-reset-password?token=sample-reset-token',
   otp: '482916',
   expiry_minutes: '10',
 };

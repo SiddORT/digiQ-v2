@@ -27,6 +27,7 @@ import SmsTemplatesPage from '@/pages/sms-templates';
 import CommunicationLogsPage from '@/pages/communication-logs';
 import ModuleShellPage from '@/pages/module-shell';
 import ClinicPortalPage from '@/pages/clinic-portal';
+import ClinicResetPasswordPage from '@/pages/clinic-reset-password';
 import PublicClinicPage from '@/pages/public-clinic';
 
 import ClinicsPage from '@/pages/clinics';
@@ -37,6 +38,7 @@ const PUBLIC_PATHS = new Set([
   '/login',
   '/patient-login',
   '/clinic-login',
+  '/clinic-reset-password',
   '/clinic-portal',
   '/register-clinic',
   '/guest-booking',
@@ -79,6 +81,7 @@ function Router() {
         <Route path="/login">{() => <Redirect to="/admin" />}</Route>
         <Route path="/patient-login" component={PatientLoginPage} />
         <Route path="/clinic-login" component={ClinicLoginPage} />
+        <Route path="/clinic-reset-password" component={ClinicResetPasswordPage} />
         <Route path="/clinic-portal" component={ClinicPortalPage} />
         <Route path="/clinic-portal/:section" component={ClinicPortalPage} />
         <Route path="/c/:slug" component={PublicClinicPage} />

@@ -255,6 +255,9 @@ class ClinicRegistration(Base):
     sessions: Mapped[list["ClinicSession"]] = relationship(
         "ClinicSession", back_populates="clinic", cascade="all, delete-orphan"
     )
+    auth_challenges: Mapped[list["ClinicAuthChallenge"]] = relationship(
+        "ClinicAuthChallenge", back_populates="clinic", cascade="all, delete-orphan"
+    )
     branches: Mapped[list["ClinicBranch"]] = relationship(
         "ClinicBranch", back_populates="clinic", cascade="all, delete-orphan"
     )
@@ -293,6 +296,54 @@ class ClinicSession(Base):
     )
 
     clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration", back_populates="sessions")
+
+
+class ClinicAuthChallenge(Base):
+    __tablename__ = "clinic_auth_challenges"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('login_otp', 'password_reset_otp', 'password_reset_link')",
+            name="ck_clinic_auth_challenges_purpose",
+        ),
+        CheckConstraint(
+            "channel IN ('sms', 'email')",
+            name="ck_clinic_auth_challenges_channel",
+        ),
+        Index(
+            "ix_clinic_auth_challenges_clinic_purpose_created",
+            "clinic_id",
+            "purpose",
+            "created_at",
+        ),
+        Index(
+            "ix_clinic_auth_challenges_dest_purpose_created",
+            "destination",
+            "purpose",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False)
+    destination: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    code_hash: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    token_hash: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration", back_populates="auth_challenges")
 
 
 class ClinicBranch(Base):

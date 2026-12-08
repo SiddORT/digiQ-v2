@@ -1,23 +1,42 @@
+import logging
 import re
+import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
-from app.models import ClinicRegistration, ClinicSession, utcnow
+from app.models import ClinicAuthChallenge, ClinicRegistration, ClinicSession, utcnow
 from app.security import (
     ClientMetadata,
     clinic_login_rate_limiter,
+    clinic_otp_send_rate_limiter,
+    clinic_otp_verify_rate_limiter,
+    clinic_password_reset_rate_limiter,
+    constant_time_equals,
     generate_csrf_token,
     generate_session_token,
     hash_password,
     hash_session_token,
     password_needs_rehash,
+    validate_password_strength,
     verify_password,
 )
+from app.services.messaging_service import send_template_email, send_template_sms
+
+logger = logging.getLogger("digiq.clinic_auth")
+
+CLINIC_OTP_EXPIRY_MINUTES = 10
+CLINIC_OTP_RESEND_COOLDOWN_SECONDS = 30
+CLINIC_OTP_MAX_ATTEMPTS = 5
+PASSWORD_RESET_LINK_EXPIRY_MINUTES = 30
+PASSWORD_RESET_TOKEN_EXPIRY_MINUTES = 15
+PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS = 30
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # Pre-computed dummy Argon2id hash to equalize timing on unknown account lookups
 _DUMMY_CLINIC_HASH = hash_password("DigiQ#ClinicTimingEqualizer!84729103")
@@ -32,6 +51,8 @@ class ClinicAuthError(Exception):
         code: str = "CLINIC_AUTH_ERROR",
         locked_until: str | None = None,
         retry_after_seconds: int | None = None,
+        remaining_attempts: int | None = None,
+        details: list[str] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -39,6 +60,8 @@ class ClinicAuthError(Exception):
         self.code = code
         self.locked_until = locked_until
         self.retry_after_seconds = retry_after_seconds
+        self.remaining_attempts = remaining_attempts
+        self.details = details
 
 
 @dataclass
@@ -318,3 +341,760 @@ def authenticate_clinic(
         raw_token=raw_token,
         csrf_token=csrf_token,
     )
+
+
+def _ensure_tz(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def normalize_clinic_phone(raw: str) -> str:
+    cleaned = re.sub(r"[\s\-()]+", "", (raw or "").strip())
+    if cleaned.startswith("+"):
+        digits = cleaned[1:]
+        if not digits.isdigit() or not (10 <= len(digits) <= 15):
+            raise ClinicAuthError(
+                "Please enter a valid mobile number.",
+                status_code=400,
+                code="INVALID_PHONE",
+            )
+        return f"+{digits}"
+    if cleaned.startswith("0") and len(cleaned) == 11 and cleaned[1:].isdigit():
+        cleaned = cleaned[1:]
+    if len(cleaned) == 10 and cleaned.isdigit() and cleaned[0] in "6789":
+        return f"+91{cleaned}"
+    if len(cleaned) == 12 and cleaned.startswith("91") and cleaned.isdigit():
+        return f"+{cleaned}"
+    raise ClinicAuthError(
+        "Please enter a valid 10-digit Indian mobile number or include a country code (e.g. +91 9876543210).",
+        status_code=400,
+        code="INVALID_PHONE",
+    )
+
+
+def normalize_clinic_email(raw: str) -> str:
+    val = (raw or "").strip().lower()
+    if not val or not EMAIL_RE.match(val):
+        raise ClinicAuthError(
+            "Please enter a valid email address.",
+            status_code=400,
+            code="INVALID_EMAIL",
+        )
+    return val
+
+
+def _challenge_otp_hash(purpose: str, destination: str, otp: str) -> str:
+    return hash_session_token(f"clinic-auth-otp:{purpose}:{destination}:{otp}")
+
+
+def _reset_token_hash(raw_token: str) -> str:
+    return hash_session_token(f"clinic-reset-token:{raw_token}")
+
+
+def _check_clinic_active(clinic: ClinicRegistration, *, check_lockout: bool, now: datetime) -> None:
+    if check_lockout and clinic.locked_until is not None:
+        locked_until = _ensure_tz(clinic.locked_until)
+        if locked_until is not None and locked_until > now:
+            raise ClinicAuthError(
+                "Clinic account is temporarily locked due to multiple failed sign-in attempts.",
+                status_code=423,
+                code="ACCOUNT_LOCKED",
+                locked_until=_iso(locked_until),
+            )
+        clinic.locked_until = None
+        clinic.failed_login_count = 0
+
+    if clinic.status == "suspended":
+        raise ClinicAuthError(
+            "This clinic account is suspended. Please contact DigiQ support.",
+            status_code=403,
+            code="CLINIC_SUSPENDED",
+        )
+    if clinic.status != "active":
+        raise ClinicAuthError(
+            "This clinic account is not active yet. Please contact DigiQ support.",
+            status_code=403,
+            code="CLINIC_INACTIVE",
+        )
+
+
+def revoke_all_clinic_sessions(db: Session, *, clinic_id: uuid.UUID, now: datetime | None = None) -> int:
+    ts = now or utcnow()
+    result = db.execute(
+        update(ClinicSession)
+        .where(
+            ClinicSession.clinic_id == clinic_id,
+            ClinicSession.status == "active",
+        )
+        .values(status="revoked", revoked_at=ts)
+    )
+    return result.rowcount or 0
+
+
+def send_clinic_login_otp(
+    db: Session,
+    *,
+    phone: str,
+    metadata: ClientMetadata,
+) -> dict:
+    normalized_phone = normalize_clinic_phone(phone)
+    now = utcnow()
+
+    ip_allowed, ip_retry = clinic_otp_send_rate_limiter.check_and_record(f"login-otp:ip:{metadata.ip_address}")
+    phone_allowed, phone_retry = clinic_otp_send_rate_limiter.check_and_record(f"login-otp:phone:{normalized_phone}")
+    if not ip_allowed or not phone_allowed:
+        retry_after = max(ip_retry, phone_retry)
+        raise ClinicAuthError(
+            f"Too many OTP requests. Please try again in {retry_after} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=retry_after,
+        )
+
+    clinic = db.scalar(
+        select(ClinicRegistration).where(ClinicRegistration.phone == normalized_phone)
+    )
+    if clinic is None:
+        raise ClinicAuthError(
+            "No registered clinic account was found for this mobile number.",
+            status_code=404,
+            code="CLINIC_NOT_FOUND",
+        )
+
+    _check_clinic_active(clinic, check_lockout=True, now=now)
+
+    latest = db.scalar(
+        select(ClinicAuthChallenge)
+        .where(
+            ClinicAuthChallenge.clinic_id == clinic.id,
+            ClinicAuthChallenge.purpose == "login_otp",
+        )
+        .order_by(ClinicAuthChallenge.created_at.desc())
+        .limit(1)
+    )
+    if latest and latest.consumed_at is None:
+        created_at = _ensure_tz(latest.created_at)
+        if created_at is not None:
+            elapsed = (now - created_at).total_seconds()
+            if elapsed < CLINIC_OTP_RESEND_COOLDOWN_SECONDS:
+                wait_seconds = max(1, int(CLINIC_OTP_RESEND_COOLDOWN_SECONDS - elapsed))
+                raise ClinicAuthError(
+                    f"Please wait {wait_seconds} seconds before requesting another OTP.",
+                    status_code=429,
+                    code="OTP_COOLDOWN",
+                    retry_after_seconds=wait_seconds,
+                )
+
+    # Invalidate any prior unconsumed login OTPs for this clinic so only the latest code is valid
+    db.execute(
+        update(ClinicAuthChallenge)
+        .where(
+            ClinicAuthChallenge.clinic_id == clinic.id,
+            ClinicAuthChallenge.purpose == "login_otp",
+            ClinicAuthChallenge.consumed_at.is_(None),
+        )
+        .values(consumed_at=now)
+    )
+
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    challenge = ClinicAuthChallenge(
+        clinic_id=clinic.id,
+        purpose="login_otp",
+        channel="sms",
+        destination=normalized_phone,
+        code_hash=_challenge_otp_hash("login_otp", normalized_phone, otp),
+        expires_at=now + timedelta(minutes=CLINIC_OTP_EXPIRY_MINUTES),
+        attempt_count=0,
+        max_attempts=CLINIC_OTP_MAX_ATTEMPTS,
+        ip_address=metadata.ip_address,
+    )
+    db.add(challenge)
+    db.commit()
+    db.refresh(challenge)
+
+    sms_result = send_template_sms(
+        db,
+        template_key="clinic_login_otp",
+        to_phone=normalized_phone,
+        variables={
+            "clinic_name": clinic.clinic_name,
+            "otp": otp,
+            "expiry_minutes": str(CLINIC_OTP_EXPIRY_MINUTES),
+        },
+    )
+
+    message = (
+        f"A 6-digit login OTP has been sent to {normalized_phone}."
+        if sms_result.sent
+        else f"Login OTP generated for {normalized_phone}."
+    )
+    response: dict = {
+        "challengeId": str(challenge.id),
+        "phone": normalized_phone,
+        "expiresInSeconds": CLINIC_OTP_EXPIRY_MINUTES * 60,
+        "resendAfterSeconds": CLINIC_OTP_RESEND_COOLDOWN_SECONDS,
+        "channels": {
+            "sms": {
+                "attempted": sms_result.attempted,
+                "sent": sms_result.sent,
+                "reason": sms_result.reason,
+            }
+        },
+        "message": message,
+    }
+    if settings.environment != "production" and not sms_result.sent:
+        logger.info("Dev clinic login OTP for %s: %s", normalized_phone, otp)
+        response["devOtp"] = otp
+    return response
+
+
+def verify_clinic_login_otp(
+    db: Session,
+    *,
+    challenge_id: str,
+    otp: str,
+    remember_me: bool,
+    metadata: ClientMetadata,
+) -> ClinicLoginResult:
+    ip_allowed, ip_retry = clinic_otp_verify_rate_limiter.check_and_record(f"login-otp-verify:ip:{metadata.ip_address}")
+    if not ip_allowed:
+        raise ClinicAuthError(
+            f"Too many verification attempts. Please try again in {ip_retry} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=ip_retry,
+        )
+
+    try:
+        cid = uuid.UUID(challenge_id)
+    except ValueError:
+        raise ClinicAuthError(
+            "Invalid verification session. Please request a new OTP.",
+            status_code=400,
+            code="INVALID_CHALLENGE",
+        )
+
+    challenge = db.scalar(
+        select(ClinicAuthChallenge)
+        .options(joinedload(ClinicAuthChallenge.clinic))
+        .where(
+            ClinicAuthChallenge.id == cid,
+            ClinicAuthChallenge.purpose == "login_otp",
+        )
+    )
+    if challenge is None or challenge.clinic is None:
+        raise ClinicAuthError(
+            "Verification session not found. Please request a new OTP.",
+            status_code=400,
+            code="INVALID_CHALLENGE",
+        )
+
+    if challenge.consumed_at is not None:
+        raise ClinicAuthError(
+            "This OTP has already been used. Please request a new code.",
+            status_code=400,
+            code="OTP_ALREADY_USED",
+        )
+
+    now = utcnow()
+    expires_at = _ensure_tz(challenge.expires_at)
+    if expires_at is not None and expires_at <= now:
+        raise ClinicAuthError(
+            "OTP has expired. Please request a new code.",
+            status_code=400,
+            code="OTP_EXPIRED",
+        )
+
+    if challenge.attempt_count >= challenge.max_attempts:
+        raise ClinicAuthError(
+            "Maximum OTP attempts reached. Please request a new code.",
+            status_code=429,
+            code="OTP_MAX_ATTEMPTS",
+            remaining_attempts=0,
+        )
+
+    clinic = challenge.clinic
+    _check_clinic_active(clinic, check_lockout=True, now=now)
+
+    expected_hash = _challenge_otp_hash("login_otp", challenge.destination, (otp or "").strip())
+    if not constant_time_equals(challenge.code_hash, expected_hash):
+        challenge.attempt_count += 1
+        db.commit()
+        remaining = max(0, challenge.max_attempts - challenge.attempt_count)
+        if remaining == 0:
+            raise ClinicAuthError(
+                "Maximum OTP attempts reached. Please request a new code.",
+                status_code=429,
+                code="OTP_MAX_ATTEMPTS",
+                remaining_attempts=0,
+            )
+        raise ClinicAuthError(
+            f"Invalid OTP. {remaining} attempt{'s' if remaining != 1 else ''} remaining.",
+            status_code=400,
+            code="INVALID_OTP",
+            remaining_attempts=remaining,
+        )
+
+    challenge.verified_at = now
+    challenge.consumed_at = now
+    clinic.failed_login_count = 0
+    clinic.locked_until = None
+    clinic.last_login_at = now
+    clinic.updated_at = now
+
+    session, raw_token, csrf_token = create_clinic_session(
+        db,
+        clinic=clinic,
+        metadata=metadata,
+        remember_me=remember_me,
+    )
+    db.commit()
+
+    return ClinicLoginResult(
+        clinic=clinic,
+        session=session,
+        raw_token=raw_token,
+        csrf_token=csrf_token,
+    )
+
+
+def request_clinic_password_reset_email(
+    db: Session,
+    *,
+    email: str,
+    reset_url_base: str,
+    metadata: ClientMetadata,
+) -> dict:
+    normalized_email = normalize_clinic_email(email)
+    now = utcnow()
+
+    ip_allowed, ip_retry = clinic_password_reset_rate_limiter.check_and_record(
+        f"reset-email:ip:{metadata.ip_address}"
+    )
+    email_allowed, email_retry = clinic_password_reset_rate_limiter.check_and_record(
+        f"reset-email:addr:{normalized_email}"
+    )
+    if not ip_allowed or not email_allowed:
+        retry_after = max(ip_retry, email_retry)
+        raise ClinicAuthError(
+            f"Too many password reset requests. Please try again in {retry_after} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=retry_after,
+        )
+
+    generic_response: dict = {
+        "message": "If a clinic account is registered with this email address, a password reset link has been sent.",
+        "expiresInSeconds": PASSWORD_RESET_LINK_EXPIRY_MINUTES * 60,
+    }
+
+    clinic = db.scalar(
+        select(ClinicRegistration).where(func.lower(ClinicRegistration.email) == normalized_email)
+    )
+    if clinic is None or clinic.status != "active":
+        return generic_response
+
+    latest = db.scalar(
+        select(ClinicAuthChallenge)
+        .where(
+            ClinicAuthChallenge.clinic_id == clinic.id,
+            ClinicAuthChallenge.purpose == "password_reset_link",
+        )
+        .order_by(ClinicAuthChallenge.created_at.desc())
+        .limit(1)
+    )
+    if latest and latest.consumed_at is None:
+        created_at = _ensure_tz(latest.created_at)
+        if created_at is not None and (now - created_at).total_seconds() < PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS:
+            return generic_response
+
+    raw_token = secrets.token_urlsafe(32)
+    expires_at = now + timedelta(minutes=PASSWORD_RESET_LINK_EXPIRY_MINUTES)
+    challenge = ClinicAuthChallenge(
+        clinic_id=clinic.id,
+        purpose="password_reset_link",
+        channel="email",
+        destination=normalized_email,
+        token_hash=_reset_token_hash(raw_token),
+        expires_at=expires_at,
+        token_expires_at=expires_at,
+        attempt_count=0,
+        max_attempts=1,
+        ip_address=metadata.ip_address,
+    )
+    db.add(challenge)
+    db.commit()
+
+    reset_url = f"{reset_url_base}?token={raw_token}"
+    email_result = send_template_email(
+        db,
+        template_key="clinic_password_reset_link",
+        to_email=normalized_email,
+        variables={
+            "clinic_name": clinic.clinic_name,
+            "reset_url": reset_url,
+            "expiry_minutes": str(PASSWORD_RESET_LINK_EXPIRY_MINUTES),
+        },
+    )
+
+    if settings.environment != "production" and not email_result.sent:
+        logger.info("Dev clinic password reset link for %s: %s", normalized_email, reset_url)
+        generic_response["devResetUrl"] = reset_url
+        generic_response["devResetToken"] = raw_token
+
+    return generic_response
+
+
+def send_clinic_password_reset_otp(
+    db: Session,
+    *,
+    phone: str,
+    metadata: ClientMetadata,
+) -> dict:
+    normalized_phone = normalize_clinic_phone(phone)
+    now = utcnow()
+
+    ip_allowed, ip_retry = clinic_otp_send_rate_limiter.check_and_record(
+        f"reset-otp:ip:{metadata.ip_address}"
+    )
+    phone_allowed, phone_retry = clinic_otp_send_rate_limiter.check_and_record(
+        f"reset-otp:phone:{normalized_phone}"
+    )
+    if not ip_allowed or not phone_allowed:
+        retry_after = max(ip_retry, phone_retry)
+        raise ClinicAuthError(
+            f"Too many OTP requests. Please try again in {retry_after} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=retry_after,
+        )
+
+    clinic = db.scalar(
+        select(ClinicRegistration).where(ClinicRegistration.phone == normalized_phone)
+    )
+    if clinic is None:
+        raise ClinicAuthError(
+            "No registered clinic account was found for this mobile number.",
+            status_code=404,
+            code="CLINIC_NOT_FOUND",
+        )
+
+    _check_clinic_active(clinic, check_lockout=False, now=now)
+
+    latest = db.scalar(
+        select(ClinicAuthChallenge)
+        .where(
+            ClinicAuthChallenge.clinic_id == clinic.id,
+            ClinicAuthChallenge.purpose == "password_reset_otp",
+        )
+        .order_by(ClinicAuthChallenge.created_at.desc())
+        .limit(1)
+    )
+    if latest and latest.consumed_at is None:
+        created_at = _ensure_tz(latest.created_at)
+        if created_at is not None:
+            elapsed = (now - created_at).total_seconds()
+            if elapsed < CLINIC_OTP_RESEND_COOLDOWN_SECONDS:
+                wait_seconds = max(1, int(CLINIC_OTP_RESEND_COOLDOWN_SECONDS - elapsed))
+                raise ClinicAuthError(
+                    f"Please wait {wait_seconds} seconds before requesting another OTP.",
+                    status_code=429,
+                    code="OTP_COOLDOWN",
+                    retry_after_seconds=wait_seconds,
+                )
+
+    # Invalidate any prior unconsumed password-reset OTPs for this clinic so only the latest code is valid
+    db.execute(
+        update(ClinicAuthChallenge)
+        .where(
+            ClinicAuthChallenge.clinic_id == clinic.id,
+            ClinicAuthChallenge.purpose == "password_reset_otp",
+            ClinicAuthChallenge.consumed_at.is_(None),
+        )
+        .values(consumed_at=now)
+    )
+
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    challenge = ClinicAuthChallenge(
+        clinic_id=clinic.id,
+        purpose="password_reset_otp",
+        channel="sms",
+        destination=normalized_phone,
+        code_hash=_challenge_otp_hash("password_reset_otp", normalized_phone, otp),
+        expires_at=now + timedelta(minutes=CLINIC_OTP_EXPIRY_MINUTES),
+        attempt_count=0,
+        max_attempts=CLINIC_OTP_MAX_ATTEMPTS,
+        ip_address=metadata.ip_address,
+    )
+    db.add(challenge)
+    db.commit()
+    db.refresh(challenge)
+
+    sms_result = send_template_sms(
+        db,
+        template_key="clinic_password_reset_otp",
+        to_phone=normalized_phone,
+        variables={
+            "clinic_name": clinic.clinic_name,
+            "otp": otp,
+            "expiry_minutes": str(CLINIC_OTP_EXPIRY_MINUTES),
+        },
+    )
+
+    message = (
+        f"A 6-digit password reset OTP has been sent to {normalized_phone}."
+        if sms_result.sent
+        else f"Password reset OTP generated for {normalized_phone}."
+    )
+    response: dict = {
+        "challengeId": str(challenge.id),
+        "phone": normalized_phone,
+        "expiresInSeconds": CLINIC_OTP_EXPIRY_MINUTES * 60,
+        "resendAfterSeconds": CLINIC_OTP_RESEND_COOLDOWN_SECONDS,
+        "channels": {
+            "sms": {
+                "attempted": sms_result.attempted,
+                "sent": sms_result.sent,
+                "reason": sms_result.reason,
+            }
+        },
+        "message": message,
+    }
+    if settings.environment != "production" and not sms_result.sent:
+        logger.info("Dev clinic password reset OTP for %s: %s", normalized_phone, otp)
+        response["devOtp"] = otp
+    return response
+
+
+def verify_clinic_password_reset_otp(
+    db: Session,
+    *,
+    challenge_id: str,
+    otp: str,
+    metadata: ClientMetadata,
+) -> dict:
+    ip_allowed, ip_retry = clinic_otp_verify_rate_limiter.check_and_record(
+        f"reset-otp-verify:ip:{metadata.ip_address}"
+    )
+    if not ip_allowed:
+        raise ClinicAuthError(
+            f"Too many verification attempts. Please try again in {ip_retry} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=ip_retry,
+        )
+
+    try:
+        cid = uuid.UUID(challenge_id)
+    except ValueError:
+        raise ClinicAuthError(
+            "Invalid verification session. Please request a new OTP.",
+            status_code=400,
+            code="INVALID_CHALLENGE",
+        )
+
+    challenge = db.scalar(
+        select(ClinicAuthChallenge)
+        .options(joinedload(ClinicAuthChallenge.clinic))
+        .where(
+            ClinicAuthChallenge.id == cid,
+            ClinicAuthChallenge.purpose == "password_reset_otp",
+        )
+    )
+    if challenge is None or challenge.clinic is None:
+        raise ClinicAuthError(
+            "Verification session not found. Please request a new OTP.",
+            status_code=400,
+            code="INVALID_CHALLENGE",
+        )
+
+    if challenge.consumed_at is not None or challenge.verified_at is not None:
+        raise ClinicAuthError(
+            "This verification code has already been used.",
+            status_code=400,
+            code="OTP_ALREADY_USED",
+        )
+
+    now = utcnow()
+    expires_at = _ensure_tz(challenge.expires_at)
+    if expires_at is not None and expires_at <= now:
+        raise ClinicAuthError(
+            "OTP has expired. Please request a new code.",
+            status_code=400,
+            code="OTP_EXPIRED",
+        )
+
+    if challenge.attempt_count >= challenge.max_attempts:
+        raise ClinicAuthError(
+            "Maximum OTP attempts reached. Please request a new code.",
+            status_code=429,
+            code="OTP_MAX_ATTEMPTS",
+            remaining_attempts=0,
+        )
+
+    clinic = challenge.clinic
+    _check_clinic_active(clinic, check_lockout=False, now=now)
+
+    expected_hash = _challenge_otp_hash("password_reset_otp", challenge.destination, (otp or "").strip())
+    if not constant_time_equals(challenge.code_hash, expected_hash):
+        challenge.attempt_count += 1
+        db.commit()
+        remaining = max(0, challenge.max_attempts - challenge.attempt_count)
+        if remaining == 0:
+            raise ClinicAuthError(
+                "Maximum OTP attempts reached. Please request a new code.",
+                status_code=429,
+                code="OTP_MAX_ATTEMPTS",
+                remaining_attempts=0,
+            )
+        raise ClinicAuthError(
+            f"Invalid OTP. {remaining} attempt{'s' if remaining != 1 else ''} remaining.",
+            status_code=400,
+            code="INVALID_OTP",
+            remaining_attempts=remaining,
+        )
+
+    reset_token = secrets.token_urlsafe(32)
+    challenge.verified_at = now
+    challenge.token_hash = _reset_token_hash(reset_token)
+    challenge.token_expires_at = now + timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRY_MINUTES)
+    db.commit()
+
+    return {
+        "verified": True,
+        "resetToken": reset_token,
+        "phone": challenge.destination,
+        "clinicName": clinic.clinic_name,
+        "expiresInSeconds": PASSWORD_RESET_TOKEN_EXPIRY_MINUTES * 60,
+    }
+
+
+def _load_valid_reset_challenge(db: Session, raw_token: str, now: datetime) -> ClinicAuthChallenge:
+    cleaned = (raw_token or "").strip()
+    if len(cleaned) < 16:
+        raise ClinicAuthError(
+            "Invalid or malformed password reset link.",
+            status_code=400,
+            code="INVALID_RESET_TOKEN",
+        )
+
+    challenge = db.scalar(
+        select(ClinicAuthChallenge)
+        .options(joinedload(ClinicAuthChallenge.clinic))
+        .where(
+            ClinicAuthChallenge.token_hash == _reset_token_hash(cleaned),
+            ClinicAuthChallenge.purpose.in_(("password_reset_link", "password_reset_otp")),
+        )
+    )
+    if challenge is None or challenge.clinic is None:
+        raise ClinicAuthError(
+            "This password reset link or token is invalid.",
+            status_code=400,
+            code="INVALID_RESET_TOKEN",
+        )
+
+    if challenge.purpose == "password_reset_otp" and challenge.verified_at is None:
+        raise ClinicAuthError(
+            "Mobile OTP verification is required before resetting your password.",
+            status_code=400,
+            code="INVALID_RESET_TOKEN",
+        )
+
+    if challenge.consumed_at is not None:
+        raise ClinicAuthError(
+            "This password reset link or token has already been used. Please request a new one.",
+            status_code=400,
+            code="RESET_TOKEN_USED",
+        )
+
+    token_exp = _ensure_tz(challenge.token_expires_at or challenge.expires_at)
+    if token_exp is not None and token_exp <= now:
+        raise ClinicAuthError(
+            "This password reset link or token has expired. Please request a new one.",
+            status_code=400,
+            code="RESET_TOKEN_EXPIRED",
+        )
+
+    _check_clinic_active(challenge.clinic, check_lockout=False, now=now)
+    return challenge
+
+
+def validate_clinic_reset_token(db: Session, *, reset_token: str) -> dict:
+    now = utcnow()
+    challenge = _load_valid_reset_challenge(db, reset_token, now)
+    return {
+        "valid": True,
+        "clinicName": challenge.clinic.clinic_name,
+        "channel": challenge.channel,
+    }
+
+
+def complete_clinic_password_reset(
+    db: Session,
+    *,
+    reset_token: str,
+    password: str,
+    confirm_password: str,
+    metadata: ClientMetadata,
+) -> dict:
+    ip_allowed, ip_retry = clinic_password_reset_rate_limiter.check_and_record(
+        f"reset-complete:ip:{metadata.ip_address}"
+    )
+    if not ip_allowed:
+        raise ClinicAuthError(
+            f"Too many password reset attempts. Please try again in {ip_retry} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=ip_retry,
+        )
+
+    if password != confirm_password:
+        raise ClinicAuthError(
+            "Password and confirmation password do not match.",
+            status_code=400,
+            code="PASSWORD_MISMATCH",
+        )
+
+    strength_errors = validate_password_strength(password)
+    if strength_errors:
+        raise ClinicAuthError(
+            strength_errors[0],
+            status_code=400,
+            code="WEAK_PASSWORD",
+            details=strength_errors,
+        )
+
+    now = utcnow()
+    challenge = _load_valid_reset_challenge(db, reset_token, now)
+    clinic = challenge.clinic
+
+    clinic.password_hash = hash_password(password)
+    clinic.failed_login_count = 0
+    clinic.locked_until = None
+    clinic.updated_at = now
+
+    if challenge.verified_at is None:
+        challenge.verified_at = now
+    challenge.consumed_at = now
+
+    # Invalidate any other unconsumed password reset challenges for this clinic
+    db.execute(
+        update(ClinicAuthChallenge)
+        .where(
+            ClinicAuthChallenge.clinic_id == clinic.id,
+            ClinicAuthChallenge.purpose.in_(("password_reset_link", "password_reset_otp")),
+            ClinicAuthChallenge.consumed_at.is_(None),
+        )
+        .values(consumed_at=now)
+    )
+
+    # Revoke all active clinic sessions on password reset
+    revoke_all_clinic_sessions(db, clinic_id=clinic.id, now=now)
+    db.commit()
+
+    return {
+        "message": "Your clinic password has been reset. You can now sign in with your new password.",
+    }

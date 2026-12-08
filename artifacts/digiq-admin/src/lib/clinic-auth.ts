@@ -45,6 +45,51 @@ export interface ClinicAuthErrorPayload {
   code?: string;
   lockedUntil?: string | null;
   retryAfterSeconds?: number | null;
+  remainingAttempts?: number | null;
+  details?: string[];
+}
+
+export interface ClinicOtpChannelStatus {
+  attempted: boolean;
+  sent: boolean;
+  reason?: string | null;
+}
+
+export interface ClinicOtpSendResponse {
+  challengeId: string;
+  phone: string;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+  channels: {
+    sms: ClinicOtpChannelStatus;
+  };
+  message: string;
+  devOtp?: string;
+}
+
+export interface ClinicForgotPasswordEmailResponse {
+  message: string;
+  expiresInSeconds: number;
+  devResetUrl?: string;
+  devResetToken?: string;
+}
+
+export interface ClinicForgotPasswordMobileVerifyResponse {
+  verified: boolean;
+  resetToken: string;
+  phone: string;
+  clinicName: string;
+  expiresInSeconds: number;
+}
+
+export interface ClinicResetTokenValidationResponse {
+  valid: boolean;
+  clinicName: string;
+  channel: 'email' | 'sms';
+}
+
+export interface ClinicResetPasswordResponse {
+  message: string;
 }
 
 export class ClinicAuthApiError extends Error {
@@ -140,4 +185,148 @@ export async function logoutClinic(csrfToken?: string): Promise<ClinicLogoutResp
   }
 
   return (await res.json()) as ClinicLogoutResponse;
+}
+
+export async function sendClinicLoginOtp(phone: string): Promise<ClinicOtpSendResponse> {
+  const res = await fetch(`${API_BASE}/otp/send`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ phone }),
+  });
+
+  if (!res.ok) {
+    const data = await parseJsonSafe(res);
+    throw new ClinicAuthApiError(res.status, data);
+  }
+
+  return (await res.json()) as ClinicOtpSendResponse;
+}
+
+export async function verifyClinicLoginOtp(payload: {
+  challengeId: string;
+  otp: string;
+  rememberMe: boolean;
+}): Promise<ClinicLoginResponse> {
+  const res = await fetch(`${API_BASE}/otp/verify`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const data = await parseJsonSafe(res);
+    throw new ClinicAuthApiError(res.status, data);
+  }
+
+  return (await res.json()) as ClinicLoginResponse;
+}
+
+export async function requestClinicPasswordResetEmail(
+  email: string,
+): Promise<ClinicForgotPasswordEmailResponse> {
+  const res = await fetch(`${API_BASE}/forgot-password/email`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ email }),
+  });
+
+  if (!res.ok) {
+    const data = await parseJsonSafe(res);
+    throw new ClinicAuthApiError(res.status, data);
+  }
+
+  return (await res.json()) as ClinicForgotPasswordEmailResponse;
+}
+
+export async function sendClinicPasswordResetOtp(phone: string): Promise<ClinicOtpSendResponse> {
+  const res = await fetch(`${API_BASE}/forgot-password/mobile/send`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ phone }),
+  });
+
+  if (!res.ok) {
+    const data = await parseJsonSafe(res);
+    throw new ClinicAuthApiError(res.status, data);
+  }
+
+  return (await res.json()) as ClinicOtpSendResponse;
+}
+
+export async function verifyClinicPasswordResetOtp(payload: {
+  challengeId: string;
+  otp: string;
+}): Promise<ClinicForgotPasswordMobileVerifyResponse> {
+  const res = await fetch(`${API_BASE}/forgot-password/mobile/verify`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const data = await parseJsonSafe(res);
+    throw new ClinicAuthApiError(res.status, data);
+  }
+
+  return (await res.json()) as ClinicForgotPasswordMobileVerifyResponse;
+}
+
+export async function validateClinicResetToken(
+  token: string,
+): Promise<ClinicResetTokenValidationResponse> {
+  const res = await fetch(`${API_BASE}/reset-password/validate?token=${encodeURIComponent(token)}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  });
+
+  if (!res.ok) {
+    const data = await parseJsonSafe(res);
+    throw new ClinicAuthApiError(res.status, data);
+  }
+
+  return (await res.json()) as ClinicResetTokenValidationResponse;
+}
+
+export async function resetClinicPassword(payload: {
+  resetToken: string;
+  password: string;
+  confirmPassword: string;
+}): Promise<ClinicResetPasswordResponse> {
+  const res = await fetch(`${API_BASE}/reset-password`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const data = await parseJsonSafe(res);
+    throw new ClinicAuthApiError(res.status, data);
+  }
+
+  return (await res.json()) as ClinicResetPasswordResponse;
 }

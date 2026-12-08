@@ -177,3 +177,18 @@ clinic_login_rate_limiter = SlidingWindowRateLimiter(
     max_requests=settings.rate_limit_per_minute,
     window_seconds=60,
 )
+
+clinic_otp_send_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=10,
+    window_seconds=60,
+)
+
+clinic_otp_verify_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=20,
+    window_seconds=60,
+)
+
+clinic_password_reset_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=10,
+    window_seconds=60,
+)

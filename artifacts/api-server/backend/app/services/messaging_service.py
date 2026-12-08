@@ -118,6 +118,66 @@ DEFAULT_CLINIC_REG_SMS_BODY = (
     "Valid for {{expiry_minutes}} minutes. Do not share this code with anyone. - DigiQ Doctors"
 )
 
+DEFAULT_CLINIC_LOGIN_SMS_BODY = (
+    "Your DigiQ Clinic Portal login OTP for {{clinic_name}} is {{otp}}. "
+    "Valid for {{expiry_minutes}} minutes. Do not share this code with anyone. - DigiQ Doctors"
+)
+
+DEFAULT_CLINIC_PASSWORD_RESET_SMS_BODY = (
+    "Your DigiQ password reset OTP for {{clinic_name}} is {{otp}}. "
+    "Valid for {{expiry_minutes}} minutes. If you did not request this, ignore this SMS. - DigiQ Doctors"
+)
+
+DEFAULT_CLINIC_PASSWORD_RESET_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reset Your DigiQ Clinic Password</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Doctors</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Clinic Account Security</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#4A5975;">
+                We received a request to reset the password for your <strong>DigiQ Clinic Portal</strong> account. Click the button below to choose a new password.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{reset_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Reset Clinic Password</a>
+              </div>
+              <div style="margin:0 0 20px;padding:14px 16px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:12.5px;line-height:1.6;color:#334155;">
+                This password reset link is valid for <strong>{{expiry_minutes}} minutes</strong> and can only be used once. Completing a reset will sign out all existing clinic sessions for your protection.
+              </div>
+              <p style="margin:0 0 10px;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                If the button above does not work, copy and paste this link into your browser: {{reset_url}}
+              </p>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;">
+                If you did not request a password reset, you can safely ignore this email — your password will remain unchanged.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
 DEFAULT_TEMPLATES = [
     {
         "channel": "email",
@@ -140,6 +200,16 @@ DEFAULT_TEMPLATES = [
         "variables": ["clinic_name", "clinic_slug", "login_url"],
     },
     {
+        "channel": "email",
+        "template_key": "clinic_password_reset_link",
+        "name": "Clinic Forgot Password Link",
+        "description": "Sent to a clinic's registered email address with a secure one-time link to reset their Clinic Portal password.",
+        "subject": "Reset your DigiQ Clinic Portal password",
+        "body": DEFAULT_CLINIC_PASSWORD_RESET_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["clinic_name", "reset_url", "expiry_minutes"],
+    },
+    {
         "channel": "sms",
         "template_key": "clinic_registration_otp",
         "name": "Clinic Registration OTP",
@@ -149,12 +219,33 @@ DEFAULT_TEMPLATES = [
         "dlt_template_id": "",
         "variables": ["clinic_name", "otp", "expiry_minutes"],
     },
+    {
+        "channel": "sms",
+        "template_key": "clinic_login_otp",
+        "name": "Clinic Login OTP",
+        "description": "DLT-approved SMS sent via KIT API with a 6-digit one-time passcode for Clinic Portal OTP sign-in.",
+        "subject": None,
+        "body": DEFAULT_CLINIC_LOGIN_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["clinic_name", "otp", "expiry_minutes"],
+    },
+    {
+        "channel": "sms",
+        "template_key": "clinic_password_reset_otp",
+        "name": "Clinic Password Reset Verification OTP",
+        "description": "DLT-approved SMS sent via KIT API to verify a clinic's mobile number before resetting their password.",
+        "subject": None,
+        "body": DEFAULT_CLINIC_PASSWORD_RESET_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["clinic_name", "otp", "expiry_minutes"],
+    },
 ]
 
 SAMPLE_TEMPLATE_DATA: dict[str, str] = {
     "clinic_name": "Apex Care Clinic",
     "clinic_slug": "apex-care-clinic",
     "login_url": "https://app.digi-q.in/clinic-login",
+    "reset_url": "https://app.digi-q.in/clinic-reset-password?token=sample-reset-token",
     "otp": "482916",
     "expiry_minutes": "10",
 }

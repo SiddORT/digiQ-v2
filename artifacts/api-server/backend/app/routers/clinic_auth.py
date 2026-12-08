@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 from datetime import timezone
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -18,9 +19,16 @@ from app.security import (
 from app.services.clinic_auth_service import (
     ClinicAuthError,
     authenticate_clinic,
+    complete_clinic_password_reset,
+    request_clinic_password_reset_email,
     revoke_clinic_session,
+    send_clinic_login_otp,
+    send_clinic_password_reset_otp,
     serialize_clinic,
+    validate_clinic_reset_token,
     validate_clinic_session_token,
+    verify_clinic_login_otp,
+    verify_clinic_password_reset_otp,
 )
 
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -32,6 +40,31 @@ class ClinicLoginInput(BaseModel):
     identifier: str = Field(..., min_length=3, max_length=255)
     password: str = Field(..., min_length=1, max_length=128)
     rememberMe: bool = False
+
+
+class ClinicOtpSendInput(BaseModel):
+    phone: str = Field(..., min_length=10, max_length=24)
+
+
+class ClinicOtpVerifyInput(BaseModel):
+    challengeId: str = Field(..., min_length=1, max_length=64)
+    otp: str = Field(..., min_length=4, max_length=10)
+    rememberMe: bool = False
+
+
+class ClinicForgotPasswordEmailInput(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+
+
+class ClinicForgotPasswordMobileVerifyInput(BaseModel):
+    challengeId: str = Field(..., min_length=1, max_length=64)
+    otp: str = Field(..., min_length=4, max_length=10)
+
+
+class ClinicResetPasswordInput(BaseModel):
+    resetToken: str = Field(..., min_length=16, max_length=256)
+    password: str = Field(..., min_length=1, max_length=128)
+    confirmPassword: str = Field(..., min_length=1, max_length=128)
 
 
 @dataclass
@@ -132,6 +165,62 @@ def _clear_clinic_auth_cookies(response: Response, request: Request) -> None:
     )
 
 
+def _auth_error_response(exc: ClinicAuthError) -> JSONResponse:
+    body: dict = {
+        "error": exc.message,
+        "code": exc.code,
+        "lockedUntil": exc.locked_until,
+        "retryAfterSeconds": exc.retry_after_seconds,
+    }
+    if exc.remaining_attempts is not None:
+        body["remainingAttempts"] = exc.remaining_attempts
+    if exc.details:
+        body["details"] = exc.details
+    headers = {}
+    if exc.retry_after_seconds:
+        headers["Retry-After"] = str(exc.retry_after_seconds)
+    return JSONResponse(status_code=exc.status_code, content=body, headers=headers)
+
+
+def _normalize_origin(raw: str) -> str | None:
+    parsed = urlparse((raw or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    if parsed.path not in ("", "/") or parsed.params or parsed.query or parsed.fragment:
+        return None
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+
+
+def _build_reset_password_url_base(request: Request) -> str:
+    allowed = {
+        norm
+        for o in settings.allowed_origins
+        if (norm := _normalize_origin(o)) is not None
+    }
+
+    candidates: list[str] = []
+    origin_hdr = (request.headers.get("origin") or "").strip()
+    if origin_hdr:
+        candidates.append(origin_hdr)
+
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip().lower()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if proto in ("http", "https") and host:
+        candidates.append(f"{proto}://{host}")
+
+    for candidate in candidates:
+        norm = _normalize_origin(candidate)
+        if norm and norm in allowed:
+            return f"{norm}/clinic-reset-password"
+
+    for o in settings.allowed_origins:
+        norm = _normalize_origin(o)
+        if norm and norm.startswith("https://"):
+            return f"{norm}/clinic-reset-password"
+
+    return "https://app.digi-q.in/clinic-reset-password"
+
+
 @router.post("/login")
 def login_clinic(
     payload: ClinicLoginInput,
@@ -149,16 +238,7 @@ def login_clinic(
             metadata=metadata,
         )
     except ClinicAuthError as exc:
-        body = {
-            "error": exc.message,
-            "code": exc.code,
-            "lockedUntil": exc.locked_until,
-            "retryAfterSeconds": exc.retry_after_seconds,
-        }
-        headers = {}
-        if exc.retry_after_seconds:
-            headers["Retry-After"] = str(exc.retry_after_seconds)
-        return JSONResponse(status_code=exc.status_code, content=body, headers=headers)
+        return _auth_error_response(exc)
 
     _set_clinic_auth_cookies(
         response,
@@ -174,6 +254,138 @@ def login_clinic(
         "csrfToken": result.csrf_token,
         "message": "Signed in to Clinic Portal.",
     }
+
+
+@router.post("/otp/send")
+def clinic_login_otp_send(
+    payload: ClinicOtpSendInput,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        return send_clinic_login_otp(db, phone=payload.phone, metadata=metadata)
+    except ClinicAuthError as exc:
+        return _auth_error_response(exc)
+
+
+@router.post("/otp/verify")
+def clinic_login_otp_verify(
+    payload: ClinicOtpVerifyInput,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        result = verify_clinic_login_otp(
+            db,
+            challenge_id=payload.challengeId,
+            otp=payload.otp,
+            remember_me=payload.rememberMe,
+            metadata=metadata,
+        )
+    except ClinicAuthError as exc:
+        return _auth_error_response(exc)
+
+    _set_clinic_auth_cookies(
+        response,
+        request=request,
+        raw_token=result.raw_token,
+        csrf_token=result.csrf_token,
+        remember_me=payload.rememberMe,
+    )
+
+    return {
+        "clinic": serialize_clinic(result.clinic),
+        "sessionId": str(result.session.id),
+        "csrfToken": result.csrf_token,
+        "message": "Signed in to Clinic Portal.",
+    }
+
+
+@router.post("/forgot-password/email")
+def clinic_forgot_password_email(
+    payload: ClinicForgotPasswordEmailInput,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    reset_url_base = _build_reset_password_url_base(request)
+    try:
+        return request_clinic_password_reset_email(
+            db,
+            email=payload.email,
+            reset_url_base=reset_url_base,
+            metadata=metadata,
+        )
+    except ClinicAuthError as exc:
+        return _auth_error_response(exc)
+
+
+@router.post("/forgot-password/mobile/send")
+def clinic_forgot_password_mobile_send(
+    payload: ClinicOtpSendInput,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        return send_clinic_password_reset_otp(db, phone=payload.phone, metadata=metadata)
+    except ClinicAuthError as exc:
+        return _auth_error_response(exc)
+
+
+@router.post("/forgot-password/mobile/verify")
+def clinic_forgot_password_mobile_verify(
+    payload: ClinicForgotPasswordMobileVerifyInput,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        return verify_clinic_password_reset_otp(
+            db,
+            challenge_id=payload.challengeId,
+            otp=payload.otp,
+            metadata=metadata,
+        )
+    except ClinicAuthError as exc:
+        return _auth_error_response(exc)
+
+
+@router.get("/reset-password/validate")
+def clinic_validate_reset_token(
+    token: str = Query(..., min_length=1, max_length=256),
+    db: Session = Depends(get_db),
+):
+    try:
+        return validate_clinic_reset_token(db, reset_token=token)
+    except ClinicAuthError as exc:
+        return _auth_error_response(exc)
+
+
+@router.post("/reset-password")
+def clinic_reset_password(
+    payload: ClinicResetPasswordInput,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        result = complete_clinic_password_reset(
+            db,
+            reset_token=payload.resetToken,
+            password=payload.password,
+            confirm_password=payload.confirmPassword,
+            metadata=metadata,
+        )
+    except ClinicAuthError as exc:
+        return _auth_error_response(exc)
+
+    _clear_clinic_auth_cookies(response, request)
+    return result
 
 
 @router.get("/me")
