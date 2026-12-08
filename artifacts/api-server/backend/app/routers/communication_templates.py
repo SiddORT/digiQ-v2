@@ -1,15 +1,21 @@
 import json
+import re
+import smtplib
+import ssl
 import uuid
 from datetime import datetime, timezone
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.utils import formataddr
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import AuthContext, require_superadmin
-from app.models import CommunicationTemplate
+from app.models import CommunicationChannelSetting, CommunicationTemplate
 from app.services.audit_service import record_audit_log
 
 router = APIRouter(prefix="/communication-templates", tags=["communication-templates"])
@@ -231,3 +237,146 @@ def update_template(
     db.commit()
     db.refresh(template)
     return {"message": f"{template.channel.upper()} template saved.", "template": _serialize(template)}
+
+
+class TestEmailPayload(BaseModel):
+    toEmail: EmailStr
+    subject: str | None = Field(default=None, max_length=255)
+    body: str | None = Field(default=None, max_length=50000)
+
+
+SAMPLE_OTP_DATA = {
+    "clinic_name": "Apex Care Clinic",
+    "otp": "482916",
+    "expiry_minutes": "10",
+}
+
+
+def _render_sample(text: str) -> str:
+    return re.sub(
+        r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}",
+        lambda m: SAMPLE_OTP_DATA.get(m.group(1), m.group(0)),
+        text or "",
+    )
+
+
+def _strip_html(html: str) -> str:
+    text = re.sub(r"<style[^>]*>.*?</style>", " ", html, flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"</(p|div|tr|h[1-6])>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text)
+    return text.strip()
+
+
+@router.post("/{template_id}/test-email")
+def send_test_email(
+    template_id: str,
+    payload: TestEmailPayload,
+    ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        tid = uuid.UUID(template_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Invalid template ID.", "code": "VALIDATION_ERROR"},
+        )
+
+    template = db.get(CommunicationTemplate, tid)
+    if not template or template.channel != "email":
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Email template not found.", "code": "NOT_FOUND"},
+        )
+
+    smtp_row = db.get(CommunicationChannelSetting, "smtp")
+    if not smtp_row:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "SMTP is not configured yet. Configure SMTP in Communication Settings first.", "code": "SMTP_NOT_CONFIGURED"},
+        )
+
+    try:
+        cfg = json.loads(smtp_row.config_json or "{}")
+        sec = json.loads(smtp_row.secret_json or "{}")
+    except Exception:
+        cfg, sec = {}, {}
+
+    host = (cfg.get("host") or "").strip()
+    port = int(cfg.get("port") or 587)
+    encryption = (cfg.get("encryption") or "starttls").lower()
+    username = (cfg.get("username") or "").strip()
+    password = (sec.get("password") or "").strip()
+    from_name = (cfg.get("fromName") or "DigiQ Doctors").strip()
+    from_email = (cfg.get("fromEmail") or username).strip()
+    reply_to = (cfg.get("replyToEmail") or "").strip()
+
+    if not host or not from_email:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "SMTP host and From Email are required in Communication Settings.", "code": "SMTP_INCOMPLETE"},
+        )
+
+    raw_subject = payload.subject if payload.subject is not None else (template.subject or "")
+    raw_body = payload.body if payload.body is not None else (template.body or "")
+    rendered_subject = _render_sample(raw_subject)
+    rendered_html = _render_sample(raw_body)
+    rendered_text = _strip_html(rendered_html)
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = rendered_subject
+    msg["From"] = formataddr((from_name, from_email))
+    msg["To"] = str(payload.toEmail)
+    if reply_to:
+        msg["Reply-To"] = reply_to
+
+    msg.attach(MIMEText(rendered_text, "plain", "utf-8"))
+    msg.attach(MIMEText(rendered_html, "html", "utf-8"))
+
+    try:
+        if encryption == "ssl_tls":
+            context = ssl.create_default_context()
+            with smtplib.SMTP_SSL(host, port, timeout=15, context=context) as server:
+                if username and password:
+                    server.login(username, password)
+                server.sendmail(from_email, [str(payload.toEmail)], msg.as_string())
+        else:
+            with smtplib.SMTP(host, port, timeout=15) as server:
+                server.ehlo()
+                if encryption == "starttls":
+                    context = ssl.create_default_context()
+                    server.starttls(context=context)
+                    server.ehlo()
+                if username and password:
+                    server.login(username, password)
+                server.sendmail(from_email, [str(payload.toEmail)], msg.as_string())
+    except Exception as exc:
+        record_audit_log(
+            db,
+            action="COMMUNICATION_TEMPLATE_TEST_SENT",
+            status="failure",
+            description=f"Test email failed for '{template.name}' to {payload.toEmail}: {exc}",
+            admin_user_id=ctx.user.id,
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=502,
+            detail={"error": f"SMTP send failed: {exc}", "code": "SMTP_SEND_FAILED"},
+        )
+
+    record_audit_log(
+        db,
+        action="COMMUNICATION_TEMPLATE_TEST_SENT",
+        status="success",
+        description=f"Sent test email for '{template.name}' to {payload.toEmail}.",
+        admin_user_id=ctx.user.id,
+        ip_address=ctx.metadata.ip_address,
+        user_agent=ctx.metadata.user_agent,
+    )
+    db.commit()
+    return {"message": f"Test email sent to {payload.toEmail}."}
