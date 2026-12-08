@@ -14,6 +14,8 @@ import { cn } from '@/lib/utils';
 
 type ChannelKey = 'sms' | 'waba' | 'smtp';
 
+const DEFAULT_KIT_SMS_URL = 'https://api.keepintouch.life/kitversion01/api/DripMaster/SendSMS';
+
 interface SmsSettings {
   enabled: boolean;
   provider: string;
@@ -21,6 +23,8 @@ interface SmsSettings {
   dltEntityId: string;
   apiBaseUrl: string;
   defaultCountryCode: string;
+  hasBearerToken: boolean;
+  hasClientKey: boolean;
   hasApiKey: boolean;
   updatedAt: string | null;
 }
@@ -153,11 +157,13 @@ export default function CommunicationSettingsPage() {
   // SMS form state
   const [sms, setSms] = useState({
     enabled: false,
-    provider: 'msg91',
+    provider: 'kit_api',
     senderId: '',
     dltEntityId: '',
-    apiBaseUrl: '',
+    apiBaseUrl: DEFAULT_KIT_SMS_URL,
     defaultCountryCode: '+91',
+    bearerToken: '',
+    clientKey: '',
     apiKey: '',
   });
 
@@ -190,11 +196,13 @@ export default function CommunicationSettingsPage() {
     if (!data) return;
     setSms({
       enabled: data.sms.enabled,
-      provider: data.sms.provider,
+      provider: data.sms.provider || 'kit_api',
       senderId: data.sms.senderId,
       dltEntityId: data.sms.dltEntityId,
-      apiBaseUrl: data.sms.apiBaseUrl,
+      apiBaseUrl: data.sms.apiBaseUrl || (data.sms.provider === 'kit_api' ? DEFAULT_KIT_SMS_URL : ''),
       defaultCountryCode: data.sms.defaultCountryCode,
+      bearerToken: '',
+      clientKey: '',
       apiKey: '',
     });
     setWaba({
@@ -246,6 +254,8 @@ export default function CommunicationSettingsPage() {
         dltEntityId: sms.dltEntityId,
         apiBaseUrl: sms.apiBaseUrl,
         defaultCountryCode: sms.defaultCountryCode,
+        bearerToken: sms.bearerToken || undefined,
+        clientKey: sms.clientKey || undefined,
         apiKey: sms.apiKey || undefined,
       },
     });
@@ -376,12 +386,22 @@ export default function CommunicationSettingsPage() {
               <form onSubmit={submitSms} className="space-y-5">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label htmlFor="sms-provider">SMS Provider</Label>
-                    <Select value={sms.provider} onValueChange={(v) => setSms((p) => ({ ...p, provider: v }))}>
+                    <Label htmlFor="sms-provider">SMS System / Provider</Label>
+                    <Select
+                      value={sms.provider}
+                      onValueChange={(v) =>
+                        setSms((p) => ({
+                          ...p,
+                          provider: v,
+                          apiBaseUrl: v === 'kit_api' && !p.apiBaseUrl ? DEFAULT_KIT_SMS_URL : p.apiBaseUrl,
+                        }))
+                      }
+                    >
                       <SelectTrigger id="sms-provider" className="h-10 rounded-xl" data-testid="select-sms-provider">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
+                        <SelectItem value="kit_api">KIT API (KeepInTouch)</SelectItem>
                         <SelectItem value="msg91">MSG91</SelectItem>
                         <SelectItem value="twilio">Twilio</SelectItem>
                         <SelectItem value="gupshup">Gupshup</SelectItem>
@@ -403,15 +423,51 @@ export default function CommunicationSettingsPage() {
                     />
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label htmlFor="sms-dlt">DLT Entity ID</Label>
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="sms-url">API Endpoint URL</Label>
                     <Input
-                      id="sms-dlt"
-                      value={sms.dltEntityId}
-                      onChange={(e) => setSms((p) => ({ ...p, dltEntityId: e.target.value }))}
-                      placeholder="Registered TRAI DLT Entity ID"
-                      className="h-10 rounded-xl font-mono"
-                      data-testid="input-sms-dlt"
+                      id="sms-url"
+                      value={sms.apiBaseUrl}
+                      onChange={(e) => setSms((p) => ({ ...p, apiBaseUrl: e.target.value }))}
+                      placeholder={DEFAULT_KIT_SMS_URL}
+                      className="h-10 rounded-xl font-mono text-[13px]"
+                      data-testid="input-sms-url"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="sms-bearer-token">Bearer Token</Label>
+                    <SecretInput
+                      id="sms-bearer-token"
+                      value={sms.bearerToken}
+                      onChange={(v) => setSms((p) => ({ ...p, bearerToken: v }))}
+                      hasExisting={Boolean(data?.sms.hasBearerToken)}
+                      placeholder="Enter KIT API Bearer Token"
+                      testId="input-sms-bearer-token"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sms-client-key">Client Key</Label>
+                    <SecretInput
+                      id="sms-client-key"
+                      value={sms.clientKey}
+                      onChange={(v) => setSms((p) => ({ ...p, clientKey: v }))}
+                      hasExisting={Boolean(data?.sms.hasClientKey)}
+                      placeholder="Enter KIT API Client Key"
+                      testId="input-sms-client-key"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sms-api-key">API Key</Label>
+                    <SecretInput
+                      id="sms-api-key"
+                      value={sms.apiKey}
+                      onChange={(v) => setSms((p) => ({ ...p, apiKey: v }))}
+                      hasExisting={Boolean(data?.sms.hasApiKey)}
+                      placeholder="Enter KIT API Key"
+                      testId="input-sms-api-key"
                     />
                   </div>
 
@@ -427,27 +483,15 @@ export default function CommunicationSettingsPage() {
                     />
                   </div>
 
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="sms-url">API Base URL (optional)</Label>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="sms-dlt">DLT Entity ID (optional)</Label>
                     <Input
-                      id="sms-url"
-                      value={sms.apiBaseUrl}
-                      onChange={(e) => setSms((p) => ({ ...p, apiBaseUrl: e.target.value }))}
-                      placeholder="https://control.msg91.com/api/v5/flow/"
-                      className="h-10 rounded-xl font-mono text-[13px]"
-                      data-testid="input-sms-url"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="sms-api-key">API Key / Auth Token</Label>
-                    <SecretInput
-                      id="sms-api-key"
-                      value={sms.apiKey}
-                      onChange={(v) => setSms((p) => ({ ...p, apiKey: v }))}
-                      hasExisting={Boolean(data?.sms.hasApiKey)}
-                      placeholder="Enter SMS provider API key"
-                      testId="input-sms-api-key"
+                      id="sms-dlt"
+                      value={sms.dltEntityId}
+                      onChange={(e) => setSms((p) => ({ ...p, dltEntityId: e.target.value }))}
+                      placeholder="Registered TRAI DLT Entity ID"
+                      className="h-10 rounded-xl font-mono"
+                      data-testid="input-sms-dlt"
                     />
                   </div>
                 </div>

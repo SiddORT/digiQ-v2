@@ -16,13 +16,18 @@ router = APIRouter(prefix="/communication-settings", tags=["communication-settin
 ChannelKey = Literal["sms", "waba", "smtp"]
 
 
+DEFAULT_KIT_SMS_URL = "https://api.keepintouch.life/kitversion01/api/DripMaster/SendSMS"
+
+
 class SmsSettingsPayload(BaseModel):
     enabled: bool = False
-    provider: str = Field(default="msg91", max_length=64)
+    provider: str = Field(default="kit_api", max_length=64)
     senderId: str = Field(default="", max_length=32)
     dltEntityId: str = Field(default="", max_length=64)
-    apiBaseUrl: str = Field(default="", max_length=255)
+    apiBaseUrl: str = Field(default=DEFAULT_KIT_SMS_URL, max_length=255)
     defaultCountryCode: str = Field(default="+91", max_length=12)
+    bearerToken: str | None = Field(default=None, max_length=2048)
+    clientKey: str | None = Field(default=None, max_length=512)
     apiKey: str | None = Field(default=None, max_length=512)
 
 
@@ -70,13 +75,19 @@ def _load_json(raw: str | None) -> dict:
 def _serialize_sms(row: CommunicationChannelSetting | None) -> dict:
     cfg = _load_json(row.config_json if row else None)
     sec = _load_json(row.secret_json if row else None)
+    provider = cfg.get("provider", "kit_api")
+    api_base_url = cfg.get("apiBaseUrl", "")
+    if not api_base_url and provider == "kit_api":
+        api_base_url = DEFAULT_KIT_SMS_URL
     return {
         "enabled": bool(row.enabled) if row else False,
-        "provider": cfg.get("provider", "msg91"),
+        "provider": provider,
         "senderId": cfg.get("senderId", ""),
         "dltEntityId": cfg.get("dltEntityId", ""),
-        "apiBaseUrl": cfg.get("apiBaseUrl", ""),
+        "apiBaseUrl": api_base_url,
         "defaultCountryCode": cfg.get("defaultCountryCode", "+91"),
+        "hasBearerToken": bool(sec.get("bearerToken")),
+        "hasClientKey": bool(sec.get("clientKey")),
         "hasApiKey": bool(sec.get("apiKey")),
         "updatedAt": _iso(row.updated_at) if row else None,
     }
@@ -139,14 +150,23 @@ def update_sms_settings(
 ) -> dict:
     row = db.get(CommunicationChannelSetting, "sms")
     existing_secrets = _load_json(row.secret_json if row else None)
+    if payload.bearerToken is not None and payload.bearerToken.strip():
+        existing_secrets["bearerToken"] = payload.bearerToken.strip()
+    if payload.clientKey is not None and payload.clientKey.strip():
+        existing_secrets["clientKey"] = payload.clientKey.strip()
     if payload.apiKey is not None and payload.apiKey.strip():
         existing_secrets["apiKey"] = payload.apiKey.strip()
 
+    provider = payload.provider.strip() or "kit_api"
+    api_base_url = payload.apiBaseUrl.strip()
+    if not api_base_url and provider == "kit_api":
+        api_base_url = DEFAULT_KIT_SMS_URL
+
     config = {
-        "provider": payload.provider.strip(),
+        "provider": provider,
         "senderId": payload.senderId.strip(),
         "dltEntityId": payload.dltEntityId.strip(),
-        "apiBaseUrl": payload.apiBaseUrl.strip(),
+        "apiBaseUrl": api_base_url,
         "defaultCountryCode": payload.defaultCountryCode.strip() or "+91",
     }
 
