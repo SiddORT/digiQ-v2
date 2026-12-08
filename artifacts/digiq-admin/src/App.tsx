@@ -88,8 +88,10 @@ function Router() {
         <Route path="/my-tokens" component={PatientTokensPage} />
         <Route path="/clinic-login" component={ClinicLoginPage} />
         <Route path="/clinic-reset-password" component={ClinicResetPasswordPage} />
-        <Route path="/clinic-portal" component={ClinicPortalPage} />
+        <Route path="/clinic-portal/doctors/new" component={ClinicPortalPage} />
+        <Route path="/clinic-portal/doctors/:doctorId/edit" component={ClinicPortalPage} />
         <Route path="/clinic-portal/:section" component={ClinicPortalPage} />
+        <Route path="/clinic-portal" component={ClinicPortalPage} />
         <Route path="/c/:slug/doctors/:doctorId" component={PublicDoctorPage} />
         <Route path="/c/:slug" component={PublicClinicPage} />
         <Route path="/register-clinic" component={RegisterClinicPage} />

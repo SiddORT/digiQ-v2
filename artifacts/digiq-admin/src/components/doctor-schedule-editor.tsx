@@ -1,4 +1,5 @@
-import { Calendar, Clock, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Calendar, Clock, Plus, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -18,14 +19,69 @@ interface DoctorScheduleEditorProps {
   onChange: (nextSlots: EditableSlot[]) => void;
 }
 
+type ScheduleMode = 'mon-sat-split' | 'mon-fri' | 'custom';
+
+const MON_SAT_DAYS: DayOfWeek[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MON_FRI_DAYS: DayOfWeek[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+
 function makeKey(): string {
   return `slot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function matchesPreset(
+  slots: EditableSlot[],
+  days: DayOfWeek[],
+  windows: Array<{ startTime: string; endTime: string }>,
+): boolean {
+  if (slots.length !== days.length * windows.length) return false;
+  for (const day of days) {
+    const daySlots = slots
+      .filter((s) => s.dayOfWeek === day)
+      .sort((a, b) => a.startTime.localeCompare(b.startTime));
+    if (daySlots.length !== windows.length) return false;
+    for (let i = 0; i < windows.length; i++) {
+      if (
+        daySlots[i].startTime !== windows[i].startTime ||
+        daySlots[i].endTime !== windows[i].endTime
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function detectScheduleMode(slots: EditableSlot[]): ScheduleMode {
+  if (
+    matchesPreset(slots, MON_SAT_DAYS, [
+      { startTime: '09:00', endTime: '13:00' },
+      { startTime: '17:00', endTime: '20:00' },
+    ])
+  ) {
+    return 'mon-sat-split';
+  }
+  if (
+    matchesPreset(slots, MON_FRI_DAYS, [{ startTime: '09:00', endTime: '17:00' }])
+  ) {
+    return 'mon-fri';
+  }
+  return 'custom';
+}
+
 export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorProps) {
+  const [mode, setMode] = useState<ScheduleMode>(() => detectScheduleMode(slots));
   const activeDays = new Set<DayOfWeek>(slots.map((s) => s.dayOfWeek));
 
+  useEffect(() => {
+    const detected = detectScheduleMode(slots);
+    setMode((prev) => {
+      if (prev === 'custom' && detected === 'custom') return 'custom';
+      return detected;
+    });
+  }, [slots]);
+
   function toggleDay(day: DayOfWeek) {
+    setMode('custom');
     if (activeDays.has(day)) {
       onChange(slots.filter((s) => s.dayOfWeek !== day));
     } else {
@@ -36,20 +92,20 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
           dayOfWeek: day,
           startTime: '09:00',
           endTime: '13:00',
-          label: 'Morning',
+          label: null,
         },
       ]);
     }
   }
 
   function addSlotForDay(day: DayOfWeek) {
+    setMode('custom');
     const daySlots = slots
       .filter((s) => s.dayOfWeek === day)
       .sort((a, b) => a.startTime.localeCompare(b.startTime));
     const last = daySlots[daySlots.length - 1];
     const defaultStart = last && last.endTime < '17:00' ? '17:00' : '14:00';
     const defaultEnd = defaultStart === '17:00' ? '20:00' : '17:00';
-    const defaultLabel = defaultStart === '17:00' ? 'Evening' : 'Afternoon';
     onChange([
       ...slots,
       {
@@ -57,27 +113,30 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
         dayOfWeek: day,
         startTime: defaultStart,
         endTime: defaultEnd,
-        label: defaultLabel,
+        label: null,
       },
     ]);
   }
 
   function updateSlot(
     clientKey: string,
-    patch: Partial<Pick<EditableSlot, 'startTime' | 'endTime' | 'label'>>,
+    patch: Partial<Pick<EditableSlot, 'startTime' | 'endTime'>>,
   ) {
+    setMode('custom');
     onChange(
-      slots.map((s) => (s.clientKey === clientKey ? { ...s, ...patch } : s)),
+      slots.map((s) => (s.clientKey === clientKey ? { ...s, ...patch, label: null } : s)),
     );
   }
 
   function removeSlot(clientKey: string) {
+    setMode('custom');
     onChange(slots.filter((s) => s.clientKey !== clientKey));
   }
 
   function applyPreset(
+    nextMode: Exclude<ScheduleMode, 'custom'>,
     days: DayOfWeek[],
-    windows: Array<{ startTime: string; endTime: string; label: string }>,
+    windows: Array<{ startTime: string; endTime: string }>,
   ) {
     const next: EditableSlot[] = [];
     for (const day of days) {
@@ -87,97 +146,143 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
           dayOfWeek: day,
           startTime: w.startTime,
           endTime: w.endTime,
-          label: w.label,
+          label: null,
         });
       }
     }
+    setMode(nextMode);
     onChange(next);
+  }
+
+  function selectCustomMode() {
+    setMode('custom');
   }
 
   return (
     <div
-      className="space-y-3 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-3.5"
+      className="space-y-4 rounded-2xl border border-[#DCE6F7] bg-[#F8FAFE] p-4"
       data-testid="doctor-schedule-editor"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <Label className="flex items-center gap-1.5 text-xs font-bold text-[#172B4D]">
             <Calendar className="h-3.5 w-3.5 text-[#315CEB]" />
             Working Days & Predefined Time Slots
           </Label>
           <p className="mt-0.5 text-[11px] text-[#718096]">
-            Select working days and add one or more consultation slots per day.
+            Choose a schedule preset or pick Custom to toggle any working days (Mon–Sun) and set time slots per day.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() =>
-              applyPreset(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], [
-                { startTime: '09:00', endTime: '13:00', label: 'Morning' },
-                { startTime: '17:00', endTime: '20:00', label: 'Evening' },
+              applyPreset('mon-sat-split', MON_SAT_DAYS, [
+                { startTime: '09:00', endTime: '13:00' },
+                { startTime: '17:00', endTime: '20:00' },
               ])
             }
-            className="inline-flex items-center gap-1 rounded-lg border border-[#D8E5FA] bg-white px-2 py-1 text-[10px] font-bold text-[#172C83] hover:bg-[#EAF3FF]"
+            className={cn(
+              'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors',
+              mode === 'mon-sat-split'
+                ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
+                : 'border-[#D8E5FA] bg-white text-[#172C83] hover:bg-[#EAF3FF]',
+            )}
             data-testid="button-preset-mon-sat-split"
           >
-            <Sparkles className="h-3 w-3 text-[#315CEB]" />
+            <Sparkles
+              className={cn(
+                'h-3 w-3',
+                mode === 'mon-sat-split' ? 'text-white' : 'text-[#315CEB]',
+              )}
+            />
             Mon–Sat (Morning + Evening)
           </button>
           <button
             type="button"
             onClick={() =>
-              applyPreset(['Mon', 'Tue', 'Wed', 'Thu', 'Fri'], [
-                { startTime: '09:00', endTime: '17:00', label: 'OPD' },
+              applyPreset('mon-fri', MON_FRI_DAYS, [
+                { startTime: '09:00', endTime: '17:00' },
               ])
             }
-            className="inline-flex items-center gap-1 rounded-lg border border-[#D8E5FA] bg-white px-2 py-1 text-[10px] font-bold text-[#172C83] hover:bg-[#EAF3FF]"
+            className={cn(
+              'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors',
+              mode === 'mon-fri'
+                ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
+                : 'border-[#D8E5FA] bg-white text-[#172C83] hover:bg-[#EAF3FF]',
+            )}
             data-testid="button-preset-mon-fri"
           >
             Mon–Fri (9–5)
           </button>
+          <button
+            type="button"
+            onClick={selectCustomMode}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors',
+              mode === 'custom'
+                ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
+                : 'border-[#D8E5FA] bg-white text-[#172C83] hover:bg-[#EAF3FF]',
+            )}
+            data-testid="button-preset-custom"
+          >
+            <SlidersHorizontal
+              className={cn(
+                'h-3 w-3',
+                mode === 'custom' ? 'text-white' : 'text-[#315CEB]',
+              )}
+            />
+            Custom
+          </button>
         </div>
       </div>
 
-      {/* Day Pills */}
-      <div className="flex flex-wrap gap-1.5">
-        {DAYS_OF_WEEK.map((day) => {
-          const isOn = activeDays.has(day);
-          return (
-            <button
-              key={day}
-              type="button"
-              onClick={() => toggleDay(day)}
-              className={cn(
-                'rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all',
-                isOn
-                  ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
-                  : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#EAF3FF]',
-              )}
-              data-testid={`button-toggle-day-${day}`}
-            >
-              {day}
-            </button>
-          );
-        })}
+      {/* Day Pills (Mon–Sun) */}
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-semibold text-[#4A5975]">
+          {mode === 'custom'
+            ? 'Custom Working Days — toggle any days of the week:'
+            : 'Working Days (click any day to customize):'}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {DAYS_OF_WEEK.map((day) => {
+            const isOn = activeDays.has(day);
+            return (
+              <button
+                key={day}
+                type="button"
+                onClick={() => toggleDay(day)}
+                className={cn(
+                  'rounded-lg border px-3 py-1.5 text-xs font-bold transition-all',
+                  isOn
+                    ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
+                    : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#EAF3FF]',
+                )}
+                data-testid={`button-toggle-day-${day}`}
+              >
+                {day}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Per-day Slot Rows */}
       {activeDays.size === 0 ? (
-        <div className="rounded-lg border border-dashed border-[#CBD8EE] bg-white/70 px-3 py-3 text-center text-[11px] text-[#718096]">
-          Click one or more days above (or use a quick preset) to configure predefined time slots.
+        <div className="rounded-xl border border-dashed border-[#CBD8EE] bg-white/70 px-4 py-4 text-center text-xs text-[#718096]">
+          Select one or more days above (or pick a quick preset) to configure predefined time slots.
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {DAYS_OF_WEEK.filter((day) => activeDays.has(day)).map((day) => {
             const daySlots = slots.filter((s) => s.dayOfWeek === day);
             return (
               <div
                 key={day}
-                className="rounded-xl border border-[#E6ECF7] bg-white p-2.5"
+                className="rounded-xl border border-[#E6ECF7] bg-white p-3"
                 data-testid={`schedule-day-${day}`}
               >
-                <div className="mb-2 flex items-center justify-between">
+                <div className="mb-2.5 flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#172C83]">
                     <Clock className="h-3.5 w-3.5 text-[#315CEB]" />
                     {day}
@@ -202,7 +307,7 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
                   {daySlots.map((slot, idx) => (
                     <div
                       key={slot.clientKey}
-                      className="grid grid-cols-12 items-center gap-1.5"
+                      className="flex items-center gap-2"
                     >
                       <Input
                         type="time"
@@ -211,10 +316,11 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
                         onChange={(e) =>
                           updateSlot(slot.clientKey, { startTime: e.target.value })
                         }
-                        className="col-span-4 h-8 rounded-lg px-2 text-xs sm:col-span-3"
+                        className="h-9 flex-1 rounded-lg px-2.5 text-xs"
                         aria-label={`${day} slot ${idx + 1} start time`}
                         data-testid={`input-slot-start-${day}-${idx}`}
                       />
+                      <span className="text-xs font-semibold text-[#718096]">to</span>
                       <Input
                         type="time"
                         required
@@ -222,35 +328,21 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
                         onChange={(e) =>
                           updateSlot(slot.clientKey, { endTime: e.target.value })
                         }
-                        className="col-span-4 h-8 rounded-lg px-2 text-xs sm:col-span-3"
+                        className="h-9 flex-1 rounded-lg px-2.5 text-xs"
                         aria-label={`${day} slot ${idx + 1} end time`}
                         data-testid={`input-slot-end-${day}-${idx}`}
                       />
-                      <Input
-                        type="text"
-                        value={slot.label || ''}
-                        onChange={(e) =>
-                          updateSlot(slot.clientKey, { label: e.target.value })
-                        }
-                        placeholder="Label (e.g. Morning)"
-                        maxLength={80}
-                        className="col-span-3 h-8 rounded-lg px-2 text-xs sm:col-span-5"
-                        aria-label={`${day} slot ${idx + 1} label`}
-                        data-testid={`input-slot-label-${day}-${idx}`}
-                      />
-                      <div className="col-span-1 flex justify-end">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => removeSlot(slot.clientKey)}
-                          className="h-8 w-8 rounded-lg p-0 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
-                          aria-label={`Remove ${day} slot ${idx + 1}`}
-                          data-testid={`button-remove-slot-${day}-${idx}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => removeSlot(slot.clientKey)}
+                        className="h-9 w-9 shrink-0 rounded-lg p-0 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
+                        aria-label={`Remove ${day} slot ${idx + 1}`}
+                        data-testid={`button-remove-slot-${day}-${idx}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
                     </div>
                   ))}
                 </div>
