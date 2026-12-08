@@ -1,3 +1,13 @@
-<svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="180" height="180" rx="36" fill="#FF3C00"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="digiq-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#172C83"/>
+      <stop offset="50%" stop-color="#315CEB"/>
+      <stop offset="100%" stop-color="#12BFD0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#digiq-bg)"/>
+  <circle cx="30" cy="30" r="15" fill="none" stroke="#FFFFFF" stroke-width="5.5"/>
+  <path d="M40 40 L50 50" stroke="#FFFFFF" stroke-width="5.8" stroke-linecap="round"/>
+  <path d="M30 23 V37 M23 30 H37" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round"/>
 </svg>

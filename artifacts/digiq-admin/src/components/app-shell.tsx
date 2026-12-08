@@ -254,7 +254,7 @@ function HeaderUserMenu({ admin }: { admin: CurrentAdminResponse }) {
                 <div className="truncate text-[11px] font-normal text-[#718096]">{admin.user.email}</div>
               </div>
               <span className="shrink-0 rounded-full border border-[#D5E3F8] bg-[#F4F8FF] px-2 py-0.5 text-[10px] font-semibold text-[#172C83]">
-                Role {admin.user.roleId} · {admin.user.roleName}
+                Role - {admin.user.roleName}
               </span>
             </div>
           </DropdownMenuLabel>
@@ -489,7 +489,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
                 Sessions
               </Link>
               <span className="hidden items-center gap-1.5 rounded-xl border border-[#D5E3F8] bg-white/85 px-3 py-2 text-[12px] font-semibold text-[#172C83] lg:flex" data-testid="badge-role">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#12BFD0]" />Role {admin.user.roleId} · {admin.user.roleName}
+                <ShieldCheck className="h-3.5 w-3.5 text-[#12BFD0]" />Role - {admin.user.roleName}
               </span>
               <HeaderUserMenu admin={admin} />
             </div>

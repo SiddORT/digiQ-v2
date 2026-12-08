@@ -141,9 +141,9 @@ export default function LoginPage() {
               Authenticate as the DigiQ Super Admin to audit security events, watch sign-in activity and control every active device across the organisation.
             </p>
 
-            <div className="mt-9 grid max-w-md grid-cols-3 gap-3">
+            <div className="mt-9 grid max-w-lg grid-cols-3 gap-3">
               {[
-                ['Role ID 1', 'Reserved'],
+                ['Role - Superadmin', 'Reserved'],
                 ['Audit', 'Every event'],
                 ['Sessions', 'Revocable'],
               ].map(([a, b]) => (
