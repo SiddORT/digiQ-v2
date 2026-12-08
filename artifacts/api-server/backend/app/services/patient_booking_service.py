@@ -1446,7 +1446,7 @@ def create_slot_booking(
         db,
         booking,
         doctor_name=doctor.full_name,
-        branch_name=branch.branch_name if branch else None,
+        branch_name=selected_branch.branch_name if selected_branch else None,
     )
     db.commit()
 
