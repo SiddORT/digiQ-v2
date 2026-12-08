@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  MessageSquareText, Eye, Pencil, Save, ShieldCheck, Sparkles, ArrowLeft, Hash, Smartphone,
+  MessageSquareText, Eye, Pencil, Save, ShieldCheck, Sparkles, ArrowLeft, Hash, Smartphone, Send, CheckCircle2,
 } from 'lucide-react';
 import { PageHeader, Panel, StatusPill, ErrorState } from '@/components/kit';
 import { Input } from '@/components/ui/input';
@@ -82,6 +82,27 @@ async function updateSmsTemplate(id: string, payload: Record<string, unknown>) {
   return body;
 }
 
+async function sendTestSmsRequest(
+  id: string,
+  payload: { toPhone: string; body: string; dltTemplateId: string },
+) {
+  const csrf = readCsrfCookie();
+  const res = await fetch(`${API_BASE}/${id}/test-sms`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body.error || 'Failed to send test SMS.');
+  }
+  return body;
+}
+
 function SmsPhonePreview({ body, dltTemplateId }: { body: string; dltTemplateId: string }) {
   const rendered = renderWithSample(body);
   const { chars, segments } = smsSegments(rendered);
@@ -127,6 +148,8 @@ export default function SmsTemplatesPage() {
 
   const [previewTemplate, setPreviewTemplate] = useState<SmsTemplateItem | null>(null);
   const [editing, setEditing] = useState<SmsTemplateItem | null>(null);
+  const [testTarget, setTestTarget] = useState<{ id: string; name: string; body: string; dltTemplateId: string } | null>(null);
+  const [testPhone, setTestPhone] = useState('');
   const [form, setForm] = useState({
     name: '',
     description: '',
@@ -134,6 +157,32 @@ export default function SmsTemplatesPage() {
     body: '',
     isActive: true,
   });
+
+  const testMutation = useMutation({
+    mutationFn: ({ id, toPhone, body, dltTemplateId }: { id: string; toPhone: string; body: string; dltTemplateId: string }) =>
+      sendTestSmsRequest(id, { toPhone, body, dltTemplateId }),
+    onSuccess: (res) => {
+      toast({
+        title: 'Test SMS sent',
+        description: res.message || `Delivered to ${testPhone}.`,
+      });
+      setTestTarget(null);
+    },
+    onError: (e: Error) => {
+      toast({ title: 'Test SMS failed', description: e.message, variant: 'destructive' });
+    },
+  });
+
+  const handleSendTest = (e: FormEvent) => {
+    e.preventDefault();
+    if (!testTarget || !testPhone.trim()) return;
+    testMutation.mutate({
+      id: testTarget.id,
+      toPhone: testPhone.trim(),
+      body: testTarget.body,
+      dltTemplateId: testTarget.dltTemplateId,
+    });
+  };
 
   const openEdit = (t: SmsTemplateItem) => {
     setEditing(t);
@@ -295,6 +344,23 @@ export default function SmsTemplatesPage() {
                     Saved to PostgreSQL and logged to the audit trail.
                   </span>
                   <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() =>
+                        setTestTarget({
+                          id: editing.id,
+                          name: form.name,
+                          body: form.body,
+                          dltTemplateId: form.dltTemplateId,
+                        })
+                      }
+                      className="rounded-xl"
+                      data-testid="button-test-sms-inline"
+                    >
+                      <Send className="mr-1.5 h-4 w-4" />
+                      Send Test
+                    </Button>
                     <Button type="button" variant="outline" onClick={() => setEditing(null)} className="rounded-xl">
                       Cancel
                     </Button>
@@ -319,6 +385,56 @@ export default function SmsTemplatesPage() {
             </Panel>
           </div>
         </div>
+
+        <Dialog open={Boolean(testTarget)} onOpenChange={(o) => !o && setTestTarget(null)}>
+          <DialogContent className="rounded-2xl sm:max-w-md">
+            <DialogHeader>
+              <div className="mb-2 grid h-11 w-11 place-items-center rounded-2xl bg-[#EAF3FF] text-[#315CEB]">
+                <Send className="h-5 w-5" />
+              </div>
+              <DialogTitle className="text-[#172B4D]">Send Test SMS</DialogTitle>
+              <DialogDescription>
+                Sends this template draft with sample OTP (482916) via your configured KIT API gateway.
+              </DialogDescription>
+            </DialogHeader>
+            <form onSubmit={handleSendTest} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="test-sms-phone-edit">Recipient Mobile Number</Label>
+                <Input
+                  id="test-sms-phone-edit"
+                  type="tel"
+                  required
+                  value={testPhone}
+                  onChange={(e) => setTestPhone(e.target.value)}
+                  placeholder="e.g. 9876543210"
+                  className="h-11 rounded-xl font-mono"
+                  data-testid="input-test-sms-phone"
+                />
+              </div>
+              <div className="flex items-start gap-2 rounded-xl bg-[#F4F7FC] px-3 py-2.5 text-[12px] text-[#5A6B89]">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#12BFD0]" />
+                <span>
+                  Uses KIT API credentials from Communication Settings
+                  {testTarget?.dltTemplateId ? ` · DLT ID: ${testTarget.dltTemplateId}` : ' · No DLT ID set yet'}.
+                </span>
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <Button type="button" variant="outline" onClick={() => setTestTarget(null)} className="rounded-xl">
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={testMutation.isPending}
+                  className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
+                  data-testid="button-submit-test-sms"
+                >
+                  <Send className="mr-1.5 h-4 w-4" />
+                  {testMutation.isPending ? 'Sending…' : 'Send Test SMS'}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
       </div>
     );
   }
@@ -379,6 +495,23 @@ export default function SmsTemplatesPage() {
                     <Button
                       type="button"
                       variant="outline"
+                      onClick={() =>
+                        setTestTarget({
+                          id: t.id,
+                          name: t.name,
+                          body: t.body,
+                          dltTemplateId: t.dltTemplateId,
+                        })
+                      }
+                      className="rounded-xl border-[#C8DDF8] text-[#172C83] hover:bg-[#EAF3FF]"
+                      data-testid={`button-test-sms-${t.templateKey}`}
+                    >
+                      <Send className="mr-1.5 h-4 w-4" />
+                      Test
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
                       onClick={() => setPreviewTemplate(t)}
                       className="rounded-xl"
                       data-testid={`button-preview-sms-${t.templateKey}`}
@@ -432,6 +565,56 @@ export default function SmsTemplatesPage() {
               </Button>
             )}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(testTarget)} onOpenChange={(o) => !o && setTestTarget(null)}>
+        <DialogContent className="rounded-2xl sm:max-w-md">
+          <DialogHeader>
+            <div className="mb-2 grid h-11 w-11 place-items-center rounded-2xl bg-[#EAF3FF] text-[#315CEB]">
+              <Send className="h-5 w-5" />
+            </div>
+            <DialogTitle className="text-[#172B4D]">Send Test SMS</DialogTitle>
+            <DialogDescription>
+              Sends {testTarget?.name || 'this template'} with sample OTP (482916) via your configured KIT API gateway.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSendTest} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="test-sms-phone">Recipient Mobile Number</Label>
+              <Input
+                id="test-sms-phone"
+                type="tel"
+                required
+                value={testPhone}
+                onChange={(e) => setTestPhone(e.target.value)}
+                placeholder="e.g. 9876543210"
+                className="h-11 rounded-xl font-mono"
+                data-testid="input-test-sms-phone"
+              />
+            </div>
+            <div className="flex items-start gap-2 rounded-xl bg-[#F4F7FC] px-3 py-2.5 text-[12px] text-[#5A6B89]">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#12BFD0]" />
+              <span>
+                Uses KIT API credentials from Communication Settings
+                {testTarget?.dltTemplateId ? ` · DLT ID: ${testTarget.dltTemplateId}` : ' · No DLT ID set yet'}.
+              </span>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="outline" onClick={() => setTestTarget(null)} className="rounded-xl">
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={testMutation.isPending}
+                className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
+                data-testid="button-submit-test-sms"
+              >
+                <Send className="mr-1.5 h-4 w-4" />
+                {testMutation.isPending ? 'Sending…' : 'Send Test SMS'}
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

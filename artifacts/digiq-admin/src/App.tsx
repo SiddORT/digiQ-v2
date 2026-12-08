@@ -24,6 +24,7 @@ import SettingsPage from '@/pages/settings';
 import CommunicationSettingsPage from '@/pages/communication-settings';
 import EmailTemplatesPage from '@/pages/email-templates';
 import SmsTemplatesPage from '@/pages/sms-templates';
+import CommunicationLogsPage from '@/pages/communication-logs';
 import ModuleShellPage from '@/pages/module-shell';
 
 const PUBLIC_PATHS = new Set([
@@ -86,6 +87,7 @@ function Router() {
               <Route path="/communication-settings" component={CommunicationSettingsPage} />
               <Route path="/email-templates" component={EmailTemplatesPage} />
               <Route path="/sms-templates" component={SmsTemplatesPage} />
+              <Route path="/communication-logs" component={CommunicationLogsPage} />
               {MODULES.map((m) => <Route key={m} path={m} component={ModuleShellPage} />)}
               <Route component={NotFound} />
             </Switch>

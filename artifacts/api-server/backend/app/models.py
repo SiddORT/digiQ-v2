@@ -211,3 +211,31 @@ class CommunicationTemplate(Base):
         onupdate=utcnow,
         server_default=text("now()"),
     )
+
+
+class CommunicationLog(Base):
+    __tablename__ = "communication_logs"
+    __table_args__ = (
+        CheckConstraint("channel IN ('sms', 'email')", name="ck_comm_logs_channel"),
+        CheckConstraint("owner_type IN ('clinic', 'patient', 'admin')", name="ck_comm_logs_owner_type"),
+        CheckConstraint("status IN ('sent', 'failed', 'queued')", name="ck_comm_logs_status"),
+        Index("ix_comm_logs_channel_created", "channel", "created_at"),
+        Index("ix_comm_logs_owner_type_created", "owner_type", "created_at"),
+        Index("ix_comm_logs_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    recipient: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    owner_name: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
+    owner_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    template_key: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    message_preview: Mapped[str | None] = mapped_column(Text, nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="sent", server_default="sent", index=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    gateway_response: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )

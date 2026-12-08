@@ -2,6 +2,8 @@ import json
 import re
 import smtplib
 import ssl
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
@@ -17,6 +19,7 @@ from app.database import get_db
 from app.dependencies import AuthContext, require_superadmin
 from app.models import CommunicationChannelSetting, CommunicationTemplate
 from app.services.audit_service import record_audit_log
+from app.services.communication_log_service import record_communication_log
 
 router = APIRouter(prefix="/communication-templates", tags=["communication-templates"])
 
@@ -354,6 +357,19 @@ def send_test_email(
                     server.login(username, password)
                 server.sendmail(from_email, [str(payload.toEmail)], msg.as_string())
     except Exception as exc:
+        record_communication_log(
+            db,
+            channel="email",
+            recipient=str(payload.toEmail),
+            owner_name=ctx.user.name,
+            owner_type="admin",
+            template_key=template.template_key,
+            subject=rendered_subject,
+            message_preview=rendered_text,
+            provider=f"smtp:{host}",
+            status="failed",
+            error_message=str(exc),
+        )
         record_audit_log(
             db,
             action="COMMUNICATION_TEMPLATE_TEST_SENT",
@@ -369,6 +385,18 @@ def send_test_email(
             detail={"error": f"SMTP send failed: {exc}", "code": "SMTP_SEND_FAILED"},
         )
 
+    record_communication_log(
+        db,
+        channel="email",
+        recipient=str(payload.toEmail),
+        owner_name=ctx.user.name,
+        owner_type="admin",
+        template_key=template.template_key,
+        subject=rendered_subject,
+        message_preview=rendered_text,
+        provider=f"smtp:{host}",
+        status="sent",
+    )
     record_audit_log(
         db,
         action="COMMUNICATION_TEMPLATE_TEST_SENT",
@@ -380,3 +408,201 @@ def send_test_email(
     )
     db.commit()
     return {"message": f"Test email sent to {payload.toEmail}."}
+
+
+class TestSmsPayload(BaseModel):
+    toPhone: str = Field(..., min_length=7, max_length=20)
+    body: str | None = Field(default=None, max_length=2000)
+    dltTemplateId: str | None = Field(default=None, max_length=128)
+
+
+DEFAULT_KIT_SMS_URL = "https://api.keepintouch.life/kitversion01/api/DripMaster/SendSMS"
+
+
+@router.post("/{template_id}/test-sms")
+def send_test_sms(
+    template_id: str,
+    payload: TestSmsPayload,
+    ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        tid = uuid.UUID(template_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Invalid template ID.", "code": "VALIDATION_ERROR"},
+        )
+
+    template = db.get(CommunicationTemplate, tid)
+    if not template or template.channel != "sms":
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "SMS template not found.", "code": "NOT_FOUND"},
+        )
+
+    sms_row = db.get(CommunicationChannelSetting, "sms")
+    if not sms_row:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "SMS gateway is not configured yet. Configure KIT API in Communication Settings first.", "code": "SMS_NOT_CONFIGURED"},
+        )
+
+    try:
+        cfg = json.loads(sms_row.config_json or "{}")
+        sec = json.loads(sms_row.secret_json or "{}")
+    except Exception:
+        cfg, sec = {}, {}
+
+    api_url = (cfg.get("apiBaseUrl") or DEFAULT_KIT_SMS_URL).strip()
+    sender_id = (cfg.get("senderId") or "").strip()
+    bearer_token = (sec.get("bearerToken") or "").strip()
+    client_key = (sec.get("clientKey") or "").strip()
+    api_key = (sec.get("apiKey") or "").strip()
+
+    missing = [
+        label
+        for label, val in [
+            ("Bearer Token", bearer_token),
+            ("Client Key", client_key),
+            ("API Key", api_key),
+            ("Sender ID", sender_id),
+        ]
+        if not val
+    ]
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": f"Missing SMS gateway settings: {', '.join(missing)}. Update them in Communication Settings.", "code": "SMS_INCOMPLETE"},
+        )
+
+    digits = re.sub(r"\D+", "", payload.toPhone.strip())
+    if len(digits) == 10:
+        country_code, mobile = "91", digits
+    elif len(digits) > 10:
+        country_code, mobile = digits[:-10], digits[-10:]
+    else:
+        country_code, mobile = "91", digits
+    phone = f"+{country_code}{mobile}"
+
+    raw_body = payload.body if payload.body is not None else (template.body or "")
+    dlt_id = (payload.dltTemplateId if payload.dltTemplateId is not None else (template.dlt_template_id or "")).strip()
+    rendered_message = _render_sample(raw_body).strip()
+
+    if not rendered_message:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "SMS message body cannot be empty.", "code": "VALIDATION_ERROR"},
+        )
+
+    request_body = {
+        "clientId": client_key,
+        "apiKey": api_key,
+        "senderId": sender_id,
+        "countryCode": country_code,
+        "mobile": mobile,
+        "message": rendered_message,
+        "templateId": dlt_id,
+    }
+
+    req = urllib.request.Request(
+        api_url,
+        data=json.dumps(request_body).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {bearer_token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw_resp = resp.read().decode("utf-8", errors="replace").strip()
+            status_code = resp.status
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace").strip()
+        detail_msg = f"KIT API returned HTTP {exc.code}: {err_body[:300] or exc.reason}"
+        record_communication_log(
+            db,
+            channel="sms",
+            recipient=phone,
+            owner_name=ctx.user.name,
+            owner_type="admin",
+            template_key=template.template_key,
+            message_preview=rendered_message,
+            provider=cfg.get("provider") or "kit_api",
+            status="failed",
+            error_message=detail_msg,
+            gateway_response=err_body[:1000] if err_body else None,
+        )
+        record_audit_log(
+            db,
+            action="COMMUNICATION_TEMPLATE_TEST_SENT",
+            status="failure",
+            description=f"Test SMS failed for '{template.name}' to {phone}: {detail_msg}",
+            admin_user_id=ctx.user.id,
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=502,
+            detail={"error": detail_msg, "code": "SMS_SEND_FAILED"},
+        )
+    except Exception as exc:
+        detail_msg = f"SMS gateway request failed: {exc}"
+        record_communication_log(
+            db,
+            channel="sms",
+            recipient=phone,
+            owner_name=ctx.user.name,
+            owner_type="admin",
+            template_key=template.template_key,
+            message_preview=rendered_message,
+            provider=cfg.get("provider") or "kit_api",
+            status="failed",
+            error_message=detail_msg,
+        )
+        record_audit_log(
+            db,
+            action="COMMUNICATION_TEMPLATE_TEST_SENT",
+            status="failure",
+            description=f"Test SMS failed for '{template.name}' to {phone}: {detail_msg}",
+            admin_user_id=ctx.user.id,
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=502,
+            detail={"error": detail_msg, "code": "SMS_SEND_FAILED"},
+        )
+
+    record_communication_log(
+        db,
+        channel="sms",
+        recipient=phone,
+        owner_name=ctx.user.name,
+        owner_type="admin",
+        template_key=template.template_key,
+        message_preview=rendered_message,
+        provider=cfg.get("provider") or "kit_api",
+        status="sent",
+        gateway_response=raw_resp[:1000] if raw_resp else f"HTTP {status_code}",
+    )
+    record_audit_log(
+        db,
+        action="COMMUNICATION_TEMPLATE_TEST_SENT",
+        status="success",
+        description=f"Sent test SMS for '{template.name}' to {phone} (HTTP {status_code}).",
+        admin_user_id=ctx.user.id,
+        ip_address=ctx.metadata.ip_address,
+        user_agent=ctx.metadata.user_agent,
+    )
+    db.commit()
+    return {
+        "message": f"Test SMS sent to {phone}.",
+        "gatewayStatus": status_code,
+        "gatewayResponse": raw_resp[:300],
+    }

@@ -8,7 +8,7 @@ import {
 } from '@workspace/api-client-react';
 import {
   LayoutDashboard, Building2, Stethoscope, Users, CalendarClock, QrCode, ListOrdered, Bell, Mail,
-  MessageSquareText, Radio, BarChart3, ScrollText, UserCog, Settings, MonitorSmartphone, LogOut,
+  MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Settings, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
   CheckCircle2, XCircle, Clock,
 } from 'lucide-react';
@@ -46,6 +46,7 @@ export const NAV_GROUPS = [
       { href: '/notifications', label: 'Notifications', icon: Bell },
       { href: '/email-templates', label: 'Email Templates', icon: Mail },
       { href: '/sms-templates', label: 'SMS Templates', icon: MessageSquareText },
+      { href: '/communication-logs', label: 'Communication Logs', icon: FileClock },
       { href: '/communication-settings', label: 'Communication Settings', icon: Radio },
     ],
   },
