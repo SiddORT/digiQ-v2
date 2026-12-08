@@ -249,6 +249,130 @@ class ClinicRegistration(Base):
         server_default=text("now()"),
     )
 
+    sessions: Mapped[list["ClinicSession"]] = relationship(
+        "ClinicSession", back_populates="clinic", cascade="all, delete-orphan"
+    )
+    branches: Mapped[list["ClinicBranch"]] = relationship(
+        "ClinicBranch", back_populates="clinic", cascade="all, delete-orphan"
+    )
+    doctors: Mapped[list["ClinicDoctor"]] = relationship(
+        "ClinicDoctor", back_populates="clinic", cascade="all, delete-orphan"
+    )
+
+
+class ClinicSession(Base):
+    __tablename__ = "clinic_sessions"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'revoked', 'expired')", name="ck_clinic_sessions_status"),
+        Index("ix_clinic_sessions_clinic_status", "clinic_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    session_token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    csrf_token: Mapped[str] = mapped_column(String(128), nullable=False)
+    device_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    browser: Mapped[str] = mapped_column(String(120), nullable=False)
+    operating_system: Mapped[str] = mapped_column(String(120), nullable=False)
+    ip_address: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    last_activity_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active", index=True
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration", back_populates="sessions")
+
+
+class ClinicBranch(Base):
+    __tablename__ = "clinic_branches"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'inactive')", name="ck_clinic_branches_status"),
+        Index("ix_clinic_branches_clinic_status", "clinic_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    branch_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    branch_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    pincode: Mapped[str] = mapped_column(String(12), nullable=False)
+    country: Mapped[str] = mapped_column(String(80), nullable=False)
+    state: Mapped[str] = mapped_column(String(120), nullable=False)
+    city: Mapped[str] = mapped_column(String(120), nullable=False)
+    address_line_1: Mapped[str] = mapped_column(String(255), nullable=False)
+    address_line_2: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active", index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration", back_populates="branches")
+    doctors: Mapped[list["ClinicDoctor"]] = relationship("ClinicDoctor", back_populates="branch")
+
+
+class ClinicDoctor(Base):
+    __tablename__ = "clinic_doctors"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'inactive')", name="ck_clinic_doctors_status"),
+        Index("ix_clinic_doctors_clinic_status", "clinic_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    full_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    specialization: Mapped[str] = mapped_column(String(120), nullable=False)
+    qualification: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    registration_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    experience_years: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    consultation_fee: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    avg_consultation_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True, default=15, server_default="15")
+    bio: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active", index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration", back_populates="doctors")
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch", back_populates="doctors")
+
 
 class ClinicRegistrationOtpChallenge(Base):
     __tablename__ = "clinic_registration_otp_challenges"

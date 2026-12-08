@@ -9,6 +9,7 @@ from app.routers import (
     admin_users,
     audit,
     auth,
+    clinic_portal,
     clinic_registration,
     communication_logs,
     communication_settings,
@@ -52,6 +53,7 @@ async def security_headers_middleware(request: Request, call_next):
         request.url.path.startswith("/api/auth")
         or request.url.path.startswith("/api/sessions")
         or request.url.path.startswith("/api/clinic-registration")
+        or request.url.path.startswith("/api/clinic-portal")
     ):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
         response.headers["Pragma"] = "no-cache"
@@ -100,3 +102,4 @@ app.include_router(communication_settings.router, prefix=API_PREFIX)
 app.include_router(communication_templates.router, prefix=API_PREFIX)
 app.include_router(communication_logs.router, prefix=API_PREFIX)
 app.include_router(clinic_registration.router, prefix=API_PREFIX)
+app.include_router(clinic_portal.router, prefix=API_PREFIX)

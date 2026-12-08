@@ -26,6 +26,8 @@ import EmailTemplatesPage from '@/pages/email-templates';
 import SmsTemplatesPage from '@/pages/sms-templates';
 import CommunicationLogsPage from '@/pages/communication-logs';
 import ModuleShellPage from '@/pages/module-shell';
+import ClinicPortalPage from '@/pages/clinic-portal';
+import PublicClinicPage from '@/pages/public-clinic';
 
 const PUBLIC_PATHS = new Set([
   '/',
@@ -33,6 +35,7 @@ const PUBLIC_PATHS = new Set([
   '/login',
   '/patient-login',
   '/clinic-login',
+  '/clinic-portal',
   '/register-clinic',
   '/guest-booking',
 ]);
@@ -55,7 +58,7 @@ function UnauthorizedWatcher() {
   const [location, setLocation] = useLocation();
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      if (PUBLIC_PATHS.has(location)) return;
+      if (PUBLIC_PATHS.has(location) || location.startsWith('/c/')) return;
       queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== getGetCurrentAdminQueryKey()[0] });
       queryClient.setQueryData(getGetCurrentAdminQueryKey(), undefined);
       setLocation('/admin');
@@ -74,6 +77,8 @@ function Router() {
         <Route path="/login">{() => <Redirect to="/admin" />}</Route>
         <Route path="/patient-login" component={PatientLoginPage} />
         <Route path="/clinic-login" component={ClinicLoginPage} />
+        <Route path="/clinic-portal" component={ClinicPortalPage} />
+        <Route path="/c/:slug" component={PublicClinicPage} />
         <Route path="/register-clinic" component={RegisterClinicPage} />
         <Route path="/guest-booking" component={GuestBookingPage} />
         <Route>

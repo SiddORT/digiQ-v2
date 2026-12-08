@@ -109,5 +109,7 @@ export function TableSkeleton({ rows = 5, cols = 5 }: { rows?: number; cols?: nu
   );
 }
 
+export const TableRowsSkeleton = TableSkeleton;
+
 export const th = 'px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-[#718096] whitespace-nowrap';
 export const td = 'px-4 py-3.5 text-[13px] text-[#172B4D] align-middle';

@@ -1,6 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
-import { Link } from 'wouter';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useLocation } from 'wouter';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Building2,
@@ -8,6 +9,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   Mail,
   Phone,
@@ -18,6 +20,8 @@ import { DigiQLogo } from '@/components/brand-logo';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { clinicApi } from '@/lib/clinic-api';
 
 const BG_SRC = `${import.meta.env.BASE_URL}login-bg.jpg`;
 
@@ -186,21 +190,52 @@ export function PatientLoginPage() {
 }
 
 export function ClinicLoginPage() {
-  const [email, setEmail] = useState('');
+  const [, setLocation] = useLocation();
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(false);
   const [show, setShow] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const onSubmit = (e: FormEvent) => {
+  useEffect(() => {
+    let active = true;
+    clinicApi
+      .me()
+      .then(() => {
+        if (active) setLocation('/clinic-portal');
+      })
+      .catch(() => {
+        // Not signed in yet
+      });
+    return () => {
+      active = false;
+    };
+  }, [setLocation]);
+
+  const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setSubmitted(true);
+    setError(null);
+    if (!identifier.trim() || !password) {
+      setError('Please enter your registered mobile number or email and password.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await clinicApi.login(identifier.trim(), password, rememberMe);
+      setLocation('/clinic-portal');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to sign in. Please check your credentials.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <PortalCardLayout
       badge="Clinic & Doctor Portal"
       title="Clinic Sign In"
-      subtitle="Sign in with your clinic staff or doctor credentials to manage queues and consultations."
+      subtitle="Sign in with your registered mobile number or email to manage doctors, branches, and your clinic QR code."
       footer={
         <span>
           New to DigiQ?{' '}
@@ -210,80 +245,95 @@ export function ClinicLoginPage() {
         </span>
       }
     >
-      {submitted ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800" data-testid="status-clinic-login">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <div className="font-semibold">Clinic sign-in request received</div>
-              <p className="mt-1 text-xs opacity-90">
-                Clinic portal authentication is ready to be connected in the Clinic Management phase.
-              </p>
-            </div>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => setSubmitted(false)} className="mt-3 rounded-lg">
-            Back to form
-          </Button>
-        </div>
-      ) : (
-        <form onSubmit={onSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="clinic-email" className="text-[13px] font-semibold text-[#172B4D]">
-              Clinic email address
-            </Label>
-            <div className="relative">
-              <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
-              <Input
-                id="clinic-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="desk@yourclinic.in"
-                className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10"
-                data-testid="input-clinic-email"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="clinic-pw" className="text-[13px] font-semibold text-[#172B4D]">
-              Password
-            </Label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
-              <Input
-                id="clinic-pw"
-                type={show ? 'text' : 'password'}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your clinic password"
-                className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10 pr-11"
-                data-testid="input-clinic-password"
-              />
-              <button
-                type="button"
-                onClick={() => setShow((s) => !s)}
-                aria-label={show ? 'Hide password' : 'Show password'}
-                className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-[#718096] hover:bg-[#F4F7FC]"
-              >
-                {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
-          </div>
-
-          <Button
-            type="submit"
-            className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white shadow-[0_10px_24px_-10px_rgba(49,92,235,0.7)] hover:opacity-95"
-            data-testid="button-clinic-login-submit"
+      <form onSubmit={onSubmit} className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-800"
+            data-testid="error-clinic-login"
           >
-            <Stethoscope className="mr-1.5 h-4 w-4" />
-            Sign in to Clinic Portal
-            <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-          </Button>
-        </form>
-      )}
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <Label htmlFor="clinic-email" className="text-[13px] font-semibold text-[#172B4D]">
+            Mobile number or email
+          </Label>
+          <div className="relative">
+            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+            <Input
+              id="clinic-email"
+              required
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              placeholder="+91 98765 43210 or desk@yourclinic.in"
+              className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10"
+              data-testid="input-clinic-email"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="clinic-pw" className="text-[13px] font-semibold text-[#172B4D]">
+            Password
+          </Label>
+          <div className="relative">
+            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+            <Input
+              id="clinic-pw"
+              type={show ? 'text' : 'password'}
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your clinic password"
+              className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10 pr-11"
+              data-testid="input-clinic-password"
+            />
+            <button
+              type="button"
+              onClick={() => setShow((s) => !s)}
+              aria-label={show ? 'Hide password' : 'Show password'}
+              className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-[#718096] hover:bg-[#F4F7FC]"
+            >
+              {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id="clinic-remember"
+            checked={rememberMe}
+            onCheckedChange={(v) => setRememberMe(v === true)}
+            data-testid="checkbox-clinic-remember"
+          />
+          <Label htmlFor="clinic-remember" className="cursor-pointer text-xs text-[#4A5975]">
+            Keep me signed in on this device for 7 days
+          </Label>
+        </div>
+
+        <Button
+          type="submit"
+          disabled={submitting}
+          className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white shadow-[0_10px_24px_-10px_rgba(49,92,235,0.7)] hover:opacity-95"
+          data-testid="button-clinic-login-submit"
+        >
+          {submitting ? (
+            <>
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              Signing in...
+            </>
+          ) : (
+            <>
+              <Stethoscope className="mr-1.5 h-4 w-4" />
+              Sign in to Clinic Portal
+              <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+            </>
+          )}
+        </Button>
+      </form>
     </PortalCardLayout>
   );
 }
