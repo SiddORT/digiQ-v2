@@ -34,6 +34,8 @@ const QUERY_KEY = ['communication-templates', 'email'] as const;
 
 const SAMPLE_VALUES: Record<string, string> = {
   clinic_name: 'Apex Care Clinic',
+  clinic_slug: 'apex-care-clinic',
+  login_url: 'https://app.digi-q.in/clinic-login',
   otp: '482916',
   expiry_minutes: '10',
 };

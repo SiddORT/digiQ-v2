@@ -1,0 +1,392 @@
+import json
+import logging
+import re
+import smtplib
+import ssl
+from dataclasses import dataclass
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.utils import formataddr
+
+import httpx
+from sqlalchemy.orm import Session
+
+from app.models import CommunicationChannelSetting, CommunicationTemplate
+
+logger = logging.getLogger("digiq.messaging")
+
+DEFAULT_CLINIC_REG_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DigiQ Clinic Registration OTP</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Doctors</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Clinic Onboarding Verification</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 24px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Thank you for starting your clinic registration on <strong>DigiQ Doctors</strong>. Use the one-time verification code below to confirm your email address and continue onboarding.
+              </p>
+              <div style="margin:0 0 24px;padding:20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#315CEB;margin-bottom:8px;">Your Verification OTP</div>
+                <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;font-weight:800;letter-spacing:0.24em;color:#10235D;">{{otp}}</div>
+              </div>
+              <p style="margin:0 0 10px;font-size:13px;line-height:1.6;color:#4A5975;">
+                This code is valid for <strong>{{expiry_minutes}} minutes</strong>. For your security, please do not share this OTP with anyone.
+              </p>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;">
+                If you did not request this clinic registration, you can safely ignore this email.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+DEFAULT_CLINIC_WELCOME_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Welcome to DigiQ</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:28px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">Welcome to DigiQ</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Your Clinic Account Is Ready</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Welcome to <strong>DigiQ</strong>! Your clinic has been successfully registered with the unique portal handle <strong>{{clinic_slug}}</strong>.
+              </p>
+              <div style="margin:0 0 22px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#315CEB;margin-bottom:10px;">Next Steps to Go Live</div>
+                <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#172B4D;">1. Log in to your Clinic Portal using your registered credentials.</p>
+                <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#172B4D;">2. Add doctors and configure consultation schedules.</p>
+                <p style="margin:0;font-size:13px;line-height:1.6;color:#172B4D;">3. Generate your clinic QR code to share with patients for effortless queue booking.</p>
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Log In to Clinic Portal</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;">
+                If the button above does not work, copy and paste this link into your browser: {{login_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+DEFAULT_CLINIC_REG_SMS_BODY = (
+    "Your DigiQ Clinic Registration OTP is {{otp}}. "
+    "Valid for {{expiry_minutes}} minutes. Do not share this code with anyone. - DigiQ Doctors"
+)
+
+DEFAULT_TEMPLATES = [
+    {
+        "channel": "email",
+        "template_key": "clinic_registration_otp",
+        "name": "Clinic Registration OTP",
+        "description": "Sent to a clinic's contact email with a one-time passcode during clinic registration.",
+        "subject": "Verify your DigiQ Clinic Registration — OTP {{otp}}",
+        "body": DEFAULT_CLINIC_REG_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["clinic_name", "otp", "expiry_minutes"],
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_registration_welcome",
+        "name": "Clinic Registration Welcome",
+        "description": "Sent to a clinic's email upon completing registration with a link to log in, add doctors, and generate a shareable QR code.",
+        "subject": "Welcome to DigiQ, {{clinic_name}}!",
+        "body": DEFAULT_CLINIC_WELCOME_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["clinic_name", "clinic_slug", "login_url"],
+    },
+    {
+        "channel": "sms",
+        "template_key": "clinic_registration_otp",
+        "name": "Clinic Registration OTP",
+        "description": "DLT-approved SMS sent via KIT API with the clinic registration verification OTP.",
+        "subject": None,
+        "body": DEFAULT_CLINIC_REG_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["clinic_name", "otp", "expiry_minutes"],
+    },
+]
+
+SAMPLE_TEMPLATE_DATA: dict[str, str] = {
+    "clinic_name": "Apex Care Clinic",
+    "clinic_slug": "apex-care-clinic",
+    "login_url": "https://app.digi-q.in/clinic-login",
+    "otp": "482916",
+    "expiry_minutes": "10",
+}
+
+
+@dataclass(frozen=True)
+class DeliveryResult:
+    attempted: bool
+    sent: bool
+    reason: str | None = None
+
+
+def render_template_text(text: str | None, variables: dict[str, str]) -> str:
+    return re.sub(
+        r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}",
+        lambda m: str(variables.get(m.group(1), m.group(0))),
+        text or "",
+    )
+
+
+def strip_html(html: str) -> str:
+    text = re.sub(r"<style[^>]*>.*?</style>", " ", html, flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"</(p|div|tr|h[1-6])>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text)
+    return text.strip()
+
+
+def ensure_default_templates(db: Session) -> None:
+    created_any = False
+    for spec in DEFAULT_TEMPLATES:
+        exists = (
+            db.query(CommunicationTemplate)
+            .filter(
+                CommunicationTemplate.channel == spec["channel"],
+                CommunicationTemplate.template_key == spec["template_key"],
+            )
+            .first()
+        )
+        if not exists:
+            db.add(
+                CommunicationTemplate(
+                    channel=spec["channel"],
+                    template_key=spec["template_key"],
+                    name=spec["name"],
+                    description=spec["description"],
+                    subject=spec["subject"],
+                    body=spec["body"],
+                    dlt_template_id=spec["dlt_template_id"],
+                    variables_json=json.dumps(spec["variables"]),
+                    is_active=True,
+                )
+            )
+            created_any = True
+    if created_any:
+        db.commit()
+
+
+def _load_json(raw: str | None) -> dict:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def send_raw_email(
+    db: Session,
+    *,
+    to_email: str,
+    subject: str,
+    html_body: str,
+    require_enabled: bool = True,
+) -> DeliveryResult:
+    smtp_row = db.get(CommunicationChannelSetting, "smtp")
+    if not smtp_row:
+        return DeliveryResult(attempted=False, sent=False, reason="SMTP is not configured.")
+    if require_enabled and not smtp_row.enabled:
+        return DeliveryResult(attempted=False, sent=False, reason="SMTP channel is disabled.")
+
+    cfg = _load_json(smtp_row.config_json)
+    sec = _load_json(smtp_row.secret_json)
+
+    host = (cfg.get("host") or "").strip()
+    port = int(cfg.get("port") or 587)
+    encryption = (cfg.get("encryption") or "starttls").lower()
+    username = (cfg.get("username") or "").strip()
+    password = (sec.get("password") or "").strip()
+    from_name = (cfg.get("fromName") or "DigiQ Doctors").strip()
+    from_email = (cfg.get("fromEmail") or username).strip()
+    reply_to = (cfg.get("replyToEmail") or "").strip()
+
+    if not host or not from_email:
+        return DeliveryResult(attempted=False, sent=False, reason="SMTP host and From Email are required.")
+
+    rendered_text = strip_html(html_body)
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = formataddr((from_name, from_email))
+    msg["To"] = to_email
+    if reply_to:
+        msg["Reply-To"] = reply_to
+
+    msg.attach(MIMEText(rendered_text, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+    try:
+        if encryption == "ssl_tls":
+            context = ssl.create_default_context()
+            with smtplib.SMTP_SSL(host, port, timeout=15, context=context) as server:
+                if username and password:
+                    server.login(username, password)
+                server.sendmail(from_email, [to_email], msg.as_string())
+        else:
+            with smtplib.SMTP(host, port, timeout=15) as server:
+                server.ehlo()
+                if encryption == "starttls":
+                    context = ssl.create_default_context()
+                    server.starttls(context=context)
+                    server.ehlo()
+                if username and password:
+                    server.login(username, password)
+                server.sendmail(from_email, [to_email], msg.as_string())
+        return DeliveryResult(attempted=True, sent=True)
+    except Exception as exc:
+        logger.warning("SMTP send failed to %s: %s", to_email, exc)
+        return DeliveryResult(attempted=True, sent=False, reason=f"SMTP send failed: {exc}")
+
+
+def send_template_email(
+    db: Session,
+    *,
+    template_key: str,
+    to_email: str,
+    variables: dict[str, str],
+) -> DeliveryResult:
+    ensure_default_templates(db)
+    template = (
+        db.query(CommunicationTemplate)
+        .filter(
+            CommunicationTemplate.channel == "email",
+            CommunicationTemplate.template_key == template_key,
+        )
+        .first()
+    )
+    if not template or not template.is_active:
+        return DeliveryResult(attempted=False, sent=False, reason="Email template is not active.")
+
+    rendered_subject = render_template_text(template.subject or "", variables)
+    rendered_html = render_template_text(template.body or "", variables)
+    return send_raw_email(
+        db,
+        to_email=to_email,
+        subject=rendered_subject,
+        html_body=rendered_html,
+        require_enabled=True,
+    )
+
+
+def send_template_sms(
+    db: Session,
+    *,
+    template_key: str,
+    to_phone: str,
+    variables: dict[str, str],
+) -> DeliveryResult:
+    ensure_default_templates(db)
+    template = (
+        db.query(CommunicationTemplate)
+        .filter(
+            CommunicationTemplate.channel == "sms",
+            CommunicationTemplate.template_key == template_key,
+        )
+        .first()
+    )
+    if not template or not template.is_active:
+        return DeliveryResult(attempted=False, sent=False, reason="SMS template is not active.")
+
+    sms_row = db.get(CommunicationChannelSetting, "sms")
+    if not sms_row:
+        return DeliveryResult(attempted=False, sent=False, reason="SMS gateway is not configured.")
+    if not sms_row.enabled:
+        return DeliveryResult(attempted=False, sent=False, reason="SMS channel is disabled.")
+
+    cfg = _load_json(sms_row.config_json)
+    sec = _load_json(sms_row.secret_json)
+
+    api_base_url = (cfg.get("apiBaseUrl") or "").strip()
+    sender_id = (cfg.get("senderId") or "").strip()
+    dlt_entity_id = (cfg.get("dltEntityId") or "").strip()
+    bearer_token = (sec.get("bearerToken") or "").strip()
+    client_key = (sec.get("clientKey") or "").strip()
+    api_key = (sec.get("apiKey") or "").strip()
+
+    if not api_base_url:
+        return DeliveryResult(attempted=False, sent=False, reason="SMS API URL is not configured.")
+
+    rendered_body = render_template_text(template.body or "", variables)
+    dlt_template_id = (template.dlt_template_id or "").strip()
+
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if bearer_token:
+        headers["Authorization"] = f"Bearer {bearer_token}"
+    if client_key:
+        headers["ClientKey"] = client_key
+    if api_key:
+        headers["ApiKey"] = api_key
+
+    payload = {
+        "MobileNumber": to_phone,
+        "Message": rendered_body,
+        "SenderId": sender_id,
+        "DltEntityId": dlt_entity_id,
+        "DltTemplateId": dlt_template_id,
+    }
+
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(api_base_url, json=payload, headers=headers)
+        if 200 <= resp.status_code < 300:
+            return DeliveryResult(attempted=True, sent=True)
+        logger.warning("SMS gateway returned status %s for %s", resp.status_code, to_phone)
+        return DeliveryResult(
+            attempted=True,
+            sent=False,
+            reason=f"SMS gateway rejected request (HTTP {resp.status_code}).",
+        )
+    except Exception as exc:
+        logger.warning("SMS send failed to %s: %s", to_phone, exc)
+        return DeliveryResult(attempted=True, sent=False, reason=f"SMS send failed: {exc}")

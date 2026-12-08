@@ -9,6 +9,7 @@ from app.routers import (
     admin_users,
     audit,
     auth,
+    clinic_registration,
     communication_logs,
     communication_settings,
     communication_templates,
@@ -47,7 +48,11 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    if request.url.path.startswith("/api/auth") or request.url.path.startswith("/api/sessions"):
+    if (
+        request.url.path.startswith("/api/auth")
+        or request.url.path.startswith("/api/sessions")
+        or request.url.path.startswith("/api/clinic-registration")
+    ):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
         response.headers["Pragma"] = "no-cache"
     return response
@@ -94,3 +99,4 @@ app.include_router(admin_users.router, prefix=API_PREFIX)
 app.include_router(communication_settings.router, prefix=API_PREFIX)
 app.include_router(communication_templates.router, prefix=API_PREFIX)
 app.include_router(communication_logs.router, prefix=API_PREFIX)
+app.include_router(clinic_registration.router, prefix=API_PREFIX)

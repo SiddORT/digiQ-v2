@@ -1,14 +1,9 @@
 import json
 import re
-import smtplib
-import ssl
 import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from email.utils import formataddr
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -20,83 +15,27 @@ from app.dependencies import AuthContext, require_superadmin
 from app.models import CommunicationChannelSetting, CommunicationTemplate
 from app.services.audit_service import record_audit_log
 from app.services.communication_log_service import record_communication_log
+from app.services.messaging_service import (
+    DEFAULT_CLINIC_REG_EMAIL_HTML,
+    DEFAULT_CLINIC_REG_SMS_BODY,
+    DEFAULT_CLINIC_WELCOME_EMAIL_HTML,
+    DEFAULT_TEMPLATES,
+    SAMPLE_TEMPLATE_DATA,
+    ensure_default_templates,
+    render_template_text,
+    send_raw_email,
+    strip_html,
+)
 
 router = APIRouter(prefix="/communication-templates", tags=["communication-templates"])
 
-DEFAULT_CLINIC_REG_EMAIL_HTML = """<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DigiQ Clinic Registration OTP</title>
-</head>
-<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
-          <tr>
-            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
-              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Doctors</div>
-              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Clinic Onboarding Verification</div>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:32px;">
-              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
-              <p style="margin:0 0 24px;font-size:14px;line-height:1.65;color:#4A5975;">
-                Thank you for starting your clinic registration on <strong>DigiQ Doctors</strong>. Use the one-time verification code below to confirm your email address and continue onboarding.
-              </p>
-              <div style="margin:0 0 24px;padding:20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
-                <div style="font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#315CEB;margin-bottom:8px;">Your Verification OTP</div>
-                <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;font-weight:800;letter-spacing:0.24em;color:#10235D;">{{otp}}</div>
-              </div>
-              <p style="margin:0 0 10px;font-size:13px;line-height:1.6;color:#4A5975;">
-                This code is valid for <strong>{{expiry_minutes}} minutes</strong>. For your security, please do not share this OTP with anyone.
-              </p>
-              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;">
-                If you did not request this clinic registration, you can safely ignore this email.
-              </p>
-            </td>
-          </tr>
-          <tr>
-            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
-              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>"""
-
-DEFAULT_CLINIC_REG_SMS_BODY = (
-    "Your DigiQ Clinic Registration OTP is {{otp}}. "
-    "Valid for {{expiry_minutes}} minutes. Do not share this code with anyone. - DigiQ Doctors"
-)
-
-DEFAULT_TEMPLATES = [
-    {
-        "channel": "email",
-        "template_key": "clinic_registration_otp",
-        "name": "Clinic Registration OTP",
-        "description": "Sent to a clinic's contact email with a one-time passcode during clinic registration.",
-        "subject": "Verify your DigiQ Clinic Registration — OTP {{otp}}",
-        "body": DEFAULT_CLINIC_REG_EMAIL_HTML,
-        "dlt_template_id": None,
-        "variables": ["clinic_name", "otp", "expiry_minutes"],
-    },
-    {
-        "channel": "sms",
-        "template_key": "clinic_registration_otp",
-        "name": "Clinic Registration OTP",
-        "description": "DLT-approved SMS sent via KIT API with the clinic registration verification OTP.",
-        "subject": None,
-        "body": DEFAULT_CLINIC_REG_SMS_BODY,
-        "dlt_template_id": "",
-        "variables": ["clinic_name", "otp", "expiry_minutes"],
-    },
+__all__ = [
+    "router",
+    "DEFAULT_CLINIC_REG_EMAIL_HTML",
+    "DEFAULT_CLINIC_REG_SMS_BODY",
+    "DEFAULT_CLINIC_WELCOME_EMAIL_HTML",
+    "DEFAULT_TEMPLATES",
+    "ensure_default_templates",
 ]
 
 
@@ -142,36 +81,6 @@ def _serialize(t: CommunicationTemplate) -> dict:
         "createdAt": _iso(t.created_at),
         "updatedAt": _iso(t.updated_at),
     }
-
-
-def ensure_default_templates(db: Session) -> None:
-    created_any = False
-    for spec in DEFAULT_TEMPLATES:
-        exists = (
-            db.query(CommunicationTemplate)
-            .filter(
-                CommunicationTemplate.channel == spec["channel"],
-                CommunicationTemplate.template_key == spec["template_key"],
-            )
-            .first()
-        )
-        if not exists:
-            db.add(
-                CommunicationTemplate(
-                    channel=spec["channel"],
-                    template_key=spec["template_key"],
-                    name=spec["name"],
-                    description=spec["description"],
-                    subject=spec["subject"],
-                    body=spec["body"],
-                    dlt_template_id=spec["dlt_template_id"],
-                    variables_json=json.dumps(spec["variables"]),
-                    is_active=True,
-                )
-            )
-            created_any = True
-    if created_any:
-        db.commit()
 
 
 @router.get("")
@@ -248,31 +157,6 @@ class TestEmailPayload(BaseModel):
     body: str | None = Field(default=None, max_length=50000)
 
 
-SAMPLE_OTP_DATA = {
-    "clinic_name": "Apex Care Clinic",
-    "otp": "482916",
-    "expiry_minutes": "10",
-}
-
-
-def _render_sample(text: str) -> str:
-    return re.sub(
-        r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}",
-        lambda m: SAMPLE_OTP_DATA.get(m.group(1), m.group(0)),
-        text or "",
-    )
-
-
-def _strip_html(html: str) -> str:
-    text = re.sub(r"<style[^>]*>.*?</style>", " ", html, flags=re.IGNORECASE | re.DOTALL)
-    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
-    text = re.sub(r"</(p|div|tr|h[1-6])>", "\n", text, flags=re.IGNORECASE)
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n\s*\n+", "\n\n", text)
-    return text.strip()
-
-
 @router.post("/{template_id}/test-email")
 def send_test_email(
     template_id: str,
@@ -302,61 +186,36 @@ def send_test_email(
             detail={"error": "SMTP is not configured yet. Configure SMTP in Communication Settings first.", "code": "SMTP_NOT_CONFIGURED"},
         )
 
-    try:
-        cfg = json.loads(smtp_row.config_json or "{}")
-        sec = json.loads(smtp_row.secret_json or "{}")
-    except Exception:
-        cfg, sec = {}, {}
-
-    host = (cfg.get("host") or "").strip()
-    port = int(cfg.get("port") or 587)
-    encryption = (cfg.get("encryption") or "starttls").lower()
-    username = (cfg.get("username") or "").strip()
-    password = (sec.get("password") or "").strip()
-    from_name = (cfg.get("fromName") or "DigiQ Doctors").strip()
-    from_email = (cfg.get("fromEmail") or username).strip()
-    reply_to = (cfg.get("replyToEmail") or "").strip()
-
-    if not host or not from_email:
-        raise HTTPException(
-            status_code=400,
-            detail={"error": "SMTP host and From Email are required in Communication Settings.", "code": "SMTP_INCOMPLETE"},
-        )
-
     raw_subject = payload.subject if payload.subject is not None else (template.subject or "")
     raw_body = payload.body if payload.body is not None else (template.body or "")
-    rendered_subject = _render_sample(raw_subject)
-    rendered_html = _render_sample(raw_body)
-    rendered_text = _strip_html(rendered_html)
-
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = rendered_subject
-    msg["From"] = formataddr((from_name, from_email))
-    msg["To"] = str(payload.toEmail)
-    if reply_to:
-        msg["Reply-To"] = reply_to
-
-    msg.attach(MIMEText(rendered_text, "plain", "utf-8"))
-    msg.attach(MIMEText(rendered_html, "html", "utf-8"))
+    rendered_subject = render_template_text(raw_subject, SAMPLE_TEMPLATE_DATA)
+    rendered_html = render_template_text(raw_body, SAMPLE_TEMPLATE_DATA)
+    rendered_text = strip_html(rendered_html)
 
     try:
-        if encryption == "ssl_tls":
-            context = ssl.create_default_context()
-            with smtplib.SMTP_SSL(host, port, timeout=15, context=context) as server:
-                if username and password:
-                    server.login(username, password)
-                server.sendmail(from_email, [str(payload.toEmail)], msg.as_string())
-        else:
-            with smtplib.SMTP(host, port, timeout=15) as server:
-                server.ehlo()
-                if encryption == "starttls":
-                    context = ssl.create_default_context()
-                    server.starttls(context=context)
-                    server.ehlo()
-                if username and password:
-                    server.login(username, password)
-                server.sendmail(from_email, [str(payload.toEmail)], msg.as_string())
-    except Exception as exc:
+        smtp_cfg = json.loads(smtp_row.config_json or "{}")
+    except Exception:
+        smtp_cfg = {}
+    smtp_host = (smtp_cfg.get("host") or "").strip()
+
+    result = send_raw_email(
+        db,
+        to_email=str(payload.toEmail),
+        subject=rendered_subject,
+        html_body=rendered_html,
+        require_enabled=False,
+    )
+
+    if not result.attempted:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": result.reason or "SMTP host and From Email are required in Communication Settings.",
+                "code": "SMTP_INCOMPLETE",
+            },
+        )
+
+    if not result.sent:
         record_communication_log(
             db,
             channel="email",
@@ -366,15 +225,15 @@ def send_test_email(
             template_key=template.template_key,
             subject=rendered_subject,
             message_preview=rendered_text,
-            provider=f"smtp:{host}",
+            provider=f"smtp:{smtp_host}" if smtp_host else "smtp",
             status="failed",
-            error_message=str(exc),
+            error_message=result.reason or "SMTP send failed.",
         )
         record_audit_log(
             db,
             action="COMMUNICATION_TEMPLATE_TEST_SENT",
             status="failure",
-            description=f"Test email failed for '{template.name}' to {payload.toEmail}: {exc}",
+            description=f"Test email failed for '{template.name}' to {payload.toEmail}: {result.reason}",
             admin_user_id=ctx.user.id,
             ip_address=ctx.metadata.ip_address,
             user_agent=ctx.metadata.user_agent,
@@ -382,7 +241,7 @@ def send_test_email(
         db.commit()
         raise HTTPException(
             status_code=502,
-            detail={"error": f"SMTP send failed: {exc}", "code": "SMTP_SEND_FAILED"},
+            detail={"error": result.reason or "SMTP send failed.", "code": "SMTP_SEND_FAILED"},
         )
 
     record_communication_log(
@@ -394,7 +253,7 @@ def send_test_email(
         template_key=template.template_key,
         subject=rendered_subject,
         message_preview=rendered_text,
-        provider=f"smtp:{host}",
+        provider=f"smtp:{smtp_host}" if smtp_host else "smtp",
         status="sent",
     )
     record_audit_log(
@@ -487,7 +346,7 @@ def send_test_sms(
 
     raw_body = payload.body if payload.body is not None else (template.body or "")
     dlt_id = (payload.dltTemplateId if payload.dltTemplateId is not None else (template.dlt_template_id or "")).strip()
-    rendered_message = _render_sample(raw_body).strip()
+    rendered_message = render_template_text(raw_body, SAMPLE_TEMPLATE_DATA).strip()
 
     if not rendered_message:
         raise HTTPException(
