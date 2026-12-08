@@ -5,6 +5,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
+from fastapi import HTTPException
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -601,6 +602,109 @@ def validate_patient_session_token(
 def revoke_patient_session(db: Session, session: PatientSession) -> None:
     session.revoked_at = utcnow()
     db.commit()
+
+
+ALLOWED_PATIENT_GENDERS: dict[str, str] = {
+    "female": "Female",
+    "male": "Male",
+    "other": "Other",
+}
+
+
+def update_patient_profile(
+    db: Session,
+    *,
+    patient: PatientAccount,
+    full_name: str | None = None,
+    update_full_name: bool = False,
+    email: str | None = None,
+    update_email: bool = False,
+    age: int | None = None,
+    update_age: bool = False,
+    gender: str | None = None,
+    update_gender: bool = False,
+) -> dict:
+    changed = False
+
+    if update_full_name:
+        clean_name = (full_name or "").strip()
+        if len(clean_name) < 2:
+            raise PatientBookingError(
+                "Please enter your full name (at least 2 characters).",
+                code="FULL_NAME_INVALID",
+                status_code=400,
+            )
+        if len(clean_name) > 160:
+            raise PatientBookingError(
+                "Full name must be 160 characters or fewer.",
+                code="FULL_NAME_TOO_LONG",
+                status_code=400,
+            )
+        if patient.full_name != clean_name:
+            patient.full_name = clean_name
+            changed = True
+
+    if update_email:
+        raw_email = (email or "").strip() if email is not None else ""
+        if not raw_email:
+            clean_email = None
+        else:
+            if len(raw_email) > 255:
+                raise PatientBookingError(
+                    "Email address must be 255 characters or fewer.",
+                    code="INVALID_EMAIL",
+                    status_code=400,
+                )
+            try:
+                clean_email = normalize_email(raw_email)
+            except HTTPException:
+                raise PatientBookingError(
+                    "Please enter a valid email address.",
+                    code="INVALID_EMAIL",
+                    status_code=400,
+                )
+        if patient.email != clean_email:
+            patient.email = clean_email
+            changed = True
+
+    if update_age:
+        if age is None:
+            clean_age = None
+        else:
+            if isinstance(age, bool) or not isinstance(age, int) or age < 0 or age > 120:
+                raise PatientBookingError(
+                    "Age must be a whole number between 0 and 120.",
+                    code="INVALID_AGE",
+                    status_code=400,
+                )
+            clean_age = age
+        if patient.age != clean_age:
+            patient.age = clean_age
+            changed = True
+
+    if update_gender:
+        raw_gender = (gender or "").strip() if gender is not None else ""
+        if not raw_gender:
+            clean_gender = None
+        else:
+            normalized = ALLOWED_PATIENT_GENDERS.get(raw_gender.lower())
+            if normalized is None:
+                raise PatientBookingError(
+                    "Please select a valid gender option (Female, Male, or Other).",
+                    code="INVALID_GENDER",
+                    status_code=400,
+                )
+            clean_gender = normalized
+        if patient.gender != clean_gender:
+            patient.gender = clean_gender
+            changed = True
+
+    if changed:
+        patient.updated_at = utcnow()
+        db.commit()
+        db.refresh(patient)
+
+    return serialize_patient(patient)
 
 
 # ---------------------------------------------------------------------------

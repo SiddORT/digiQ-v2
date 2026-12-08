@@ -223,6 +223,13 @@ export interface QueueBookingItem {
   cancelledAt: string | null;
 }
 
+export interface UpdatePatientProfilePayload {
+  fullName?: string;
+  email?: string | null;
+  age?: number | null;
+  gender?: string | null;
+}
+
 export interface CreateSlotBookingPayload {
   branchId?: string | null;
   bookingDate: string;
@@ -329,6 +336,12 @@ export const patientApi = {
     }),
 
   me: () => patientFetch<PatientMeResponse>('/auth/me'),
+
+  updateProfile: (payload: UpdatePatientProfilePayload) =>
+    patientFetch<{ patient: PatientAccount; message: string }>('/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 
   logout: () =>
     patientFetch<{ message: string }>('/auth/logout', {

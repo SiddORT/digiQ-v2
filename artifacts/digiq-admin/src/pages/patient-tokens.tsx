@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'wouter';
 import {
   AlertCircle,
@@ -15,6 +15,8 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  Pencil,
+  Phone,
   RefreshCw,
   RotateCcw,
   Stethoscope,
@@ -24,6 +26,17 @@ import {
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useToast } from '@/hooks/use-toast';
 import {
   patientApi,
   type BookingStatus,
@@ -112,6 +125,7 @@ function doctorBookingHref(b: QueueBookingItem): string {
 
 export default function PatientTokensPage() {
   const [, setLocation] = useLocation();
+  const { toast } = useToast();
   const [patient, setPatient] = useState<PatientAccount | null>(null);
   const [bookings, setBookings] = useState<QueueBookingItem[]>([]);
   const [allBookings, setAllBookings] = useState<QueueBookingItem[]>([]);
@@ -121,6 +135,75 @@ export default function PatientTokensPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Edit Profile dialog state
+  const [profileDialogOpen, setProfileDialogOpen] = useState(false);
+  const [profileFullName, setProfileFullName] = useState('');
+  const [profileEmail, setProfileEmail] = useState('');
+  const [profileAge, setProfileAge] = useState('');
+  const [profileGender, setProfileGender] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  const openProfileDialog = () => {
+    if (!patient) return;
+    setProfileFullName(patient.fullName || '');
+    setProfileEmail(patient.email || '');
+    setProfileAge(patient.age != null ? String(patient.age) : '');
+    setProfileGender(patient.gender || '');
+    setProfileError(null);
+    setProfileDialogOpen(true);
+  };
+
+  const handleSaveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmedName = profileFullName.trim();
+    if (trimmedName.length < 2) {
+      setProfileError('Please enter your full name (at least 2 characters).');
+      return;
+    }
+
+    const trimmedEmail = profileEmail.trim();
+    const trimmedAge = profileAge.trim();
+    let parsedAge: number | null = null;
+    if (trimmedAge !== '') {
+      if (!/^\d+$/.test(trimmedAge)) {
+        setProfileError('Age must be a whole number between 0 and 120.');
+        return;
+      }
+      parsedAge = Number(trimmedAge);
+      if (!Number.isInteger(parsedAge) || parsedAge < 0 || parsedAge > 120) {
+        setProfileError('Age must be a whole number between 0 and 120.');
+        return;
+      }
+    }
+
+    setSavingProfile(true);
+    setProfileError(null);
+    try {
+      const res = await patientApi.updateProfile({
+        fullName: trimmedName,
+        email: trimmedEmail || null,
+        age: parsedAge,
+        gender: profileGender || null,
+      });
+      setPatient(res.patient);
+      setProfileDialogOpen(false);
+      toast({
+        title: 'Profile updated',
+        description: 'Your saved details will be pre-filled on your next appointment booking.',
+      });
+    } catch (err: any) {
+      if (err?.status === 401) {
+        setProfileDialogOpen(false);
+        setLocation('/patient-login');
+        return;
+      }
+      setProfileError(err?.message || 'Unable to save your profile changes.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const loadBookings = useCallback(
     async (targetScope: HubTab, silent = false) => {
@@ -355,15 +438,33 @@ export default function PatientTokensPage() {
                   {patient ? `Welcome back, ${patient.fullName}` : 'My Appointments'}
                 </h1>
                 {patient && (
-                  <p className="mt-0.5 truncate text-xs text-white/85">
+                  <p
+                    className="mt-0.5 truncate text-xs text-white/85"
+                    data-testid="patient-portal-meta"
+                  >
                     {patient.phone}
                     {patient.email ? ` · ${patient.email}` : ''}
+                    {patient.age != null ? ` · ${patient.age} yrs` : ''}
+                    {patient.gender ? ` · ${patient.gender}` : ''}
                   </p>
                 )}
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {patient && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={openProfileDialog}
+                  className="h-9 rounded-xl border-white/30 bg-white/15 text-xs font-semibold text-white hover:bg-white/25 hover:text-white"
+                  data-testid="button-edit-profile"
+                >
+                  <Pencil className="mr-1.5 h-3.5 w-3.5" />
+                  Edit Profile
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -942,6 +1043,156 @@ export default function PatientTokensPage() {
           )}
         </section>
       </main>
+
+      {/* Edit Profile Modal */}
+      <Dialog open={profileDialogOpen} onOpenChange={setProfileDialogOpen}>
+        <DialogContent
+          className="rounded-2xl border-[#DCE6F7] bg-white sm:max-w-md"
+          data-testid="dialog-edit-profile"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-lg font-extrabold text-[#172B4D]">
+              Edit Patient Profile
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#5F6F86]">
+              Keep your saved details current so future appointment bookings pre-fill automatically.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSaveProfile} className="space-y-4">
+            {patient && (
+              <div className="flex items-center justify-between rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#172B4D]">
+                  <Phone className="h-3.5 w-3.5 text-[#087DE5]" />
+                  <span>{patient.phone}</span>
+                </div>
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700">
+                  Verified Mobile
+                </span>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="profile-full-name"
+                className="text-xs font-semibold text-[#4A5975]"
+              >
+                Full Name <span className="text-rose-500">*</span>
+              </Label>
+              <Input
+                id="profile-full-name"
+                type="text"
+                required
+                minLength={2}
+                maxLength={160}
+                value={profileFullName}
+                onChange={(e) => setProfileFullName(e.target.value)}
+                placeholder="Enter your full name"
+                className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+                data-testid="input-profile-full-name"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="profile-email"
+                className="text-xs font-semibold text-[#4A5975]"
+              >
+                Email Address (optional)
+              </Label>
+              <Input
+                id="profile-email"
+                type="email"
+                maxLength={255}
+                value={profileEmail}
+                onChange={(e) => setProfileEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+                data-testid="input-profile-email"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="profile-age"
+                  className="text-xs font-semibold text-[#4A5975]"
+                >
+                  Age (optional)
+                </Label>
+                <Input
+                  id="profile-age"
+                  type="number"
+                  min={0}
+                  max={120}
+                  value={profileAge}
+                  onChange={(e) => setProfileAge(e.target.value)}
+                  placeholder="e.g. 32"
+                  className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+                  data-testid="input-profile-age"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="profile-gender"
+                  className="text-xs font-semibold text-[#4A5975]"
+                >
+                  Gender (optional)
+                </Label>
+                <select
+                  id="profile-gender"
+                  value={profileGender}
+                  onChange={(e) => setProfileGender(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#D8E2F2] bg-white px-3 text-sm text-[#172B4D] focus:outline-none focus:ring-2 focus:ring-[#087DE5]/30"
+                  data-testid="select-profile-gender"
+                >
+                  <option value="">Prefer not to say</option>
+                  <option value="Female">Female</option>
+                  <option value="Male">Male</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+            </div>
+
+            {profileError && (
+              <div
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700"
+                data-testid="profile-error-banner"
+              >
+                {profileError}
+              </div>
+            )}
+
+            <DialogFooter className="gap-2 pt-1 sm:gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setProfileDialogOpen(false)}
+                disabled={savingProfile}
+                className="h-10 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975]"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={savingProfile}
+                className="h-10 rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-5 text-xs font-bold text-white shadow-xs hover:opacity-95"
+                data-testid="button-save-profile"
+              >
+                {savingProfile ? (
+                  <>
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    Saving...
+                  </>
+                ) : (
+                  'Save Changes'
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

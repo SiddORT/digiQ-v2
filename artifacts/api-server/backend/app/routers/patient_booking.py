@@ -27,6 +27,7 @@ from app.services.patient_booking_service import (
     send_guest_booking_otp,
     send_patient_login_otp,
     serialize_patient,
+    update_patient_profile,
     validate_patient_session_token,
     verify_guest_booking_otp,
     verify_patient_login_otp,
@@ -63,6 +64,13 @@ class GuestOtpSendInput(BaseModel):
 class GuestOtpVerifyInput(BaseModel):
     challengeId: str = Field(..., min_length=1, max_length=64)
     otp: str = Field(..., min_length=4, max_length=10)
+
+
+class UpdatePatientProfileInput(BaseModel):
+    fullName: str | None = Field(default=None)
+    email: str | None = Field(default=None)
+    age: int | None = Field(default=None)
+    gender: str | None = Field(default=None)
 
 
 class CreateSlotBookingInput(BaseModel):
@@ -275,6 +283,34 @@ def patient_logout(
     revoke_patient_session(db, ctx.session)
     _clear_patient_cookies(response, request)
     return {"message": "Signed out successfully."}
+
+
+@router.patch("/profile")
+def update_my_profile(
+    payload: UpdatePatientProfileInput,
+    ctx: PatientAuthContext = Depends(require_patient_session),
+    db: Session = Depends(get_db),
+):
+    fields = payload.model_fields_set
+    try:
+        patient = update_patient_profile(
+            db,
+            patient=ctx.patient,
+            full_name=payload.fullName,
+            update_full_name="fullName" in fields,
+            email=payload.email,
+            update_email="email" in fields,
+            age=payload.age,
+            update_age="age" in fields,
+            gender=payload.gender,
+            update_gender="gender" in fields,
+        )
+    except PatientBookingError as exc:
+        return _error_response(exc)
+    return {
+        "patient": patient,
+        "message": "Profile updated successfully.",
+    }
 
 
 @router.get("/bookings")

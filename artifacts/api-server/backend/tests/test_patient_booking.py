@@ -887,3 +887,131 @@ def test_patient_bookings_summary_counts_and_scope_filters():
     assert {b["status"] for b in cancelled_resp.json()["bookings"]} == {"cancelled", "missed"}
 
 
+def test_patient_profile_update_persists_and_enforces_csrf_and_validation():
+    phone = f"{TEST_PATIENT_PHONE_PREFIX}0034"
+    client = TestClient(app)
+
+    # Unauthenticated PATCH is rejected
+    unauth_resp = client.patch("/api/patient/profile", json={"fullName": "Unauthorized User"})
+    assert unauth_resp.status_code == 401
+
+    # Sign in patient via OTP
+    send_resp = client.post("/api/patient/auth/otp/send", json={"phone": phone})
+    assert send_resp.status_code == 200
+    verify_resp = client.post(
+        "/api/patient/auth/otp/verify",
+        json={
+            "challengeId": send_resp.json()["challengeId"],
+            "otp": send_resp.json()["devOtp"],
+            "fullName": "Karan Mehta",
+        },
+    )
+    assert verify_resp.status_code == 200
+    csrf = verify_resp.json()["csrfToken"]
+
+    # Missing CSRF header is rejected with 403
+    no_csrf_resp = client.patch("/api/patient/profile", json={"fullName": "Karan M."})
+    assert no_csrf_resp.status_code == 403
+    assert no_csrf_resp.json()["code"] == "CSRF_INVALID"
+
+    # Wrong CSRF header is rejected with 403
+    bad_csrf_resp = client.patch(
+        "/api/patient/profile",
+        headers={"X-CSRF-Token": "wrong-token"},
+        json={"fullName": "Karan M."},
+    )
+    assert bad_csrf_resp.status_code == 403
+
+    # Full valid profile update succeeds and persists to DB & /auth/me
+    update_resp = client.patch(
+        "/api/patient/profile",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "fullName": "Karan Rajesh Mehta",
+            "email": "Karan.Mehta@Example.com",
+            "age": 36,
+            "gender": "male",
+        },
+    )
+    assert update_resp.status_code == 200
+    updated = update_resp.json()["patient"]
+    assert updated["fullName"] == "Karan Rajesh Mehta"
+    assert updated["email"] == "karan.mehta@example.com"
+    assert updated["age"] == 36
+    assert updated["gender"] == "Male"
+
+    me_resp = client.get("/api/patient/auth/me")
+    assert me_resp.status_code == 200
+    assert me_resp.json()["patient"]["fullName"] == "Karan Rajesh Mehta"
+    assert me_resp.json()["patient"]["email"] == "karan.mehta@example.com"
+    assert me_resp.json()["patient"]["age"] == 36
+    assert me_resp.json()["patient"]["gender"] == "Male"
+
+    # Partial update preserves untouched fields
+    partial_resp = client.patch(
+        "/api/patient/profile",
+        headers={"X-CSRF-Token": csrf},
+        json={"age": 37},
+    )
+    assert partial_resp.status_code == 200
+    assert partial_resp.json()["patient"]["fullName"] == "Karan Rajesh Mehta"
+    assert partial_resp.json()["patient"]["email"] == "karan.mehta@example.com"
+    assert partial_resp.json()["patient"]["age"] == 37
+    assert partial_resp.json()["patient"]["gender"] == "Male"
+
+    # Clearing optional fields with empty string / null succeeds
+    clear_resp = client.patch(
+        "/api/patient/profile",
+        headers={"X-CSRF-Token": csrf},
+        json={"email": "", "age": None, "gender": ""},
+    )
+    assert clear_resp.status_code == 200
+    cleared = clear_resp.json()["patient"]
+    assert cleared["fullName"] == "Karan Rajesh Mehta"
+    assert cleared["email"] is None
+    assert cleared["age"] is None
+    assert cleared["gender"] is None
+
+    # Validation errors return 400 with descriptive codes
+    short_name = client.patch(
+        "/api/patient/profile",
+        headers={"X-CSRF-Token": csrf},
+        json={"fullName": "A"},
+    )
+    assert short_name.status_code == 400
+    assert short_name.json()["code"] == "FULL_NAME_INVALID"
+
+    bad_email = client.patch(
+        "/api/patient/profile",
+        headers={"X-CSRF-Token": csrf},
+        json={"email": "not-an-email"},
+    )
+    assert bad_email.status_code == 400
+    assert bad_email.json()["code"] == "INVALID_EMAIL"
+
+    bad_age_high = client.patch(
+        "/api/patient/profile",
+        headers={"X-CSRF-Token": csrf},
+        json={"age": 125},
+    )
+    assert bad_age_high.status_code == 400
+    assert bad_age_high.json()["code"] == "INVALID_AGE"
+
+    bad_age_low = client.patch(
+        "/api/patient/profile",
+        headers={"X-CSRF-Token": csrf},
+        json={"age": -2},
+    )
+    assert bad_age_low.status_code == 400
+    assert bad_age_low.json()["code"] == "INVALID_AGE"
+
+    bad_gender = client.patch(
+        "/api/patient/profile",
+        headers={"X-CSRF-Token": csrf},
+        json={"gender": "Alien"},
+    )
+    assert bad_gender.status_code == 400
+    assert bad_gender.json()["code"] == "INVALID_GENDER"
+
+
+
