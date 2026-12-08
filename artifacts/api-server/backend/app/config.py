@@ -55,6 +55,8 @@ class Settings:
     port: int = field(default_factory=lambda: _get_int_env("PORT", 8080))
     session_cookie_name: str = "digiq_session"
     csrf_cookie_name: str = "digiq_csrf_token"
+    clinic_session_cookie_name: str = "digiq_clinic_session"
+    clinic_csrf_cookie_name: str = "digiq_clinic_csrf_token"
     cookie_secure: bool = field(
         default_factory=lambda: _get_bool_env(
             "DIGIQ_COOKIE_SECURE",

@@ -1,18 +1,18 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import {
-  AlertCircle,
+  Activity,
   ArrowLeft,
   ArrowRight,
-  Building2,
+  Ban,
   CalendarPlus,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   Loader2,
   Lock,
-  Mail,
-  Phone,
+  ShieldAlert,
   Stethoscope,
   UserRound,
 } from 'lucide-react';
@@ -21,7 +21,14 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { clinicApi } from '@/lib/clinic-api';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { fmtDateTime } from '@/lib/auth';
+import {
+  CLINIC_ME_QUERY_KEY,
+  ClinicAuthApiError,
+  fetchCurrentClinic,
+  loginClinic,
+} from '@/lib/clinic-auth';
 
 const BG_SRC = `${import.meta.env.BASE_URL}login-bg.jpg`;
 
@@ -189,47 +196,111 @@ export function PatientLoginPage() {
   );
 }
 
+type ClinicLoginBanner = {
+  icon: typeof Ban;
+  title: string;
+  body: string;
+  tone: 'rose' | 'amber';
+};
+
+function describeClinicLoginError(err: unknown): ClinicLoginBanner {
+  if (err instanceof ClinicAuthApiError) {
+    const code = (err.data.code || '').toUpperCase();
+    const msg = err.data.error;
+    if (err.status === 429 || code.includes('RATE')) {
+      return {
+        icon: Activity,
+        tone: 'amber',
+        title: 'Too many sign-in attempts',
+        body: `${msg ?? 'Sign-in is temporarily rate limited.'}${
+          err.data.retryAfterSeconds && !msg?.includes('retry in')
+            ? ` Try again in ${err.data.retryAfterSeconds}s.`
+            : ''
+        }`,
+      };
+    }
+    if (err.status === 423 || code.includes('LOCK')) {
+      return {
+        icon: Clock,
+        tone: 'amber',
+        title: 'Account temporarily locked',
+        body: `${msg ?? 'Too many failed sign-in attempts.'}${
+          err.data.lockedUntil ? ` Access resumes at ${fmtDateTime(err.data.lockedUntil)}.` : ''
+        }`,
+      };
+    }
+    if (err.status === 403 || code.includes('SUSPENDED') || code.includes('INACTIVE')) {
+      return {
+        icon: Ban,
+        tone: 'rose',
+        title: 'Clinic account unavailable',
+        body: msg ?? 'This clinic account is not active. Please contact DigiQ support.',
+      };
+    }
+    if (err.status === 401 || code.includes('INVALID')) {
+      return {
+        icon: ShieldAlert,
+        tone: 'rose',
+        title: 'Invalid credentials',
+        body: msg ?? 'The mobile number, email, or password you entered is incorrect.',
+      };
+    }
+    return {
+      icon: ShieldAlert,
+      tone: 'rose',
+      title: 'Sign-in failed',
+      body: msg || err.message || 'Unable to sign in right now. Please try again.',
+    };
+  }
+  return {
+    icon: ShieldAlert,
+    tone: 'rose',
+    title: 'Sign-in failed',
+    body: err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+  };
+}
+
 export function ClinicLoginPage() {
   const [, setLocation] = useLocation();
+  const qc = useQueryClient();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(false);
   const [show, setShow] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [rememberMe, setRememberMe] = useState(true);
+
+  const currentClinic = useQuery({
+    queryKey: CLINIC_ME_QUERY_KEY,
+    queryFn: fetchCurrentClinic,
+    retry: false,
+  });
 
   useEffect(() => {
-    let active = true;
-    clinicApi
-      .me()
-      .then(() => {
-        if (active) setLocation('/clinic-portal');
-      })
-      .catch(() => {
-        // Not signed in yet
-      });
-    return () => {
-      active = false;
-    };
-  }, [setLocation]);
-
-  const onSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (!identifier.trim() || !password) {
-      setError('Please enter your registered mobile number or email and password.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      await clinicApi.login(identifier.trim(), password, rememberMe);
+    if (currentClinic.data) {
       setLocation('/clinic-portal');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in. Please check your credentials.');
-    } finally {
-      setSubmitting(false);
     }
+  }, [currentClinic.data, setLocation]);
+
+  const loginMutation = useMutation({
+    mutationFn: loginClinic,
+    onSuccess: async () => {
+      setPassword('');
+      await qc.invalidateQueries({ queryKey: CLINIC_ME_QUERY_KEY });
+      setLocation('/clinic-portal');
+    },
+  });
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!identifier.trim() || !password) return;
+    loginMutation.mutate({
+      identifier: identifier.trim(),
+      password,
+      rememberMe,
+    });
   };
+
+  const banner = loginMutation.isError ? describeClinicLoginError(loginMutation.error) : null;
+  const BannerIcon = banner?.icon;
 
   return (
     <PortalCardLayout
@@ -245,32 +316,44 @@ export function ClinicLoginPage() {
         </span>
       }
     >
-      <form onSubmit={onSubmit} className="space-y-4">
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-800"
-            data-testid="error-clinic-login"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-            <span>{error}</span>
+      {banner && BannerIcon && (
+        <div
+          role="alert"
+          data-testid="banner-clinic-login-error"
+          className={`mb-5 flex gap-3 rounded-xl border p-3.5 text-sm ${
+            banner.tone === 'rose'
+              ? 'border-rose-200 bg-rose-50 text-rose-800'
+              : 'border-amber-200 bg-amber-50 text-amber-800'
+          }`}
+        >
+          <BannerIcon className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="min-w-0">
+            <div className="font-semibold">{banner.title}</div>
+            <p className="mt-0.5 text-xs leading-relaxed opacity-90">{banner.body}</p>
           </div>
-        )}
+        </div>
+      )}
 
+      <form onSubmit={onSubmit} className="space-y-4">
         <div className="space-y-1.5">
-          <Label htmlFor="clinic-email" className="text-[13px] font-semibold text-[#172B4D]">
+          <Label htmlFor="clinic-identifier" className="text-[13px] font-semibold text-[#172B4D]">
             Mobile number or email
           </Label>
           <div className="relative">
-            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+            <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
             <Input
-              id="clinic-email"
+              id="clinic-identifier"
+              type="text"
+              autoComplete="username"
               required
               value={identifier}
-              onChange={(e) => setIdentifier(e.target.value)}
+              onChange={(e) => {
+                setIdentifier(e.target.value);
+                if (loginMutation.isError) loginMutation.reset();
+              }}
               placeholder="+91 98765 43210 or desk@yourclinic.in"
               className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10"
-              data-testid="input-clinic-email"
+              data-testid="input-clinic-identifier"
             />
           </div>
         </div>
@@ -284,9 +367,13 @@ export function ClinicLoginPage() {
             <Input
               id="clinic-pw"
               type={show ? 'text' : 'password'}
+              autoComplete="current-password"
               required
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (loginMutation.isError) loginMutation.reset();
+              }}
               placeholder="Enter your clinic password"
               className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10 pr-11"
               data-testid="input-clinic-password"
@@ -302,28 +389,31 @@ export function ClinicLoginPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 pt-0.5">
           <Checkbox
             id="clinic-remember"
             checked={rememberMe}
-            onCheckedChange={(v) => setRememberMe(v === true)}
+            onCheckedChange={(v) => setRememberMe(Boolean(v))}
             data-testid="checkbox-clinic-remember"
           />
-          <Label htmlFor="clinic-remember" className="cursor-pointer text-xs text-[#4A5975]">
-            Keep me signed in on this device for 7 days
+          <Label
+            htmlFor="clinic-remember"
+            className="cursor-pointer text-[12px] font-medium text-[#4A5568]"
+          >
+            Keep this clinic signed in on this device
           </Label>
         </div>
 
         <Button
           type="submit"
-          disabled={submitting}
+          disabled={loginMutation.isPending}
           className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white shadow-[0_10px_24px_-10px_rgba(49,92,235,0.7)] hover:opacity-95"
           data-testid="button-clinic-login-submit"
         >
-          {submitting ? (
+          {loginMutation.isPending ? (
             <>
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Signing in...
+              Signing in…
             </>
           ) : (
             <>

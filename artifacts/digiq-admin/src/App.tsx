@@ -60,7 +60,7 @@ function UnauthorizedWatcher() {
   const [location, setLocation] = useLocation();
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      if (PUBLIC_PATHS.has(location) || location.startsWith('/c/')) return;
+      if (PUBLIC_PATHS.has(location) || location.startsWith('/c/') || location.startsWith('/clinic-portal')) return;
       queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== getGetCurrentAdminQueryKey()[0] });
       queryClient.setQueryData(getGetCurrentAdminQueryKey(), undefined);
       setLocation('/admin');
@@ -80,6 +80,7 @@ function Router() {
         <Route path="/patient-login" component={PatientLoginPage} />
         <Route path="/clinic-login" component={ClinicLoginPage} />
         <Route path="/clinic-portal" component={ClinicPortalPage} />
+        <Route path="/clinic-portal/:section" component={ClinicPortalPage} />
         <Route path="/c/:slug" component={PublicClinicPage} />
         <Route path="/register-clinic" component={RegisterClinicPage} />
         <Route path="/guest-booking" component={GuestBookingPage} />

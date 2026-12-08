@@ -172,3 +172,8 @@ login_rate_limiter = SlidingWindowRateLimiter(
     max_requests=settings.rate_limit_per_minute,
     window_seconds=60,
 )
+
+clinic_login_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=settings.rate_limit_per_minute,
+    window_seconds=60,
+)

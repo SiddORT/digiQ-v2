@@ -9,6 +9,7 @@ from app.routers import (
     admin_users,
     audit,
     auth,
+    clinic_auth,
     clinic_portal,
     clinic_registration,
     clinics,
@@ -53,6 +54,7 @@ async def security_headers_middleware(request: Request, call_next):
     if (
         request.url.path.startswith("/api/auth")
         or request.url.path.startswith("/api/sessions")
+        or request.url.path.startswith("/api/clinic-auth")
         or request.url.path.startswith("/api/clinic-registration")
         or request.url.path.startswith("/api/clinic-portal")
         or request.url.path.startswith("/api/clinics")
@@ -106,3 +108,4 @@ app.include_router(communication_logs.router, prefix=API_PREFIX)
 app.include_router(clinic_registration.router, prefix=API_PREFIX)
 app.include_router(clinic_portal.router, prefix=API_PREFIX)
 app.include_router(clinics.router, prefix=API_PREFIX)
+app.include_router(clinic_auth.router, prefix=API_PREFIX)
