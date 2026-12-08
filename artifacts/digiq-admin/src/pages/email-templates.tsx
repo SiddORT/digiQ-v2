@@ -42,6 +42,26 @@ function renderWithSample(text: string): string {
   return text.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => SAMPLE_VALUES[key] ?? `{{${key}}}`);
 }
 
+function sanitizeEmailPreviewHtml(html: string): string {
+  if (!html || typeof window === 'undefined') return '';
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.querySelectorAll('script, iframe, object, embed, link, meta, base, form').forEach((el) => el.remove());
+    doc.body?.querySelectorAll('*').forEach((el) => {
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        const val = attr.value.trim().toLowerCase();
+        if (name.startsWith('on') || val.startsWith('javascript:')) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    });
+    return doc.body ? doc.body.innerHTML : html;
+  } catch {
+    return '';
+  }
+}
+
 function htmlToPlainText(html: string): string {
   if (!html) return '';
   if (!/<[a-z][\s\S]*>/i.test(html)) return html.trim();
@@ -306,6 +326,7 @@ export default function EmailTemplatesPage() {
 
   const renderedSubject = renderWithSample(form.subject);
   const renderedHtml = renderWithSample(form.htmlBody);
+  const safePreviewHtml = sanitizeEmailPreviewHtml(renderedHtml);
 
   return (
     <div>
@@ -581,14 +602,17 @@ export default function EmailTemplatesPage() {
                     </div>
                   </div>
                   <div className="flex justify-center rounded-xl border border-[#E2EAF6] bg-[#EEF3FB] p-3">
-                    <iframe
-                      title="Email side-by-side live preview"
-                      sandbox=""
-                      srcDoc={renderedHtml}
+                    <div
+                      data-testid="email-live-preview-canvas"
                       className={cn(
-                        'h-[540px] rounded-xl border border-[#DCE6F7] bg-white shadow-sm transition-all',
+                        'min-h-[520px] max-h-[600px] overflow-auto rounded-xl border border-[#DCE6F7] bg-[#F4F7FC] shadow-sm transition-all',
                         previewViewport === 'mobile' ? 'w-[375px]' : 'w-full',
                       )}
+                      dangerouslySetInnerHTML={{
+                        __html:
+                          safePreviewHtml ||
+                          '<div style="padding:40px;text-align:center;color:#94A3B8;font-size:13px;">Email preview will appear here…</div>',
+                      }}
                     />
                   </div>
                 </Panel>
