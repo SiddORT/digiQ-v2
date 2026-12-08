@@ -86,6 +86,8 @@ export interface BookingAvailabilitySlot {
   isPast: boolean;
   isUnavailable: boolean;
   unavailabilityReason: string | null;
+  queueStatus?: 'active' | 'paused' | 'stopped' | 'ended';
+  queueStatusReason?: string | null;
   isBookable: boolean;
   nextTentativeTime: string | null;
   nextRecommendedArrivalTime: string | null;
@@ -167,6 +169,13 @@ export interface QueueBookingItem {
   earlyArrivalMinutes: number;
   arrivalNotice: string;
   status: BookingStatus;
+  missCount?: number;
+  isLate?: boolean;
+  isOverbooked?: boolean;
+  cancelReason?: string | null;
+  queueStatus?: 'active' | 'paused' | 'stopped' | 'ended';
+  queueStatusReason?: string | null;
+  queueSessionUpdatedAt?: string | null;
   isToday: boolean;
   isUpcoming: boolean;
   patientsAhead: number | null;

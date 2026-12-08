@@ -317,11 +317,159 @@ export interface DoctorQrResponse {
 export class ClinicApiError extends Error {
   status: number;
   code?: string;
-  constructor(message: string, status: number, code?: string) {
+  data?: Record<string, any>;
+  constructor(message: string, status: number, code?: string, data?: Record<string, any>) {
     super(message);
     this.status = status;
     this.code = code;
+    this.data = data;
   }
+}
+
+export type QueueSessionStatus = 'active' | 'paused' | 'stopped' | 'ended';
+export type QueueTokenStatus =
+  | 'booked'
+  | 'checked_in'
+  | 'in_consultation'
+  | 'completed'
+  | 'missed'
+  | 'cancelled'
+  | 'no_show';
+
+export interface ClinicQueueSession {
+  id: string | null;
+  status: QueueSessionStatus;
+  statusReason: string | null;
+  pausedAt: string | null;
+  resumedAt: string | null;
+  stoppedAt: string | null;
+  endedAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface ClinicQueueSlotSummary {
+  id: string;
+  dayOfWeek: DayOfWeek;
+  startTime: string;
+  endTime: string;
+  label: string | null;
+  totalSpots: number;
+  bookedCount: number;
+  waitingCount: number;
+  completedCount: number;
+  queueStatus: QueueSessionStatus;
+  queueStatusReason: string | null;
+  isUnavailable: boolean;
+  unavailabilityReason: string | null;
+}
+
+export interface ClinicQueueCapacity {
+  totalSpots: number;
+  activeCount: number;
+  overbookedCount: number;
+  remainingSpots: number;
+  isFull: boolean;
+  waitingCount: number;
+  arrivedCount: number;
+  inConsultationCount: number;
+  completedCount: number;
+  missedCount: number;
+  cancelledCount: number;
+}
+
+export interface ClinicQueueToken {
+  id: string;
+  tokenNumber: number;
+  tokenCode: string;
+  queuePosition: number;
+  waitingPosition: number | null;
+  bookingDate: string;
+  slotId: string | null;
+  slotStartTime: string;
+  slotEndTime: string;
+  slotLabel: string | null;
+  bookingSource: 'qr_guest' | 'qr_patient' | 'portal_guest' | 'phone' | 'walk_in';
+  bookingSourceLabel: string;
+  patientName: string;
+  patientPhone: string;
+  patientAge: number | null;
+  patientGender: string | null;
+  notes: string | null;
+  avgConsultationMinutes: number;
+  tentativeTime: string;
+  tentativeTimeDisplay: string;
+  recommendedArrivalTime: string;
+  recommendedArrivalTimeDisplay: string;
+  earlyArrivalMinutes: number;
+  arrivalNotice: string;
+  status: QueueTokenStatus;
+  isOverbooked: boolean;
+  overbookReason: string | null;
+  missCount: number;
+  lastMissedAt: string | null;
+  isLate: boolean;
+  lateInsertedAt: string | null;
+  checkedInAt: string | null;
+  consultationStartedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  createdAt: string | null;
+}
+
+export interface ClinicSlotQueueResponse {
+  doctor: {
+    id: string;
+    fullName: string;
+    specialization: string;
+    avgConsultationMinutes: number;
+    status: string;
+  };
+  branch: {
+    id: string;
+    branchName: string;
+    city: string;
+  } | null;
+  date: string;
+  dayOfWeek: DayOfWeek;
+  availableSlots: ClinicQueueSlotSummary[];
+  selectedSlot: ClinicQueueSlotSummary | null;
+  session: ClinicQueueSession;
+  capacity: ClinicQueueCapacity;
+  currentlyServing: ClinicQueueToken | null;
+  nextUp: ClinicQueueToken | null;
+  tokens: ClinicQueueToken[];
+}
+
+export interface ManualTokenPayload {
+  doctorId: string;
+  branchId?: string | null;
+  bookingDate: string;
+  slotId: string;
+  bookingSource: 'phone' | 'walk_in';
+  patientName: string;
+  patientPhone: string;
+  patientAge?: number | null;
+  patientGender?: string | null;
+  notes?: string | null;
+  markArrived?: boolean;
+  confirmOverbook?: boolean;
+  overbookReason?: string | null;
+}
+
+export interface TokenActionPayload {
+  action: 'arrived' | 'start_consultation' | 'complete' | 'missed' | 'late_insert' | 'cancel';
+  targetPosition?: number | null;
+  reason?: string | null;
+}
+
+export interface QueueSessionActionPayload {
+  doctorId: string;
+  branchId?: string | null;
+  bookingDate: string;
+  slotId: string;
+  action: 'pause' | 'resume' | 'stop' | 'end';
+  reason?: string | null;
 }
 
 function readCookie(name: string): string | null {
@@ -361,6 +509,7 @@ async function clinicFetch<T>(
       body?.error || 'Request failed. Please try again.',
       res.status,
       body?.code,
+      body,
     );
   }
   return body as T;
@@ -518,4 +667,39 @@ export const clinicApi = {
 
   lookupPincode: (pincode: string) =>
     clinicFetch<PincodeLookupResponse>(`/pincode/${encodeURIComponent(pincode)}`, {}, REG_API),
+
+  getSlotQueue: (params: {
+    doctorId: string;
+    date?: string;
+    slotId?: string | null;
+    branchId?: string | null;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set('doctorId', params.doctorId);
+    if (params.date) qs.set('date', params.date);
+    if (params.slotId) qs.set('slotId', params.slotId);
+    if (params.branchId) qs.set('branchId', params.branchId);
+    return clinicFetch<ClinicSlotQueueResponse>(`/queue/slot?${qs.toString()}`);
+  },
+
+  createManualToken: (payload: ManualTokenPayload) =>
+    clinicFetch<{ token: ClinicQueueToken; message: string }>('/queue/tokens', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  performTokenAction: (bookingId: string, payload: TokenActionPayload) =>
+    clinicFetch<{ token: ClinicQueueToken; message: string }>(
+      `/queue/tokens/${encodeURIComponent(bookingId)}/action`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  updateQueueSessionStatus: (payload: QueueSessionActionPayload) =>
+    clinicFetch<{ session: ClinicQueueSession; message: string }>('/queue/session/status', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

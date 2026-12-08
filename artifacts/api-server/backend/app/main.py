@@ -11,6 +11,7 @@ from app.routers import (
     auth,
     clinic_auth,
     clinic_portal,
+    clinic_queue,
     clinic_registration,
     clinics,
     communication_logs,
@@ -112,6 +113,7 @@ app.include_router(communication_templates.router, prefix=API_PREFIX)
 app.include_router(communication_logs.router, prefix=API_PREFIX)
 app.include_router(clinic_registration.router, prefix=API_PREFIX)
 app.include_router(clinic_portal.router, prefix=API_PREFIX)
+app.include_router(clinic_queue.router, prefix=API_PREFIX)
 app.include_router(clinics.router, prefix=API_PREFIX)
 app.include_router(clinic_auth.router, prefix=API_PREFIX)
 app.include_router(specializations.router, prefix=API_PREFIX)

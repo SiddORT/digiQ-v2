@@ -846,8 +846,16 @@ class QueueBooking(Base):
     )
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     called_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consultation_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_overbooked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    overbook_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    miss_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    last_missed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_late: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    late_inserted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
     )
@@ -864,3 +872,79 @@ class QueueBooking(Base):
     doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor")
     slot: Mapped["ClinicDoctorSlot | None"] = relationship("ClinicDoctorSlot")
     patient: Mapped["PatientAccount | None"] = relationship("PatientAccount", back_populates="bookings")
+
+
+class QueueSession(Base):
+    __tablename__ = "queue_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('active', 'paused', 'stopped', 'ended')",
+            name="ck_queue_sessions_status",
+        ),
+        Index(
+            "ix_queue_sessions_clinic_date_status",
+            "clinic_id",
+            "queue_date",
+            "status",
+        ),
+        Index(
+            "uq_queue_sessions_slot_no_branch",
+            "doctor_id",
+            "queue_date",
+            "slot_start_time",
+            "slot_end_time",
+            unique=True,
+            postgresql_where=text("branch_id IS NULL"),
+        ),
+        Index(
+            "uq_queue_sessions_slot_with_branch",
+            "doctor_id",
+            "branch_id",
+            "queue_date",
+            "slot_start_time",
+            "slot_end_time",
+            unique=True,
+            postgresql_where=text("branch_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    doctor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctors.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    slot_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctor_slots.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    queue_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    slot_start_time: Mapped[str] = mapped_column(String(10), nullable=False)
+    slot_end_time: Mapped[str] = mapped_column(String(10), nullable=False)
+    slot_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active", index=True
+    )
+    status_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")
+    doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor")
+    slot: Mapped["ClinicDoctorSlot | None"] = relationship("ClinicDoctorSlot")

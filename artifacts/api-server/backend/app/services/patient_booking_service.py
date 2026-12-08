@@ -20,6 +20,7 @@ from app.models import (
     PatientOtpChallenge,
     PatientSession,
     QueueBooking,
+    QueueSession,
     utcnow,
 )
 from app.routers.clinic_registration import normalize_email, normalize_phone
@@ -50,7 +51,7 @@ MAX_BOOKING_HORIZON_DAYS = 30
 EARLY_ARRIVAL_MINUTES = 10
 
 ACTIVE_CAPACITY_EXCLUDED_STATUSES = ("cancelled",)
-ACTIVE_QUEUE_AHEAD_STATUSES = ("booked", "checked_in", "in_consultation")
+ACTIVE_QUEUE_AHEAD_STATUSES = ("booked", "checked_in", "in_consultation", "missed")
 
 
 class PatientBookingError(Exception):
@@ -714,6 +715,20 @@ def get_doctor_booking_availability(
         (row[0], row[1], row[2]): int(row[3]) for row in db.execute(booking_query).all()
     }
 
+    session_query = select(QueueSession).where(
+        QueueSession.doctor_id == doctor.id,
+        QueueSession.queue_date >= start_date,
+        QueueSession.queue_date <= end_date,
+    )
+    if scope_branch_id is not None:
+        session_query = session_query.where(QueueSession.branch_id == scope_branch_id)
+    else:
+        session_query = session_query.where(QueueSession.branch_id.is_(None))
+    sessions_by_key: dict[tuple[date, str, str], QueueSession] = {
+        (qs.queue_date, qs.slot_start_time, qs.slot_end_time): qs
+        for qs in db.scalars(session_query).all()
+    }
+
     days_out: list[dict] = []
     for offset in range(days_count):
         d = start_date + timedelta(days=offset)
@@ -733,11 +748,15 @@ def get_doctor_booking_availability(
             slot_u = slot_unavail_map.get(s.id)
             is_unavail = bool(full_day_entry or slot_u)
             is_past = (offset == 0) and (s.end_time <= current_hhmm)
+            qs = sessions_by_key.get((d, s.start_time, s.end_time))
+            queue_status = qs.status if qs else "active"
+            queue_status_reason = qs.status_reason if qs else None
+            is_queue_blocked = queue_status in ("stopped", "ended")
             total_spots = compute_slot_capacity(s.start_time, s.end_time, avg_mins)
             booked_spots = booked_counts.get((d, s.start_time, s.end_time), 0)
             remaining_spots = max(0, total_spots - booked_spots)
             is_full = total_spots <= 0 or remaining_spots <= 0
-            is_bookable = (not is_unavail) and (not is_past) and (not is_full)
+            is_bookable = (not is_unavail) and (not is_past) and (not is_full) and (not is_queue_blocked)
             if is_bookable:
                 bookable_slot_count += 1
                 total_day_remaining += remaining_spots
@@ -758,12 +777,22 @@ def get_doctor_booking_availability(
                     "remainingSpots": remaining_spots,
                     "isFull": is_full,
                     "isPast": is_past,
-                    "isUnavailable": is_unavail,
+                    "isUnavailable": is_unavail or is_queue_blocked,
                     "unavailabilityReason": (
                         full_day_entry.reason
                         if full_day_entry
-                        else (slot_u.reason if slot_u else None)
+                        else (
+                            slot_u.reason
+                            if slot_u
+                            else (
+                                queue_status_reason or f"Queue {queue_status} by clinic"
+                                if is_queue_blocked
+                                else None
+                            )
+                        )
                     ),
+                    "queueStatus": queue_status,
+                    "queueStatusReason": queue_status_reason,
                     "isBookable": is_bookable,
                     "nextTentativeTime": next_tentative if is_bookable else None,
                     "nextRecommendedArrivalTime": next_arrival if is_bookable else None,
@@ -823,6 +852,7 @@ def serialize_booking(
     patients_ahead: int | None = None,
     currently_serving_token: str | None = None,
     remaining_spots_after_booking: int | None = None,
+    queue_session: QueueSession | None = None,
 ) -> dict:
     today = today_ist()
     clinic = booking.clinic
@@ -858,6 +888,13 @@ def serialize_booking(
             f"({EARLY_ARRIVAL_MINUTES} minutes before your tentative consultation time of {tentative_12h})."
         ),
         "status": booking.status,
+        "missCount": int(getattr(booking, "miss_count", 0) or 0),
+        "isLate": bool(getattr(booking, "is_late", False)),
+        "isOverbooked": bool(getattr(booking, "is_overbooked", False)),
+        "cancelReason": getattr(booking, "cancel_reason", None),
+        "queueStatus": queue_session.status if queue_session else "active",
+        "queueStatusReason": queue_session.status_reason if queue_session else None,
+        "queueSessionUpdatedAt": _iso(queue_session.updated_at) if queue_session else None,
         "isToday": booking.booking_date == today,
         "isUpcoming": booking.booking_date >= today and booking.status not in ("completed", "cancelled", "no_show"),
         "patientsAhead": patients_ahead,
@@ -1063,6 +1100,26 @@ def create_slot_booking(
             status_code=409,
         )
 
+    # Check queue session state — block public bookings if stopped or ended
+    qs_stmt = select(QueueSession).where(
+        QueueSession.doctor_id == doctor.id,
+        QueueSession.queue_date == target_date,
+        QueueSession.slot_start_time == slot.start_time,
+        QueueSession.slot_end_time == slot.end_time,
+    )
+    if scope_branch_id is not None:
+        qs_stmt = qs_stmt.where(QueueSession.branch_id == scope_branch_id)
+    else:
+        qs_stmt = qs_stmt.where(QueueSession.branch_id.is_(None))
+    queue_session = db.scalar(qs_stmt)
+    if queue_session is not None and queue_session.status in ("stopped", "ended"):
+        reason_text = f" Reason: {queue_session.status_reason}" if queue_session.status_reason else ""
+        raise PatientBookingError(
+            f"New bookings are closed because the clinic has {queue_session.status} this slot's queue.{reason_text}",
+            code=f"QUEUE_{queue_session.status.upper()}",
+            status_code=409,
+        )
+
     avg_mins = doctor.avg_consultation_minutes if (doctor.avg_consultation_minutes and doctor.avg_consultation_minutes > 0) else 15
     total_spots = compute_slot_capacity(slot.start_time, slot.end_time, avg_mins)
     if total_spots <= 0:
@@ -1153,6 +1210,7 @@ def create_slot_booking(
         created or booking,
         patients_ahead=patients_ahead,
         remaining_spots_after_booking=remaining_after,
+        queue_session=queue_session,
     )
 
 
@@ -1196,6 +1254,20 @@ def list_patient_bookings(
     if not bookings:
         return []
 
+    # Batch-fetch queue sessions for all returned bookings' doctors/dates
+    doctor_ids = list({b.doctor_id for b in bookings})
+    booking_dates = list({b.booking_date for b in bookings})
+    qs_rows = db.scalars(
+        select(QueueSession).where(
+            QueueSession.doctor_id.in_(doctor_ids),
+            QueueSession.queue_date.in_(booking_dates),
+        )
+    ).all()
+    qs_lookup: dict[tuple[uuid.UUID, uuid.UUID | None, date, str, str], QueueSession] = {
+        (qs.doctor_id, qs.branch_id, qs.queue_date, qs.slot_start_time, qs.slot_end_time): qs
+        for qs in qs_rows
+    }
+
     # Compute live queue ahead count & currently serving token for active upcoming bookings
     results: list[dict] = []
     for b in bookings:
@@ -1222,11 +1294,13 @@ def list_patient_bookings(
             serving = next((p for p in peers if p.status == "in_consultation"), None)
             currently_serving = serving.token_code if serving else None
 
+        qs = qs_lookup.get((b.doctor_id, b.branch_id, b.booking_date, b.slot_start_time, b.slot_end_time))
         results.append(
             serialize_booking(
                 b,
                 patients_ahead=patients_ahead,
                 currently_serving_token=currently_serving,
+                queue_session=qs,
             )
         )
     return results

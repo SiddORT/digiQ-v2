@@ -1,0 +1,1637 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Footprints,
+  ListOrdered,
+  Loader2,
+  PauseCircle,
+  Phone,
+  Play,
+  PlayCircle,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Square,
+  Stethoscope,
+  StopCircle,
+  Ticket,
+  UserCheck,
+  UserPlus,
+  UserX,
+  XCircle,
+} from 'lucide-react';
+import { EmptyState, Panel, StatusPill } from '@/components/kit';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { useToast } from '@/hooks/use-toast';
+import {
+  clinicApi,
+  ClinicApiError,
+  type ClinicBranch,
+  type ClinicDoctor,
+  type ClinicMeResponse,
+  type ClinicQueueToken,
+  type ClinicSlotQueueResponse,
+  type QueueSessionStatus,
+  type QueueTokenStatus,
+} from '@/lib/clinic-api';
+import { formatIsoDateShort, formatSlotRange } from '@/lib/schedule-utils';
+import { cn } from '@/lib/utils';
+
+interface ClinicQueueWorkspaceProps {
+  me: ClinicMeResponse;
+  doctors: ClinicDoctor[];
+  branches: ClinicBranch[];
+}
+
+function getTodayIsoLocal(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getOffsetIsoLocal(offsetDays: number): string {
+  const dt = new Date();
+  dt.setDate(dt.getDate() + offsetDays);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+const TOKEN_STATUS_META: Record<
+  QueueTokenStatus,
+  { label: string; className: string }
+> = {
+  booked: {
+    label: 'Booked',
+    className: 'border-slate-200 bg-slate-50 text-slate-700',
+  },
+  checked_in: {
+    label: 'Arrived',
+    className: 'border-sky-200 bg-sky-50 text-sky-700',
+  },
+  in_consultation: {
+    label: 'In Consultation',
+    className: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+  },
+  completed: {
+    label: 'Completed',
+    className: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  },
+  missed: {
+    label: 'Missed (Requeued)',
+    className: 'border-amber-200 bg-amber-50 text-amber-800',
+  },
+  cancelled: {
+    label: 'Cancelled',
+    className: 'border-rose-200 bg-rose-50 text-rose-700',
+  },
+  no_show: {
+    label: 'No Show',
+    className: 'border-rose-200 bg-rose-50 text-rose-700',
+  },
+};
+
+const SESSION_META: Record<
+  QueueSessionStatus,
+  { label: string; bannerClass: string; badgeTone: 'teal' | 'warning' | 'failure' | 'navy' }
+> = {
+  active: {
+    label: 'Queue Active',
+    bannerClass: 'border-emerald-200 bg-emerald-50/70 text-emerald-900',
+    badgeTone: 'teal',
+  },
+  paused: {
+    label: 'Queue Paused',
+    bannerClass: 'border-amber-200 bg-amber-50/80 text-amber-950',
+    badgeTone: 'warning',
+  },
+  stopped: {
+    label: 'Queue Stopped',
+    bannerClass: 'border-rose-200 bg-rose-50/80 text-rose-950',
+    badgeTone: 'failure',
+  },
+  ended: {
+    label: 'Queue Ended',
+    bannerClass: 'border-slate-300 bg-slate-100/90 text-slate-800',
+    badgeTone: 'navy',
+  },
+};
+
+const SESSION_REASON_PRESETS: Record<'pause' | 'stop' | 'end', string[]> = {
+  pause: [
+    'Doctor attending an urgent emergency case',
+    'Short 15-minute break — resuming shortly',
+    'Brief clinical delay — please wait in lobby',
+  ],
+  stop: [
+    'Doctor unavailable for remaining slot',
+    'OPD registrations closed early due to emergency',
+    'Slot capacity reached — no further online bookings',
+  ],
+  end: [
+    'All scheduled consultations completed for this slot',
+    'OPD session concluded for this time window',
+    'Doctor finished clinic hours for this slot',
+  ],
+};
+
+export function ClinicQueueWorkspace({
+  me,
+  doctors,
+  branches,
+}: ClinicQueueWorkspaceProps) {
+  const { toast } = useToast();
+  const isGroup = me.clinic.clinicType === 'group';
+  const isBranchSession = me.sessionScope === 'branch' && Boolean(me.branch);
+  const lockedBranchId = isBranchSession && me.branch ? me.branch.id : null;
+
+  // Filter selections
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(() => {
+    if (lockedBranchId) return lockedBranchId;
+    if (isGroup && branches.length > 0) {
+      return branches.find((b) => b.isPrimary)?.id ?? branches[0].id;
+    }
+    return '';
+  });
+
+  // Keep selectedBranchId synced when branches load
+  useEffect(() => {
+    if (lockedBranchId) {
+      setSelectedBranchId(lockedBranchId);
+      return;
+    }
+    if (isGroup && branches.length > 0 && !selectedBranchId) {
+      setSelectedBranchId(branches.find((b) => b.isPrimary)?.id ?? branches[0].id);
+    }
+  }, [lockedBranchId, isGroup, branches, selectedBranchId]);
+
+  // Filter doctors for selected branch
+  const scopedDoctors = useMemo(() => {
+    const activeDocs = doctors.filter((d) => d.status === 'active');
+    const source = activeDocs.length > 0 ? activeDocs : doctors;
+    if (!isGroup || !selectedBranchId) return source;
+    return source.filter((doc) => {
+      const mappedIds = (doc.branchMappings || []).map((m) => m.branchId);
+      return mappedIds.includes(selectedBranchId) || doc.branchId === selectedBranchId;
+    });
+  }, [doctors, isGroup, selectedBranchId]);
+
+  const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIsoLocal());
+  const [selectedSlotId, setSelectedSlotId] = useState<string>('');
+
+  // Auto-select first doctor in scope
+  useEffect(() => {
+    if (scopedDoctors.length === 0) {
+      setSelectedDoctorId('');
+      return;
+    }
+    if (!scopedDoctors.some((d) => d.id === selectedDoctorId)) {
+      setSelectedDoctorId(scopedDoctors[0].id);
+      setSelectedSlotId('');
+    }
+  }, [scopedDoctors, selectedDoctorId]);
+
+  // Queue data state
+  const [queueData, setQueueData] = useState<ClinicSlotQueueResponse | null>(null);
+  const [loadingQueue, setLoadingQueue] = useState(false);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [actioningTokenId, setActioningTokenId] = useState<string | null>(null);
+
+  // Manual token modal state
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [manualSource, setManualSource] = useState<'walk_in' | 'phone'>('walk_in');
+  const [manualName, setManualName] = useState('');
+  const [manualPhone, setManualPhone] = useState('');
+  const [manualAge, setManualAge] = useState('');
+  const [manualGender, setManualGender] = useState('');
+  const [manualNotes, setManualNotes] = useState('');
+  const [manualMarkArrived, setManualMarkArrived] = useState(true);
+  const [manualNeedsOverride, setManualNeedsOverride] = useState(false);
+  const [manualConfirmOverbook, setManualConfirmOverbook] = useState(false);
+  const [manualOverbookReason, setManualOverbookReason] = useState('');
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [savingManual, setSavingManual] = useState(false);
+
+  // Session control modal state
+  const [sessionAction, setSessionAction] = useState<'pause' | 'stop' | 'end' | null>(null);
+  const [sessionReason, setSessionReason] = useState('');
+  const [savingSession, setSavingSession] = useState(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+
+  // Mark Late & Insert Position modal state
+  const [lateToken, setLateToken] = useState<ClinicQueueToken | null>(null);
+  const [lateTargetPos, setLateTargetPos] = useState<string>('1');
+  const [savingLate, setSavingLate] = useState(false);
+  const [lateError, setLateError] = useState<string | null>(null);
+
+  const loadQueue = useCallback(
+    async (opts?: { slotIdOverride?: string | null; silent?: boolean }) => {
+      if (!selectedDoctorId) {
+        setQueueData(null);
+        return;
+      }
+      if (!opts?.silent) setLoadingQueue(true);
+      setQueueError(null);
+      try {
+        const res = await clinicApi.getSlotQueue({
+          doctorId: selectedDoctorId,
+          date: selectedDate,
+          slotId: opts?.slotIdOverride !== undefined ? opts.slotIdOverride : selectedSlotId || null,
+          branchId: isGroup ? selectedBranchId || null : null,
+        });
+        setQueueData(res);
+        if (res.selectedSlot && res.selectedSlot.id !== selectedSlotId) {
+          setSelectedSlotId(res.selectedSlot.id);
+        } else if (!res.selectedSlot && selectedSlotId) {
+          setSelectedSlotId('');
+        }
+      } catch (err) {
+        setQueueError(err instanceof Error ? err.message : 'Unable to load slot queue.');
+      } finally {
+        if (!opts?.silent) setLoadingQueue(false);
+      }
+    },
+    [selectedDoctorId, selectedDate, selectedSlotId, isGroup, selectedBranchId],
+  );
+
+  useEffect(() => {
+    loadQueue();
+  }, [loadQueue]);
+
+  const waitingTokens = useMemo(
+    () =>
+      (queueData?.tokens || []).filter(
+        (t) => t.status === 'booked' || t.status === 'checked_in' || t.status === 'missed',
+      ),
+    [queueData],
+  );
+
+  function openManualTokenModal(defaultSource: 'walk_in' | 'phone' = 'walk_in') {
+    const slotFull = Boolean(queueData?.capacity.isFull);
+    setManualSource(defaultSource);
+    setManualName('');
+    setManualPhone('');
+    setManualAge('');
+    setManualGender('');
+    setManualNotes('');
+    setManualMarkArrived(defaultSource === 'walk_in');
+    setManualNeedsOverride(slotFull);
+    setManualConfirmOverbook(false);
+    setManualOverbookReason('');
+    setManualError(null);
+    setManualModalOpen(true);
+  }
+
+  async function handleManualTokenSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!queueData?.selectedSlot || !selectedDoctorId) return;
+    setManualError(null);
+
+    if (manualName.trim().length < 2) {
+      setManualError('Patient full name is required (at least 2 characters).');
+      return;
+    }
+    if (manualPhone.trim().length < 10) {
+      setManualError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (manualNeedsOverride && !manualConfirmOverbook) {
+      setManualError('Please confirm the capacity override checkbox to issue an overbooked token.');
+      return;
+    }
+
+    setSavingManual(true);
+    try {
+      const res = await clinicApi.createManualToken({
+        doctorId: selectedDoctorId,
+        branchId: isGroup ? selectedBranchId || null : null,
+        bookingDate: selectedDate,
+        slotId: queueData.selectedSlot.id,
+        bookingSource: manualSource,
+        patientName: manualName.trim(),
+        patientPhone: manualPhone.trim(),
+        patientAge: manualAge.trim() ? Number(manualAge) : null,
+        patientGender: manualGender || null,
+        notes: manualNotes.trim() || null,
+        markArrived: manualMarkArrived,
+        confirmOverbook: manualConfirmOverbook,
+        overbookReason: manualConfirmOverbook ? manualOverbookReason.trim() || null : null,
+      });
+      toast({
+        title: `Token ${res.token.tokenCode} issued`,
+        description: `${res.token.patientName} · Tentative ${res.token.tentativeTimeDisplay} (${res.token.arrivalNotice})`,
+      });
+      setManualModalOpen(false);
+      await loadQueue({ silent: true });
+    } catch (err) {
+      if (err instanceof ClinicApiError && err.code === 'SLOT_CAPACITY_REACHED') {
+        setManualNeedsOverride(true);
+        setManualError(err.message);
+      } else {
+        setManualError(err instanceof Error ? err.message : 'Could not issue manual token.');
+      }
+    } finally {
+      setSavingManual(false);
+    }
+  }
+
+  async function handleTokenAction(
+    token: ClinicQueueToken,
+    action: 'arrived' | 'start_consultation' | 'complete' | 'missed' | 'cancel',
+  ) {
+    setActioningTokenId(token.id);
+    try {
+      const res = await clinicApi.performTokenAction(token.id, { action });
+      toast({
+        title: res.message,
+      });
+      await loadQueue({ silent: true });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Queue action failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setActioningTokenId(null);
+    }
+  }
+
+  function openLateInsertDialog(token: ClinicQueueToken) {
+    setLateToken(token);
+    setLateTargetPos(String(token.waitingPosition ?? 1));
+    setLateError(null);
+  }
+
+  async function handleLateInsertSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!lateToken) return;
+    const pos = Number(lateTargetPos);
+    if (!Number.isInteger(pos) || pos < 1) {
+      setLateError('Enter a valid waiting queue position (1 or greater).');
+      return;
+    }
+    setSavingLate(true);
+    setLateError(null);
+    try {
+      const res = await clinicApi.performTokenAction(lateToken.id, {
+        action: 'late_insert',
+        targetPosition: pos,
+      });
+      toast({
+        title: res.message,
+      });
+      setLateToken(null);
+      await loadQueue({ silent: true });
+    } catch (err) {
+      setLateError(err instanceof Error ? err.message : 'Could not insert late patient.');
+    } finally {
+      setSavingLate(false);
+    }
+  }
+
+  function openSessionActionModal(action: 'pause' | 'stop' | 'end') {
+    setSessionAction(action);
+    setSessionReason('');
+    setSessionError(null);
+  }
+
+  async function handleResumeQueue() {
+    if (!queueData?.selectedSlot || !selectedDoctorId) return;
+    setSavingSession(true);
+    try {
+      const res = await clinicApi.updateQueueSessionStatus({
+        doctorId: selectedDoctorId,
+        branchId: isGroup ? selectedBranchId || null : null,
+        bookingDate: selectedDate,
+        slotId: queueData.selectedSlot.id,
+        action: 'resume',
+      });
+      toast({ title: res.message });
+      await loadQueue({ silent: true });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not resume queue',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setSavingSession(false);
+    }
+  }
+
+  async function handleSessionActionSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!sessionAction || !queueData?.selectedSlot || !selectedDoctorId) return;
+    if (!sessionReason.trim()) {
+      setSessionError('Please enter a reason visible to clinic staff and patients.');
+      return;
+    }
+    setSavingSession(true);
+    setSessionError(null);
+    try {
+      const res = await clinicApi.updateQueueSessionStatus({
+        doctorId: selectedDoctorId,
+        branchId: isGroup ? selectedBranchId || null : null,
+        bookingDate: selectedDate,
+        slotId: queueData.selectedSlot.id,
+        action: sessionAction,
+        reason: sessionReason.trim(),
+      });
+      toast({ title: res.message });
+      setSessionAction(null);
+      await loadQueue({ silent: true });
+    } catch (err) {
+      setSessionError(err instanceof Error ? err.message : 'Could not update queue status.');
+    } finally {
+      setSavingSession(false);
+    }
+  }
+
+  const sessionStatus: QueueSessionStatus = queueData?.session.status || 'active';
+  const sessionMeta = SESSION_META[sessionStatus];
+  const isQueueClosed = sessionStatus === 'stopped' || sessionStatus === 'ended';
+
+  return (
+    <div className="space-y-5" data-testid="clinic-queue-workspace">
+      {/* Filter & Selector Panel */}
+      <Panel
+        title="Live Queue Management"
+        subtitle="Select a doctor, date, and OPD slot to manage patient arrivals, consultations, manual walk-in/phone tokens, and missed turns."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={loadingQueue || !selectedDoctorId}
+              onClick={() => loadQueue()}
+              className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975]"
+              data-testid="button-queue-refresh"
+            >
+              <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', loadingQueue && 'animate-spin')} />
+              Refresh
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!queueData?.selectedSlot || isQueueClosed}
+              onClick={() => openManualTokenModal('walk_in')}
+              className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-bold text-white hover:opacity-95"
+              data-testid="button-issue-manual-token"
+            >
+              <UserPlus className="mr-1.5 h-3.5 w-3.5" />
+              Issue Manual Token
+            </Button>
+          </div>
+        }
+      >
+        <div className="grid gap-3 md:grid-cols-12">
+          {/* Branch Selector (Group clinics only) */}
+          {isGroup && (
+            <div className="md:col-span-3">
+              <Label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                Clinic / Branch
+              </Label>
+              {isBranchSession && me.branch ? (
+                <div
+                  className="flex h-10 items-center gap-2 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 text-xs font-bold text-[#172B4D]"
+                  data-testid="queue-locked-branch"
+                >
+                  <Building2 className="h-3.5 w-3.5 text-[#315CEB]" />
+                  <span className="truncate">{me.branch.branchName}</span>
+                </div>
+              ) : (
+                <Select
+                  value={selectedBranchId}
+                  onValueChange={(val) => {
+                    setSelectedBranchId(val);
+                    setSelectedSlotId('');
+                  }}
+                >
+                  <SelectTrigger
+                    className="h-10 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold"
+                    data-testid="select-queue-branch"
+                  >
+                    <SelectValue placeholder="Select branch" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {branches.map((b) => (
+                      <SelectItem key={b.id} value={b.id}>
+                        {b.branchName} ({b.city})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+          )}
+
+          {/* Doctor Selector */}
+          <div className={isGroup ? 'md:col-span-4' : 'md:col-span-5'}>
+            <Label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-[#5F6F86]">
+              Doctor
+            </Label>
+            <Select
+              value={selectedDoctorId}
+              onValueChange={(val) => {
+                setSelectedDoctorId(val);
+                setSelectedSlotId('');
+              }}
+              disabled={scopedDoctors.length === 0}
+            >
+              <SelectTrigger
+                className="h-10 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold"
+                data-testid="select-queue-doctor"
+              >
+                <SelectValue placeholder="Select a doctor" />
+              </SelectTrigger>
+              <SelectContent>
+                {scopedDoctors.map((doc) => (
+                  <SelectItem key={doc.id} value={doc.id}>
+                    {doc.fullName} · {doc.specialization}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Date Selector */}
+          <div className={isGroup ? 'md:col-span-5' : 'md:col-span-7'}>
+            <Label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-[#5F6F86]">
+              Queue Date
+            </Label>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[160px]">
+                <Calendar className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#718096]" />
+                <Input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      setSelectedDate(e.target.value);
+                      setSelectedSlotId('');
+                    }
+                  }}
+                  className="h-10 rounded-xl border-[#DCE6F7] pl-9 text-xs font-semibold"
+                  data-testid="input-queue-date"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSelectedDate(getTodayIsoLocal());
+                  setSelectedSlotId('');
+                }}
+                className={cn(
+                  'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
+                  selectedDate === getTodayIsoLocal()
+                    ? 'bg-[#EAF3FF] text-[#172C83]'
+                    : 'text-[#4A5975]',
+                )}
+                data-testid="button-queue-date-today"
+              >
+                Today
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSelectedDate(getOffsetIsoLocal(1));
+                  setSelectedSlotId('');
+                }}
+                className={cn(
+                  'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
+                  selectedDate === getOffsetIsoLocal(1)
+                    ? 'bg-[#EAF3FF] text-[#172C83]'
+                    : 'text-[#4A5975]',
+                )}
+                data-testid="button-queue-date-tomorrow"
+              >
+                Tomorrow
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* Slot Selector Pills */}
+        {queueData && queueData.availableSlots.length > 0 && (
+          <div className="mt-4 border-t border-[#EFF3FA] pt-4">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                Time Slots on {formatIsoDateShort(queueData.date)} ({queueData.dayOfWeek})
+              </span>
+              <span className="text-[11px] text-[#718096]">
+                Avg. {queueData.doctor.avgConsultationMinutes} mins / patient
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {queueData.availableSlots.map((slot) => {
+                const isSelected = queueData.selectedSlot?.id === slot.id;
+                const dotColor =
+                  slot.queueStatus === 'paused'
+                    ? 'bg-amber-500'
+                    : slot.queueStatus === 'stopped' || slot.queueStatus === 'ended'
+                      ? 'bg-rose-500'
+                      : 'bg-emerald-500';
+                return (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    onClick={() => setSelectedSlotId(slot.id)}
+                    className={cn(
+                      'flex items-center gap-2 rounded-xl border px-3.5 py-2 text-left text-xs transition-all',
+                      isSelected
+                        ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-xs'
+                        : 'border-[#DCE6F7] bg-white text-[#4A5975] hover:border-[#B6CBF0] hover:bg-[#F8FAFE]',
+                    )}
+                    data-testid={`button-queue-slot-${slot.id}`}
+                  >
+                    <span className={cn('h-2 w-2 shrink-0 rounded-full', dotColor)} />
+                    <div>
+                      <div className="font-bold">
+                        {formatSlotRange(slot.startTime, slot.endTime)}
+                        {slot.label ? ` · ${slot.label}` : ''}
+                      </div>
+                      <div className="text-[10.5px] opacity-80">
+                        {slot.bookedCount}/{slot.totalSpots} spots · {slot.waitingCount} waiting
+                        {slot.queueStatus !== 'active' ? ` · ${slot.queueStatus.toUpperCase()}` : ''}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </Panel>
+
+      {/* Error State */}
+      {queueError && (
+        <div className="flex items-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          {queueError}
+        </div>
+      )}
+
+      {/* No Doctors or Loading */}
+      {scopedDoctors.length === 0 ? (
+        <Panel title="No Doctors Available">
+          <EmptyState
+            icon={<Stethoscope className="h-8 w-8 text-[#9AA8C2]" />}
+            title="No doctors found for this clinic"
+            description="Add a doctor and configure their weekly OPD time slots before managing live queues."
+          />
+        </Panel>
+      ) : loadingQueue && !queueData ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E6ECF7] bg-white py-16 text-sm text-[#718096]">
+          <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#315CEB]" />
+          Loading slot queue...
+        </div>
+      ) : queueData && !queueData.selectedSlot ? (
+        <Panel title="No OPD Slots Scheduled">
+          <EmptyState
+            icon={<Calendar className="h-8 w-8 text-[#9AA8C2]" />}
+            title={`No slots configured for ${queueData.doctor.fullName} on ${queueData.dayOfWeek}`}
+            description="Choose another date when this doctor has OPD hours, or update the doctor's weekly schedule."
+          />
+        </Panel>
+      ) : queueData && queueData.selectedSlot ? (
+        <>
+          {/* Queue Session Status Banner + Controls */}
+          <section
+            className={cn(
+              'flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between',
+              sessionMeta.bannerClass,
+            )}
+            data-testid="queue-session-banner"
+          >
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5">
+                {sessionStatus === 'active' && <PlayCircle className="h-5 w-5 text-emerald-600" />}
+                {sessionStatus === 'paused' && <PauseCircle className="h-5 w-5 text-amber-600" />}
+                {sessionStatus === 'stopped' && <StopCircle className="h-5 w-5 text-rose-600" />}
+                {sessionStatus === 'ended' && <Square className="h-5 w-5 text-slate-600" />}
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-extrabold">{sessionMeta.label}</span>
+                  <StatusPill tone={sessionMeta.badgeTone} dot={false}>
+                    {formatSlotRange(
+                      queueData.selectedSlot.startTime,
+                      queueData.selectedSlot.endTime,
+                    )}
+                  </StatusPill>
+                  {isQueueClosed && (
+                    <span className="rounded-full bg-rose-600/10 px-2 py-0.5 text-[10.5px] font-bold text-rose-800">
+                      Public QR bookings blocked
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs opacity-90" data-testid="queue-session-reason">
+                  {queueData.session.statusReason
+                    ? `Reason: ${queueData.session.statusReason}`
+                    : sessionStatus === 'active'
+                      ? 'Patients can book open spots via QR code and staff can issue manual tokens.'
+                      : 'Status updated by clinic staff.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {sessionStatus === 'active' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={savingSession}
+                  onClick={() => openSessionActionModal('pause')}
+                  className="h-9 rounded-xl border-amber-300 bg-white text-xs font-bold text-amber-800 hover:bg-amber-50"
+                  data-testid="button-queue-pause"
+                >
+                  <PauseCircle className="mr-1.5 h-3.5 w-3.5" />
+                  Pause Queue
+                </Button>
+              )}
+              {(sessionStatus === 'paused' || sessionStatus === 'stopped') && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingSession}
+                  onClick={handleResumeQueue}
+                  className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                  data-testid="button-queue-resume"
+                >
+                  <Play className="mr-1.5 h-3.5 w-3.5" />
+                  Resume Queue
+                </Button>
+              )}
+              {sessionStatus !== 'stopped' && sessionStatus !== 'ended' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={savingSession}
+                  onClick={() => openSessionActionModal('stop')}
+                  className="h-9 rounded-xl border-rose-300 bg-white text-xs font-bold text-rose-700 hover:bg-rose-50"
+                  data-testid="button-queue-stop"
+                >
+                  <StopCircle className="mr-1.5 h-3.5 w-3.5" />
+                  Stop Queue
+                </Button>
+              )}
+              {sessionStatus !== 'ended' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={savingSession}
+                  onClick={() => openSessionActionModal('end')}
+                  className="h-9 rounded-xl border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100"
+                  data-testid="button-queue-end"
+                >
+                  <Square className="mr-1.5 h-3.5 w-3.5" />
+                  End Queue
+                </Button>
+              )}
+            </div>
+          </section>
+
+          {/* Live Progress & Capacity Strip */}
+          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {/* Currently Serving */}
+            <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-xs">
+              <div className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600">
+                In Consultation (Now)
+              </div>
+              {queueData.currentlyServing ? (
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-lg font-black text-[#172C83]">
+                        {queueData.currentlyServing.tokenCode}
+                      </span>
+                      <span className="truncate text-xs font-bold text-[#172B4D]">
+                        {queueData.currentlyServing.patientName}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#718096]">
+                      {queueData.currentlyServing.patientPhone}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={actioningTokenId === queueData.currentlyServing.id}
+                    onClick={() => handleTokenAction(queueData.currentlyServing!, 'complete')}
+                    className="h-8 shrink-0 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                    data-testid="button-quick-complete-serving"
+                  >
+                    Out
+                  </Button>
+                </div>
+              ) : (
+                <div className="mt-1.5 text-sm font-bold text-[#718096]">No patient inside</div>
+              )}
+            </div>
+
+            {/* Next Up */}
+            <div className="rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
+              <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#315CEB]">
+                Next Up in Queue
+              </div>
+              {queueData.nextUp ? (
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-lg font-black text-[#172B4D]">
+                        {queueData.nextUp.tokenCode}
+                      </span>
+                      <span className="truncate text-xs font-bold text-[#172B4D]">
+                        {queueData.nextUp.patientName}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#718096]">
+                      {queueData.nextUp.status === 'checked_in' ? 'Arrived' : 'Not arrived yet'} ·{' '}
+                      {queueData.nextUp.tentativeTimeDisplay}
+                    </div>
+                  </div>
+                  {!queueData.currentlyServing && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={actioningTokenId === queueData.nextUp.id}
+                      onClick={() => handleTokenAction(queueData.nextUp!, 'start_consultation')}
+                      className="h-8 shrink-0 rounded-lg bg-[#315CEB] px-2.5 text-[11px] font-bold text-white hover:bg-[#172C83]"
+                      data-testid="button-quick-call-next"
+                    >
+                      Call In
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="mt-1.5 text-sm font-bold text-[#718096]">Queue waiting list empty</div>
+              )}
+            </div>
+
+            {/* Slot Capacity */}
+            <div className="rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
+              <div className="flex items-center justify-between text-[10.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                <span>Slot Capacity</span>
+                {queueData.capacity.overbookedCount > 0 && (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    +{queueData.capacity.overbookedCount} overbooked
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 flex items-baseline gap-1.5">
+                <span className="text-2xl font-black text-[#172B4D]" data-testid="queue-capacity-count">
+                  {queueData.capacity.activeCount}
+                </span>
+                <span className="text-xs font-bold text-[#718096]">
+                  / {queueData.capacity.totalSpots} spots
+                </span>
+              </div>
+              <div className="mt-1 text-[11px] text-[#5F6F86]">
+                {queueData.capacity.isFull
+                  ? 'Capacity reached · Staff override available'
+                  : `${queueData.capacity.remainingSpots} spot${queueData.capacity.remainingSpots === 1 ? '' : 's'} remaining`}
+              </div>
+            </div>
+
+            {/* Progress Breakdown */}
+            <div className="rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
+              <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                Session Progress
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#5F6F86]">Waiting</span>
+                  <span className="font-extrabold text-[#172B4D]">{queueData.capacity.waitingCount}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#5F6F86]">Arrived</span>
+                  <span className="font-extrabold text-sky-700">{queueData.capacity.arrivedCount}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#5F6F86]">Completed</span>
+                  <span className="font-extrabold text-emerald-700">{queueData.capacity.completedCount}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#5F6F86]">Missed / Canc.</span>
+                  <span className="font-extrabold text-amber-700">
+                    {queueData.capacity.missedCount} / {queueData.capacity.cancelledCount}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Registered Tokens List */}
+          <Panel
+            title={`Registered Queue Tokens (${queueData.tokens.length})`}
+            subtitle="Tokens are ordered by live consultation sequence. First miss moves a patient back by 3 tokens; second miss cancels automatically."
+            actions={
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isQueueClosed}
+                  onClick={() => openManualTokenModal('phone')}
+                  className="h-8 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
+                  data-testid="button-add-phone-token"
+                >
+                  <Phone className="mr-1.5 h-3.5 w-3.5" />
+                  Phone Booking
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isQueueClosed}
+                  onClick={() => openManualTokenModal('walk_in')}
+                  className="h-8 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
+                  data-testid="button-add-walkin-token"
+                >
+                  <Footprints className="mr-1.5 h-3.5 w-3.5" />
+                  Walk-in Token
+                </Button>
+              </div>
+            }
+          >
+            {queueData.tokens.length === 0 ? (
+              <div className="flex flex-col items-center">
+                <EmptyState
+                  icon={<Ticket className="h-8 w-8 text-[#9AA8C2]" />}
+                  title="No patients registered in this slot yet"
+                  description="Patients who scan the clinic or doctor QR code will appear here automatically, or you can issue a manual Phone or Walk-in token."
+                />
+                {!isQueueClosed && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => openManualTokenModal('walk_in')}
+                    className="-mt-4 mb-4 rounded-xl bg-[#315CEB] text-xs font-bold text-white"
+                  >
+                    <Plus className="mr-1.5 h-3.5 w-3.5" />
+                    Issue First Manual Token
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5" data-testid="queue-tokens-list">
+                {queueData.tokens.map((token) => {
+                  const statusMeta = TOKEN_STATUS_META[token.status] || TOKEN_STATUS_META.booked;
+                  const isWaiting =
+                    token.status === 'booked' ||
+                    token.status === 'checked_in' ||
+                    token.status === 'missed';
+                  const isInConsult = token.status === 'in_consultation';
+                  const isTerminal =
+                    token.status === 'completed' ||
+                    token.status === 'cancelled' ||
+                    token.status === 'no_show';
+                  const isBusy = actioningTokenId === token.id;
+
+                  return (
+                    <div
+                      key={token.id}
+                      className={cn(
+                        'flex flex-col gap-3 rounded-2xl border p-4 transition-colors lg:flex-row lg:items-center lg:justify-between',
+                        isInConsult
+                          ? 'border-indigo-300 bg-indigo-50/40'
+                          : isTerminal
+                            ? 'border-[#EDF2FA] bg-[#FAFBFD] opacity-80'
+                            : 'border-[#DCE6F7] bg-white hover:border-[#B6CBF0]',
+                      )}
+                      data-testid={`queue-token-row-${token.tokenCode}`}
+                    >
+                      {/* Left: Token Code + Patient Details */}
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        <div
+                          className={cn(
+                            'flex h-13 w-15 shrink-0 flex-col items-center justify-center rounded-xl font-mono shadow-xs',
+                            isInConsult
+                              ? 'bg-gradient-to-br from-[#172C83] to-[#315CEB] text-white'
+                              : token.status === 'completed'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : token.status === 'cancelled'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-[#EAF3FF] text-[#172C83]',
+                          )}
+                        >
+                          <span className="text-[9px] font-bold uppercase tracking-wider opacity-75">
+                            {token.waitingPosition
+                              ? `Seq #${token.waitingPosition}`
+                              : isInConsult
+                                ? 'IN'
+                                : token.status === 'completed'
+                                  ? 'DONE'
+                                  : 'END'}
+                          </span>
+                          <span className="text-base font-black leading-tight">
+                            {token.tokenCode}
+                          </span>
+                        </div>
+
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-sm font-extrabold text-[#172B4D]">
+                              {token.patientName}
+                            </span>
+                            <span
+                              className={cn(
+                                'inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-bold',
+                                statusMeta.className,
+                              )}
+                            >
+                              {statusMeta.label}
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#DCE6F7] bg-[#F8FAFE] px-2 py-0.5 text-[10.5px] font-semibold text-[#4A5975]">
+                              {token.bookingSource === 'phone' ? (
+                                <Phone className="h-2.5 w-2.5 text-[#315CEB]" />
+                              ) : token.bookingSource === 'walk_in' ? (
+                                <Footprints className="h-2.5 w-2.5 text-teal-600" />
+                              ) : (
+                                <QrCode className="h-2.5 w-2.5 text-[#087DE5]" />
+                              )}
+                              {token.bookingSourceLabel}
+                            </span>
+                            {token.isOverbooked && (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                Overbooked
+                              </span>
+                            )}
+                            {token.isLate && (
+                              <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">
+                                Late Inserted
+                              </span>
+                            )}
+                            {token.missCount > 0 && (
+                              <span
+                                className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900"
+                                data-testid={`token-miss-badge-${token.tokenCode}`}
+                              >
+                                Missed: {token.missCount}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#5F6F86]">
+                            <span className="font-mono font-semibold text-[#172B4D]">
+                              {token.patientPhone}
+                            </span>
+                            {(token.patientAge !== null || token.patientGender) && (
+                              <span>
+                                {[
+                                  token.patientAge !== null ? `${token.patientAge} yrs` : null,
+                                  token.patientGender,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3 w-3 text-[#315CEB]" />
+                              Est. <strong>{token.tentativeTimeDisplay}</strong> (arrive{' '}
+                              {token.recommendedArrivalTimeDisplay})
+                            </span>
+                          </div>
+
+                          {token.notes && (
+                            <p className="text-[11.5px] text-[#718096]">Note: {token.notes}</p>
+                          )}
+                          {token.cancelReason && token.status === 'cancelled' && (
+                            <p className="text-[11.5px] font-semibold text-rose-700">
+                              {token.cancelReason}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Right: Action Buttons */}
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {(token.status === 'booked' || token.status === 'missed') && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={isBusy}
+                            onClick={() => handleTokenAction(token, 'arrived')}
+                            className="h-8 rounded-lg border-sky-200 bg-sky-50 px-2.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+                            data-testid={`button-arrived-${token.tokenCode}`}
+                          >
+                            <UserCheck className="mr-1 h-3.5 w-3.5" />
+                            Arrived
+                          </Button>
+                        )}
+
+                        {isWaiting && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={isBusy || Boolean(queueData.currentlyServing)}
+                            onClick={() => handleTokenAction(token, 'start_consultation')}
+                            title={
+                              queueData.currentlyServing
+                                ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
+                                : 'Start consultation (In)'
+                            }
+                            className="h-8 rounded-lg bg-[#315CEB] px-2.5 text-xs font-bold text-white hover:bg-[#172C83]"
+                            data-testid={`button-in-${token.tokenCode}`}
+                          >
+                            <ArrowRight className="mr-1 h-3.5 w-3.5" />
+                            In
+                          </Button>
+                        )}
+
+                        {isInConsult && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={isBusy}
+                            onClick={() => handleTokenAction(token, 'complete')}
+                            className="h-8 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
+                            data-testid={`button-out-${token.tokenCode}`}
+                          >
+                            <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
+                            Complete (Out)
+                          </Button>
+                        )}
+
+                        {isWaiting && (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={isBusy}
+                              onClick={() => handleTokenAction(token, 'missed')}
+                              title={
+                                token.missCount >= 1
+                                  ? '2nd miss will automatically cancel this appointment'
+                                  : '1st miss moves token back after 3 waiting tokens'
+                              }
+                              className="h-8 rounded-lg border-amber-200 bg-amber-50 px-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                              data-testid={`button-missed-${token.tokenCode}`}
+                            >
+                              <UserX className="mr-1 h-3.5 w-3.5" />
+                              {token.missCount >= 1 ? 'Missed (Cancel)' : 'Missed'}
+                            </Button>
+
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={isBusy}
+                              onClick={() => openLateInsertDialog(token)}
+                              className="h-8 rounded-lg border-purple-200 bg-purple-50 px-2.5 text-xs font-bold text-purple-800 hover:bg-purple-100"
+                              data-testid={`button-late-${token.tokenCode}`}
+                            >
+                              <ListOrdered className="mr-1 h-3.5 w-3.5" />
+                              Late / Insert
+                            </Button>
+
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={isBusy}
+                              onClick={() => handleTokenAction(token, 'cancel')}
+                              className="h-8 rounded-lg px-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                              data-testid={`button-cancel-${token.tokenCode}`}
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Panel>
+        </>
+      ) : null}
+
+      {/* Manual Token Registration Dialog */}
+      <Dialog open={manualModalOpen} onOpenChange={setManualModalOpen}>
+        <DialogContent className="max-w-lg rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-extrabold text-[#172B4D]">
+              Issue Manual Queue Token
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#5F6F86]">
+              Register a walk-in or phone-call patient into{' '}
+              {queueData?.doctor.fullName} ·{' '}
+              {queueData?.selectedSlot
+                ? formatSlotRange(
+                    queueData.selectedSlot.startTime,
+                    queueData.selectedSlot.endTime,
+                  )
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleManualTokenSubmit} className="space-y-4">
+            {/* Booking Source Toggle */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setManualSource('walk_in');
+                  setManualMarkArrived(true);
+                }}
+                className={cn(
+                  'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-bold transition-all',
+                  manualSource === 'walk_in'
+                    ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83]'
+                    : 'border-[#DCE6F7] bg-white text-[#5F6F86]',
+                )}
+                data-testid="button-source-walkin"
+              >
+                <Footprints className="h-4 w-4" />
+                Walk-in Patient
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualSource('phone');
+                  setManualMarkArrived(false);
+                }}
+                className={cn(
+                  'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-bold transition-all',
+                  manualSource === 'phone'
+                    ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83]'
+                    : 'border-[#DCE6F7] bg-white text-[#5F6F86]',
+                )}
+                data-testid="button-source-phone"
+              >
+                <Phone className="h-4 w-4" />
+                Phone Call Booking
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label className="text-xs font-bold text-[#172B4D]">Patient Full Name *</Label>
+                <Input
+                  value={manualName}
+                  onChange={(e) => setManualName(e.target.value)}
+                  placeholder="e.g. Ramesh Kulkarni"
+                  className="mt-1 h-10 rounded-xl"
+                  required
+                  data-testid="input-manual-patient-name"
+                />
+              </div>
+              <div>
+                <Label className="text-xs font-bold text-[#172B4D]">Mobile Number *</Label>
+                <Input
+                  value={manualPhone}
+                  onChange={(e) => setManualPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="mt-1 h-10 rounded-xl"
+                  required
+                  data-testid="input-manual-patient-phone"
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label className="text-xs font-bold text-[#172B4D]">Age (optional)</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={120}
+                  value={manualAge}
+                  onChange={(e) => setManualAge(e.target.value)}
+                  placeholder="e.g. 42"
+                  className="mt-1 h-10 rounded-xl"
+                />
+              </div>
+              <div>
+                <Label className="text-xs font-bold text-[#172B4D]">Gender (optional)</Label>
+                <Select value={manualGender} onValueChange={setManualGender}>
+                  <SelectTrigger className="mt-1 h-10 rounded-xl">
+                    <SelectValue placeholder="Select gender" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Male">Male</SelectItem>
+                    <SelectItem value="Female">Female</SelectItem>
+                    <SelectItem value="Other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div>
+              <Label className="text-xs font-bold text-[#172B4D]">Notes (optional)</Label>
+              <Input
+                value={manualNotes}
+                onChange={(e) => setManualNotes(e.target.value)}
+                placeholder="Reason for visit or receptionist note"
+                className="mt-1 h-10 rounded-xl"
+              />
+            </div>
+
+            <label className="flex items-center gap-2.5 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3 py-2.5 text-xs font-semibold text-[#172B4D]">
+              <Checkbox
+                checked={manualMarkArrived}
+                onCheckedChange={(v) => setManualMarkArrived(Boolean(v))}
+                data-testid="checkbox-manual-arrived"
+              />
+              Mark patient as Arrived immediately
+            </label>
+
+            {/* Explicit Capacity Override Confirmation */}
+            {manualNeedsOverride && (
+              <div
+                className="space-y-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5"
+                data-testid="manual-overbook-warning"
+              >
+                <div className="flex items-start gap-2 text-xs text-amber-950">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div>
+                    <div className="font-extrabold">Slot capacity reached</div>
+                    <p className="mt-0.5 text-[11.5px]">
+                      This slot already has{' '}
+                      <strong>
+                        {queueData?.capacity.activeCount}/{queueData?.capacity.totalSpots}
+                      </strong>{' '}
+                      tokens registered. Confirm below to override capacity and issue an overbooked
+                      token.
+                    </p>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                  <Checkbox
+                    checked={manualConfirmOverbook}
+                    onCheckedChange={(v) => setManualConfirmOverbook(Boolean(v))}
+                    data-testid="checkbox-confirm-overbook"
+                  />
+                  Confirm capacity override and issue token
+                </label>
+                {manualConfirmOverbook && (
+                  <Input
+                    value={manualOverbookReason}
+                    onChange={(e) => setManualOverbookReason(e.target.value)}
+                    placeholder="Optional override reason (e.g. Urgent follow-up)"
+                    className="h-9 rounded-lg border-amber-200 bg-white text-xs"
+                    data-testid="input-overbook-reason"
+                  />
+                )}
+              </div>
+            )}
+
+            {manualError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                {manualError}
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setManualModalOpen(false)}
+                className="rounded-xl"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={savingManual}
+                className="rounded-xl bg-[#315CEB] font-bold text-white hover:bg-[#172C83]"
+                data-testid="button-submit-manual-token"
+              >
+                {savingManual && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                {manualNeedsOverride && manualConfirmOverbook
+                  ? 'Confirm Override & Issue Token'
+                  : 'Issue Token'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Queue Pause / Stop / End Reason Modal */}
+      <Dialog
+        open={Boolean(sessionAction)}
+        onOpenChange={(open) => {
+          if (!open) setSessionAction(null);
+        }}
+      >
+        <DialogContent className="max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-extrabold text-[#172B4D]">
+              {sessionAction === 'pause'
+                ? 'Pause Slot Queue'
+                : sessionAction === 'stop'
+                  ? 'Stop Slot Queue'
+                  : 'End Slot Queue'}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#5F6F86]">
+              {sessionAction === 'pause'
+                ? 'Temporarily pause this queue. The reason will be visible to clinic staff and patients viewing their token.'
+                : sessionAction === 'stop'
+                  ? 'Stopping the queue immediately blocks new public QR bookings for this slot and shows the reason to patients.'
+                  : 'Ending the queue closes this slot permanently and blocks all new public QR bookings.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSessionActionSubmit} className="space-y-3.5">
+            {sessionAction && (
+              <div className="flex flex-wrap gap-1.5">
+                {SESSION_REASON_PRESETS[sessionAction].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setSessionReason(preset)}
+                    className="rounded-full border border-[#DCE6F7] bg-[#F8FAFE] px-2.5 py-1 text-[11px] font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div>
+              <Label className="text-xs font-bold text-[#172B4D]">Reason *</Label>
+              <Textarea
+                value={sessionReason}
+                onChange={(e) => setSessionReason(e.target.value)}
+                placeholder="Enter the reason shown to staff and patients..."
+                rows={3}
+                className="mt-1 rounded-xl text-xs"
+                required
+                data-testid="textarea-session-reason"
+              />
+            </div>
+
+            {sessionError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                {sessionError}
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setSessionAction(null)}
+                className="rounded-xl"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={savingSession}
+                className={cn(
+                  'rounded-xl font-bold text-white',
+                  sessionAction === 'pause'
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-rose-600 hover:bg-rose-700',
+                )}
+                data-testid="button-confirm-session-action"
+              >
+                {savingSession && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Confirm {sessionAction === 'pause' ? 'Pause' : sessionAction === 'stop' ? 'Stop' : 'End'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Mark Late & Insert Position Dialog */}
+      <Dialog
+        open={Boolean(lateToken)}
+        onOpenChange={(open) => {
+          if (!open) setLateToken(null);
+        }}
+      >
+        <DialogContent className="max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-extrabold text-[#172B4D]">
+              Mark Late & Insert in Queue
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#5F6F86]">
+              Insert <strong>{lateToken?.tokenCode}</strong> ({lateToken?.patientName}) at a specific
+              waiting position. The patient will be marked Arrived &amp; Late, and waiting sequence
+              numbers will update automatically.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleLateInsertSubmit} className="space-y-4">
+            <div>
+              <Label className="text-xs font-bold text-[#172B4D]">
+                Target Waiting Position (1 to {Math.max(1, waitingTokens.length)})
+              </Label>
+              <Input
+                type="number"
+                min={1}
+                max={Math.max(1, waitingTokens.length)}
+                value={lateTargetPos}
+                onChange={(e) => setLateTargetPos(e.target.value)}
+                className="mt-1 h-10 rounded-xl font-mono font-bold"
+                required
+                data-testid="input-late-target-position"
+              />
+            </div>
+
+            {waitingTokens.length > 0 && (
+              <div className="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] p-2.5">
+                <div className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                  Current Waiting Order (click to pick position)
+                </div>
+                {waitingTokens.map((wt, idx) => (
+                  <button
+                    key={wt.id}
+                    type="button"
+                    onClick={() => setLateTargetPos(String(idx + 1))}
+                    className={cn(
+                      'flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+                      String(idx + 1) === lateTargetPos
+                        ? 'bg-[#EAF3FF] font-bold text-[#172C83]'
+                        : 'hover:bg-white text-[#4A5975]',
+                    )}
+                  >
+                    <span>
+                      <strong className="font-mono">#{idx + 1}</strong> · {wt.tokenCode}{' '}
+                      {wt.patientName}
+                    </span>
+                    {wt.id === lateToken?.id && (
+                      <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-bold text-purple-800">
+                        Selected
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {lateError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                {lateError}
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setLateToken(null)}
+                className="rounded-xl"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={savingLate}
+                className="rounded-xl bg-purple-700 font-bold text-white hover:bg-purple-800"
+                data-testid="button-confirm-late-insert"
+              >
+                {savingLate && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Insert at Position #{lateTargetPos || 1}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

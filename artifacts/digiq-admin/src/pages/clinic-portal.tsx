@@ -31,6 +31,7 @@ import {
   Star,
   Stethoscope,
   Trash2,
+  ListOrdered,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
@@ -78,6 +79,8 @@ import {
   summarizeUniqueSlotWindows,
 } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
+
+import { ClinicQueueWorkspace } from '@/components/clinic-queue-workspace';
 
 const SPECIALIZATIONS = [
   'General Medicine',
@@ -208,19 +211,22 @@ const EMPTY_BRANCH_FORM: BranchFormState = {
 };
 
 export default function ClinicPortalPage() {
-  const [, setLocation] = useLocation();
+  const [location, setLocation] = useLocation();
   const [isAddDoctorRoute] = useRoute('/clinic-portal/doctors/new');
   const [isEditDoctorRoute, editDoctorParams] = useRoute('/clinic-portal/doctors/:doctorId/edit');
   const [isDoctorsListRoute] = useRoute('/clinic-portal/doctors');
   const editDoctorId = isEditDoctorRoute ? (editDoctorParams?.doctorId ?? null) : null;
   const isDoctorFormRoute = isAddDoctorRoute || isEditDoctorRoute;
   const isDoctorsSection = isDoctorsListRoute || isDoctorFormRoute;
-
   const { toast } = useToast();
 
   const [me, setMe] = useState<ClinicMeResponse | null>(null);
   const [loadingMe, setLoadingMe] = useState(true);
-  const [activeTab, setActiveTab] = useState('qr');
+  const [activeTab, setActiveTab] = useState(() => {
+    if (location.includes('/clinic-portal/qr')) return 'qr';
+    if (location.includes('/clinic-portal/branches')) return 'branches';
+    return 'queue';
+  });
 
   // Doctors state
   const [doctors, setDoctors] = useState<ClinicDoctor[]>([]);
@@ -1197,6 +1203,25 @@ export default function ClinicPortalPage() {
               type="button"
               variant="outline"
               size="sm"
+              onClick={() => {
+                setActiveTab('queue');
+                if (isDoctorsSection) setLocation('/clinic-portal/queue');
+              }}
+              className={cn(
+                'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
+                !isDoctorsSection && activeTab === 'queue'
+                  ? 'bg-[#EAF3FF] text-[#172C83]'
+                  : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+              )}
+              data-testid="button-header-queue"
+            >
+              <ListOrdered className="mr-1.5 h-3.5 w-3.5" />
+              Queue
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={handleJumpToDoctors}
               className={cn(
                 'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
@@ -2148,7 +2173,15 @@ export default function ClinicPortalPage() {
 
         {/* Main Workspace Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
-          <TabsList className="h-auto w-full justify-start gap-1.5 rounded-2xl border border-[#DCE6F7] bg-white p-1.5 sm:w-auto">
+          <TabsList className="h-auto w-full flex-wrap justify-start gap-1.5 rounded-2xl border border-[#DCE6F7] bg-white p-1.5 sm:w-auto">
+            <TabsTrigger
+              value="queue"
+              className="rounded-xl px-4 py-2 text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
+              data-testid="tab-queue"
+            >
+              <ListOrdered className="mr-1.5 h-3.5 w-3.5" />
+              Queue Management
+            </TabsTrigger>
             <TabsTrigger
               value="qr"
               className="rounded-xl px-4 py-2 text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
@@ -2177,6 +2210,11 @@ export default function ClinicPortalPage() {
               </TabsTrigger>
             )}
           </TabsList>
+
+          {/* TAB 0: QUEUE MANAGEMENT */}
+          <TabsContent value="queue">
+            <ClinicQueueWorkspace me={me} doctors={doctors} branches={branches} />
+          </TabsContent>
 
           {/* TAB 1: BRANDED QR CODE */}
           <TabsContent value="qr">

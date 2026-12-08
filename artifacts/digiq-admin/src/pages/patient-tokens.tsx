@@ -335,6 +335,42 @@ export default function PatientTokensPage() {
                     </div>
                   </div>
 
+                  {/* Queue session status notice when paused, stopped, or ended */}
+                  {b.queueStatus && b.queueStatus !== 'active' && (
+                    <div
+                      className={cn(
+                        'mt-3.5 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs',
+                        b.queueStatus === 'paused'
+                          ? 'border-amber-200 bg-amber-50 text-amber-900'
+                          : 'border-rose-200 bg-rose-50 text-rose-900',
+                      )}
+                      data-testid={`patient-token-queue-status-${b.id}`}
+                    >
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <div>
+                        <div className="font-bold">
+                          Queue{' '}
+                          {b.queueStatus === 'paused'
+                            ? 'Temporarily Paused'
+                            : b.queueStatus === 'stopped'
+                              ? 'Stopped by Clinic'
+                              : 'Ended for this Slot'}
+                        </div>
+                        {b.queueStatusReason && (
+                          <div className="mt-0.5 text-[11.5px] opacity-90">
+                            {b.queueStatusReason}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {b.cancelReason && b.status === 'cancelled' && (
+                    <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-2 text-xs text-rose-800">
+                      <span className="font-bold">Cancellation note:</span> {b.cancelReason}
+                    </div>
+                  )}
+
                   {/* Timing bar */}
                   <div className="mt-4 grid gap-2.5 rounded-xl bg-[#F8FAFE] p-3.5 text-xs sm:grid-cols-3">
                     <div>

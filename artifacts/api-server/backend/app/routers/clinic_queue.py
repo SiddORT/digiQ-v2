@@ -1,0 +1,157 @@
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.routers.clinic_portal import ClinicAuthContext, require_clinic_session
+from app.services.clinic_queue_service import (
+    ClinicQueueError,
+    create_manual_queue_token,
+    get_clinic_slot_queue,
+    update_queue_session_status,
+    update_queue_token_action,
+)
+
+router = APIRouter(prefix="/clinic-portal/queue", tags=["clinic-queue"])
+
+
+class ManualTokenCreateInput(BaseModel):
+    doctorId: str = Field(..., min_length=1, max_length=64)
+    branchId: str | None = Field(default=None, max_length=64)
+    bookingDate: str = Field(..., min_length=10, max_length=10)
+    slotId: str = Field(..., min_length=1, max_length=64)
+    bookingSource: Literal["phone", "walk_in"] = "walk_in"
+    patientName: str = Field(..., min_length=2, max_length=160)
+    patientPhone: str = Field(..., min_length=10, max_length=24)
+    patientAge: int | None = Field(default=None, ge=0, le=120)
+    patientGender: str | None = Field(default=None, max_length=24)
+    notes: str | None = Field(default=None, max_length=500)
+    markArrived: bool = False
+    confirmOverbook: bool = False
+    overbookReason: str | None = Field(default=None, max_length=255)
+
+
+class TokenActionInput(BaseModel):
+    action: Literal["arrived", "start_consultation", "complete", "missed", "late_insert", "cancel"]
+    targetPosition: int | None = Field(default=None, ge=1, le=500)
+    reason: str | None = Field(default=None, max_length=255)
+
+
+class QueueSessionStatusInput(BaseModel):
+    doctorId: str = Field(..., min_length=1, max_length=64)
+    branchId: str | None = Field(default=None, max_length=64)
+    bookingDate: str = Field(..., min_length=10, max_length=10)
+    slotId: str = Field(..., min_length=1, max_length=64)
+    action: Literal["pause", "resume", "stop", "end"]
+    reason: str | None = Field(default=None, max_length=500)
+
+
+def _error_response(exc: ClinicQueueError) -> JSONResponse:
+    body = {
+        "error": exc.message,
+        "code": exc.code,
+        **exc.extra,
+    }
+    return JSONResponse(status_code=exc.status_code, content=body)
+
+
+@router.get("/slot")
+def clinic_get_slot_queue(
+    doctorId: str = Query(..., min_length=1, max_length=64),
+    date: str | None = Query(default=None, max_length=10),
+    slotId: str | None = Query(default=None, max_length=64),
+    branchId: str | None = Query(default=None, max_length=64),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        return get_clinic_slot_queue(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            doctor_id=doctorId,
+            date_raw=date,
+            slot_id_raw=slotId,
+            branch_id_raw=branchId,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.post("/tokens", status_code=201)
+def clinic_create_manual_token(
+    payload: ManualTokenCreateInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        token = create_manual_queue_token(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            doctor_id=payload.doctorId,
+            branch_id_raw=payload.branchId,
+            booking_date_raw=payload.bookingDate,
+            slot_id_raw=payload.slotId,
+            booking_source=payload.bookingSource,
+            patient_name_raw=payload.patientName,
+            patient_phone_raw=payload.patientPhone,
+            patient_age=payload.patientAge,
+            patient_gender=payload.patientGender,
+            notes=payload.notes,
+            mark_arrived=payload.markArrived,
+            confirm_overbook=payload.confirmOverbook,
+            overbook_reason=payload.overbookReason,
+        )
+        return {
+            "token": token,
+            "message": f"Token {token['tokenCode']} issued for {token['patientName']}.",
+        }
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.post("/tokens/{booking_id}/action")
+def clinic_token_action(
+    booking_id: str,
+    payload: TokenActionInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        return update_queue_token_action(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            booking_id=booking_id,
+            action=payload.action,
+            target_position=payload.targetPosition,
+            reason=payload.reason,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.post("/session/status")
+def clinic_update_session_status(
+    payload: QueueSessionStatusInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        return update_queue_session_status(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            doctor_id=payload.doctorId,
+            branch_id_raw=payload.branchId,
+            booking_date_raw=payload.bookingDate,
+            slot_id_raw=payload.slotId,
+            action=payload.action,
+            reason=payload.reason,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
