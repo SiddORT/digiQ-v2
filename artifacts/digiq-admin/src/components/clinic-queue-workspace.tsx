@@ -521,6 +521,7 @@ export function ClinicQueueWorkspace({
       <Panel
         title="Live Queue Management"
         subtitle="Select a doctor, date, and OPD slot to manage patient arrivals, consultations, manual walk-in/phone tokens, and missed turns."
+        bodyClass="p-5"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -625,21 +626,18 @@ export function ClinicQueueWorkspace({
               Queue Date
             </Label>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 min-w-[160px]">
-                <Calendar className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#718096]" />
-                <Input
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      setSelectedDate(e.target.value);
-                      setSelectedSlotId('');
-                    }
-                  }}
-                  className="h-10 rounded-xl border-[#DCE6F7] pl-9 text-xs font-semibold"
-                  data-testid="input-queue-date"
-                />
-              </div>
+              <Input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setSelectedDate(e.target.value);
+                    setSelectedSlotId('');
+                  }
+                }}
+                className="h-10 w-[168px] shrink-0 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold text-[#172B4D]"
+                data-testid="input-queue-date"
+              />
               <Button
                 type="button"
                 variant="outline"
@@ -649,9 +647,9 @@ export function ClinicQueueWorkspace({
                   setSelectedSlotId('');
                 }}
                 className={cn(
-                  'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
+                  'h-10 rounded-xl border-[#DCE6F7] px-3.5 text-xs font-semibold',
                   selectedDate === getTodayIsoLocal()
-                    ? 'bg-[#EAF3FF] text-[#172C83]'
+                    ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
                     : 'text-[#4A5975]',
                 )}
                 data-testid="button-queue-date-today"
@@ -667,9 +665,9 @@ export function ClinicQueueWorkspace({
                   setSelectedSlotId('');
                 }}
                 className={cn(
-                  'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
+                  'h-10 rounded-xl border-[#DCE6F7] px-3.5 text-xs font-semibold',
                   selectedDate === getOffsetIsoLocal(1)
-                    ? 'bg-[#EAF3FF] text-[#172C83]'
+                    ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
                     : 'text-[#4A5975]',
                 )}
                 data-testid="button-queue-date-tomorrow"
@@ -864,14 +862,14 @@ export function ClinicQueueWorkspace({
           </section>
 
           {/* Live Progress & Capacity Strip */}
-          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             {/* Currently Serving */}
-            <div className="rounded-2xl border border-indigo-200 bg-white p-4 shadow-xs">
+            <div className="flex min-h-[124px] flex-col justify-between rounded-2xl border border-indigo-200/80 bg-white p-4 shadow-xs">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600">
                 In Consultation (Now)
               </div>
               {queueData.currentlyServing ? (
-                <div className="mt-1.5 flex items-center justify-between gap-2">
+                <div className="mt-2 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="font-mono text-lg font-black text-[#172C83]">
@@ -897,17 +895,20 @@ export function ClinicQueueWorkspace({
                   </Button>
                 </div>
               ) : (
-                <div className="mt-1.5 text-sm font-bold text-[#718096]">No patient inside</div>
+                <div className="mt-2">
+                  <div className="text-sm font-bold text-[#172B4D]">No patient inside</div>
+                  <div className="mt-0.5 text-[11px] text-[#718096]">Call next token when ready</div>
+                </div>
               )}
             </div>
 
             {/* Next Up */}
-            <div className="rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
+            <div className="flex min-h-[124px] flex-col justify-between rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#315CEB]">
                 Next Up in Queue
               </div>
               {queueData.nextUp ? (
-                <div className="mt-1.5 flex items-center justify-between gap-2">
+                <div className="mt-2 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <span className="font-mono text-lg font-black text-[#172B4D]">
@@ -936,57 +937,86 @@ export function ClinicQueueWorkspace({
                   )}
                 </div>
               ) : (
-                <div className="mt-1.5 text-sm font-bold text-[#718096]">Queue waiting list empty</div>
+                <div className="mt-2">
+                  <div className="text-sm font-bold text-[#172B4D]">Waiting list empty</div>
+                  <div className="mt-0.5 text-[11px] text-[#718096]">No pending patients in slot</div>
+                </div>
               )}
             </div>
 
             {/* Slot Capacity */}
-            <div className="rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
-              <div className="flex items-center justify-between text-[10.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
+            <div className="flex min-h-[124px] flex-col justify-between rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
+              <div className="flex items-center justify-between gap-2 text-[10.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
                 <span>Slot Capacity</span>
                 {queueData.capacity.overbookedCount > 0 && (
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                    +{queueData.capacity.overbookedCount} overbooked
+                  <span className="whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    +{queueData.capacity.overbookedCount} over
                   </span>
                 )}
               </div>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-2xl font-black text-[#172B4D]" data-testid="queue-capacity-count">
-                  {queueData.capacity.activeCount}
-                </span>
-                <span className="text-xs font-bold text-[#718096]">
-                  / {queueData.capacity.totalSpots} spots
-                </span>
-              </div>
-              <div className="mt-1 text-[11px] text-[#5F6F86]">
-                {queueData.capacity.isFull
-                  ? 'Capacity reached · Staff override available'
-                  : `${queueData.capacity.remainingSpots} spot${queueData.capacity.remainingSpots === 1 ? '' : 's'} remaining`}
+              <div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-2xl font-black tabular-nums text-[#172B4D]" data-testid="queue-capacity-count">
+                    {queueData.capacity.activeCount}
+                  </span>
+                  <span className="text-xs font-bold text-[#718096]">
+                    / {queueData.capacity.totalSpots} spots
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#EEF2FA]">
+                  <div
+                    className={cn(
+                      'h-full rounded-full transition-all',
+                      queueData.capacity.isFull ? 'bg-amber-500' : 'bg-[#315CEB]',
+                    )}
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        queueData.capacity.totalSpots > 0
+                          ? Math.round((queueData.capacity.activeCount / queueData.capacity.totalSpots) * 100)
+                          : 0,
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <div className="mt-1.5 text-[11px] text-[#5F6F86]">
+                  {queueData.capacity.isFull
+                    ? 'Capacity reached · Staff override available'
+                    : `${queueData.capacity.remainingSpots} spot${queueData.capacity.remainingSpots === 1 ? '' : 's'} remaining`}
+                </div>
               </div>
             </div>
 
             {/* Progress Breakdown */}
-            <div className="rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
+            <div className="flex min-h-[124px] flex-col justify-between rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
                 Session Progress
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-                <div className="flex items-center justify-between">
+              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                <div className="flex items-center justify-between gap-1 rounded-lg bg-[#F8FAFE] px-2.5 py-1.5 text-[11.5px]">
                   <span className="text-[#5F6F86]">Waiting</span>
-                  <span className="font-extrabold text-[#172B4D]">{queueData.capacity.waitingCount}</span>
+                  <span className="font-extrabold tabular-nums text-[#172B4D]">
+                    {queueData.capacity.waitingCount}
+                  </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[#5F6F86]">Arrived</span>
-                  <span className="font-extrabold text-sky-700">{queueData.capacity.arrivedCount}</span>
+                <div className="flex items-center justify-between gap-1 rounded-lg bg-sky-50/70 px-2.5 py-1.5 text-[11.5px]">
+                  <span className="text-sky-800">Arrived</span>
+                  <span className="font-extrabold tabular-nums text-sky-700">
+                    {queueData.capacity.arrivedCount}
+                  </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[#5F6F86]">Completed</span>
-                  <span className="font-extrabold text-emerald-700">{queueData.capacity.completedCount}</span>
+                <div className="flex items-center justify-between gap-1 rounded-lg bg-emerald-50/70 px-2.5 py-1.5 text-[11.5px]">
+                  <span className="text-emerald-800">Done</span>
+                  <span className="font-extrabold tabular-nums text-emerald-700">
+                    {queueData.capacity.completedCount}
+                  </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[#5F6F86]">Missed / Canc.</span>
-                  <span className="font-extrabold text-amber-700">
-                    {queueData.capacity.missedCount} / {queueData.capacity.cancelledCount}
+                <div className="flex items-center justify-between gap-1 rounded-lg bg-amber-50/80 px-2.5 py-1.5 text-[11.5px]">
+                  <span className="truncate text-amber-800" title="Missed / Cancelled">
+                    Missed
+                  </span>
+                  <span className="whitespace-nowrap font-extrabold tabular-nums text-amber-700">
+                    {queueData.capacity.missedCount}/{queueData.capacity.cancelledCount}
                   </span>
                 </div>
               </div>

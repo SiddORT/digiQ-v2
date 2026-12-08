@@ -771,7 +771,7 @@ def create_manual_queue_token(
         db,
         booking,
         doctor_name=doctor.full_name,
-        branch_name=branch.branch_name if branch else None,
+        branch_name=_branch.branch_name if _branch else None,
     )
     db.commit()
     db.refresh(booking)
