@@ -20,9 +20,7 @@ interface SmsSettings {
   enabled: boolean;
   provider: string;
   senderId: string;
-  dltEntityId: string;
   apiBaseUrl: string;
-  defaultCountryCode: string;
   hasBearerToken: boolean;
   hasClientKey: boolean;
   hasApiKey: boolean;
@@ -159,9 +157,7 @@ export default function CommunicationSettingsPage() {
     enabled: false,
     provider: 'kit_api',
     senderId: '',
-    dltEntityId: '',
     apiBaseUrl: DEFAULT_KIT_SMS_URL,
-    defaultCountryCode: '+91',
     bearerToken: '',
     clientKey: '',
     apiKey: '',
@@ -198,9 +194,7 @@ export default function CommunicationSettingsPage() {
       enabled: data.sms.enabled,
       provider: data.sms.provider || 'kit_api',
       senderId: data.sms.senderId,
-      dltEntityId: data.sms.dltEntityId,
       apiBaseUrl: data.sms.apiBaseUrl || (data.sms.provider === 'kit_api' ? DEFAULT_KIT_SMS_URL : ''),
-      defaultCountryCode: data.sms.defaultCountryCode,
       bearerToken: '',
       clientKey: '',
       apiKey: '',
@@ -251,9 +245,7 @@ export default function CommunicationSettingsPage() {
         enabled: sms.enabled,
         provider: sms.provider,
         senderId: sms.senderId,
-        dltEntityId: sms.dltEntityId,
         apiBaseUrl: sms.apiBaseUrl,
-        defaultCountryCode: sms.defaultCountryCode,
         bearerToken: sms.bearerToken || undefined,
         clientKey: sms.clientKey || undefined,
         apiKey: sms.apiKey || undefined,
@@ -468,30 +460,6 @@ export default function CommunicationSettingsPage() {
                       hasExisting={Boolean(data?.sms.hasApiKey)}
                       placeholder="Enter KIT API Key"
                       testId="input-sms-api-key"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="sms-country">Default Country Code</Label>
-                    <Input
-                      id="sms-country"
-                      value={sms.defaultCountryCode}
-                      onChange={(e) => setSms((p) => ({ ...p, defaultCountryCode: e.target.value }))}
-                      placeholder="+91"
-                      className="h-10 rounded-xl font-mono"
-                      data-testid="input-sms-country"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="sms-dlt">DLT Entity ID (optional)</Label>
-                    <Input
-                      id="sms-dlt"
-                      value={sms.dltEntityId}
-                      onChange={(e) => setSms((p) => ({ ...p, dltEntityId: e.target.value }))}
-                      placeholder="Registered TRAI DLT Entity ID"
-                      className="h-10 rounded-xl font-mono"
-                      data-testid="input-sms-dlt"
                     />
                   </div>
                 </div>
