@@ -19,6 +19,7 @@ from app.routers import (
     dashboard,
     doctors,
     health,
+    patient_booking,
     sessions,
     specializations,
 )
@@ -115,3 +116,4 @@ app.include_router(clinics.router, prefix=API_PREFIX)
 app.include_router(clinic_auth.router, prefix=API_PREFIX)
 app.include_router(specializations.router, prefix=API_PREFIX)
 app.include_router(doctors.router, prefix=API_PREFIX)
+app.include_router(patient_booking.router, prefix=API_PREFIX)

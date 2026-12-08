@@ -1,0 +1,360 @@
+const PATIENT_API = `${import.meta.env.BASE_URL}api/patient`;
+const PATIENT_CSRF_COOKIE = 'digiq_patient_csrf_token';
+
+export interface PatientAccount {
+  id: string;
+  phone: string;
+  fullName: string;
+  email: string | null;
+  gender: string | null;
+  age: number | null;
+  status: 'active' | 'suspended';
+  lastLoginAt: string | null;
+  createdAt: string | null;
+}
+
+export interface PatientMeResponse {
+  authenticated: boolean;
+  patient: PatientAccount;
+  csrfToken: string;
+  sessionExpiresAt: string | null;
+}
+
+export interface PatientOtpSendResponse {
+  challengeId: string;
+  phone: string;
+  accountExists: boolean;
+  expiresInSeconds: number;
+  resendAfterSeconds: number;
+  smsSent: boolean;
+  smsReason: string | null;
+  message: string;
+  devOtp?: string;
+}
+
+export interface PatientOtpVerifyResponse {
+  patient: PatientAccount;
+  csrfToken: string;
+  sessionExpiresAt: string | null;
+  message: string;
+}
+
+export interface GuestOtpVerifyResponse {
+  verified: boolean;
+  phone: string;
+  verificationToken: string;
+  expiresInSeconds: number;
+  message: string;
+}
+
+export interface PublicClinicListItem {
+  id: string;
+  clinicName: string;
+  slug: string;
+  clinicType: 'individual' | 'group';
+  phone: string;
+  city: string | null;
+  state: string | null;
+  addressLine1: string | null;
+  activeDoctorCount: number;
+  activeBranchCount: number;
+}
+
+export interface PublicBranchSummary {
+  id: string;
+  branchName: string;
+  branchCode: string | null;
+  phone: string | null;
+  city: string;
+  state: string;
+  pincode: string;
+  addressLine1: string;
+  addressLine2: string | null;
+  isPrimary: boolean;
+}
+
+export interface BookingAvailabilitySlot {
+  id: string;
+  dayOfWeek: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
+  startTime: string;
+  endTime: string;
+  label: string | null;
+  totalSpots: number;
+  bookedSpots: number;
+  remainingSpots: number;
+  isFull: boolean;
+  isPast: boolean;
+  isUnavailable: boolean;
+  unavailabilityReason: string | null;
+  isBookable: boolean;
+  nextTentativeTime: string | null;
+  nextRecommendedArrivalTime: string | null;
+}
+
+export interface BookingAvailabilityDay {
+  date: string;
+  dayOfWeek: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
+  isToday: boolean;
+  isWorkingDay: boolean;
+  isFullDayUnavailable: boolean;
+  unavailabilityReason: string | null;
+  hasBookableSlots: boolean;
+  totalRemainingSpots: number;
+  slots: BookingAvailabilitySlot[];
+}
+
+export interface DoctorAvailabilityResponse {
+  clinic: {
+    id: string;
+    clinicName: string;
+    slug: string;
+    clinicType: 'individual' | 'group';
+    phone: string;
+    city: string | null;
+    state: string | null;
+    pincode: string | null;
+    addressLine1: string | null;
+    addressLine2: string | null;
+  };
+  branch: PublicBranchSummary | null;
+  mappedBranches: PublicBranchSummary[];
+  doctor: {
+    id: string;
+    fullName: string;
+    specialization: string;
+    qualification: string | null;
+    consultationFee: number | null;
+    avgConsultationMinutes: number;
+  };
+  dateRange: {
+    startDate: string;
+    endDate: string;
+    maxHorizonDays: number;
+  };
+  days: BookingAvailabilityDay[];
+}
+
+export type BookingStatus =
+  | 'booked'
+  | 'checked_in'
+  | 'in_consultation'
+  | 'completed'
+  | 'missed'
+  | 'cancelled'
+  | 'no_show';
+
+export interface QueueBookingItem {
+  id: string;
+  tokenNumber: number;
+  tokenCode: string;
+  queuePosition: number;
+  bookingDate: string;
+  slotId: string | null;
+  slotStartTime: string;
+  slotEndTime: string;
+  slotLabel: string | null;
+  bookingSource: 'qr_guest' | 'qr_patient' | 'portal_guest' | 'walk_in' | 'phone';
+  patientName: string;
+  patientPhone: string;
+  patientAge: number | null;
+  patientGender: string | null;
+  notes: string | null;
+  avgConsultationMinutes: number;
+  tentativeTime: string;
+  tentativeTimeDisplay: string;
+  recommendedArrivalTime: string;
+  recommendedArrivalTimeDisplay: string;
+  earlyArrivalMinutes: number;
+  arrivalNotice: string;
+  status: BookingStatus;
+  isToday: boolean;
+  isUpcoming: boolean;
+  patientsAhead: number | null;
+  currentlyServingToken: string | null;
+  remainingSpotsAfterBooking: number | null;
+  clinic: {
+    id: string;
+    clinicName: string;
+    slug: string;
+    clinicType: 'individual' | 'group';
+    phone: string;
+    city: string | null;
+    addressLine1: string | null;
+  } | null;
+  branch: {
+    id: string;
+    branchName: string;
+    city: string | null;
+    phone: string | null;
+    addressLine1: string | null;
+  } | null;
+  doctor: {
+    id: string;
+    fullName: string;
+    specialization: string;
+    qualification: string | null;
+    consultationFee: number | null;
+    avgConsultationMinutes: number;
+  } | null;
+  createdAt: string | null;
+  cancelledAt: string | null;
+}
+
+export interface CreateSlotBookingPayload {
+  branchId?: string | null;
+  bookingDate: string;
+  slotId: string;
+  patientName?: string | null;
+  patientPhone?: string | null;
+  patientAge?: number | null;
+  patientGender?: string | null;
+  notes?: string | null;
+  guestVerificationToken?: string | null;
+  bookingSource?: 'qr_guest' | 'qr_patient' | 'portal_guest';
+}
+
+export class PatientApiError extends Error {
+  status: number;
+  code?: string;
+  retryAfterSeconds?: number;
+  remainingAttempts?: number;
+
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    retryAfterSeconds?: number,
+    remainingAttempts?: number,
+  ) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.remainingAttempts = remainingAttempts;
+  }
+}
+
+function readCookie(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = document.cookie.match(new RegExp(`(?:^|; )${escaped}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+async function patientFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const csrf = readCookie(PATIENT_CSRF_COOKIE);
+    if (csrf) {
+      headers.set('X-CSRF-Token', csrf);
+    }
+  }
+
+  const res = await fetch(`${PATIENT_API}${path}`, {
+    ...options,
+    method,
+    headers,
+    credentials: 'include',
+  });
+
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new PatientApiError(
+      body?.error || body?.detail?.error || 'Request failed. Please try again.',
+      res.status,
+      body?.code || body?.detail?.code,
+      body?.retryAfterSeconds,
+      body?.remainingAttempts,
+    );
+  }
+  return body as T;
+}
+
+export const patientApi = {
+  // Patient OTP auth
+  sendLoginOtp: (phone: string) =>
+    patientFetch<PatientOtpSendResponse>('/auth/otp/send', {
+      method: 'POST',
+      body: JSON.stringify({ phone }),
+    }),
+
+  verifyLoginOtp: (payload: {
+    challengeId: string;
+    otp: string;
+    fullName?: string;
+    email?: string;
+    rememberMe?: boolean;
+  }) =>
+    patientFetch<PatientOtpVerifyResponse>('/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  me: () => patientFetch<PatientMeResponse>('/auth/me'),
+
+  logout: () =>
+    patientFetch<{ message: string }>('/auth/logout', {
+      method: 'POST',
+    }),
+
+  listMyBookings: (scope: 'upcoming' | 'past' | 'all' = 'all') =>
+    patientFetch<{
+      patient: PatientAccount;
+      bookings: QueueBookingItem[];
+      totalCount: number;
+    }>(`/bookings?scope=${scope}`),
+
+  cancelMyBooking: (bookingId: string) =>
+    patientFetch<{ booking: QueueBookingItem; message: string }>(
+      `/bookings/${encodeURIComponent(bookingId)}/cancel`,
+      { method: 'POST' },
+    ),
+
+  // Guest OTP
+  sendGuestOtp: (phone: string, patientName?: string) =>
+    patientFetch<PatientOtpSendResponse>('/guest/otp/send', {
+      method: 'POST',
+      body: JSON.stringify({ phone, patientName: patientName || undefined }),
+    }),
+
+  verifyGuestOtp: (challengeId: string, otp: string) =>
+    patientFetch<GuestOtpVerifyResponse>('/guest/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challengeId, otp }),
+    }),
+
+  // Public directory, 30-day availability & slot booking
+  listPublicClinics: (search?: string) => {
+    const qs = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    return patientFetch<{ clinics: PublicClinicListItem[]; totalCount: number }>(
+      `/public/clinics${qs}`,
+    );
+  },
+
+  getDoctorAvailability: (
+    slug: string,
+    doctorId: string,
+    branchId?: string | null,
+    days = 31,
+  ) => {
+    const params = new URLSearchParams();
+    if (branchId) params.set('branch', branchId);
+    params.set('days', String(days));
+    return patientFetch<DoctorAvailabilityResponse>(
+      `/public/${encodeURIComponent(slug)}/doctors/${encodeURIComponent(doctorId)}/availability?${params.toString()}`,
+    );
+  },
+
+  createBooking: (slug: string, doctorId: string, payload: CreateSlotBookingPayload) =>
+    patientFetch<{ booking: QueueBookingItem; message: string }>(
+      `/public/${encodeURIComponent(slug)}/doctors/${encodeURIComponent(doctorId)}/book`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+};

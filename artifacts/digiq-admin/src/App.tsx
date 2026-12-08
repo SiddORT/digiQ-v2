@@ -30,6 +30,7 @@ import ClinicPortalPage from '@/pages/clinic-portal';
 import ClinicResetPasswordPage from '@/pages/clinic-reset-password';
 import PublicClinicPage from '@/pages/public-clinic';
 import PublicDoctorPage from '@/pages/public-doctor';
+import PatientTokensPage from '@/pages/patient-tokens';
 
 import ClinicsPage from '@/pages/clinics';
 import DoctorsPage from '@/pages/doctors';
@@ -40,6 +41,7 @@ const PUBLIC_PATHS = new Set([
   '/admin',
   '/login',
   '/patient-login',
+  '/my-tokens',
   '/clinic-login',
   '/clinic-reset-password',
   '/clinic-portal',
@@ -83,6 +85,7 @@ function Router() {
         <Route path="/admin" component={LoginPage} />
         <Route path="/login">{() => <Redirect to="/admin" />}</Route>
         <Route path="/patient-login" component={PatientLoginPage} />
+        <Route path="/my-tokens" component={PatientTokensPage} />
         <Route path="/clinic-login" component={ClinicLoginPage} />
         <Route path="/clinic-reset-password" component={ClinicResetPasswordPage} />
         <Route path="/clinic-portal" component={ClinicPortalPage} />

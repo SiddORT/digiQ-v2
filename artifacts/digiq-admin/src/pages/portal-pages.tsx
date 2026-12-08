@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useLocation } from 'wouter';
+import { Link, useLocation, useSearch } from 'wouter';
 import {
   Activity,
   ArrowLeft,
@@ -15,10 +15,12 @@ import {
   Loader2,
   Lock,
   Mail,
+  MapPin,
   MessageSquareText,
   Phone,
   QrCode,
   RefreshCw,
+  Search,
   ShieldAlert,
   Stethoscope,
   Ticket,
@@ -48,6 +50,7 @@ import {
   evaluateClinicPasswordRules,
   PasswordStrengthChecklist,
 } from '@/pages/clinic-reset-password';
+import { patientApi, type PublicClinicListItem } from '@/lib/patient-api';
 
 const BG_SRC = `${import.meta.env.BASE_URL}login-bg.jpg`;
 const CLINIC_BG_SRC = `${import.meta.env.BASE_URL}clinic-login-bg.jpg`;
@@ -117,14 +120,100 @@ function PortalCardLayout({
 }
 
 export function PatientLoginPage() {
-  const [identifier, setIdentifier] = useState('');
-  const [password, setPassword] = useState('');
-  const [show, setShow] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [, setLocation] = useLocation();
+  const search = useSearch();
+  const nextPath = useMemo(() => {
+    const raw = new URLSearchParams(search).get('next');
+    if (raw && raw.startsWith('/') && !raw.startsWith('//')) return raw;
+    return '/my-tokens';
+  }, [search]);
 
-  const onSubmit = (e: FormEvent) => {
+  const [phone, setPhone] = useState('');
+  const [otp, setOtp] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
+
+  const [challengeId, setChallengeId] = useState<string | null>(null);
+  const [normalizedPhone, setNormalizedPhone] = useState<string | null>(null);
+  const [accountExists, setAccountExists] = useState(true);
+  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    patientApi
+      .me()
+      .then(() => {
+        setLocation(nextPath);
+      })
+      .catch(() => {
+        // Not signed in yet
+      });
+  }, [nextPath, setLocation]);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [resendCooldown]);
+
+  const handleSendOtp = async (e?: FormEvent) => {
+    e?.preventDefault();
+    setError(null);
+    setNotice(null);
+    if (phone.trim().length < 10) {
+      setError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await patientApi.sendLoginOtp(phone.trim());
+      setChallengeId(res.challengeId);
+      setNormalizedPhone(res.phone);
+      setAccountExists(res.accountExists);
+      setDevOtpHint(res.devOtp ?? null);
+      setResendCooldown(res.resendAfterSeconds || 30);
+      setNotice(res.message);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to send OTP. Please try again.');
+      if (err?.retryAfterSeconds) setResendCooldown(err.retryAfterSeconds);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: FormEvent) => {
     e.preventDefault();
-    setSubmitted(true);
+    if (!challengeId) return;
+    setError(null);
+    if (otp.trim().length < 4) {
+      setError('Please enter the 6-digit OTP.');
+      return;
+    }
+    if (!accountExists && fullName.trim().length < 2) {
+      setError('Please enter your full name to create your patient account.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await patientApi.verifyLoginOtp({
+        challengeId,
+        otp: otp.trim(),
+        fullName: !accountExists ? fullName.trim() : undefined,
+        email: !accountExists && email.trim() ? email.trim() : undefined,
+        rememberMe,
+      });
+      setLocation(nextPath);
+    } catch (err: any) {
+      setError(err?.message || 'Verification failed. Please check the OTP and try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -137,19 +226,19 @@ export function PatientLoginPage() {
       badge="Patient Portal"
       badgeIcon={<Ticket className="h-3 w-3" />}
       title="Patient Sign In"
-      subtitle="Sign in with your mobile number or email to view appointments and live queue tokens."
+      subtitle="Sign in with your mobile number via 6-digit OTP to book slots in one click and track your live queue tokens."
       mobileHeroBadge={
         <div className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-[#063647]/55 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md">
           <span className="live-dot h-2 w-2 rounded-full bg-[#2DD4BF]" />
-          <span>Token A-14</span>
-          <span className="text-white/75">· ~8m wait</span>
+          <span>Token T-04</span>
+          <span className="text-white/75">· Arrive 10m early</span>
         </div>
       }
       photoHighlight={
         <div className="max-w-md space-y-4">
           <div className="inline-flex items-center gap-3.5 rounded-2xl border border-white/35 bg-white/95 px-4 py-3 text-[#172B4D] shadow-[0_18px_40px_-14px_rgba(6,54,71,0.55)] backdrop-blur-md">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#087DE5] to-[#12BFD0] font-mono text-[15px] font-bold text-white shadow-xs">
-              A-14
+              T-04
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0A7D8C]">
@@ -157,7 +246,7 @@ export function PatientLoginPage() {
                 Live Queue Token
               </div>
               <div className="mt-0.5 text-[13.5px] font-bold text-[#172B4D]">
-                Est. wait ~8 min · 2 patients ahead
+                Tentative 10:45 AM · Arrive by 10:35 AM
               </div>
               <div className="text-[11.5px] text-[#5F6F86]">
                 Arrive right on time — skip crowded waiting rooms
@@ -189,7 +278,7 @@ export function PatientLoginPage() {
                   Continue with Patient Guest Booking
                 </div>
                 <div className="text-[11.5px] text-[#4E6E78]">
-                  Request a consultation token in seconds — no account needed
+                  Browse clinics and book a slot with mobile OTP — no account needed
                 </div>
               </div>
             </div>
@@ -198,77 +287,176 @@ export function PatientLoginPage() {
         </div>
       }
     >
-      {submitted ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800" data-testid="status-patient-login">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <div className="font-semibold">Patient authentication request received</div>
-              <p className="mt-1 text-xs opacity-90">
-                Patient sign-in backend integration is scheduled for the next module phase.
-              </p>
-            </div>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => setSubmitted(false)} className="mt-3 rounded-lg">
-            Back to form
-          </Button>
+      {error && (
+        <div
+          className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700"
+          data-testid="patient-login-error"
+        >
+          {error}
         </div>
-      ) : (
-        <form onSubmit={onSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="patient-id" className="text-[13px] font-semibold text-[#172B4D]">
-              Mobile number or email
-            </Label>
-            <div className="relative">
-              <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B8594]" />
-              <Input
-                id="patient-id"
-                autoComplete="username"
-                required
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="+91 98765 43210 or you@example.com"
-                className="h-11 rounded-xl border-[#CFE4EA] bg-white pl-10 focus-visible:ring-[#12BFD0]"
-                data-testid="input-patient-identifier"
-              />
-            </div>
-          </div>
+      )}
 
+      {!challengeId ? (
+        <form onSubmit={handleSendOtp} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="patient-pw" className="text-[13px] font-semibold text-[#172B4D]">
-              Password or OTP
+            <Label htmlFor="patient-phone" className="text-[13px] font-semibold text-[#172B4D]">
+              Mobile number
             </Label>
             <div className="relative">
-              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B8594]" />
+              <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B8594]" />
               <Input
-                id="patient-pw"
-                type={show ? 'text' : 'password'}
-                autoComplete="current-password"
+                id="patient-phone"
+                type="tel"
+                autoComplete="tel"
                 required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter password or 6-digit OTP"
-                className="h-11 rounded-xl border-[#CFE4EA] bg-white pl-10 pr-11 focus-visible:ring-[#12BFD0]"
-                data-testid="input-patient-password"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91 98765 43210"
+                className="h-11 rounded-xl border-[#CFE4EA] bg-white pl-10 focus-visible:ring-[#12BFD0]"
+                data-testid="input-patient-phone"
               />
-              <button
-                type="button"
-                onClick={() => setShow((s) => !s)}
-                aria-label={show ? 'Hide password' : 'Show password'}
-                className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-[#6B8594] hover:bg-[#EDF9FA]"
-              >
-                {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
             </div>
+            <p className="text-[11.5px] text-[#5F6F86]">
+              New to DigiQ? We will set up your patient profile automatically after OTP verification.
+            </p>
           </div>
 
           <Button
             type="submit"
+            disabled={loading}
+            className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-[14px] font-semibold text-white shadow-[0_10px_24px_-10px_rgba(8,125,229,0.65)] hover:opacity-95"
+            data-testid="button-patient-send-otp"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                Sending OTP...
+              </>
+            ) : (
+              <>
+                Send 6-Digit OTP
+                <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              </>
+            )}
+          </Button>
+        </form>
+      ) : (
+        <form onSubmit={handleVerifyOtp} className="space-y-4">
+          <div className="flex items-center justify-between rounded-xl border border-[#CBEFF3] bg-[#EFFBFC] px-3.5 py-2.5 text-xs text-[#103948]">
+            <span>
+              OTP sent to <strong>{normalizedPhone}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setChallengeId(null);
+                setOtp('');
+                setDevOtpHint(null);
+                setNotice(null);
+                setError(null);
+              }}
+              className="font-bold text-[#0A7D8C] hover:underline"
+            >
+              Change
+            </button>
+          </div>
+
+          {!accountExists && (
+            <div className="space-y-3 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-3.5">
+              <div className="text-xs font-bold text-[#172C83]">
+                First time here — complete your patient profile
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="patient-fullname" className="text-xs font-semibold text-[#172B4D]">
+                  Full Name *
+                </Label>
+                <Input
+                  id="patient-fullname"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Enter your full name"
+                  className="h-10 rounded-xl border-[#CFE4EA] bg-white"
+                  data-testid="input-patient-fullname"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="patient-email" className="text-xs font-semibold text-[#5F6F86]">
+                  Email (optional)
+                </Label>
+                <Input
+                  id="patient-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="h-10 rounded-xl border-[#CFE4EA] bg-white"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="patient-otp" className="text-[13px] font-semibold text-[#172B4D]">
+                6-Digit OTP
+              </Label>
+              <button
+                type="button"
+                disabled={loading || resendCooldown > 0}
+                onClick={() => handleSendOtp()}
+                className="text-xs font-semibold text-[#0A7D8C] disabled:text-[#9AA8C2]"
+              >
+                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+              </button>
+            </div>
+            <Input
+              id="patient-otp"
+              inputMode="numeric"
+              maxLength={6}
+              required
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+              placeholder="Enter 6-digit OTP"
+              className="h-11 rounded-xl border-[#CFE4EA] bg-white font-mono text-base tracking-[0.22em] focus-visible:ring-[#12BFD0]"
+              data-testid="input-patient-otp"
+            />
+            {notice && <p className="text-[11px] text-[#5F6F86]">{notice}</p>}
+            {devOtpHint && (
+              <p
+                className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900"
+                data-testid="patient-login-dev-otp"
+              >
+                Dev Preview OTP: <span className="font-mono font-bold">{devOtpHint}</span>
+              </p>
+            )}
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-[#4A5975]">
+            <Checkbox
+              checked={rememberMe}
+              onCheckedChange={(v) => setRememberMe(Boolean(v))}
+            />
+            Keep me signed in on this device
+          </label>
+
+          <Button
+            type="submit"
+            disabled={loading}
             className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-[14px] font-semibold text-white shadow-[0_10px_24px_-10px_rgba(8,125,229,0.65)] hover:opacity-95"
             data-testid="button-patient-login-submit"
           >
-            Sign in as Patient
-            <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+            {loading ? (
+              <>
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                Verifying...
+              </>
+            ) : (
+              <>
+                {accountExists ? 'Verify & Sign In' : 'Verify & Create Patient Account'}
+                <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              </>
+            )}
           </Button>
         </form>
       )}
@@ -1479,22 +1667,39 @@ export function ClinicLoginPage() {
 export { RegisterClinicPage } from './register-clinic';
 
 export function GuestBookingPage() {
-  const [patientName, setPatientName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [clinicQuery, setClinicQuery] = useState('');
-  const [date, setDate] = useState('');
-  const [submitted, setSubmitted] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [clinics, setClinics] = useState<PublicClinicListItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const onSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    setSubmitted(true);
-  };
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError(null);
+      patientApi
+        .listPublicClinics(searchQuery)
+        .then((res) => {
+          if (active) setClinics(res.clinics);
+        })
+        .catch((err) => {
+          if (active) setError(err?.message || 'Unable to load clinics.');
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }, 200);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery]);
 
   return (
     <PortalCardLayout
       badge="Express Booking"
       title="Patient Guest Booking"
-      subtitle="Book a consultation token quickly without creating an account."
+      subtitle="Select a DigiQ clinic to pick your doctor, view live 30-day slot availability, and generate your queue token via mobile OTP."
       footer={
         <span>
           Have a patient account?{' '}
@@ -1504,96 +1709,80 @@ export function GuestBookingPage() {
         </span>
       }
     >
-      {submitted ? (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800" data-testid="status-guest-booking">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <div className="font-semibold">Guest booking request received</div>
-              <p className="mt-1 text-xs opacity-90">
-                We received your request for {patientName || 'Guest'} ({phone}). SMS / WhatsApp confirmation will be enabled once live clinics are connected.
-              </p>
-            </div>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => setSubmitted(false)} className="mt-3 rounded-lg">
-            Book another visit
-          </Button>
-        </div>
-      ) : (
-        <form onSubmit={onSubmit} className="space-y-3.5">
-          <div className="space-y-1.5">
-            <Label htmlFor="guest-name" className="text-[13px] font-semibold text-[#172B4D]">
-              Patient full name
-            </Label>
+      <div className="space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="guest-clinic-search" className="text-[13px] font-semibold text-[#172B4D]">
+            Find a clinic by name or city
+          </Label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B8594]" />
             <Input
-              id="guest-name"
-              required
-              value={patientName}
-              onChange={(e) => setPatientName(e.target.value)}
-              placeholder="Enter patient name"
-              className="h-10 rounded-xl border-[#D8E2F2] bg-white"
-              data-testid="input-guest-name"
-            />
-          </div>
-
-          <div className="grid gap-3.5 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="guest-phone" className="text-[13px] font-semibold text-[#172B4D]">
-                Mobile number
-              </Label>
-              <Input
-                id="guest-phone"
-                required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+91 98765 43210"
-                className="h-10 rounded-xl border-[#D8E2F2] bg-white"
-                data-testid="input-guest-phone"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="guest-date" className="text-[13px] font-semibold text-[#172B4D]">
-                Preferred date
-              </Label>
-              <Input
-                id="guest-date"
-                type="date"
-                required
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="h-10 rounded-xl border-[#D8E2F2] bg-white"
-                data-testid="input-guest-date"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="guest-clinic" className="text-[13px] font-semibold text-[#172B4D]">
-              Clinic or Doctor name
-            </Label>
-            <Input
-              id="guest-clinic"
-              required
-              value={clinicQuery}
-              onChange={(e) => setClinicQuery(e.target.value)}
-              placeholder="Search clinic or doctor"
-              className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+              id="guest-clinic-search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search clinic name, city, or handle..."
+              className="h-10 rounded-xl border-[#D8E2F2] bg-white pl-10"
               data-testid="input-guest-clinic"
             />
           </div>
+        </div>
 
-          <Button
-            type="submit"
-            className="group mt-1 h-11 w-full rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-[14px] font-semibold text-white hover:opacity-95"
-            data-testid="button-guest-booking-submit"
-          >
-            <CalendarPlus className="mr-1.5 h-4 w-4" />
-            Request Guest Booking
-            <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-          </Button>
-        </form>
-      )}
+        {error && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex items-center justify-center py-8 text-xs text-[#718096]">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#087DE5]" />
+            Loading live clinics...
+          </div>
+        ) : clinics.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#D8E2F2] bg-[#F8FAFE] p-6 text-center text-xs text-[#718096]">
+            No active clinics matched your search. You can also scan a clinic or doctor QR code directly.
+          </div>
+        ) : (
+          <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1" data-testid="guest-clinic-list">
+            {clinics.map((clinic) => (
+              <Link
+                key={clinic.id}
+                href={`/c/${clinic.slug}`}
+                className="group flex items-center justify-between gap-3 rounded-xl border border-[#DCE6F7] bg-white p-3.5 transition-all hover:border-[#315CEB] hover:bg-[#F4F8FF]"
+                data-testid={`guest-clinic-item-${clinic.slug}`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="h-4 w-4 shrink-0 text-[#172C83]" />
+                    <span className="truncate text-sm font-bold text-[#172B4D] group-hover:text-[#315CEB]">
+                      {clinic.clinicName}
+                    </span>
+                    {clinic.clinicType === 'group' && (
+                      <span className="rounded-full bg-[#EAF3FF] px-2 py-0.5 text-[10px] font-bold text-[#172C83]">
+                        {clinic.activeBranchCount} branches
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#5F6F86]">
+                    {clinic.city && (
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="h-3 w-3" />
+                        {clinic.city}
+                        {clinic.state ? `, ${clinic.state}` : ''}
+                      </span>
+                    )}
+                    <span>· {clinic.activeDoctorCount} active doctors</span>
+                  </div>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#EAF3FF] px-2.5 py-1 text-xs font-bold text-[#172C83] group-hover:bg-[#315CEB] group-hover:text-white">
+                  Book
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
     </PortalCardLayout>
   );
 }

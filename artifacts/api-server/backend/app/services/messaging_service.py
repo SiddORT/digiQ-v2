@@ -128,6 +128,16 @@ DEFAULT_CLINIC_PASSWORD_RESET_SMS_BODY = (
     "Valid for {{expiry_minutes}} minutes. If you did not request this, ignore this SMS. - DigiQ Doctors"
 )
 
+DEFAULT_PATIENT_LOGIN_SMS_BODY = (
+    "Your DigiQ Patient Portal sign-in OTP is {{otp}}. "
+    "Valid for {{expiry_minutes}} minutes. Do not share this code with anyone. - DigiQ Doctors"
+)
+
+DEFAULT_PATIENT_GUEST_BOOKING_SMS_BODY = (
+    "Your DigiQ booking verification OTP is {{otp}}. "
+    "Valid for {{expiry_minutes}} minutes. Do not share this code with anyone. - DigiQ Doctors"
+)
+
 DEFAULT_CLINIC_PASSWORD_RESET_EMAIL_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -316,6 +326,26 @@ DEFAULT_TEMPLATES = [
         "body": DEFAULT_CLINIC_PASSWORD_RESET_SMS_BODY,
         "dlt_template_id": "",
         "variables": ["clinic_name", "otp", "expiry_minutes"],
+    },
+    {
+        "channel": "sms",
+        "template_key": "patient_login_otp",
+        "name": "Patient Login OTP",
+        "description": "DLT-approved SMS sent via KIT API with a 6-digit OTP for patient account sign-in.",
+        "subject": None,
+        "body": DEFAULT_PATIENT_LOGIN_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["otp", "expiry_minutes"],
+    },
+    {
+        "channel": "sms",
+        "template_key": "patient_guest_booking_otp",
+        "name": "Patient Guest Booking OTP",
+        "description": "DLT-approved SMS sent via KIT API to verify a guest patient's mobile number before confirming a slot token.",
+        "subject": None,
+        "body": DEFAULT_PATIENT_GUEST_BOOKING_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["otp", "expiry_minutes"],
     },
 ]
 

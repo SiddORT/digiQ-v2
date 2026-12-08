@@ -57,6 +57,8 @@ class Settings:
     csrf_cookie_name: str = "digiq_csrf_token"
     clinic_session_cookie_name: str = "digiq_clinic_session"
     clinic_csrf_cookie_name: str = "digiq_clinic_csrf_token"
+    patient_session_cookie_name: str = "digiq_patient_session"
+    patient_csrf_cookie_name: str = "digiq_patient_csrf_token"
     cookie_secure: bool = field(
         default_factory=lambda: _get_bool_env(
             "DIGIQ_COOKIE_SECURE",

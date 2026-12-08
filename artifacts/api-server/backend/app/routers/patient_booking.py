@@ -1,0 +1,411 @@
+from dataclasses import dataclass
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import get_db
+from app.models import PatientAccount, PatientSession
+from app.security import (
+    ClientMetadata,
+    constant_time_equals,
+    extract_client_metadata,
+    is_secure_request,
+)
+from app.services.patient_booking_service import (
+    PatientBookingError,
+    cancel_patient_booking,
+    create_slot_booking,
+    get_doctor_booking_availability,
+    list_patient_bookings,
+    revoke_patient_session,
+    search_public_clinics,
+    send_guest_booking_otp,
+    send_patient_login_otp,
+    serialize_patient,
+    validate_patient_session_token,
+    verify_guest_booking_otp,
+    verify_patient_login_otp,
+)
+
+router = APIRouter(prefix="/patient", tags=["patient-booking"])
+MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+@dataclass
+class PatientAuthContext:
+    patient: PatientAccount
+    session: PatientSession
+    metadata: ClientMetadata
+
+
+class PatientOtpSendInput(BaseModel):
+    phone: str = Field(..., min_length=10, max_length=24)
+
+
+class PatientOtpVerifyInput(BaseModel):
+    challengeId: str = Field(..., min_length=1, max_length=64)
+    otp: str = Field(..., min_length=4, max_length=10)
+    fullName: str | None = Field(default=None, max_length=160)
+    email: str | None = Field(default=None, max_length=255)
+    rememberMe: bool = True
+
+
+class GuestOtpSendInput(BaseModel):
+    phone: str = Field(..., min_length=10, max_length=24)
+    patientName: str | None = Field(default=None, max_length=160)
+
+
+class GuestOtpVerifyInput(BaseModel):
+    challengeId: str = Field(..., min_length=1, max_length=64)
+    otp: str = Field(..., min_length=4, max_length=10)
+
+
+class CreateSlotBookingInput(BaseModel):
+    branchId: str | None = Field(default=None, max_length=64)
+    bookingDate: str = Field(..., min_length=10, max_length=10)
+    slotId: str = Field(..., min_length=1, max_length=64)
+    patientName: str | None = Field(default=None, max_length=160)
+    patientPhone: str | None = Field(default=None, max_length=24)
+    patientAge: int | None = Field(default=None, ge=0, le=120)
+    patientGender: str | None = Field(default=None, max_length=24)
+    notes: str | None = Field(default=None, max_length=500)
+    guestVerificationToken: str | None = Field(default=None, max_length=256)
+    bookingSource: Literal["qr_guest", "qr_patient", "portal_guest"] | None = None
+
+
+def _error_response(exc: PatientBookingError) -> JSONResponse:
+    body: dict = {
+        "error": exc.message,
+        "code": exc.code,
+    }
+    if exc.retry_after_seconds is not None:
+        body["retryAfterSeconds"] = exc.retry_after_seconds
+    if exc.remaining_attempts is not None:
+        body["remainingAttempts"] = exc.remaining_attempts
+    headers = {}
+    if exc.retry_after_seconds is not None:
+        headers["Retry-After"] = str(exc.retry_after_seconds)
+    return JSONResponse(status_code=exc.status_code, content=body, headers=headers)
+
+
+def _set_patient_cookies(
+    response: Response,
+    *,
+    request: Request,
+    raw_token: str,
+    csrf_token: str,
+    remember_me: bool,
+) -> None:
+    secure = is_secure_request(request)
+    max_age = (
+        settings.session_remember_me_days * 86400
+        if remember_me
+        else settings.session_absolute_timeout_hours * 3600
+    )
+    response.set_cookie(
+        key=settings.patient_session_cookie_name,
+        value=raw_token,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/",
+        max_age=max_age,
+    )
+    response.set_cookie(
+        key=settings.patient_csrf_cookie_name,
+        value=csrf_token,
+        httponly=False,
+        secure=secure,
+        samesite="lax",
+        path="/",
+        max_age=max_age,
+    )
+
+
+def _clear_patient_cookies(response: Response, request: Request) -> None:
+    secure = is_secure_request(request)
+    response.delete_cookie(
+        key=settings.patient_session_cookie_name,
+        path="/",
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+    )
+    response.delete_cookie(
+        key=settings.patient_csrf_cookie_name,
+        path="/",
+        httponly=False,
+        secure=secure,
+        samesite="lax",
+    )
+
+
+def require_patient_session(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PatientAuthContext:
+    metadata = extract_client_metadata(request)
+    raw_token = request.cookies.get(settings.patient_session_cookie_name)
+    if not raw_token:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "Patient sign-in required.", "code": "UNAUTHENTICATED"},
+        )
+    validated = validate_patient_session_token(db, raw_token)
+    if validated is None:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "Patient session is invalid or expired.", "code": "SESSION_INVALID"},
+        )
+    session, patient = validated
+    if request.method.upper() in MUTATING_METHODS:
+        csrf_header = request.headers.get("x-csrf-token")
+        csrf_cookie = request.cookies.get(settings.patient_csrf_cookie_name)
+        if not constant_time_equals(csrf_header, session.csrf_token) or not constant_time_equals(
+            csrf_cookie, session.csrf_token
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "Invalid or missing CSRF token.", "code": "CSRF_INVALID"},
+            )
+    return PatientAuthContext(patient=patient, session=session, metadata=metadata)
+
+
+def optional_patient_session(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> PatientAuthContext | None:
+    raw_token = request.cookies.get(settings.patient_session_cookie_name)
+    if not raw_token:
+        return None
+    validated = validate_patient_session_token(db, raw_token)
+    if validated is None:
+        return None
+    session, patient = validated
+    if request.method.upper() in MUTATING_METHODS:
+        csrf_header = request.headers.get("x-csrf-token")
+        csrf_cookie = request.cookies.get(settings.patient_csrf_cookie_name)
+        if not constant_time_equals(csrf_header, session.csrf_token) or not constant_time_equals(
+            csrf_cookie, session.csrf_token
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "Invalid or missing CSRF token.", "code": "CSRF_INVALID"},
+            )
+    return PatientAuthContext(patient=patient, session=session, metadata=extract_client_metadata(request))
+
+
+# ---------------------------------------------------------------------------
+# Patient Auth Endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.post("/auth/otp/send")
+def patient_send_otp(
+    payload: PatientOtpSendInput,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        return send_patient_login_otp(db, raw_phone=payload.phone, metadata=metadata)
+    except PatientBookingError as exc:
+        return _error_response(exc)
+
+
+@router.post("/auth/otp/verify")
+def patient_verify_otp(
+    payload: PatientOtpVerifyInput,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        patient, session, raw_token = verify_patient_login_otp(
+            db,
+            challenge_id=payload.challengeId,
+            otp=payload.otp,
+            full_name=payload.fullName,
+            email=payload.email,
+            remember_me=payload.rememberMe,
+            metadata=metadata,
+        )
+    except PatientBookingError as exc:
+        return _error_response(exc)
+
+    _set_patient_cookies(
+        response,
+        request=request,
+        raw_token=raw_token,
+        csrf_token=session.csrf_token,
+        remember_me=payload.rememberMe,
+    )
+    return {
+        "patient": serialize_patient(patient),
+        "csrfToken": session.csrf_token,
+        "sessionExpiresAt": session.expires_at.isoformat() if session.expires_at else None,
+        "message": "Signed in successfully.",
+    }
+
+
+@router.get("/auth/me")
+def patient_me(ctx: PatientAuthContext = Depends(require_patient_session)) -> dict:
+    return {
+        "authenticated": True,
+        "patient": serialize_patient(ctx.patient),
+        "csrfToken": ctx.session.csrf_token,
+        "sessionExpiresAt": ctx.session.expires_at.isoformat() if ctx.session.expires_at else None,
+    }
+
+
+@router.post("/auth/logout")
+def patient_logout(
+    request: Request,
+    response: Response,
+    ctx: PatientAuthContext = Depends(require_patient_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    revoke_patient_session(db, ctx.session)
+    _clear_patient_cookies(response, request)
+    return {"message": "Signed out successfully."}
+
+
+@router.get("/bookings")
+def get_my_bookings(
+    scope: Literal["upcoming", "past", "all"] = Query(default="all"),
+    ctx: PatientAuthContext = Depends(require_patient_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    bookings = list_patient_bookings(db, patient=ctx.patient, scope=scope)
+    return {
+        "patient": serialize_patient(ctx.patient),
+        "bookings": bookings,
+        "totalCount": len(bookings),
+    }
+
+
+@router.post("/bookings/{booking_id}/cancel")
+def cancel_my_booking(
+    booking_id: str,
+    ctx: PatientAuthContext = Depends(require_patient_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        booking = cancel_patient_booking(db, patient=ctx.patient, booking_id=booking_id)
+        return {"booking": booking, "message": "Booking cancelled."}
+    except PatientBookingError as exc:
+        return _error_response(exc)
+
+
+# ---------------------------------------------------------------------------
+# Guest OTP Endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.post("/guest/otp/send")
+def guest_send_otp(
+    payload: GuestOtpSendInput,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        return send_guest_booking_otp(
+            db,
+            raw_phone=payload.phone,
+            patient_name=payload.patientName,
+            metadata=metadata,
+        )
+    except PatientBookingError as exc:
+        return _error_response(exc)
+
+
+@router.post("/guest/otp/verify")
+def guest_verify_otp(
+    payload: GuestOtpVerifyInput,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        return verify_guest_booking_otp(
+            db,
+            challenge_id=payload.challengeId,
+            otp=payload.otp,
+            metadata=metadata,
+        )
+    except PatientBookingError as exc:
+        return _error_response(exc)
+
+
+# ---------------------------------------------------------------------------
+# Public Directory, 30-Day Availability & Atomic Slot Booking
+# ---------------------------------------------------------------------------
+
+
+@router.get("/public/clinics")
+def list_public_clinics(
+    search: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=25, ge=1, le=50),
+    db: Session = Depends(get_db),
+) -> dict:
+    clinics = search_public_clinics(db, search=search, limit=limit)
+    return {"clinics": clinics, "totalCount": len(clinics)}
+
+
+@router.get("/public/{slug}/doctors/{doctor_id}/availability")
+def public_doctor_booking_availability(
+    slug: str,
+    doctor_id: str,
+    branch: str | None = Query(default=None, max_length=64),
+    days: int = Query(default=31, ge=1, le=31),
+    db: Session = Depends(get_db),
+):
+    try:
+        return get_doctor_booking_availability(
+            db,
+            slug=slug,
+            doctor_id=doctor_id,
+            branch_id_raw=branch,
+            days_count=days,
+        )
+    except PatientBookingError as exc:
+        return _error_response(exc)
+
+
+@router.post("/public/{slug}/doctors/{doctor_id}/book", status_code=201)
+def public_create_slot_booking(
+    slug: str,
+    doctor_id: str,
+    payload: CreateSlotBookingInput,
+    patient_ctx: PatientAuthContext | None = Depends(optional_patient_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        booking = create_slot_booking(
+            db,
+            slug=slug,
+            doctor_id=doctor_id,
+            branch_id_raw=payload.branchId,
+            booking_date_raw=payload.bookingDate,
+            slot_id_raw=payload.slotId,
+            patient_name_raw=payload.patientName,
+            patient_phone_raw=payload.patientPhone,
+            patient_age=payload.patientAge,
+            patient_gender=payload.patientGender,
+            notes=payload.notes,
+            guest_verification_token=payload.guestVerificationToken,
+            signed_in_patient=patient_ctx.patient if patient_ctx else None,
+            booking_source_hint=payload.bookingSource,
+        )
+        return {
+            "booking": booking,
+            "message": f"Token {booking['tokenCode']} confirmed.",
+        }
+    except PatientBookingError as exc:
+        return _error_response(exc)

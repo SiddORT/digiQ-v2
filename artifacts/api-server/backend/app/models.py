@@ -669,3 +669,198 @@ class CommunicationLog(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
     )
+
+
+class PatientAccount(Base):
+    __tablename__ = "patient_accounts"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'suspended')", name="ck_patient_accounts_status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    phone: Mapped[str] = mapped_column(String(24), unique=True, nullable=False, index=True)
+    full_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    gender: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    age: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active", index=True
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    sessions: Mapped[list["PatientSession"]] = relationship(
+        "PatientSession", back_populates="patient", cascade="all, delete-orphan"
+    )
+    bookings: Mapped[list["QueueBooking"]] = relationship(
+        "QueueBooking", back_populates="patient"
+    )
+
+
+class PatientSession(Base):
+    __tablename__ = "patient_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    patient_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("patient_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    csrf_token: Mapped[str] = mapped_column(String(128), nullable=False)
+    remember_me: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
+    device_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    browser: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    operating_system: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+
+    patient: Mapped["PatientAccount"] = relationship("PatientAccount", back_populates="sessions")
+
+
+class PatientOtpChallenge(Base):
+    __tablename__ = "patient_otp_challenges"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('patient_login', 'guest_booking')",
+            name="ck_patient_otp_challenges_purpose",
+        ),
+        Index("ix_patient_otp_phone_purpose_created", "phone", "purpose", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    phone: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    otp_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verification_token_hash: Mapped[str | None] = mapped_column(
+        String(128), unique=True, nullable=True, index=True
+    )
+    verification_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+
+
+class QueueBooking(Base):
+    __tablename__ = "queue_bookings"
+    __table_args__ = (
+        CheckConstraint(
+            "booking_source IN ('qr_guest', 'qr_patient', 'portal_guest', 'walk_in', 'phone')",
+            name="ck_queue_bookings_source",
+        ),
+        CheckConstraint(
+            "status IN ('booked', 'checked_in', 'in_consultation', 'completed', 'missed', 'cancelled', 'no_show')",
+            name="ck_queue_bookings_status",
+        ),
+        Index(
+            "ix_queue_bookings_slot_lookup",
+            "doctor_id",
+            "branch_id",
+            "booking_date",
+            "slot_start_time",
+            "slot_end_time",
+        ),
+        Index("ix_queue_bookings_clinic_date_status", "clinic_id", "booking_date", "status"),
+        Index("ix_queue_bookings_patient_date", "patient_id", "booking_date"),
+        Index("ix_queue_bookings_phone_date", "patient_phone", "booking_date"),
+        Index(
+            "uq_queue_bookings_token_no_branch",
+            "doctor_id",
+            "booking_date",
+            "slot_start_time",
+            "token_number",
+            unique=True,
+            postgresql_where=text("branch_id IS NULL"),
+        ),
+        Index(
+            "uq_queue_bookings_token_with_branch",
+            "doctor_id",
+            "branch_id",
+            "booking_date",
+            "slot_start_time",
+            "token_number",
+            unique=True,
+            postgresql_where=text("branch_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    doctor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctors.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    slot_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctor_slots.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    patient_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("patient_accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    booking_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    slot_start_time: Mapped[str] = mapped_column(String(10), nullable=False)
+    slot_end_time: Mapped[str] = mapped_column(String(10), nullable=False)
+    slot_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    token_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    token_code: Mapped[str] = mapped_column(String(24), nullable=False)
+    queue_position: Mapped[int] = mapped_column(Integer, nullable=False)
+    booking_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="qr_guest", server_default="qr_guest"
+    )
+    patient_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    patient_phone: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    patient_age: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    patient_gender: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    avg_consultation_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=15, server_default="15"
+    )
+    tentative_time: Mapped[str] = mapped_column(String(10), nullable=False)
+    recommended_arrival_time: Mapped[str] = mapped_column(String(10), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="booked", server_default="booked", index=True
+    )
+    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    called_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")
+    doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor")
+    slot: Mapped["ClinicDoctorSlot | None"] = relationship("ClinicDoctorSlot")
+    patient: Mapped["PatientAccount | None"] = relationship("PatientAccount", back_populates="bookings")
