@@ -1,8 +1,9 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -465,6 +466,81 @@ class ClinicDoctor(Base):
     specialization_ref: Mapped["DoctorSpecialization | None"] = relationship(
         "DoctorSpecialization", back_populates="doctors"
     )
+    slots: Mapped[list["ClinicDoctorSlot"]] = relationship(
+        "ClinicDoctorSlot",
+        back_populates="doctor",
+        cascade="all, delete-orphan",
+        order_by="ClinicDoctorSlot.display_order, ClinicDoctorSlot.start_time",
+    )
+    unavailabilities: Mapped[list["ClinicDoctorUnavailability"]] = relationship(
+        "ClinicDoctorUnavailability",
+        back_populates="doctor",
+        cascade="all, delete-orphan",
+        order_by="ClinicDoctorUnavailability.unavailable_date, ClinicDoctorUnavailability.slot_start_time",
+    )
+
+
+class ClinicDoctorSlot(Base):
+    __tablename__ = "clinic_doctor_slots"
+    __table_args__ = (
+        CheckConstraint(
+            "day_of_week IN ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')",
+            name="ck_clinic_doctor_slots_day_of_week",
+        ),
+        Index("ix_clinic_doctor_slots_doctor_day_start", "doctor_id", "day_of_week", "start_time"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    doctor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctors.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    day_of_week: Mapped[str] = mapped_column(String(10), nullable=False)
+    start_time: Mapped[str] = mapped_column(String(10), nullable=False)
+    end_time: Mapped[str] = mapped_column(String(10), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor", back_populates="slots")
+    unavailabilities: Mapped[list["ClinicDoctorUnavailability"]] = relationship(
+        "ClinicDoctorUnavailability", back_populates="slot", cascade="all, delete-orphan"
+    )
+
+
+class ClinicDoctorUnavailability(Base):
+    __tablename__ = "clinic_doctor_unavailabilities"
+    __table_args__ = (
+        Index("ix_clinic_doctor_unavailabilities_doctor_date", "doctor_id", "unavailable_date"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    doctor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctors.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    unavailable_date: Mapped[date] = mapped_column(Date, nullable=False)
+    slot_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctor_slots.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    slot_start_time: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    slot_end_time: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    slot_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    is_full_day: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+
+    doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor", back_populates="unavailabilities")
+    slot: Mapped["ClinicDoctorSlot | None"] = relationship("ClinicDoctorSlot", back_populates="unavailabilities")
 
 
 class ClinicRegistrationOtpChallenge(Base):

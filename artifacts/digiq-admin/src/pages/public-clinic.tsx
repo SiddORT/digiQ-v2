@@ -3,7 +3,10 @@ import { Link, useParams, useSearch } from 'wouter';
 import {
   ArrowLeft,
   Building2,
+  Calendar,
+  CalendarOff,
   CalendarPlus,
+  CheckCircle2,
   Clock,
   IndianRupee,
   Loader2,
@@ -14,6 +17,11 @@ import {
 import { DigiQLogo } from '@/components/brand-logo';
 import { Button } from '@/components/ui/button';
 import { clinicApi, type PublicClinicResponse } from '@/lib/clinic-api';
+import {
+  formatIsoDateShort,
+  formatSlotRange,
+  summarizeUniqueSlotWindows,
+} from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
 
 export default function PublicClinicPage() {
@@ -191,66 +199,158 @@ export default function PublicClinicPage() {
                 </div>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
-                  {data.doctors.map((doc) => (
-                    <div
-                      key={doc.id}
-                      className="flex flex-col justify-between rounded-2xl border border-[#E6ECF7] bg-white p-5 shadow-sm"
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-3">
-                            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#EAF3FF] text-[#172C83]">
-                              <Stethoscope className="h-5 w-5" />
-                            </span>
-                            <div>
-                              <h3 className="font-bold text-[#172B4D]">{doc.fullName}</h3>
-                              <p className="text-xs font-semibold text-[#315CEB]">
-                                {doc.specialization}
-                              </p>
+                  {data.doctors.map((doc) => {
+                    const slotWindows = summarizeUniqueSlotWindows(doc.slots || []);
+                    const nextUnavail = doc.upcomingUnavailabilities?.[0] ?? null;
+                    return (
+                      <div
+                        key={doc.id}
+                        className="flex flex-col justify-between rounded-2xl border border-[#E6ECF7] bg-white p-5 shadow-sm transition-shadow hover:shadow-md"
+                        data-testid={`public-clinic-doctor-${doc.id}`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-3">
+                              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#EAF3FF] text-[#172C83]">
+                                <Stethoscope className="h-5 w-5" />
+                              </span>
+                              <div>
+                                <Link
+                                  href={`/c/${data.clinic.slug}/doctors/${doc.id}`}
+                                  className="font-bold text-[#172B4D] hover:text-[#315CEB]"
+                                >
+                                  {doc.fullName}
+                                </Link>
+                                <p className="text-xs font-semibold text-[#315CEB]">
+                                  {doc.specialization}
+                                </p>
+                              </div>
                             </div>
+                            {doc.consultationFee != null && (
+                              <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
+                                <IndianRupee className="h-3 w-3" />
+                                {doc.consultationFee}
+                              </span>
+                            )}
                           </div>
-                          {doc.consultationFee != null && (
-                            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
-                              <IndianRupee className="h-3 w-3" />
-                              {doc.consultationFee}
-                            </span>
+
+                          {/* Today Availability Status */}
+                          {doc.todayAvailability && (
+                            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold',
+                                  doc.todayAvailability.status === 'available'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : doc.todayAvailability.status === 'partial_unavailable'
+                                      ? 'bg-amber-50 text-amber-700'
+                                      : doc.todayAvailability.status === 'unavailable_today'
+                                        ? 'bg-rose-50 text-rose-700'
+                                        : 'bg-[#F4F7FC] text-[#718096]',
+                                )}
+                              >
+                                {doc.todayAvailability.status === 'available' ? (
+                                  <CheckCircle2 className="h-3 w-3" />
+                                ) : (
+                                  <CalendarOff className="h-3 w-3" />
+                                )}
+                                {doc.todayAvailability.label}
+                              </span>
+                              {nextUnavail && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50/70 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                                  Leave: {formatIsoDateShort(nextUnavail.date)}
+                                  {nextUnavail.isFullDay ? ' (Full day)' : ''}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {doc.qualification && (
+                            <p className="mt-2.5 text-xs text-[#4A5975]">{doc.qualification}</p>
+                          )}
+                          {doc.bio && (
+                            <p className="mt-1.5 line-clamp-2 text-xs text-[#718096]">{doc.bio}</p>
+                          )}
+
+                          {/* Working Days & Predefined Slots */}
+                          {(doc.clinicDays?.length > 0 || slotWindows.length > 0) && (
+                            <div className="mt-3 space-y-1.5 rounded-xl bg-[#F8FAFE] p-2.5 text-[11px]">
+                              {doc.clinicDays?.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <Calendar className="mr-0.5 h-3 w-3 text-[#315CEB]" />
+                                  {doc.clinicDays.map((day) => (
+                                    <span
+                                      key={day}
+                                      className="rounded bg-[#EAF3FF] px-1.5 py-0.5 font-bold text-[#172C83]"
+                                    >
+                                      {day}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {slotWindows.length > 0 ? (
+                                <div className="flex flex-wrap gap-1.5 text-[#4A5975]">
+                                  {slotWindows.slice(0, 3).map((win) => (
+                                    <span
+                                      key={win}
+                                      className="inline-flex items-center gap-1 rounded border border-[#E2EBF8] bg-white px-2 py-0.5 font-medium"
+                                    >
+                                      <Clock className="h-2.5 w-2.5 text-[#315CEB]" />
+                                      {win}
+                                    </span>
+                                  ))}
+                                  {slotWindows.length > 3 && (
+                                    <span className="px-1 py-0.5 text-[#718096]">
+                                      +{slotWindows.length - 3} more
+                                    </span>
+                                  )}
+                                </div>
+                              ) : doc.clinicStartTime && doc.clinicEndTime ? (
+                                <div className="inline-flex items-center gap-1 text-[#4A5975]">
+                                  <Clock className="h-3 w-3 text-[#315CEB]" />
+                                  {formatSlotRange(doc.clinicStartTime, doc.clinicEndTime)}
+                                </div>
+                              ) : null}
+                            </div>
                           )}
                         </div>
 
-                        {doc.qualification && (
-                          <p className="mt-2.5 text-xs text-[#4A5975]">{doc.qualification}</p>
-                        )}
-                        {doc.bio && (
-                          <p className="mt-1.5 line-clamp-2 text-xs text-[#718096]">{doc.bio}</p>
-                        )}
-                      </div>
-
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5FB] pt-3 text-[11px] text-[#718096]">
-                        <div className="flex flex-wrap items-center gap-3">
-                          {doc.experienceYears != null && (
-                            <span>{doc.experienceYears} yrs exp</span>
-                          )}
-                          {doc.avgConsultationMinutes != null && (
-                            <span className="inline-flex items-center gap-1">
-                              <Clock className="h-3 w-3" />~{doc.avgConsultationMinutes} min
-                            </span>
-                          )}
-                          {doc.branchName && (
-                            <span className="inline-flex items-center gap-1 text-[#172C83]">
-                              <MapPin className="h-3 w-3" />
-                              {doc.branchName}
-                            </span>
-                          )}
+                        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5FB] pt-3 text-[11px] text-[#718096]">
+                          <div className="flex flex-wrap items-center gap-3">
+                            {doc.experienceYears != null && (
+                              <span>{doc.experienceYears} yrs exp</span>
+                            )}
+                            {doc.avgConsultationMinutes != null && (
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="h-3 w-3" />~{doc.avgConsultationMinutes} min
+                              </span>
+                            )}
+                            {doc.branchName && (
+                              <span className="inline-flex items-center gap-1 text-[#172C83]">
+                                <MapPin className="h-3 w-3" />
+                                {doc.branchName}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <Link
+                              href={`/c/${data.clinic.slug}/doctors/${doc.id}`}
+                              className="font-semibold text-[#172C83] hover:text-[#315CEB]"
+                              data-testid={`link-doctor-schedule-${doc.id}`}
+                            >
+                              Schedule →
+                            </Link>
+                            <Link
+                              href="/guest-booking"
+                              className="font-semibold text-[#315CEB] hover:text-[#172C83]"
+                            >
+                              Book →
+                            </Link>
+                          </div>
                         </div>
-                        <Link
-                          href="/guest-booking"
-                          className="font-semibold text-[#315CEB] hover:text-[#172C83]"
-                        >
-                          Book →
-                        </Link>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>

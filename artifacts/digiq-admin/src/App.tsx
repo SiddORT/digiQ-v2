@@ -29,6 +29,7 @@ import ModuleShellPage from '@/pages/module-shell';
 import ClinicPortalPage from '@/pages/clinic-portal';
 import ClinicResetPasswordPage from '@/pages/clinic-reset-password';
 import PublicClinicPage from '@/pages/public-clinic';
+import PublicDoctorPage from '@/pages/public-doctor';
 
 import ClinicsPage from '@/pages/clinics';
 import DoctorsPage from '@/pages/doctors';
@@ -86,6 +87,7 @@ function Router() {
         <Route path="/clinic-reset-password" component={ClinicResetPasswordPage} />
         <Route path="/clinic-portal" component={ClinicPortalPage} />
         <Route path="/clinic-portal/:section" component={ClinicPortalPage} />
+        <Route path="/c/:slug/doctors/:doctorId" component={PublicDoctorPage} />
         <Route path="/c/:slug" component={PublicClinicPage} />
         <Route path="/register-clinic" component={RegisterClinicPage} />
         <Route path="/guest-booking" component={GuestBookingPage} />

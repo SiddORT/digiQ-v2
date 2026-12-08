@@ -3,6 +3,52 @@ const REG_API = `${import.meta.env.BASE_URL}api/clinic-registration`;
 const CLINIC_CSRF_COOKIE = 'digiq_clinic_csrf_token';
 
 export type ClinicType = 'individual' | 'group';
+export type DayOfWeek = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
+
+export const DAYS_OF_WEEK: DayOfWeek[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+export interface DoctorSlot {
+  id: string;
+  dayOfWeek: DayOfWeek;
+  startTime: string;
+  endTime: string;
+  label: string | null;
+  displayOrder: number;
+}
+
+export interface DoctorSlotPayload {
+  id?: string | null;
+  dayOfWeek: DayOfWeek;
+  startTime: string;
+  endTime: string;
+  label?: string | null;
+}
+
+export interface DoctorUnavailability {
+  id: string;
+  doctorId: string;
+  date: string;
+  isFullDay: boolean;
+  slotId: string | null;
+  slotStartTime: string | null;
+  slotEndTime: string | null;
+  slotLabel: string | null;
+  reason: string | null;
+  createdAt: string | null;
+}
+
+export interface DoctorUnavailabilityPayload {
+  date: string;
+  isFullDay: boolean;
+  slotIds?: string[];
+  reason?: string | null;
+}
+
+export interface TodayAvailability {
+  status: 'available' | 'partial_unavailable' | 'unavailable_today' | 'off_today';
+  label: string;
+  reason: string | null;
+}
 
 export interface ClinicProfile {
   id: string;
@@ -52,6 +98,14 @@ export interface ClinicDoctor {
   avgConsultationMinutes: number | null;
   bio: string | null;
   status: 'active' | 'inactive';
+  clinicDays: DayOfWeek[];
+  clinicStartTime: string | null;
+  clinicEndTime: string | null;
+  slots: DoctorSlot[];
+  upcomingUnavailabilities: DoctorUnavailability[];
+  todayAvailability: TodayAvailability;
+  doctorSharePath: string | null;
+  doctorShareUrl: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -69,6 +123,10 @@ export interface DoctorPayload {
   bio?: string | null;
   branchId?: string | null;
   status: 'active' | 'inactive';
+  clinicDays?: DayOfWeek[] | null;
+  clinicStartTime?: string | null;
+  clinicEndTime?: string | null;
+  slots?: DoctorSlotPayload[] | null;
 }
 
 export interface ClinicBranch {
@@ -126,6 +184,26 @@ export interface PincodeLookupResponse {
   cities: string[];
 }
 
+export interface PublicDoctorSummary {
+  id: string;
+  fullName: string;
+  specialization: string;
+  qualification: string | null;
+  experienceYears: number | null;
+  consultationFee: number | null;
+  avgConsultationMinutes: number | null;
+  bio: string | null;
+  branchId: string | null;
+  branchName: string | null;
+  clinicDays: DayOfWeek[];
+  clinicStartTime: string | null;
+  clinicEndTime: string | null;
+  slots: DoctorSlot[];
+  upcomingUnavailabilities: DoctorUnavailability[];
+  todayAvailability: TodayAvailability;
+  doctorSharePath: string;
+}
+
 export interface PublicClinicResponse {
   clinic: {
     clinicName: string;
@@ -141,18 +219,44 @@ export interface PublicClinicResponse {
   };
   selectedBranchId: string | null;
   branches: ClinicBranch[];
-  doctors: Array<{
-    id: string;
-    fullName: string;
-    specialization: string;
-    qualification: string | null;
-    experienceYears: number | null;
-    consultationFee: number | null;
-    avgConsultationMinutes: number | null;
-    bio: string | null;
-    branchId: string | null;
-    branchName: string | null;
-  }>;
+  doctors: PublicDoctorSummary[];
+}
+
+export interface PublicDoctorUpcomingDaySlot {
+  id: string;
+  dayOfWeek: DayOfWeek;
+  startTime: string;
+  endTime: string;
+  label: string | null;
+  isUnavailable: boolean;
+  unavailabilityReason: string | null;
+}
+
+export interface PublicDoctorUpcomingDay {
+  date: string;
+  dayOfWeek: DayOfWeek;
+  isToday: boolean;
+  isWorkingDay: boolean;
+  isFullDayUnavailable: boolean;
+  unavailabilityReason: string | null;
+  slots: PublicDoctorUpcomingDaySlot[];
+}
+
+export interface PublicDoctorResponse {
+  clinic: PublicClinicResponse['clinic'];
+  branch: ClinicBranch | null;
+  doctor: PublicDoctorSummary;
+  upcomingDays: PublicDoctorUpcomingDay[];
+}
+
+export interface DoctorQrResponse {
+  clinicName: string;
+  slug: string;
+  clinicType: ClinicType;
+  doctor: ClinicDoctor;
+  branch: ClinicBranch | null;
+  shareUrl: string;
+  tagline: string;
 }
 
 export class ClinicApiError extends Error {
@@ -255,6 +359,34 @@ export const clinicApi = {
       method: 'DELETE',
     }),
 
+  listDoctorUnavailabilities: (doctorId: string, includePast = false) => {
+    const qs = includePast ? '?includePast=true' : '';
+    return clinicFetch<{
+      doctorId: string;
+      unavailabilities: DoctorUnavailability[];
+    }>(`/doctors/${encodeURIComponent(doctorId)}/unavailabilities${qs}`);
+  },
+
+  createDoctorUnavailability: (doctorId: string, payload: DoctorUnavailabilityPayload) =>
+    clinicFetch<{ created: DoctorUnavailability[]; doctor: ClinicDoctor }>(
+      `/doctors/${encodeURIComponent(doctorId)}/unavailabilities`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteDoctorUnavailability: (doctorId: string, unavailabilityId: string) =>
+    clinicFetch<{ deleted: boolean; id: string; doctor: ClinicDoctor }>(
+      `/doctors/${encodeURIComponent(doctorId)}/unavailabilities/${encodeURIComponent(unavailabilityId)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
+
+  getDoctorQrInfo: (doctorId: string) =>
+    clinicFetch<DoctorQrResponse>(`/doctors/${encodeURIComponent(doctorId)}/qr`),
+
   listBranches: () =>
     clinicFetch<{
       clinicType: ClinicType;
@@ -289,6 +421,11 @@ export const clinicApi = {
     const qs = branchId ? `?branch=${encodeURIComponent(branchId)}` : '';
     return clinicFetch<PublicClinicResponse>(`/public/${encodeURIComponent(slug)}${qs}`);
   },
+
+  getPublicDoctor: (slug: string, doctorId: string) =>
+    clinicFetch<PublicDoctorResponse>(
+      `/public/${encodeURIComponent(slug)}/doctors/${encodeURIComponent(doctorId)}`,
+    ),
 
   lookupPincode: (pincode: string) =>
     clinicFetch<PincodeLookupResponse>(`/pincode/${encodeURIComponent(pincode)}`, {}, REG_API),

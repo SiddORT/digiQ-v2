@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  Building2,
+  Calendar,
   Check,
   Copy,
   Download,
@@ -9,6 +11,7 @@ import {
   MapPin,
   QrCode,
   Sparkles,
+  Stethoscope,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,16 +25,26 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
-import type { ClinicBranch, ClinicProfile } from '@/lib/clinic-api';
+import type { ClinicBranch, ClinicDoctor, ClinicProfile } from '@/lib/clinic-api';
+import { slugifyFilename } from '@/lib/schedule-utils';
 import { DigiQMark } from '@/components/brand-logo';
 
 interface ClinicQrCardProps {
   clinic: ClinicProfile;
   branches: ClinicBranch[];
+  doctors: ClinicDoctor[];
   activeDoctorCount: number;
+  lockedDoctor?: ClinicDoctor | null;
+  initialDoctorId?: string | null;
 }
 
 type PosterTheme = 'navy' | 'light';
+type QrTargetMode = 'clinic' | 'doctor';
+
+const DEFAULT_CLINIC_PROMPT =
+  'Scan to view doctors, book an appointment & join the live queue';
+const DEFAULT_DOCTOR_PROMPT =
+  'Scan to view weekly slots, live availability & book with this doctor';
 
 function formatAddress(
   clinic: ClinicProfile,
@@ -98,42 +111,111 @@ function roundRectPath(
 export function ClinicQrCard({
   clinic,
   branches,
+  doctors,
   activeDoctorCount,
+  lockedDoctor = null,
+  initialDoctorId = null,
 }: ClinicQrCardProps) {
+  const [targetMode, setTargetMode] = useState<QrTargetMode>(
+    lockedDoctor || initialDoctorId ? 'doctor' : 'clinic',
+  );
+  const [selectedDoctorId, setSelectedDoctorId] = useState<string>(
+    lockedDoctor?.id || initialDoctorId || doctors[0]?.id || '',
+  );
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
   const [theme, setTheme] = useState<PosterTheme>('navy');
   const [showAddress, setShowAddress] = useState(true);
   const [scanPrompt, setScanPrompt] = useState(
-    'Scan to view doctors, book an appointment & join the live queue',
+    lockedDoctor || initialDoctorId ? DEFAULT_DOCTOR_PROMPT : DEFAULT_CLINIC_PROMPT,
   );
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
-  const selectedBranch = useMemo(
-    () => branches.find((b) => b.id === selectedBranchId) ?? null,
-    [branches, selectedBranchId],
-  );
+  useEffect(() => {
+    if (lockedDoctor) {
+      setTargetMode('doctor');
+      setSelectedDoctorId(lockedDoctor.id);
+      setScanPrompt(DEFAULT_DOCTOR_PROMPT);
+    }
+  }, [lockedDoctor]);
+
+  useEffect(() => {
+    if (!lockedDoctor && initialDoctorId) {
+      setTargetMode('doctor');
+      setSelectedDoctorId(initialDoctorId);
+      setScanPrompt((prev) =>
+        prev === DEFAULT_CLINIC_PROMPT ? DEFAULT_DOCTOR_PROMPT : prev,
+      );
+    }
+  }, [initialDoctorId, lockedDoctor]);
+
+  useEffect(() => {
+    if (targetMode === 'doctor' && !selectedDoctorId && doctors.length > 0) {
+      setSelectedDoctorId(doctors[0].id);
+    }
+  }, [targetMode, selectedDoctorId, doctors]);
+
+  const activeDoctor = useMemo(() => {
+    if (lockedDoctor) return lockedDoctor;
+    if (targetMode !== 'doctor') return null;
+    return doctors.find((d) => d.id === selectedDoctorId) ?? doctors[0] ?? null;
+  }, [lockedDoctor, targetMode, doctors, selectedDoctorId]);
+
+  const isDoctorMode = Boolean(activeDoctor) && (Boolean(lockedDoctor) || targetMode === 'doctor');
+
+  const selectedBranch = useMemo(() => {
+    if (isDoctorMode && activeDoctor?.branchId) {
+      return branches.find((b) => b.id === activeDoctor.branchId) ?? null;
+    }
+    if (isDoctorMode) return null;
+    return branches.find((b) => b.id === selectedBranchId) ?? null;
+  }, [branches, selectedBranchId, isDoctorMode, activeDoctor]);
 
   const shareUrl = useMemo(() => {
     const origin =
       typeof window !== 'undefined' ? window.location.origin : 'https://app.digi-q.in';
     const basePrefix = import.meta.env.BASE_URL.replace(/\/$/, '');
+    if (isDoctorMode && activeDoctor) {
+      return `${origin}${basePrefix}/c/${clinic.slug}/doctors/${encodeURIComponent(activeDoctor.id)}`;
+    }
     const path = `${basePrefix}/c/${clinic.slug}`;
     if (selectedBranch) {
       return `${origin}${path}?branch=${encodeURIComponent(selectedBranch.id)}`;
     }
     return `${origin}${path}`;
-  }, [clinic.slug, selectedBranch]);
+  }, [clinic.slug, selectedBranch, isDoctorMode, activeDoctor]);
 
-  const publicRelativeHref = selectedBranch
-    ? `${import.meta.env.BASE_URL}c/${clinic.slug}?branch=${encodeURIComponent(selectedBranch.id)}`
-    : `${import.meta.env.BASE_URL}c/${clinic.slug}`;
+  const publicRelativeHref =
+    isDoctorMode && activeDoctor
+      ? `${import.meta.env.BASE_URL}c/${clinic.slug}/doctors/${encodeURIComponent(activeDoctor.id)}`
+      : selectedBranch
+        ? `${import.meta.env.BASE_URL}c/${clinic.slug}?branch=${encodeURIComponent(selectedBranch.id)}`
+        : `${import.meta.env.BASE_URL}c/${clinic.slug}`;
+
+  const shortDisplayPath =
+    isDoctorMode && activeDoctor
+      ? `/c/${clinic.slug}/doctors/${activeDoctor.id.slice(0, 8)}…`
+      : `/c/${clinic.slug}`;
 
   const addressText = useMemo(
     () => formatAddress(clinic, selectedBranch),
     [clinic, selectedBranch],
   );
+
+  function handleSwitchMode(nextMode: QrTargetMode) {
+    setTargetMode(nextMode);
+    if (nextMode === 'doctor') {
+      if (!selectedDoctorId && doctors.length > 0) {
+        setSelectedDoctorId(doctors[0].id);
+      }
+      if (scanPrompt === DEFAULT_CLINIC_PROMPT) {
+        setScanPrompt(DEFAULT_DOCTOR_PROMPT);
+      }
+    } else if (scanPrompt === DEFAULT_DOCTOR_PROMPT) {
+      setScanPrompt(DEFAULT_CLINIC_PROMPT);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -167,6 +249,16 @@ export function ClinicQrCard({
     }
   }
 
+  function buildDownloadBaseName(): string {
+    if (isDoctorMode && activeDoctor) {
+      return `${clinic.slug}-${slugifyFilename(activeDoctor.fullName)}-digiq-qr`;
+    }
+    const suffix = selectedBranch?.branchCode
+      ? `-${selectedBranch.branchCode.toLowerCase()}`
+      : '';
+    return `${clinic.slug}${suffix}-digiq-qr`;
+  }
+
   async function handleDownloadSvg() {
     const svg = await QRCode.toString(shareUrl, {
       type: 'svg',
@@ -181,11 +273,8 @@ export function ClinicQrCard({
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    const suffix = selectedBranch?.branchCode
-      ? `-${selectedBranch.branchCode.toLowerCase()}`
-      : '';
     a.href = url;
-    a.download = `${clinic.slug}${suffix}-digiq-qr.svg`;
+    a.download = `${buildDownloadBaseName()}.svg`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -217,7 +306,6 @@ export function ClinicQrCard({
       } else {
         ctx.fillStyle = '#F4F7FC';
         ctx.fillRect(0, 0, width, height);
-        // Top accent bar
         const topGrad = ctx.createLinearGradient(0, 0, width, 0);
         topGrad.addColorStop(0, '#172C83');
         topGrad.addColorStop(0.55, '#315CEB');
@@ -242,53 +330,89 @@ export function ClinicQrCard({
 
       // Header band inside card
       ctx.save();
-      roundRectPath(ctx, cardX, cardY, cardW, 210, 40);
+      roundRectPath(ctx, cardX, cardY, cardW, 200, 40);
       ctx.clip();
-      const headGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + 210);
+      const headGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + 200);
       headGrad.addColorStop(0, '#172C83');
       headGrad.addColorStop(0.6, '#315CEB');
       headGrad.addColorStop(1, '#087DE5');
       ctx.fillStyle = headGrad;
-      ctx.fillRect(cardX, cardY, cardW, 210);
+      ctx.fillRect(cardX, cardY, cardW, 200);
       ctx.restore();
 
       // DigiQ Header Brand text
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.font = '800 54px Inter, system-ui, -apple-system, sans-serif';
-      ctx.fillText('DigiQ', width / 2, cardY + 96);
+      ctx.fillText('DigiQ', width / 2, cardY + 92);
       ctx.fillStyle = 'rgba(255,255,255,0.88)';
       ctx.font = '600 22px Inter, system-ui, -apple-system, sans-serif';
-      ctx.fillText('KNOW. PLAN. ARRIVE. CONSULT.', width / 2, cardY + 146);
+      ctx.fillText('KNOW. PLAN. ARRIVE. CONSULT.', width / 2, cardY + 142);
 
-      // Clinic Name
-      ctx.fillStyle = '#172B4D';
-      ctx.font = '800 48px Inter, system-ui, -apple-system, sans-serif';
-      const nameLines = wrapCanvasText(ctx, clinic.clinicName, cardW - 120).slice(0, 2);
-      let cursorY = cardY + 290;
-      for (const line of nameLines) {
-        ctx.fillText(line, width / 2, cursorY);
-        cursorY += 56;
-      }
+      let cursorY = cardY + 275;
 
-      // Optional Branch pill
-      if (selectedBranch) {
-        ctx.font = '700 26px Inter, system-ui, -apple-system, sans-serif';
-        const branchLabel = `${selectedBranch.branchName} · ${selectedBranch.city}`;
-        const pillW = Math.min(cardW - 140, ctx.measureText(branchLabel).width + 64);
+      if (isDoctorMode && activeDoctor) {
+        // Doctor Name
+        ctx.fillStyle = '#172B4D';
+        ctx.font = '800 46px Inter, system-ui, -apple-system, sans-serif';
+        const docLines = wrapCanvasText(ctx, activeDoctor.fullName, cardW - 120).slice(0, 2);
+        for (const line of docLines) {
+          ctx.fillText(line, width / 2, cursorY);
+          cursorY += 54;
+        }
+
+        // Specialization + Qualification pill
+        const specLabel = activeDoctor.qualification
+          ? `${activeDoctor.specialization} · ${activeDoctor.qualification}`
+          : activeDoctor.specialization;
+        ctx.font = '700 24px Inter, system-ui, -apple-system, sans-serif';
+        const pillW = Math.min(cardW - 140, ctx.measureText(specLabel).width + 64);
         const pillX = (width - pillW) / 2;
-        const pillY = cursorY - 12;
-        roundRectPath(ctx, pillX, pillY, pillW, 50, 25);
+        const pillY = cursorY - 14;
+        roundRectPath(ctx, pillX, pillY, pillW, 46, 23);
         ctx.fillStyle = '#EAF3FF';
         ctx.fill();
         ctx.fillStyle = '#172C83';
-        ctx.fillText(branchLabel, width / 2, pillY + 34);
-        cursorY += 64;
+        ctx.fillText(specLabel, width / 2, pillY + 31);
+        cursorY += 54;
+
+        // Clinic name subline
+        ctx.fillStyle = '#4A5975';
+        ctx.font = '600 24px Inter, system-ui, -apple-system, sans-serif';
+        const clinicSub = selectedBranch
+          ? `${clinic.clinicName} — ${selectedBranch.branchName}`
+          : clinic.clinicName;
+        ctx.fillText(clinicSub, width / 2, cursorY);
+        cursorY += 28;
+      } else {
+        // Clinic Name
+        ctx.fillStyle = '#172B4D';
+        ctx.font = '800 48px Inter, system-ui, -apple-system, sans-serif';
+        const nameLines = wrapCanvasText(ctx, clinic.clinicName, cardW - 120).slice(0, 2);
+        for (const line of nameLines) {
+          ctx.fillText(line, width / 2, cursorY);
+          cursorY += 56;
+        }
+
+        // Optional Branch pill
+        if (selectedBranch) {
+          ctx.font = '700 26px Inter, system-ui, -apple-system, sans-serif';
+          const branchLabel = `${selectedBranch.branchName} · ${selectedBranch.city}`;
+          const pillW = Math.min(cardW - 140, ctx.measureText(branchLabel).width + 64);
+          const pillX = (width - pillW) / 2;
+          const pillY = cursorY - 12;
+          roundRectPath(ctx, pillX, pillY, pillW, 50, 25);
+          ctx.fillStyle = '#EAF3FF';
+          ctx.fill();
+          ctx.fillStyle = '#172C83';
+          ctx.fillText(branchLabel, width / 2, pillY + 34);
+          cursorY += 64;
+        }
       }
 
       // QR Frame
-      const qrSize = 510;
-      const qrBoxSize = qrSize + 48;
+      const qrSize = 480;
+      const qrBoxSize = qrSize + 44;
       const qrBoxX = (width - qrBoxSize) / 2;
       const qrBoxY = Math.max(cursorY + 14, cardY + 410);
 
@@ -306,55 +430,52 @@ export function ClinicQrCard({
         img.onerror = () => reject(new Error('QR image load failed'));
         img.src = qrDataUrl;
       });
-      ctx.drawImage(img, qrBoxX + 24, qrBoxY + 24, qrSize, qrSize);
+      ctx.drawImage(img, qrBoxX + 22, qrBoxY + 22, qrSize, qrSize);
 
       // Scan prompt
-      let belowY = qrBoxY + qrBoxSize + 58;
+      let belowY = qrBoxY + qrBoxSize + 54;
       ctx.fillStyle = '#172C83';
-      ctx.font = '700 28px Inter, system-ui, -apple-system, sans-serif';
+      ctx.font = '700 27px Inter, system-ui, -apple-system, sans-serif';
+      const fallbackPrompt = isDoctorMode ? DEFAULT_DOCTOR_PROMPT : DEFAULT_CLINIC_PROMPT;
       const promptLines = wrapCanvasText(
         ctx,
-        scanPrompt.trim() || 'Scan to book an appointment & join the live queue',
+        scanPrompt.trim() || fallbackPrompt,
         cardW - 140,
       ).slice(0, 2);
       for (const line of promptLines) {
         ctx.fillText(line, width / 2, belowY);
-        belowY += 38;
+        belowY += 36;
       }
 
       // Address if enabled
       if (showAddress && addressText) {
-        belowY += 10;
+        belowY += 8;
         ctx.fillStyle = '#4A5975';
-        ctx.font = '500 22px Inter, system-ui, -apple-system, sans-serif';
+        ctx.font = '500 21px Inter, system-ui, -apple-system, sans-serif';
         const addrLines = wrapCanvasText(ctx, addressText, cardW - 160).slice(0, 2);
         for (const line of addrLines) {
           ctx.fillText(line, width / 2, belowY);
-          belowY += 30;
+          belowY += 28;
         }
       }
 
       // Slug URL pill at bottom
-      const footerPillY = cardY + cardH - 96;
-      const displayUrl = `/c/${clinic.slug}`;
-      ctx.font = '700 26px ui-monospace, SFMono-Regular, Menlo, monospace';
-      const urlPillW = Math.min(cardW - 160, ctx.measureText(displayUrl).width + 72);
-      roundRectPath(ctx, (width - urlPillW) / 2, footerPillY, urlPillW, 56, 28);
+      const footerPillY = cardY + cardH - 92;
+      ctx.font = '700 24px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const urlPillW = Math.min(cardW - 140, ctx.measureText(shortDisplayPath).width + 64);
+      roundRectPath(ctx, (width - urlPillW) / 2, footerPillY, urlPillW, 52, 26);
       ctx.fillStyle = '#F4F8FF';
       ctx.fill();
       ctx.strokeStyle = '#D8E5FA';
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.fillStyle = '#315CEB';
-      ctx.fillText(displayUrl, width / 2, footerPillY + 37);
+      ctx.fillText(shortDisplayPath, width / 2, footerPillY + 35);
 
       const pngUrl = canvas.toDataURL('image/png');
       const a = document.createElement('a');
-      const suffix = selectedBranch?.branchCode
-        ? `-${selectedBranch.branchCode.toLowerCase()}`
-        : '';
       a.href = pngUrl;
-      a.download = `${clinic.slug}${suffix}-digiq-qr-poster.png`;
+      a.download = `${buildDownloadBaseName()}-poster.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -389,25 +510,56 @@ export function ClinicQrCard({
 
             {/* Poster Body */}
             <div className="flex flex-col items-center px-6 py-6 text-center">
-              <h3
-                className="text-lg font-extrabold tracking-tight text-[#172B4D]"
-                data-testid="qr-poster-clinic-name"
-              >
-                {clinic.clinicName}
-              </h3>
-
-              {selectedBranch && (
-                <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[#EAF3FF] px-3 py-0.5 text-[11px] font-bold text-[#172C83]">
-                  <MapPin className="h-3 w-3" />
-                  {selectedBranch.branchName} · {selectedBranch.city}
-                </span>
+              {isDoctorMode && activeDoctor ? (
+                <>
+                  <h3
+                    className="text-lg font-extrabold tracking-tight text-[#172B4D]"
+                    data-testid="qr-poster-doctor-name"
+                  >
+                    {activeDoctor.fullName}
+                  </h3>
+                  <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[#EAF3FF] px-3 py-0.5 text-[11px] font-bold text-[#172C83]">
+                    <Stethoscope className="h-3 w-3" />
+                    {activeDoctor.specialization}
+                    {activeDoctor.qualification ? ` · ${activeDoctor.qualification}` : ''}
+                  </span>
+                  <p className="mt-1.5 text-xs font-semibold text-[#4A5975]">
+                    {clinic.clinicName}
+                    {selectedBranch ? ` — ${selectedBranch.branchName}` : ''}
+                  </p>
+                  {activeDoctor.clinicDays && activeDoctor.clinicDays.length > 0 && (
+                    <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#718096]">
+                      <Calendar className="h-3 w-3 text-[#315CEB]" />
+                      {activeDoctor.clinicDays.join(', ')}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <h3
+                    className="text-lg font-extrabold tracking-tight text-[#172B4D]"
+                    data-testid="qr-poster-clinic-name"
+                  >
+                    {clinic.clinicName}
+                  </h3>
+                  {selectedBranch && (
+                    <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[#EAF3FF] px-3 py-0.5 text-[11px] font-bold text-[#172C83]">
+                      <MapPin className="h-3 w-3" />
+                      {selectedBranch.branchName} · {selectedBranch.city}
+                    </span>
+                  )}
+                </>
               )}
 
               <div className="mt-4 rounded-2xl border-2 border-[#E6ECF7] bg-white p-3 shadow-sm">
                 {qrDataUrl ? (
                   <img
                     src={qrDataUrl}
-                    alt={`QR code for ${clinic.clinicName}`}
+                    alt={
+                      isDoctorMode && activeDoctor
+                        ? `QR code for ${activeDoctor.fullName}`
+                        : `QR code for ${clinic.clinicName}`
+                    }
                     className="h-52 w-52 object-contain"
                     data-testid="img-clinic-qr"
                   />
@@ -420,7 +572,7 @@ export function ClinicQrCard({
 
               <p className="mt-4 max-w-[260px] text-[13px] font-semibold leading-snug text-[#172C83]">
                 {scanPrompt.trim() ||
-                  'Scan to view doctors, book an appointment & join the live queue'}
+                  (isDoctorMode ? DEFAULT_DOCTOR_PROMPT : DEFAULT_CLINIC_PROMPT)}
               </p>
 
               {showAddress && addressText && (
@@ -430,7 +582,7 @@ export function ClinicQrCard({
               )}
 
               <div className="mt-4 inline-flex items-center rounded-full border border-[#D8E5FA] bg-[#F4F8FF] px-3.5 py-1 font-mono text-[11px] font-bold text-[#315CEB]">
-                /c/{clinic.slug}
+                {shortDisplayPath}
               </div>
             </div>
           </div>
@@ -446,18 +598,83 @@ export function ClinicQrCard({
             </span>
             <div>
               <h3 className="text-[15px] font-bold text-[#172B4D]">
-                Shareable Clinic QR Code
+                {isDoctorMode && activeDoctor
+                  ? `Doctor QR Code — ${activeDoctor.fullName}`
+                  : 'Shareable Clinic QR Code'}
               </h3>
               <p className="text-xs text-[#718096]">
-                Linked directly to your unique clinic slug{' '}
-                <span className="font-mono font-semibold text-[#172C83]">
-                  /{clinic.slug}
-                </span>
+                {isDoctorMode && activeDoctor
+                  ? 'Patients scanning this QR go straight to this doctor’s schedule & live availability.'
+                  : 'Linked directly to your unique clinic slug '}
+                {!isDoctorMode && (
+                  <span className="font-mono font-semibold text-[#172C83]">/{clinic.slug}</span>
+                )}
               </p>
             </div>
           </div>
 
           <div className="mt-5 space-y-4">
+            {/* Target mode toggle (hidden if locked to a single doctor in modal) */}
+            {!lockedDoctor && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-[#172B4D]">QR Code Target</Label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchMode('clinic')}
+                    className={cn(
+                      'flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition-all',
+                      targetMode === 'clinic'
+                        ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] ring-1 ring-[#315CEB]'
+                        : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                    )}
+                    data-testid="button-qr-mode-clinic"
+                  >
+                    <Building2 className="h-3.5 w-3.5" />
+                    Clinic QR
+                  </button>
+                  <button
+                    type="button"
+                    disabled={doctors.length === 0}
+                    onClick={() => handleSwitchMode('doctor')}
+                    className={cn(
+                      'flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition-all disabled:cursor-not-allowed disabled:opacity-50',
+                      targetMode === 'doctor'
+                        ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] ring-1 ring-[#315CEB]'
+                        : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                    )}
+                    data-testid="button-qr-mode-doctor"
+                  >
+                    <Stethoscope className="h-3.5 w-3.5" />
+                    Doctor QR ({doctors.length})
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Doctor selector when in Doctor QR mode (not locked) */}
+            {!lockedDoctor && targetMode === 'doctor' && doctors.length > 0 && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-[#172B4D]">Select Doctor</Label>
+                <Select value={activeDoctor?.id || ''} onValueChange={setSelectedDoctorId}>
+                  <SelectTrigger
+                    className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+                    data-testid="select-qr-doctor"
+                  >
+                    <SelectValue placeholder="Choose a doctor" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {doctors.map((d) => (
+                      <SelectItem key={d.id} value={d.id}>
+                        {d.fullName} — {d.specialization}
+                        {d.status === 'inactive' ? ' (Inactive)' : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
             {/* Shareable URL */}
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold text-[#172B4D]">
@@ -492,8 +709,8 @@ export function ClinicQrCard({
               </div>
             </div>
 
-            {/* Branch selector for Group clinics */}
-            {clinic.clinicType === 'group' && (
+            {/* Branch selector for Group clinics in Clinic QR mode */}
+            {!isDoctorMode && clinic.clinicType === 'group' && (
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-[#172B4D]">
                   Target Branch (optional)
@@ -522,9 +739,7 @@ export function ClinicQrCard({
 
             {/* Theme selector */}
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-[#172B4D]">
-                Poster Style
-              </Label>
+              <Label className="text-xs font-semibold text-[#172B4D]">Poster Style</Label>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
@@ -567,7 +782,7 @@ export function ClinicQrCard({
                 value={scanPrompt}
                 onChange={(e) => setScanPrompt(e.target.value)}
                 maxLength={100}
-                placeholder="Scan to view doctors & book an appointment"
+                placeholder={isDoctorMode ? DEFAULT_DOCTOR_PROMPT : DEFAULT_CLINIC_PROMPT}
                 className="h-10 rounded-xl border-[#D8E2F2] bg-white text-sm"
                 data-testid="input-qr-prompt"
               />
@@ -625,29 +840,33 @@ export function ClinicQrCard({
               data-testid="link-open-public-clinic"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              Preview Patient QR Landing Page (/c/{clinic.slug})
+              {isDoctorMode && activeDoctor
+                ? `Preview ${activeDoctor.fullName}'s Public Page`
+                : `Preview Patient QR Landing Page (/c/${clinic.slug})`}
             </a>
           </div>
         </div>
 
         {/* Helpful Tip Card */}
-        <div className="rounded-2xl border border-[#DCE6F7] bg-white p-4 text-xs text-[#4A5975]">
-          <div className="flex items-start gap-2.5">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#087DE5]" />
-            <div>
-              <div className="font-bold text-[#172B4D]">
-                Ready for reception standees & WhatsApp sharing
+        {!lockedDoctor && (
+          <div className="rounded-2xl border border-[#DCE6F7] bg-white p-4 text-xs text-[#4A5975]">
+            <div className="flex items-start gap-2.5">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#087DE5]" />
+              <div>
+                <div className="font-bold text-[#172B4D]">
+                  Ready for reception standees, cabin doors & WhatsApp sharing
+                </div>
+                <p className="mt-1 leading-relaxed">
+                  {isDoctorMode && activeDoctor
+                    ? `Place ${activeDoctor.fullName}'s individual QR on their consultation room door or share it on WhatsApp so patients see live slot availability immediately.`
+                    : activeDoctorCount === 0
+                      ? 'Add at least one active doctor so patients see your care team immediately after scanning.'
+                      : `${activeDoctorCount} active doctor${activeDoctorCount === 1 ? '' : 's'} will appear when patients scan your clinic QR code.`}
+                </p>
               </div>
-              <p className="mt-1 leading-relaxed">
-                Your QR uses high error-correction so it stays scannable even when printed on
-                reception desks or waiting-room posters.{' '}
-                {activeDoctorCount === 0
-                  ? 'Add at least one active doctor so patients see your care team immediately after scanning.'
-                  : `${activeDoctorCount} active doctor${activeDoctorCount === 1 ? '' : 's'} will appear when patients scan this code.`}
-              </p>
             </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

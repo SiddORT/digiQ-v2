@@ -3,6 +3,8 @@ import { Link, useLocation } from 'wouter';
 import {
   AlertCircle,
   Building2,
+  Calendar,
+  CalendarOff,
   CheckCircle2,
   Clock,
   Edit3,
@@ -24,6 +26,11 @@ import {
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
+import {
+  DoctorScheduleEditor,
+  type EditableSlot,
+} from '@/components/doctor-schedule-editor';
+import { DoctorUnavailabilityDialog } from '@/components/doctor-unavailability-dialog';
 import { EmptyState, Panel, StatCard, StatusPill } from '@/components/kit';
 import { Button } from '@/components/ui/button';
 import {
@@ -56,6 +63,11 @@ import {
   type ClinicMeResponse,
   type DoctorPayload,
 } from '@/lib/clinic-api';
+import {
+  formatIsoDateShort,
+  formatSlotRange,
+  summarizeUniqueSlotWindows,
+} from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
 
 const SPECIALIZATIONS = [
@@ -89,6 +101,7 @@ interface DoctorFormState {
   bio: string;
   branchId: string;
   status: 'active' | 'inactive';
+  slots: EditableSlot[];
 }
 
 const EMPTY_DOCTOR_FORM: DoctorFormState = {
@@ -104,6 +117,7 @@ const EMPTY_DOCTOR_FORM: DoctorFormState = {
   bio: '',
   branchId: 'none',
   status: 'active',
+  slots: [],
 };
 
 interface BranchFormState {
@@ -162,6 +176,11 @@ export default function ClinicPortalPage() {
   const [doctorFormError, setDoctorFormError] = useState<string | null>(null);
   const [savingDoctor, setSavingDoctor] = useState(false);
   const [deletingDoctorId, setDeletingDoctorId] = useState<string | null>(null);
+
+  // Doctor Unavailability & Quick QR modal state
+  const [unavailabilityDoctorId, setUnavailabilityDoctorId] = useState<string | null>(null);
+  const [qrModalDoctorId, setQrModalDoctorId] = useState<string | null>(null);
+  const doctorsSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Branch modal state
   const [branchDialogOpen, setBranchDialogOpen] = useState(false);
@@ -321,6 +340,27 @@ export default function ClinicPortalPage() {
     [branches],
   );
 
+  const unavailabilityDoctor = useMemo(
+    () => doctors.find((d) => d.id === unavailabilityDoctorId) ?? null,
+    [doctors, unavailabilityDoctorId],
+  );
+
+  const qrModalDoctor = useMemo(
+    () => doctors.find((d) => d.id === qrModalDoctorId) ?? null,
+    [doctors, qrModalDoctorId],
+  );
+
+  function handleDoctorUpdated(updated: ClinicDoctor) {
+    setDoctors((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+  }
+
+  function handleJumpToDoctors() {
+    setActiveTab('doctors');
+    window.requestAnimationFrame(() => {
+      doctorsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
   function openAddDoctor() {
     setEditingDoctor(null);
     setDoctorForm({
@@ -329,6 +369,7 @@ export default function ClinicPortalPage() {
         me?.clinic.clinicType === 'group' && branches.length > 0
           ? (branches.find((b) => b.isPrimary)?.id ?? branches[0].id)
           : 'none',
+      slots: [],
     });
     setDoctorFormError(null);
     setDoctorDialogOpen(true);
@@ -336,6 +377,24 @@ export default function ClinicPortalPage() {
 
   function openEditDoctor(doc: ClinicDoctor) {
     setEditingDoctor(doc);
+    const editableSlots: EditableSlot[] =
+      doc.slots && doc.slots.length > 0
+        ? doc.slots.map((s) => ({
+            clientKey: s.id,
+            id: s.id,
+            dayOfWeek: s.dayOfWeek,
+            startTime: s.startTime,
+            endTime: s.endTime,
+            label: s.label || '',
+          }))
+        : (doc.clinicDays || []).map((day, idx) => ({
+            clientKey: `legacy-${day}-${idx}`,
+            dayOfWeek: day,
+            startTime: doc.clinicStartTime || '09:00',
+            endTime: doc.clinicEndTime || '17:00',
+            label: 'OPD',
+          }));
+
     setDoctorForm({
       fullName: doc.fullName,
       specialization: doc.specialization,
@@ -350,6 +409,7 @@ export default function ClinicPortalPage() {
       bio: doc.bio || '',
       branchId: doc.branchId || 'none',
       status: doc.status,
+      slots: editableSlots,
     });
     setDoctorFormError(null);
     setDoctorDialogOpen(true);
@@ -365,6 +425,15 @@ export default function ClinicPortalPage() {
     if (doctorForm.specialization.trim().length < 2) {
       setDoctorFormError('Specialization is required.');
       return;
+    }
+
+    for (const slot of doctorForm.slots) {
+      if (!slot.startTime || !slot.endTime || slot.endTime <= slot.startTime) {
+        setDoctorFormError(
+          `End time must be later than start time for ${slot.dayOfWeek} (${slot.startTime || '--'} - ${slot.endTime || '--'}).`,
+        );
+        return;
+      }
     }
 
     const payload: DoctorPayload = {
@@ -386,6 +455,13 @@ export default function ClinicPortalPage() {
       bio: doctorForm.bio.trim() || null,
       branchId: doctorForm.branchId !== 'none' ? doctorForm.branchId : null,
       status: doctorForm.status,
+      slots: doctorForm.slots.map((s) => ({
+        id: s.id || null,
+        dayOfWeek: s.dayOfWeek,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        label: s.label?.trim() || null,
+      })),
     };
 
     setSavingDoctor(true);
@@ -691,11 +767,41 @@ export default function ClinicPortalPage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleJumpToDoctors}
+              className={cn(
+                'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
+                activeTab === 'doctors'
+                  ? 'bg-[#EAF3FF] text-[#172C83]'
+                  : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+              )}
+              data-testid="button-header-doctors"
+            >
+              <Stethoscope className="mr-1.5 h-3.5 w-3.5" />
+              Doctors
+              <span className="ml-1.5 rounded-full bg-[#172C83]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#172C83]">
+                {doctors.length}
+              </span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={openAddDoctor}
+              className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-semibold text-white hover:opacity-95"
+              data-testid="button-header-add-doctor"
+            >
+              <Plus className="mr-1.5 h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Add Doctor</span>
+              <span className="sm:hidden">Add</span>
+            </Button>
             <a
               href={`${import.meta.env.BASE_URL}c/${clinic.slug}`}
               target="_blank"
               rel="noreferrer"
-              className="hidden items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 py-2 text-xs font-semibold text-[#172C83] transition-colors hover:bg-[#EAF3FF] sm:inline-flex"
+              className="hidden items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 py-2 text-xs font-semibold text-[#172C83] transition-colors hover:bg-[#EAF3FF] md:inline-flex"
               data-testid="link-header-public-page"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -711,7 +817,7 @@ export default function ClinicPortalPage() {
               data-testid="button-clinic-signout"
             >
               <LogOut className="mr-1.5 h-3.5 w-3.5" />
-              Sign out
+              <span className="hidden sm:inline">Sign out</span>
             </Button>
           </div>
         </div>
@@ -866,7 +972,7 @@ export default function ClinicPortalPage() {
           </TabsList>
 
           {/* TAB 1: DOCTORS */}
-          <TabsContent value="doctors">
+          <TabsContent value="doctors" ref={doctorsSectionRef}>
             <Panel
               title="Clinic Doctors"
               subtitle="Add, edit, and manage the doctors practicing at your clinic."
@@ -967,101 +1073,171 @@ export default function ClinicPortalPage() {
                 </div>
               ) : (
                 <div className="divide-y divide-[#E6ECF7]" data-testid="list-doctors">
-                  {filteredDoctors.map((doc) => (
-                    <div
-                      key={doc.id}
-                      className="flex flex-col gap-4 px-5 py-4 transition-colors hover:bg-[#FAFBFD] sm:flex-row sm:items-center sm:justify-between"
-                      data-testid={`doctor-row-${doc.id}`}
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[15px] font-bold text-[#172B4D]">
-                            {doc.fullName}
-                          </span>
-                          <span className="rounded-full bg-[#EAF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#172C83]">
-                            {doc.specialization}
-                          </span>
-                          <StatusPill tone={doc.status === 'active' ? 'active' : 'expired'}>
-                            {doc.status}
-                          </StatusPill>
+                  {filteredDoctors.map((doc) => {
+                    const slotWindows = summarizeUniqueSlotWindows(doc.slots || []);
+                    const upcomingUnavails = doc.upcomingUnavailabilities || [];
+                    return (
+                      <div
+                        key={doc.id}
+                        className="flex flex-col gap-4 px-5 py-4 transition-colors hover:bg-[#FAFBFD] lg:flex-row lg:items-center lg:justify-between"
+                        data-testid={`doctor-row-${doc.id}`}
+                      >
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[15px] font-bold text-[#172B4D]">
+                              {doc.fullName}
+                            </span>
+                            <span className="rounded-full bg-[#EAF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#172C83]">
+                              {doc.specialization}
+                            </span>
+                            <StatusPill tone={doc.status === 'active' ? 'active' : 'expired'}>
+                              {doc.status}
+                            </StatusPill>
+                            {upcomingUnavails.length > 0 && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700"
+                                data-testid={`badge-doctor-unavail-${doc.id}`}
+                              >
+                                <CalendarOff className="h-3 w-3" />
+                                {upcomingUnavails.length === 1
+                                  ? `Unavailable ${formatIsoDateShort(upcomingUnavails[0].date)}${upcomingUnavails[0].isFullDay ? ' (Full Day)' : ''}`
+                                  : `${upcomingUnavails.length} upcoming unavailable dates`}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#718096]">
+                            {doc.qualification && <span>{doc.qualification}</span>}
+                            {doc.registrationNumber && (
+                              <span className="font-mono text-[11px] text-[#4A5975]">
+                                Reg: {doc.registrationNumber}
+                              </span>
+                            )}
+                            {doc.experienceYears != null && (
+                              <span>{doc.experienceYears} yrs experience</span>
+                            )}
+                            {doc.consultationFee != null && (
+                              <span className="inline-flex items-center font-semibold text-[#172B4D]">
+                                <IndianRupee className="h-3 w-3" />
+                                {doc.consultationFee}
+                              </span>
+                            )}
+                            {doc.avgConsultationMinutes != null && (
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="h-3 w-3" />
+                                {doc.avgConsultationMinutes} min/visit
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Working days & predefined slots */}
+                          {(doc.clinicDays?.length > 0 || slotWindows.length > 0) && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                              {doc.clinicDays?.length > 0 && (
+                                <span className="inline-flex items-center gap-1 rounded-lg bg-[#F4F7FC] px-2 py-0.5 font-semibold text-[#172C83]">
+                                  <Calendar className="h-3 w-3 text-[#315CEB]" />
+                                  {doc.clinicDays.join(', ')}
+                                </span>
+                              )}
+                              {slotWindows.length > 0 ? (
+                                slotWindows.slice(0, 3).map((win) => (
+                                  <span
+                                    key={win}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-[#DCE6F7] bg-white px-2 py-0.5 font-medium text-[#4A5975]"
+                                  >
+                                    <Clock className="h-2.5 w-2.5 text-[#315CEB]" />
+                                    {win}
+                                  </span>
+                                ))
+                              ) : doc.clinicStartTime && doc.clinicEndTime ? (
+                                <span className="inline-flex items-center gap-1 rounded-lg border border-[#DCE6F7] bg-white px-2 py-0.5 font-medium text-[#4A5975]">
+                                  <Clock className="h-2.5 w-2.5 text-[#315CEB]" />
+                                  {formatSlotRange(doc.clinicStartTime, doc.clinicEndTime)}
+                                </span>
+                              ) : null}
+                              {slotWindows.length > 3 && (
+                                <span className="text-[10px] font-semibold text-[#718096]">
+                                  +{slotWindows.length - 3} more
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#718096]">
+                            {doc.branchName && (
+                              <span className="inline-flex items-center gap-1 font-semibold text-[#315CEB]">
+                                <MapPin className="h-3 w-3" />
+                                {doc.branchName}
+                              </span>
+                            )}
+                            {doc.phone && (
+                              <span className="inline-flex items-center gap-1">
+                                <Phone className="h-3 w-3" />
+                                {doc.phone}
+                              </span>
+                            )}
+                            {doc.email && (
+                              <span className="inline-flex items-center gap-1">
+                                <Mail className="h-3 w-3" />
+                                {doc.email}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#718096]">
-                          {doc.qualification && <span>{doc.qualification}</span>}
-                          {doc.registrationNumber && (
-                            <span className="font-mono text-[11px] text-[#4A5975]">
-                              Reg: {doc.registrationNumber}
-                            </span>
-                          )}
-                          {doc.experienceYears != null && (
-                            <span>{doc.experienceYears} yrs experience</span>
-                          )}
-                          {doc.consultationFee != null && (
-                            <span className="inline-flex items-center font-semibold text-[#172B4D]">
-                              <IndianRupee className="h-3 w-3" />
-                              {doc.consultationFee}
-                            </span>
-                          )}
-                          {doc.avgConsultationMinutes != null && (
-                            <span className="inline-flex items-center gap-1">
-                              <Clock className="h-3 w-3" />
-                              {doc.avgConsultationMinutes} min/visit
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#718096]">
-                          {doc.branchName && (
-                            <span className="inline-flex items-center gap-1 font-semibold text-[#315CEB]">
-                              <MapPin className="h-3 w-3" />
-                              {doc.branchName}
-                            </span>
-                          )}
-                          {doc.phone && (
-                            <span className="inline-flex items-center gap-1">
-                              <Phone className="h-3 w-3" />
-                              {doc.phone}
-                            </span>
-                          )}
-                          {doc.email && (
-                            <span className="inline-flex items-center gap-1">
-                              <Mail className="h-3 w-3" />
-                              {doc.email}
-                            </span>
-                          )}
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setUnavailabilityDoctorId(doc.id)}
+                            className="h-8 rounded-lg border-rose-200 bg-rose-50/40 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                            data-testid={`button-doctor-availability-${doc.id}`}
+                          >
+                            <CalendarOff className="mr-1.5 h-3.5 w-3.5" />
+                            Availability
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setQrModalDoctorId(doc.id)}
+                            className="h-8 rounded-lg border-[#D8E2F2] bg-[#F4F8FF] text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+                            data-testid={`button-doctor-qr-${doc.id}`}
+                          >
+                            <QrCode className="mr-1.5 h-3.5 w-3.5" />
+                            QR Code
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => openEditDoctor(doc)}
+                            className="h-8 rounded-lg border-[#D8E2F2] text-xs font-semibold text-[#172B4D]"
+                            data-testid={`button-edit-doctor-${doc.id}`}
+                          >
+                            <Edit3 className="mr-1.5 h-3.5 w-3.5" />
+                            Edit
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={deletingDoctorId === doc.id}
+                            onClick={() => handleDeleteDoctor(doc)}
+                            className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                            data-testid={`button-delete-doctor-${doc.id}`}
+                          >
+                            {deletingDoctorId === doc.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
+                          </Button>
                         </div>
                       </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => openEditDoctor(doc)}
-                          className="h-8 rounded-lg border-[#D8E2F2] text-xs font-semibold text-[#172B4D]"
-                          data-testid={`button-edit-doctor-${doc.id}`}
-                        >
-                          <Edit3 className="mr-1.5 h-3.5 w-3.5" />
-                          Edit
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={deletingDoctorId === doc.id}
-                          onClick={() => handleDeleteDoctor(doc)}
-                          className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                          data-testid={`button-delete-doctor-${doc.id}`}
-                        >
-                          {deletingDoctorId === doc.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-3.5 w-3.5" />
-                          )}
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </Panel>
@@ -1072,6 +1248,7 @@ export default function ClinicPortalPage() {
             <ClinicQrCard
               clinic={clinic}
               branches={branches}
+              doctors={doctors}
               activeDoctorCount={activeDoctorCount}
             />
           </TabsContent>
@@ -1484,6 +1661,11 @@ export default function ClinicPortalPage() {
               </div>
             </div>
 
+            <DoctorScheduleEditor
+              slots={doctorForm.slots}
+              onChange={(nextSlots) => setDoctorForm((f) => ({ ...f, slots: nextSlots }))}
+            />
+
             <div className="space-y-1.5">
               <Label htmlFor="doc-bio" className="text-xs font-semibold text-[#172B4D]">
                 Short Bio
@@ -1543,6 +1725,49 @@ export default function ClinicPortalPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* DOCTOR UNAVAILABILITY DIALOG */}
+      <DoctorUnavailabilityDialog
+        doctor={unavailabilityDoctor}
+        open={Boolean(unavailabilityDoctor)}
+        onOpenChange={(open) => {
+          if (!open) setUnavailabilityDoctorId(null);
+        }}
+        onDoctorUpdated={handleDoctorUpdated}
+      />
+
+      {/* QUICK DOCTOR QR CODE DIALOG */}
+      <Dialog
+        open={Boolean(qrModalDoctor)}
+        onOpenChange={(open) => {
+          if (!open) setQrModalDoctorId(null);
+        }}
+      >
+        <DialogContent
+          className="max-h-[92dvh] overflow-y-auto sm:max-w-4xl"
+          data-testid="dialog-doctor-qr"
+        >
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-extrabold text-[#172B4D]">
+              <QrCode className="h-5 w-5 text-[#315CEB]" />
+              Doctor QR Code — {qrModalDoctor?.fullName}
+            </DialogTitle>
+            <DialogDescription>
+              Share or print this doctor’s individual QR code so patients can scan directly to their
+              weekly slots and live date availability.
+            </DialogDescription>
+          </DialogHeader>
+          {qrModalDoctor && (
+            <ClinicQrCard
+              clinic={clinic}
+              branches={branches}
+              doctors={doctors}
+              activeDoctorCount={activeDoctorCount}
+              lockedDoctor={qrModalDoctor}
+            />
+          )}
         </DialogContent>
       </Dialog>
 
