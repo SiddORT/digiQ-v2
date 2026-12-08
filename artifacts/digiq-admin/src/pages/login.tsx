@@ -1,16 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useLocation } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  useLoginAdmin, useRequestPasswordReset, useGetCurrentAdmin, getGetCurrentAdminQueryKey,
+  useLoginAdmin, useGetCurrentAdmin, getGetCurrentAdminQueryKey,
 } from '@workspace/api-client-react';
-import { Eye, EyeOff, Lock, Mail, ShieldAlert, Clock, Ban, Activity, ArrowRight, KeyRound, CheckCircle2 } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ShieldAlert, Clock, Ban, Activity, ArrowLeft, ArrowRight } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { asApiError, errorMessage, fmtDateTime } from '@/lib/auth';
 
 const LOGIN_BG_SRC = `${import.meta.env.BASE_URL}login-bg.jpg`;
@@ -38,41 +37,6 @@ function describeLoginError(e: unknown): Banner {
   return { icon: ShieldAlert, tone: 'rose', title: 'Sign-in failed', body: errorMessage(e) };
 }
 
-function ForgotPasswordDialog({ open, onOpenChange, initialEmail }: { open: boolean; onOpenChange: (o: boolean) => void; initialEmail: string }) {
-  const [email, setEmail] = useState(initialEmail);
-  const reset = useRequestPasswordReset();
-  useEffect(() => { if (open) { setEmail(initialEmail); reset.reset(); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  const submit = (e: FormEvent) => { e.preventDefault(); reset.mutate({ data: { email } }); };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="rounded-2xl sm:max-w-md">
-        <DialogHeader>
-          <div className="mb-2 grid h-11 w-11 place-items-center rounded-2xl bg-[#EAF0FE] text-[#315CEB]"><KeyRound className="h-5 w-5" /></div>
-          <DialogTitle className="text-[#172B4D]">Reset your password</DialogTitle>
-          <DialogDescription>Enter your Super Admin email. A reset request is logged to the security audit trail and routed to your registered address.</DialogDescription>
-        </DialogHeader>
-        {reset.isSuccess ? (
-          <div className="flex gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800" data-testid="status-reset-success">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>{reset.data.message}</div>
-          </div>
-        ) : (
-          <form onSubmit={submit} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="reset-email">Email address</Label>
-              <Input id="reset-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@digi-q.in" className="h-11" data-testid="input-reset-email" />
-            </div>
-            {reset.isError && <div className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700" data-testid="status-reset-error">{errorMessage(reset.error)}</div>}
-            <Button type="submit" disabled={reset.isPending} className="h-11 w-full bg-[#172C83] hover:bg-[#10235D]" data-testid="button-submit-reset">
-              {reset.isPending ? 'Sending request…' : 'Send reset request'}
-            </Button>
-          </form>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export default function LoginPage() {
   const [, setLocation] = useLocation();
   const qc = useQueryClient();
@@ -80,7 +44,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
   const [remember, setRemember] = useState(true);
-  const [forgotOpen, setForgotOpen] = useState(false);
   const login = useLoginAdmin();
   const me = useGetCurrentAdmin({ query: { queryKey: getGetCurrentAdminQueryKey(), retry: false } });
 
@@ -165,6 +128,16 @@ export default function LoginPage() {
 
         {/* Right sign-in card column (centered on mobile/tablet, anchored right on desktop) */}
         <div className="mx-auto w-full max-w-[440px] shrink-0 lg:mx-0 rise">
+          <div className="mb-3">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-[12px] font-semibold text-white/90 backdrop-blur-md transition-colors hover:bg-white/20"
+              data-testid="link-back-portals"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              All portals
+            </Link>
+          </div>
           <div className="rounded-2xl border border-white/40 bg-white/[0.95] p-6 shadow-[0_24px_60px_-15px_rgba(7,18,56,0.55)] backdrop-blur-md sm:p-8">
             {/* Official DigiQ Logo prominently displayed on clean white surface */}
             <div className="mb-6 flex flex-col items-center text-center">
@@ -218,19 +191,9 @@ export default function LoginPage() {
               </div>
 
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="password" className="text-[13px] font-semibold text-[#172B4D]">
-                    Password
-                  </Label>
-                  <button
-                    type="button"
-                    onClick={() => setForgotOpen(true)}
-                    className="text-[12px] font-semibold text-[#315CEB] hover:text-[#172C83]"
-                    data-testid="button-forgot-password"
-                  >
-                    Forgot password?
-                  </button>
-                </div>
+                <Label htmlFor="password" className="text-[13px] font-semibold text-[#172B4D]">
+                  Password
+                </Label>
                 <div className="relative">
                   <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
                   <Input
@@ -288,8 +251,6 @@ export default function LoginPage() {
           </p>
         </div>
       </div>
-
-      <ForgotPasswordDialog open={forgotOpen} onOpenChange={setForgotOpen} initialEmail={email} />
     </div>
   );
 }

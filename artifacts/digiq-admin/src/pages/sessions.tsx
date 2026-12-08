@@ -33,7 +33,7 @@ export default function SessionsPage() {
     revoke.mutate({ sessionId: target.id }, {
       onSuccess: (r) => {
         setTarget(null);
-        if (wasCurrent) { qc.clear(); setLocation('/login'); return; }
+        if (wasCurrent) { qc.clear(); setLocation('/admin'); return; }
         toast({ title: 'Session revoked', description: r.message });
         qc.invalidateQueries({ queryKey: getListSessionsQueryKey() });
         qc.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });

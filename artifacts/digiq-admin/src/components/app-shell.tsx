@@ -75,7 +75,7 @@ export function useSignOut() {
   const logoutAll = useLogoutAllDevices();
   const finish = (msg: string) => {
     qc.clear();
-    setLocation('/login');
+    setLocation('/admin');
     toast({ title: 'Signed out', description: msg });
   };
   return {
@@ -428,7 +428,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { data: admin, isLoading, isError } = useGetCurrentAdmin({ query: { queryKey: getGetCurrentAdminQueryKey(), retry: false } });
 
-  useEffect(() => { if (isError) setLocation('/login'); }, [isError, setLocation]);
+  useEffect(() => { if (isError) setLocation('/admin'); }, [isError, setLocation]);
 
   if (isLoading || !admin) {
     return (

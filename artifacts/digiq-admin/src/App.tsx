@@ -4,11 +4,17 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import NotFound from '@/pages/not-found';
-import { Route, Switch, useLocation, Router as WouterRouter } from 'wouter';
-import { useGetCurrentAdmin, getGetCurrentAdminQueryKey } from '@workspace/api-client-react';
+import { Route, Switch, useLocation, Router as WouterRouter, Redirect } from 'wouter';
+import { getGetCurrentAdminQueryKey } from '@workspace/api-client-react';
 import { ProtectedShell } from '@/components/app-shell';
-import { DigiQMark } from '@/components/brand-logo';
 import { isUnauthorized, setUnauthorizedHandler, triggerUnauthorized } from '@/lib/auth';
+import PortalHomePage from '@/pages/portal-home';
+import {
+  PatientLoginPage,
+  ClinicLoginPage,
+  RegisterClinicPage,
+  GuestBookingPage,
+} from '@/pages/portal-pages';
 import LoginPage from '@/pages/login';
 import DashboardPage from '@/pages/dashboard';
 import SessionsPage from '@/pages/sessions';
@@ -17,6 +23,16 @@ import AdminUsersPage from '@/pages/admin-users';
 import SettingsPage from '@/pages/settings';
 import CommunicationSettingsPage from '@/pages/communication-settings';
 import ModuleShellPage from '@/pages/module-shell';
+
+const PUBLIC_PATHS = new Set([
+  '/',
+  '/admin',
+  '/login',
+  '/patient-login',
+  '/clinic-login',
+  '/register-clinic',
+  '/guest-booking',
+]);
 
 const queryClient = new QueryClient({
   queryCache: new QueryCache({
@@ -36,36 +52,27 @@ function UnauthorizedWatcher() {
   const [location, setLocation] = useLocation();
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      if (location === '/login') return;
+      if (PUBLIC_PATHS.has(location)) return;
       queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== getGetCurrentAdminQueryKey()[0] });
       queryClient.setQueryData(getGetCurrentAdminQueryKey(), undefined);
-      setLocation('/login');
+      setLocation('/admin');
     });
     return () => setUnauthorizedHandler(null);
   }, [location, setLocation]);
   return null;
 }
 
-function RootRedirect() {
-  const [, setLocation] = useLocation();
-  const { data, isError } = useGetCurrentAdmin({ query: { queryKey: getGetCurrentAdminQueryKey(), retry: false } });
-  useEffect(() => {
-    if (data) setLocation('/dashboard');
-    else if (isError) setLocation('/login');
-  }, [data, isError, setLocation]);
-  return (
-    <div className="app-bg flex min-h-[100dvh] items-center justify-center">
-      <DigiQMark className="h-12 w-12 live-dot" />
-    </div>
-  );
-}
-
 function Router() {
   return (
     <RoutedErrorBoundary>
       <Switch>
-        <Route path="/login" component={LoginPage} />
-        <Route path="/" component={RootRedirect} />
+        <Route path="/" component={PortalHomePage} />
+        <Route path="/admin" component={LoginPage} />
+        <Route path="/login">{() => <Redirect to="/admin" />}</Route>
+        <Route path="/patient-login" component={PatientLoginPage} />
+        <Route path="/clinic-login" component={ClinicLoginPage} />
+        <Route path="/register-clinic" component={RegisterClinicPage} />
+        <Route path="/guest-booking" component={GuestBookingPage} />
         <Route>
           <ProtectedShell>
             <Switch>
