@@ -3,16 +3,18 @@ import { Link, useLocation } from 'wouter';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   useGetCurrentAdmin, getGetCurrentAdminQueryKey, useLogoutCurrentDevice, useLogoutAllDevices,
+  useListSessions, getListSessionsQueryKey, useListLoginAttempts, getListLoginAttemptsQueryKey,
   type CurrentAdminResponse,
 } from '@workspace/api-client-react';
 import {
   LayoutDashboard, Building2, Stethoscope, Users, CalendarClock, QrCode, ListOrdered, Bell, Mail,
   MessageSquareText, Radio, BarChart3, ScrollText, UserCog, Settings, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
+  CheckCircle2, XCircle, Clock,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DigiQWordmark, DigiQMark } from '@/components/brand-logo';
-import { initials, errorMessage } from '@/lib/auth';
+import { initials, errorMessage, fmtRelative } from '@/lib/auth';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -206,10 +208,34 @@ function SidebarContent({ collapsed, onNavigate }: { collapsed: boolean; onNavig
 
 function HeaderUserMenu({ admin }: { admin: CurrentAdminResponse }) {
   const signOut = useSignOut();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [confirm, setConfirm] = useState<null | 'current' | 'all'>(null);
+
+  const sessionsParams = { status: 'active' as const };
+  const attemptsParams = { limit: 4 };
+
+  const { data: sessionsData, isLoading: sessionsLoading } = useListSessions(sessionsParams, {
+    query: {
+      queryKey: getListSessionsQueryKey(sessionsParams),
+      enabled: menuOpen,
+      staleTime: 15_000,
+    },
+  });
+
+  const { data: attemptsData, isLoading: attemptsLoading } = useListLoginAttempts(attemptsParams, {
+    query: {
+      queryKey: getListLoginAttemptsQueryKey(attemptsParams),
+      enabled: menuOpen,
+      staleTime: 15_000,
+    },
+  });
+
+  const currentSession = sessionsData?.sessions.find((s) => s.isCurrent) ?? sessionsData?.sessions[0];
+  const otherActiveCount = Math.max(0, (sessionsData?.activeCount ?? 0) - (currentSession ? 1 : 0));
+
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <button className="flex items-center gap-2.5 rounded-xl border border-[#E6ECF7] bg-white/80 py-1.5 pl-1.5 pr-2.5 transition-colors hover:bg-white" data-testid="button-user-menu">
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-[#172C83] to-[#315CEB] text-xs font-bold text-white">{initials(admin.user.name)}</span>
@@ -220,17 +246,166 @@ function HeaderUserMenu({ admin }: { admin: CurrentAdminResponse }) {
             <ChevronDown className="h-4 w-4 text-[#718096]" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-64 rounded-xl">
-          <DropdownMenuLabel>
-            <div className="text-[13px] font-semibold text-[#172B4D]">{admin.user.name}</div>
-            <div className="text-xs font-normal text-[#718096]">Role ID {admin.user.roleId} · {admin.user.roleName}</div>
+        <DropdownMenuContent align="end" className="w-[336px] rounded-2xl border-[#DCE6F7] p-0 shadow-xl sm:w-[368px]">
+          <DropdownMenuLabel className="px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="truncate text-[13px] font-semibold text-[#172B4D]">{admin.user.name}</div>
+                <div className="truncate text-[11px] font-normal text-[#718096]">{admin.user.email}</div>
+              </div>
+              <span className="shrink-0 rounded-full border border-[#D5E3F8] bg-[#F4F8FF] px-2 py-0.5 text-[10px] font-semibold text-[#172C83]">
+                Role {admin.user.roleId} · {admin.user.roleName}
+              </span>
+            </div>
           </DropdownMenuLabel>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem asChild><Link href="/sessions" data-testid="menu-sessions"><MonitorSmartphone className="mr-2 h-4 w-4" />Active Sessions</Link></DropdownMenuItem>
-          <DropdownMenuItem asChild><Link href="/settings" data-testid="menu-settings"><Settings className="mr-2 h-4 w-4" />Security Settings</Link></DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setConfirm('current')} data-testid="menu-logout-current"><LogOut className="mr-2 h-4 w-4" />Logout this device</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setConfirm('all')} className="text-rose-600 focus:text-rose-700" data-testid="menu-logout-all"><Power className="mr-2 h-4 w-4" />Logout all devices</DropdownMenuItem>
+
+          <DropdownMenuSeparator className="my-0" />
+
+          {/* Live Active Session Summary */}
+          <div className="px-3.5 py-2.5" data-testid="profile-session-summary">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#718096]">
+                Active Session
+              </span>
+              <Link
+                href="/sessions"
+                onClick={() => setMenuOpen(false)}
+                className="text-[11px] font-semibold text-[#315CEB] hover:text-[#172C83]"
+                data-testid="profile-link-manage-sessions"
+              >
+                {sessionsData ? `${sessionsData.activeCount} active · Manage` : 'Manage'}
+              </Link>
+            </div>
+            {sessionsLoading ? (
+              <div className="space-y-1.5 rounded-xl bg-[#F8FAFE] p-2.5">
+                <Skeleton className="h-3.5 w-40" />
+                <Skeleton className="h-3 w-28" />
+              </div>
+            ) : currentSession ? (
+              <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3 py-2 text-[12px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 truncate font-semibold text-[#172B4D]">
+                    <span className="live-dot h-2 w-2 shrink-0 rounded-full bg-[#12BFD0]" />
+                    <span className="truncate">{currentSession.browser || 'Browser'} · {currentSession.operatingSystem || currentSession.deviceName || 'This device'}</span>
+                  </span>
+                  <span className="shrink-0 rounded bg-[#EAF3FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#172C83]">
+                    Current
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px] text-[#718096]">
+                  <span className="font-mono">{currentSession.ipAddress || '—'}</span>
+                  <span>
+                    Active {fmtRelative(currentSession.lastActivityAt)}
+                    {otherActiveCount > 0 ? ` · +${otherActiveCount} other` : ''}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-[#F8FAFE] px-3 py-2 text-[11px] text-[#718096]">
+                Session details unavailable
+              </div>
+            )}
+          </div>
+
+          <DropdownMenuSeparator className="my-0" />
+
+          {/* Recent Admin Login Activity */}
+          <div className="px-3.5 py-2.5" data-testid="profile-login-activity">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#718096]">
+                Admin Login Activity
+              </span>
+              <Link
+                href="/audit-logs?tab=attempts"
+                onClick={() => setMenuOpen(false)}
+                className="text-[11px] font-semibold text-[#315CEB] hover:text-[#172C83]"
+                data-testid="profile-link-all-activity"
+              >
+                View all
+              </Link>
+            </div>
+            {attemptsLoading ? (
+              <div className="space-y-1.5">
+                <Skeleton className="h-9 w-full rounded-lg" />
+                <Skeleton className="h-9 w-full rounded-lg" />
+              </div>
+            ) : attemptsData?.items.length ? (
+              <div className="max-h-[168px] space-y-1 overflow-y-auto pr-0.5">
+                {attemptsData.items.map((a) => (
+                  <div
+                    key={a.id}
+                    className="flex items-start justify-between gap-2 rounded-lg border border-transparent bg-[#F8FAFE]/80 px-2.5 py-1.5 text-[11px] transition-colors hover:border-[#E2EAF6]"
+                    data-testid={`profile-attempt-${a.id}`}
+                  >
+                    <div className="flex min-w-0 items-start gap-2">
+                      {a.success ? (
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      ) : (
+                        <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className={cn('font-semibold', a.success ? 'text-[#172B4D]' : 'text-rose-700')}>
+                            {a.success ? 'Sign-in succeeded' : 'Sign-in failed'}
+                          </span>
+                          {a.isSuspicious && (
+                            <span className="rounded bg-amber-100 px-1 py-0.2 text-[9px] font-semibold text-amber-800">
+                              Suspicious
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-[10px] text-[#718096]">
+                          <span className="font-mono">{a.ipAddress}</span>
+                          {a.browser ? ` · ${a.browser}` : ''}
+                          {!a.success && a.failureReason ? ` · ${a.failureReason}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] text-[#718096]">
+                      <Clock className="h-2.5 w-2.5" />
+                      {fmtRelative(a.createdAt)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-lg bg-[#F8FAFE] px-3 py-2 text-[11px] text-[#718096]">
+                No recent login activity
+              </div>
+            )}
+          </div>
+
+          <DropdownMenuSeparator className="my-0" />
+
+          <div className="p-1.5">
+            <DropdownMenuItem asChild className="rounded-lg">
+              <Link href="/sessions" data-testid="menu-sessions">
+                <MonitorSmartphone className="mr-2 h-4 w-4 text-[#315CEB]" />
+                Active Sessions
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild className="rounded-lg">
+              <Link href="/audit-logs?tab=attempts" data-testid="menu-login-activity">
+                <ScrollText className="mr-2 h-4 w-4 text-[#315CEB]" />
+                Admin Login Activity Logs
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild className="rounded-lg">
+              <Link href="/settings" data-testid="menu-settings">
+                <Settings className="mr-2 h-4 w-4 text-[#718096]" />
+                Security Settings
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setConfirm('current')} className="rounded-lg" data-testid="menu-logout-current">
+              <LogOut className="mr-2 h-4 w-4" />
+              Logout this device
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setConfirm('all')} className="rounded-lg text-rose-600 focus:text-rose-700" data-testid="menu-logout-all">
+              <Power className="mr-2 h-4 w-4" />
+              Logout all devices
+            </DropdownMenuItem>
+          </div>
         </DropdownMenuContent>
       </DropdownMenu>
       <ConfirmDialog
