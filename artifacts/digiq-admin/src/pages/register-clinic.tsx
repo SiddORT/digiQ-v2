@@ -131,6 +131,9 @@ export function RegisterClinicPage() {
   const [normalizedEmail, setNormalizedEmail] = useState<string | null>(null);
   const [otp, setOtp] = useState('');
   const [otpInfo, setOtpInfo] = useState<SendOtpResponse | null>(null);
+  const [otpStatus, setOtpStatus] = useState<'idle' | 'error' | 'success'>('idle');
+  const [otpFeedbackNonce, setOtpFeedbackNonce] = useState(0);
+  const [otpFocused, setOtpFocused] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
@@ -335,6 +338,7 @@ export function RegisterClinicPage() {
       setNormalizedEmail(data.email);
       setOtpSent(true);
       setOtp('');
+      setOtpStatus('idle');
       setResendCooldown(data.resendAfterSeconds || 30);
     } catch {
       setStep1Error('Network error while requesting OTP. Please try again.');
@@ -349,6 +353,8 @@ export function RegisterClinicPage() {
 
     const cleanOtp = otp.trim();
     if (!/^\d{6}$/.test(cleanOtp)) {
+      setOtpStatus('error');
+      setOtpFeedbackNonce((n) => n + 1);
       setStep1Error('Please enter the 6-digit verification OTP.');
       return;
     }
@@ -365,15 +371,23 @@ export function RegisterClinicPage() {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
+        setOtpStatus('error');
+        setOtpFeedbackNonce((n) => n + 1);
         setStep1Error(body.error || 'Invalid or expired OTP.');
         return;
       }
       const data = body as VerifyOtpResponse;
+      setOtpStatus('success');
+      setOtpFeedbackNonce((n) => n + 1);
       setVerificationToken(data.verificationToken);
       setNormalizedPhone(data.phone);
       setNormalizedEmail(data.email);
-      setStep(2);
+      window.setTimeout(() => {
+        setStep(2);
+      }, 750);
     } catch {
+      setOtpStatus('error');
+      setOtpFeedbackNonce((n) => n + 1);
       setStep1Error('Network error while verifying OTP. Please try again.');
     } finally {
       setVerifyingOtp(false);
@@ -656,34 +670,120 @@ export function RegisterClinicPage() {
                     )}
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label htmlFor="reg-otp" className="text-[13px] font-semibold text-[#172B4D]">
-                      Enter 6-digit OTP
-                    </Label>
-                    <div className="relative">
-                      <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
-                      <Input
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor="reg-otp" className="text-[13px] font-semibold text-[#172B4D]">
+                        Enter 6-digit OTP
+                      </Label>
+                      {otpStatus === 'success' && (
+                        <span
+                          className="otp-digit-pop inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-emerald-700"
+                          data-testid="otp-status-success"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          OTP Verified
+                        </span>
+                      )}
+                      {otpStatus === 'error' && (
+                        <span
+                          key={`err-badge-${otpFeedbackNonce}`}
+                          className="otp-digit-pop inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-rose-600"
+                          data-testid="otp-status-error"
+                        >
+                          <AlertCircle className="h-3.5 w-3.5" />
+                          Wrong OTP
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      key={otpStatus === 'error' ? `otp-shake-${otpFeedbackNonce}` : 'otp-box'}
+                      className={cn(
+                        'relative',
+                        otpStatus === 'error' && 'otp-shake',
+                      )}
+                    >
+                      <input
                         id="reg-otp"
                         inputMode="numeric"
                         autoComplete="one-time-code"
                         maxLength={6}
                         required
+                        disabled={otpStatus === 'success'}
                         value={otp}
-                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        placeholder="000000"
-                        className="h-12 rounded-xl border-[#D8E2F2] bg-white pl-10 text-center font-mono text-lg font-bold tracking-[0.35em]"
+                        onFocus={() => setOtpFocused(true)}
+                        onBlur={() => setOtpFocused(false)}
+                        onChange={(e) => {
+                          const next = e.target.value.replace(/\D/g, '').slice(0, 6);
+                          setOtp(next);
+                          if (otpStatus !== 'idle') setOtpStatus('idle');
+                          if (step1Error) setStep1Error(null);
+                        }}
+                        aria-label="Enter 6-digit OTP"
+                        className="absolute inset-0 z-10 h-full w-full cursor-text opacity-0"
                         data-testid="input-reg-otp"
                       />
+                      <div className="grid grid-cols-6 gap-2 sm:gap-2.5" aria-hidden="true">
+                        {Array.from({ length: 6 }).map((_, idx) => {
+                          const digit = otp[idx] || '';
+                          const isActiveSlot =
+                            otpFocused &&
+                            otpStatus !== 'success' &&
+                            (idx === otp.length || (otp.length === 6 && idx === 5));
+                          return (
+                            <div
+                              key={`${idx}-${otpStatus === 'success' ? `ok-${otpFeedbackNonce}` : digit ? `d-${digit}` : 'empty'}`}
+                              style={
+                                otpStatus === 'success'
+                                  ? { animationDelay: `${idx * 55}ms` }
+                                  : undefined
+                              }
+                              className={cn(
+                                'relative flex h-13 items-center justify-center rounded-xl border-2 font-mono text-xl font-extrabold transition-colors duration-200 select-none',
+                                otpStatus === 'success'
+                                  ? 'otp-success-wave border-emerald-400 bg-emerald-50 text-emerald-700 shadow-[0_6px_16px_-8px_rgba(16,185,129,0.55)]'
+                                  : otpStatus === 'error'
+                                    ? 'border-rose-400 bg-rose-50/90 text-rose-600 shadow-[0_6px_16px_-8px_rgba(244,63,94,0.45)]'
+                                    : isActiveSlot
+                                      ? 'border-[#315CEB] bg-[#F5F9FF] text-[#10235D] ring-4 ring-[#315CEB]/15'
+                                      : digit
+                                        ? 'border-[#94B8F7] bg-white text-[#10235D]'
+                                        : 'border-[#D8E2F2] bg-[#FAFBFD] text-[#CBD5E1]',
+                              )}
+                            >
+                              {digit ? (
+                                <span className={otpStatus === 'idle' ? 'otp-digit-pop' : undefined}>
+                                  {digit}
+                                </span>
+                              ) : isActiveSlot ? (
+                                <span className="h-5 w-0.5 animate-pulse rounded-full bg-[#315CEB]" />
+                              ) : (
+                                <span className="text-base font-normal text-[#CBD5E1]">•</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
                   <Button
                     type="submit"
-                    disabled={verifyingOtp || otp.length !== 6}
-                    className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white hover:opacity-95"
+                    disabled={verifyingOtp || otp.length !== 6 || otpStatus === 'success'}
+                    className={cn(
+                      'group h-11 w-full rounded-xl text-[14px] font-semibold text-white transition-all',
+                      otpStatus === 'success'
+                        ? 'bg-emerald-600 hover:bg-emerald-600'
+                        : 'bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] hover:opacity-95',
+                    )}
                     data-testid="button-verify-otp"
                   >
-                    {verifyingOtp ? (
+                    {otpStatus === 'success' ? (
+                      <>
+                        <CheckCircle2 className="mr-2 h-4 w-4" />
+                        Verified! Continuing…
+                      </>
+                    ) : verifyingOtp ? (
                       <>
                         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                         Verifying OTP...

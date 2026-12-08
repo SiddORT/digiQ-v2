@@ -442,3 +442,9 @@
 .rise{animation:rise .45s cubic-bezier(.2,.7,.2,1) both}
 @keyframes pulse-dot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.8)}}
 .live-dot{animation:pulse-dot 1.8s ease-in-out infinite}
+@keyframes otp-digit-pop{0%{transform:scale(.82);opacity:.5}60%{transform:scale(1.08)}100%{transform:scale(1);opacity:1}}
+.otp-digit-pop{animation:otp-digit-pop .22s cubic-bezier(.22,1,.36,1) both}
+@keyframes otp-shake{0%,100%{transform:translateX(0)}15%{transform:translateX(-7px) rotate(-1.2deg)}30%{transform:translateX(6px) rotate(1.2deg)}45%{transform:translateX(-5px) rotate(-.8deg)}60%{transform:translateX(4px) rotate(.8deg)}75%{transform:translateX(-2px)}}
+.otp-shake{animation:otp-shake .46s cubic-bezier(.36,.07,.19,.97) both}
+@keyframes otp-success-wave{0%{transform:translateY(0) scale(1)}40%{transform:translateY(-7px) scale(1.1)}75%{transform:translateY(1px) scale(.98)}100%{transform:translateY(0) scale(1)}}
+.otp-success-wave{animation:otp-success-wave .48s cubic-bezier(.22,1,.36,1) both}
