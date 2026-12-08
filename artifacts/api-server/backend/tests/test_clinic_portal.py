@@ -358,3 +358,228 @@ def test_group_clinic_branches_doctors_and_isolation():
     assert len(branches_after) == 1
     assert branches_after[0]["id"] == b1["id"]
     assert branches_after[0]["isPrimary"] is True
+
+
+def test_doctor_unavailability_bulk_delete_by_ids_and_public_qr_update():
+    from datetime import timedelta
+
+    _seed_clinic(
+        phone=f"{TEST_PHONE_PREFIX}00020",
+        email="unavail-bulk@test-portal.digiq.in",
+        clinic_name="Bulk Unavail Clinic",
+        slug="bulk-unavail-clinic-test",
+        clinic_type="individual",
+    )
+    client = TestClient(app)
+    csrf = _login(client, "unavail-bulk@test-portal.digiq.in")
+    headers = {"X-CSRF-Token": csrf}
+
+    # Create a doctor with daily slots so public QR shows upcoming days
+    d_res = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={
+            "fullName": "Dr. Meera Nair",
+            "specialization": "Dermatology",
+            "status": "active",
+            "clinicDays": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+            "slots": [
+                {"dayOfWeek": d, "startTime": "09:00", "endTime": "12:00", "label": "Morning"}
+                for d in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            ],
+        },
+    )
+    assert d_res.status_code == 201, d_res.text
+    doctor_id = d_res.json()["doctor"]["id"]
+
+    today = portal_router._today_local()
+    range_start = today + timedelta(days=1)
+    range_end = today + timedelta(days=4)
+    extra_day = today + timedelta(days=7)
+
+    # Mark a 4-day consecutive full-day leave + 1 separate day
+    r1 = client.post(
+        f"/api/clinic-portal/doctors/{doctor_id}/unavailabilities",
+        headers=headers,
+        json={
+            "date": range_start.isoformat(),
+            "endDate": range_end.isoformat(),
+            "isFullDay": True,
+            "reason": "Annual conference",
+        },
+    )
+    assert r1.status_code == 201, r1.text
+    created_range = r1.json()["created"]
+    assert len(created_range) == 4
+    range_ids = [e["id"] for e in created_range]
+
+    r2 = client.post(
+        f"/api/clinic-portal/doctors/{doctor_id}/unavailabilities",
+        headers=headers,
+        json={
+            "date": extra_day.isoformat(),
+            "isFullDay": True,
+            "reason": "Hospital rounds",
+        },
+    )
+    assert r2.status_code == 201, r2.text
+    extra_id = r2.json()["created"][0]["id"]
+
+    # Public QR page reflects all 4 range days as full-day unavailable
+    pub_before = client.get(
+        f"/api/clinic-portal/public/bulk-unavail-clinic-test/doctors/{doctor_id}"
+    )
+    assert pub_before.status_code == 200, pub_before.text
+    days_before = {d["date"]: d for d in pub_before.json()["upcomingDays"]}
+    for offset in range(1, 5):
+        iso = (today + timedelta(days=offset)).isoformat()
+        assert days_before[iso]["isFullDayUnavailable"] is True
+        assert all(s["isUnavailable"] for s in days_before[iso]["slots"])
+
+    # Empty bulk-delete payload returns 400
+    bad_empty = client.post(
+        f"/api/clinic-portal/doctors/{doctor_id}/unavailabilities/bulk-delete",
+        headers=headers,
+        json={},
+    )
+    assert bad_empty.status_code == 400
+
+    # Bulk-delete the 4-day range by IDs in one request
+    bulk_res = client.post(
+        f"/api/clinic-portal/doctors/{doctor_id}/unavailabilities/bulk-delete",
+        headers=headers,
+        json={"ids": range_ids},
+    )
+    assert bulk_res.status_code == 200, bulk_res.text
+    bulk_body = bulk_res.json()
+    assert bulk_body["deleted"] is True
+    assert bulk_body["deletedCount"] == 4
+    assert set(bulk_body["deletedIds"]) == set(range_ids)
+
+    # Extra single day outside the range remains intact
+    remaining = bulk_body["doctor"]["upcomingUnavailabilities"]
+    assert len(remaining) == 1
+    assert remaining[0]["id"] == extra_id
+
+    # Public QR page immediately reflects restored availability for the 4 cleared days
+    pub_after = client.get(
+        f"/api/clinic-portal/public/bulk-unavail-clinic-test/doctors/{doctor_id}"
+    )
+    assert pub_after.status_code == 200, pub_after.text
+    days_after = {d["date"]: d for d in pub_after.json()["upcomingDays"]}
+    for offset in range(1, 5):
+        iso = (today + timedelta(days=offset)).isoformat()
+        assert days_after[iso]["isFullDayUnavailable"] is False
+        assert all(not s["isUnavailable"] for s in days_after[iso]["slots"])
+    assert days_after[extra_day.isoformat()]["isFullDayUnavailable"] is True
+
+
+def test_doctor_unavailability_bulk_delete_by_date_range_and_branch_isolation():
+    from datetime import timedelta
+
+    _seed_clinic(
+        phone=f"{TEST_PHONE_PREFIX}00021",
+        email="group-unavail@test-portal.digiq.in",
+        clinic_name="Group Unavail Clinic",
+        slug="group-unavail-clinic-test",
+        clinic_type="group",
+    )
+    client = TestClient(app)
+    csrf = _login(client, "group-unavail@test-portal.digiq.in")
+    headers = {"X-CSRF-Token": csrf}
+
+    # Create 2 branches
+    b1 = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "North Branch",
+            "pincode": "560001",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "1 North St",
+            "isPrimary": True,
+            "status": "active",
+        },
+    ).json()["branch"]
+    b2 = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "South Branch",
+            "pincode": "560034",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "2 South St",
+            "isPrimary": False,
+            "status": "active",
+        },
+    ).json()["branch"]
+
+    # Map one doctor to both branches
+    d_res = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={
+            "fullName": "Dr. Vikram Patel",
+            "specialization": "Cardiology",
+            "status": "active",
+            "branchMappings": [
+                {
+                    "branchId": b1["id"],
+                    "status": "active",
+                    "slots": [{"dayOfWeek": "Mon", "startTime": "09:00", "endTime": "12:00"}],
+                },
+                {
+                    "branchId": b2["id"],
+                    "status": "active",
+                    "slots": [{"dayOfWeek": "Mon", "startTime": "14:00", "endTime": "17:00"}],
+                },
+            ],
+        },
+    )
+    assert d_res.status_code == 201, d_res.text
+    doctor_id = d_res.json()["doctor"]["id"]
+
+    today = portal_router._today_local()
+    start_iso = (today + timedelta(days=2)).isoformat()
+    end_iso = (today + timedelta(days=4)).isoformat()
+
+    # Mark same 3-day range unavailable at both branches
+    for branch in (b1, b2):
+        res = client.post(
+            f"/api/clinic-portal/doctors/{doctor_id}/unavailabilities",
+            headers=headers,
+            json={
+                "date": start_iso,
+                "endDate": end_iso,
+                "isFullDay": True,
+                "branchId": branch["id"],
+                "reason": "Leave",
+            },
+        )
+        assert res.status_code == 201, res.text
+
+    # Invalid date range (endDate < startDate) returns 400
+    bad_range = client.post(
+        f"/api/clinic-portal/doctors/{doctor_id}/unavailabilities/bulk-delete",
+        headers=headers,
+        json={"startDate": end_iso, "endDate": start_iso, "branchId": b1["id"]},
+    )
+    assert bad_range.status_code == 400
+
+    # Bulk-delete by date range for b1 only
+    del_b1 = client.post(
+        f"/api/clinic-portal/doctors/{doctor_id}/unavailabilities/bulk-delete",
+        headers=headers,
+        json={"startDate": start_iso, "endDate": end_iso, "branchId": b1["id"]},
+    )
+    assert del_b1.status_code == 200, del_b1.text
+    assert del_b1.json()["deletedCount"] == 3
+
+    # Verify b1 has 0 unavailabilities, while b2 still has all 3
+    mappings = {m["branchId"]: m for m in del_b1.json()["doctor"]["branchMappings"]}
+    assert len(mappings[b1["id"]]["upcomingUnavailabilities"]) == 0
+    assert len(mappings[b2["id"]]["upcomingUnavailabilities"]) == 3

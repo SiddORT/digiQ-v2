@@ -1,4 +1,9 @@
-import { DAYS_OF_WEEK, type DayOfWeek, type DoctorSlot } from './clinic-api';
+import {
+  DAYS_OF_WEEK,
+  type DayOfWeek,
+  type DoctorSlot,
+  type DoctorUnavailability,
+} from './clinic-api';
 
 export function formatTime12h(hhmm: string | null | undefined): string {
   if (!hhmm) return '';
@@ -144,4 +149,88 @@ export function slugifyFilename(value: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48) || 'doctor';
+}
+
+export type UnavailabilityDisplayItem =
+  | {
+      kind: 'single';
+      key: string;
+      entry: DoctorUnavailability;
+    }
+  | {
+      kind: 'range';
+      key: string;
+      startDate: string;
+      endDate: string;
+      reason: string | null;
+      branchId: string | null;
+      entries: DoctorUnavailability[];
+    };
+
+/**
+ * Groups consecutive full-day unavailability entries that share the same
+ * branch and normalized reason into multi-day range items, while keeping
+ * single full-day entries and slot-specific entries as individual items.
+ */
+export function groupUnavailabilityEntries(
+  entries: DoctorUnavailability[],
+): UnavailabilityDisplayItem[] {
+  const sorted = [...entries].sort((a, b) => {
+    const dateCmp = a.date.localeCompare(b.date);
+    if (dateCmp !== 0) return dateCmp;
+    if (a.isFullDay !== b.isFullDay) return a.isFullDay ? -1 : 1;
+    return (a.slotStartTime || '').localeCompare(b.slotStartTime || '');
+  });
+
+  const items: UnavailabilityDisplayItem[] = [];
+  let run: DoctorUnavailability[] = [];
+
+  const flushRun = () => {
+    if (run.length === 0) return;
+    if (run.length === 1) {
+      const only = run[0];
+      items.push({ kind: 'single', key: only.id, entry: only });
+    } else {
+      const first = run[0];
+      const last = run[run.length - 1];
+      items.push({
+        kind: 'range',
+        key: `range:${first.branchId ?? 'default'}:${first.date}:${last.date}`,
+        startDate: first.date,
+        endDate: last.date,
+        reason: first.reason?.trim() || null,
+        branchId: first.branchId ?? null,
+        entries: [...run],
+      });
+    }
+    run = [];
+  };
+
+  for (const entry of sorted) {
+    if (!entry.isFullDay) {
+      flushRun();
+      items.push({ kind: 'single', key: entry.id, entry });
+      continue;
+    }
+
+    if (run.length === 0) {
+      run.push(entry);
+      continue;
+    }
+
+    const prev = run[run.length - 1];
+    const sameBranch = (prev.branchId ?? null) === (entry.branchId ?? null);
+    const sameReason = (prev.reason ?? '').trim() === (entry.reason ?? '').trim();
+    const isConsecutive = addDaysIso(prev.date, 1) === entry.date;
+
+    if (sameBranch && sameReason && isConsecutive) {
+      run.push(entry);
+    } else {
+      flushRun();
+      run.push(entry);
+    }
+  }
+
+  flushRun();
+  return items;
 }

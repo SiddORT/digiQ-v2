@@ -5,6 +5,8 @@ import {
   Building2,
   CalendarOff,
   CalendarRange,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Loader2,
   Trash2,
@@ -38,6 +40,7 @@ import {
   getConfiguredWorkingDays,
   getDayOfWeekFromIsoDate,
   getTodayIsoLocal,
+  groupUnavailabilityEntries,
 } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
 
@@ -71,6 +74,8 @@ export function DoctorUnavailabilityDialog({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removingRangeKey, setRemovingRangeKey] = useState<string | null>(null);
+  const [expandedRanges, setExpandedRanges] = useState<Record<string, boolean>>({});
 
   const mappings = doctor?.branchMappings ?? [];
 
@@ -97,6 +102,7 @@ export function DoctorUnavailabilityDialog({
       setSelectedSlotIds([]);
       setReason('');
       setFormError(null);
+      setExpandedRanges({});
     }
   }, [open, doctor?.id, lockedBranchId]);
 
@@ -145,10 +151,19 @@ export function DoctorUnavailabilityDialog({
     return doctor.upcomingUnavailabilities || [];
   }, [doctor, activeMapping]);
 
+  const groupedUnavailabilities = useMemo(
+    () => groupUnavailabilityEntries(visibleUnavailabilities),
+    [visibleUnavailabilities],
+  );
+
   // Reset selected slots when date or branch changes
   useEffect(() => {
     setSelectedSlotIds([]);
   }, [selectedDate, effectiveBranchId]);
+
+  useEffect(() => {
+    setExpandedRanges({});
+  }, [effectiveBranchId]);
 
   function handleBranchChange(nextBranchId: string) {
     setSelectedBranchId(nextBranchId);
@@ -282,6 +297,48 @@ export function DoctorUnavailabilityDialog({
     } finally {
       setRemovingId(null);
     }
+  }
+
+  async function handleRemoveUnavailabilityRange(
+    rangeKey: string,
+    entryIds: string[],
+    startDate: string,
+    endDate: string,
+  ) {
+    if (!doctor || entryIds.length === 0) return;
+    setRemovingRangeKey(rangeKey);
+    try {
+      const res = await clinicApi.bulkDeleteDoctorUnavailabilities(doctor.id, {
+        ids: entryIds,
+        branchId: effectiveBranchId,
+      });
+      onDoctorUpdated(res.doctor);
+      setExpandedRanges((prev) => {
+        if (!prev[rangeKey]) return prev;
+        const next = { ...prev };
+        delete next[rangeKey];
+        return next;
+      });
+      toast({
+        title: 'Unavailability range removed',
+        description: `Restored ${res.deletedCount} ${res.deletedCount === 1 ? 'day' : 'days'} (${formatIsoDateShort(startDate)} – ${formatIsoDateShort(endDate)}).`,
+      });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not remove range',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setRemovingRangeKey(null);
+    }
+  }
+
+  function toggleRangeExpanded(rangeKey: string) {
+    setExpandedRanges((prev) => ({
+      ...prev,
+      [rangeKey]: !prev[rangeKey],
+    }));
   }
 
   if (!doctor) return null;
@@ -626,50 +683,165 @@ export function DoctorUnavailabilityDialog({
             </div>
           ) : (
             <div
-              className="max-h-52 space-y-2 overflow-y-auto pr-1"
+              className="max-h-60 space-y-2 overflow-y-auto pr-1"
               data-testid="list-doctor-unavailabilities"
             >
-              {visibleUnavailabilities.map((entry) => (
-                <div
-                  key={entry.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-rose-50/40 px-3 py-2.5"
-                  data-testid={`unavailability-row-${entry.id}`}
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#172B4D]">
-                      <span>{formatIsoDateLong(entry.date)}</span>
-                      <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                        {entry.isFullDay
-                          ? 'Full Day'
-                          : entry.slotStartTime && entry.slotEndTime
-                            ? `${formatSlotRange(entry.slotStartTime, entry.slotEndTime)}${entry.slotLabel ? ` · ${entry.slotLabel}` : ''}`
-                            : 'Specific Slot'}
-                      </span>
+              {groupedUnavailabilities.map((item) => {
+                if (item.kind === 'single') {
+                  const { entry } = item;
+                  return (
+                    <div
+                      key={entry.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-rose-50/40 px-3 py-2.5"
+                      data-testid={`unavailability-row-${entry.id}`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#172B4D]">
+                          <span>{formatIsoDateLong(entry.date)}</span>
+                          <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                            {entry.isFullDay
+                              ? 'Full Day'
+                              : entry.slotStartTime && entry.slotEndTime
+                                ? `${formatSlotRange(entry.slotStartTime, entry.slotEndTime)}${entry.slotLabel ? ` · ${entry.slotLabel}` : ''}`
+                                : 'Specific Slot'}
+                          </span>
+                        </div>
+                        {entry.reason && (
+                          <p className="mt-0.5 truncate text-[11px] text-[#718096]">
+                            {entry.reason}
+                          </p>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={removingId === entry.id || removingRangeKey !== null}
+                        onClick={() => handleRemoveUnavailability(entry.id)}
+                        className="h-8 w-8 shrink-0 rounded-lg p-0 text-rose-600 hover:bg-rose-100 hover:text-rose-700"
+                        aria-label="Remove unavailability"
+                        data-testid={`button-remove-unavailability-${entry.id}`}
+                      >
+                        {removingId === entry.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                      </Button>
                     </div>
-                    {entry.reason && (
-                      <p className="mt-0.5 truncate text-[11px] text-[#718096]">
-                        {entry.reason}
-                      </p>
+                  );
+                }
+
+                const isExpanded = Boolean(expandedRanges[item.key]);
+                const isRemovingThisRange = removingRangeKey === item.key;
+                const spansYears = item.startDate.slice(0, 4) !== item.endDate.slice(0, 4);
+                const rangeLabel = spansYears
+                  ? `${formatIsoDateLong(item.startDate)} – ${formatIsoDateLong(item.endDate)}`
+                  : `${formatIsoDateShort(item.startDate)} – ${formatIsoDateShort(item.endDate)}`;
+
+                return (
+                  <div
+                    key={item.key}
+                    className="rounded-xl border border-rose-200/90 bg-rose-50/50"
+                    data-testid={`unavailability-range-${item.startDate}-${item.endDate}`}
+                  >
+                    <div className="flex items-start justify-between gap-2 px-3 py-2.5">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#172B4D]">
+                          <CalendarRange className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                          <span>{rangeLabel}</span>
+                          <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                            Full Day · {item.entries.length} days
+                          </span>
+                        </div>
+                        {item.reason && (
+                          <p className="mt-0.5 truncate text-[11px] text-[#718096]">
+                            {item.reason}
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => toggleRangeExpanded(item.key)}
+                          className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#315CEB] hover:text-[#172C83]"
+                          data-testid={`button-toggle-unavailability-range-${item.startDate}-${item.endDate}`}
+                        >
+                          {isExpanded ? (
+                            <>
+                              Hide individual days
+                              <ChevronUp className="h-3 w-3" />
+                            </>
+                          ) : (
+                            <>
+                              View {item.entries.length} individual days
+                              <ChevronDown className="h-3 w-3" />
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isRemovingThisRange || removingId !== null}
+                        onClick={() =>
+                          handleRemoveUnavailabilityRange(
+                            item.key,
+                            item.entries.map((e) => e.id),
+                            item.startDate,
+                            item.endDate,
+                          )
+                        }
+                        className="h-8 shrink-0 rounded-lg border-rose-200 bg-white px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 hover:text-rose-800"
+                        data-testid={`button-remove-unavailability-range-${item.startDate}-${item.endDate}`}
+                      >
+                        {isRemovingThisRange ? (
+                          <>
+                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                            Clearing...
+                          </>
+                        ) : (
+                          <>
+                            <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                            Clear Range
+                          </>
+                        )}
+                      </Button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="space-y-1 border-t border-rose-200/70 bg-white/70 px-3 py-2">
+                        {item.entries.map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs hover:bg-rose-50/60"
+                            data-testid={`unavailability-row-${entry.id}`}
+                          >
+                            <span className="font-medium text-[#172B4D]">
+                              {formatIsoDateLong(entry.date)}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={removingId === entry.id || isRemovingThisRange}
+                              onClick={() => handleRemoveUnavailability(entry.id)}
+                              className="h-7 w-7 shrink-0 rounded-md p-0 text-rose-600 hover:bg-rose-100 hover:text-rose-700"
+                              aria-label={`Remove unavailability for ${formatIsoDateLong(entry.date)}`}
+                              data-testid={`button-remove-unavailability-${entry.id}`}
+                            >
+                              {removingId === entry.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-3 w-3" />
+                              )}
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={removingId === entry.id}
-                    onClick={() => handleRemoveUnavailability(entry.id)}
-                    className="h-8 w-8 shrink-0 rounded-lg p-0 text-rose-600 hover:bg-rose-100 hover:text-rose-700"
-                    aria-label="Remove unavailability"
-                    data-testid={`button-remove-unavailability-${entry.id}`}
-                  >
-                    {removingId === entry.id ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

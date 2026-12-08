@@ -48,6 +48,13 @@ export interface DoctorUnavailabilityPayload {
   branchId?: string | null;
 }
 
+export interface DoctorUnavailabilityBulkDeletePayload {
+  ids?: string[];
+  startDate?: string;
+  endDate?: string | null;
+  branchId?: string | null;
+}
+
 export interface TodayAvailability {
   status: 'available' | 'partial_unavailable' | 'unavailable_today' | 'off_today';
   label: string;
@@ -701,6 +708,20 @@ export const clinicApi = {
         method: 'DELETE',
       },
     ),
+
+  bulkDeleteDoctorUnavailabilities: (
+    doctorId: string,
+    payload: DoctorUnavailabilityBulkDeletePayload,
+  ) =>
+    clinicFetch<{
+      deleted: boolean;
+      deletedIds: string[];
+      deletedCount: number;
+      doctor: ClinicDoctor;
+    }>(`/doctors/${encodeURIComponent(doctorId)}/unavailabilities/bulk-delete`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   getDoctorQrInfo: (doctorId: string, branchId?: string | null) => {
     const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';

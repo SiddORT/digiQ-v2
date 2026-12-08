@@ -142,6 +142,13 @@ class DoctorUnavailabilityInput(BaseModel):
     branchId: str | None = Field(default=None, max_length=64)
 
 
+class DoctorUnavailabilityBulkDeleteInput(BaseModel):
+    ids: list[str] | None = None
+    startDate: str | None = Field(default=None, min_length=10, max_length=10)
+    endDate: str | None = Field(default=None, min_length=10, max_length=10)
+    branchId: str | None = Field(default=None, max_length=64)
+
+
 class BranchInput(BaseModel):
     branchName: str = Field(..., min_length=2, max_length=160)
     branchCode: str | None = Field(default=None, max_length=64)
@@ -2033,6 +2040,192 @@ def delete_doctor_unavailability(
             clinic_slug=ctx.clinic.slug,
             request=request,
             scope_branch_id=ctx.branch.id if ctx.branch is not None else None,
+        ),
+    }
+
+
+@router.post("/doctors/{doctor_id}/unavailabilities/bulk-delete")
+def bulk_delete_doctor_unavailabilities(
+    request: Request,
+    doctor_id: str,
+    payload: DoctorUnavailabilityBulkDeleteInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    d_uuid = _parse_uuid(doctor_id, "doctor")
+    doctor = db.scalar(
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == ctx.clinic.id)
+    )
+    if doctor is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
+        )
+
+    scope_branch_id = ctx.branch.id if ctx.branch is not None else None
+    if scope_branch_id is not None and not _doctor_mapped_to_branch(doctor, scope_branch_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Doctor is not mapped to this clinic.", "code": "DOCTOR_NOT_FOUND"},
+        )
+
+    raw_ids = [item.strip() for item in (payload.ids or []) if item and item.strip()]
+    entries_to_delete: list[ClinicDoctorUnavailability] = []
+
+    if raw_ids:
+        if len(raw_ids) > 366:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "Cannot remove more than 366 unavailability entries in a single request.",
+                    "code": "TOO_MANY_IDS",
+                },
+            )
+        seen_uuids: list[uuid.UUID] = []
+        seen_set: set[uuid.UUID] = set()
+        for raw_id in raw_ids:
+            u_uuid = _parse_uuid(raw_id, "unavailability")
+            if u_uuid not in seen_set:
+                seen_set.add(u_uuid)
+                seen_uuids.append(u_uuid)
+
+        matched = list(
+            db.scalars(
+                select(ClinicDoctorUnavailability).where(
+                    ClinicDoctorUnavailability.doctor_id == doctor.id,
+                    ClinicDoctorUnavailability.id.in_(seen_uuids),
+                )
+            ).all()
+        )
+        if not matched:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": "No matching unavailability entries found.", "code": "UNAVAILABILITY_NOT_FOUND"},
+            )
+        if scope_branch_id is not None and any(u.branch_id != scope_branch_id for u in matched):
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "You can only manage unavailability for your own clinic.", "code": "BRANCH_SCOPE_FORBIDDEN"},
+            )
+        if scope_branch_id is None and payload.branchId:
+            target_branch_id = _resolve_branch_for_clinic(
+                db, clinic=ctx.clinic, branch_id_raw=payload.branchId
+            )
+            matched = [u for u in matched if u.branch_id == target_branch_id]
+            if not matched:
+                raise HTTPException(
+                    status_code=404,
+                    detail={"error": "No matching unavailability entries found for this clinic.", "code": "UNAVAILABILITY_NOT_FOUND"},
+                )
+        entries_to_delete = matched
+    elif payload.startDate is not None:
+        raw_start = payload.startDate.strip()
+        if not DATE_ISO_RE.match(raw_start):
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "Start date must be in YYYY-MM-DD format.", "code": "INVALID_DATE"},
+            )
+        try:
+            start_date = date.fromisoformat(raw_start)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "Invalid calendar start date.", "code": "INVALID_DATE"},
+            )
+
+        end_date = start_date
+        if payload.endDate is not None:
+            raw_end = payload.endDate.strip()
+            if not DATE_ISO_RE.match(raw_end):
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error": "End date must be in YYYY-MM-DD format.", "code": "INVALID_END_DATE"},
+                )
+            try:
+                end_date = date.fromisoformat(raw_end)
+            except ValueError:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error": "Invalid calendar end date.", "code": "INVALID_END_DATE"},
+                )
+            if end_date < start_date:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error": "End date must be on or after the start date.", "code": "INVALID_DATE_RANGE"},
+                )
+
+        if (end_date - start_date).days + 1 > 366:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "Date range cannot exceed 366 days.", "code": "DATE_RANGE_TOO_LONG"},
+            )
+
+        target_branch_id: uuid.UUID | None = scope_branch_id
+        if scope_branch_id is None and payload.branchId:
+            target_branch_id = _resolve_branch_for_clinic(
+                db, clinic=ctx.clinic, branch_id_raw=payload.branchId
+            )
+            if target_branch_id is not None and not _doctor_mapped_to_branch(doctor, target_branch_id):
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error": "Doctor is not mapped to the selected clinic.", "code": "BRANCH_NOT_MAPPED"},
+                )
+        elif scope_branch_id is None and ctx.clinic.clinic_type == "group" and (doctor.branch_mappings or []):
+            if len(doctor.branch_mappings) == 1:
+                target_branch_id = doctor.branch_mappings[0].branch_id
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error": "Select a clinic branch for this unavailability.", "code": "BRANCH_REQUIRED"},
+                )
+
+        query = select(ClinicDoctorUnavailability).where(
+            ClinicDoctorUnavailability.doctor_id == doctor.id,
+            ClinicDoctorUnavailability.unavailable_date >= start_date,
+            ClinicDoctorUnavailability.unavailable_date <= end_date,
+        )
+        if target_branch_id is not None:
+            query = query.where(ClinicDoctorUnavailability.branch_id == target_branch_id)
+        else:
+            query = query.where(ClinicDoctorUnavailability.branch_id.is_(None))
+
+        entries_to_delete = list(db.scalars(query).all())
+        if not entries_to_delete:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": "No unavailability entries found in the selected date range.", "code": "UNAVAILABILITY_NOT_FOUND"},
+            )
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Provide unavailability IDs or a date range to remove.",
+                "code": "BULK_DELETE_TARGET_REQUIRED",
+            },
+        )
+
+    deleted_ids = [str(u.id) for u in entries_to_delete]
+    for entry in entries_to_delete:
+        db.delete(entry)
+    db.commit()
+
+    refreshed = db.scalar(
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(ClinicDoctor.id == doctor.id)
+        .execution_options(populate_existing=True)
+    )
+    return {
+        "deleted": True,
+        "deletedIds": deleted_ids,
+        "deletedCount": len(deleted_ids),
+        "doctor": _serialize_doctor(
+            refreshed or doctor,
+            clinic_slug=ctx.clinic.slug,
+            request=request,
+            scope_branch_id=scope_branch_id,
         ),
     }
 
