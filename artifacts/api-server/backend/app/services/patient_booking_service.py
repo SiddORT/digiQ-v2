@@ -35,6 +35,10 @@ from app.security import (
 )
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import send_template_sms
+from app.services.notification_service import (
+    notify_clinic_appointment_booked,
+    notify_clinic_appointment_cancelled,
+)
 
 logger = logging.getLogger("digiq.patient_booking")
 
@@ -1330,9 +1334,16 @@ def create_slot_booking(
         status="booked",
     )
     db.add(booking)
+    db.flush()
     if guest_challenge is not None:
         guest_challenge.consumed_at = now
 
+    notify_clinic_appointment_booked(
+        db,
+        booking,
+        doctor_name=doctor.full_name,
+        branch_name=branch.branch_name if branch else None,
+    )
     db.commit()
 
     if provisioned_patient is not None:
@@ -1574,6 +1585,14 @@ def cancel_patient_booking(
             peer.recommended_arrival_time = new_arrival
             peer.updated_at = now
 
+    notify_clinic_appointment_cancelled(
+        db,
+        booking,
+        doctor_name=booking.doctor.full_name if booking.doctor else "Doctor",
+        branch_name=booking.branch.branch_name if booking.branch else None,
+        cancelled_by="patient",
+        reason=booking.cancel_reason,
+    )
     db.commit()
     db.refresh(booking)
     return serialize_booking(booking)

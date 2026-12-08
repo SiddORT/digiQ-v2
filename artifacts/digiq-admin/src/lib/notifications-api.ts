@@ -1,0 +1,218 @@
+export type NotificationScope = 'super_admin' | 'clinic';
+export type NotificationStatusFilter = 'all' | 'unread' | 'read';
+
+export interface NotificationMetadata {
+  clinicId?: string;
+  clinicName?: string;
+  clinicSlug?: string;
+  clinicType?: string;
+  branchId?: string;
+  branchName?: string;
+  branchCode?: string;
+  doctorId?: string;
+  doctorName?: string;
+  specialization?: string;
+  previousStatus?: string;
+  newStatus?: string;
+  reason?: string;
+  actorName?: string;
+  city?: string;
+  state?: string;
+  phone?: string;
+  bookingId?: string;
+  tokenCode?: string;
+  tokenNumber?: number;
+  patientName?: string;
+  patientPhone?: string;
+  bookingDate?: string;
+  slotStartTime?: string;
+  slotEndTime?: string;
+  slotLabel?: string;
+  slotDisplay?: string;
+  bookingSource?: string;
+  bookingSourceLabel?: string;
+  cancelledBy?: string;
+  cancelReason?: string;
+  linkTarget?: string;
+  [key: string]: unknown;
+}
+
+export interface InAppNotificationItem {
+  id: string;
+  recipientScope: NotificationScope;
+  clinicId: string | null;
+  branchId: string | null;
+  eventType: string;
+  title: string;
+  message: string;
+  metadata: NotificationMetadata;
+  isRead: boolean;
+  readAt: string | null;
+  createdAt: string | null;
+}
+
+export interface NotificationListResponse {
+  items: InAppNotificationItem[];
+  total: number;
+  totalAll: number;
+  unreadCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+const ADMIN_CSRF_COOKIE = 'digiq_csrf_token';
+const CLINIC_CSRF_COOKIE = 'digiq_clinic_csrf_token';
+
+function readCookie(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = document.cookie.match(new RegExp(`(?:^|; )${escaped}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+function getBasePath(scope: NotificationScope): string {
+  return scope === 'super_admin'
+    ? `${import.meta.env.BASE_URL}api/admin/notifications`
+    : `${import.meta.env.BASE_URL}api/clinic-portal/notifications`;
+}
+
+function getCsrfCookieName(scope: NotificationScope): string {
+  return scope === 'super_admin' ? ADMIN_CSRF_COOKIE : CLINIC_CSRF_COOKIE;
+}
+
+async function notificationFetch<T>(
+  scope: NotificationScope,
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const csrf = readCookie(getCsrfCookieName(scope));
+    if (csrf) {
+      headers.set('X-CSRF-Token', csrf);
+    }
+  }
+  const res = await fetch(`${getBasePath(scope)}${path}`, {
+    ...options,
+    headers,
+    credentials: 'include',
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body?.error || body?.detail?.error || 'Notification request failed.');
+  }
+  return body as T;
+}
+
+export function fetchNotifications(
+  scope: NotificationScope,
+  params: {
+    status?: NotificationStatusFilter;
+    eventType?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  } = {},
+): Promise<NotificationListResponse> {
+  const qs = new URLSearchParams();
+  if (params.status) qs.set('status', params.status);
+  if (params.eventType && params.eventType !== 'all') qs.set('eventType', params.eventType);
+  if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+  if (params.page) qs.set('page', String(params.page));
+  if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+  const query = qs.toString();
+  return notificationFetch<NotificationListResponse>(scope, query ? `?${query}` : '');
+}
+
+export function fetchUnreadCount(scope: NotificationScope): Promise<{ unreadCount: number }> {
+  return notificationFetch<{ unreadCount: number }>(scope, '/unread-count');
+}
+
+export function setNotificationReadState(
+  scope: NotificationScope,
+  id: string,
+  isRead: boolean,
+): Promise<{ notification: InAppNotificationItem; unreadCount: number }> {
+  return notificationFetch<{ notification: InAppNotificationItem; unreadCount: number }>(
+    scope,
+    `/${encodeURIComponent(id)}/read`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ isRead }),
+    },
+  );
+}
+
+export function markAllNotificationsRead(
+  scope: NotificationScope,
+): Promise<{ updatedCount: number; unreadCount: number }> {
+  return notificationFetch<{ updatedCount: number; unreadCount: number }>(
+    scope,
+    '/mark-all-read',
+    { method: 'POST' },
+  );
+}
+
+export function formatRelativeTime(iso: string | null | undefined): string {
+  if (!iso) return 'Just now';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'Just now';
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (diffSeconds < 45) return 'Just now';
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+export function getEventLabel(eventType: string): string {
+  switch (eventType) {
+    case 'clinic_registered':
+      return 'New Clinic';
+    case 'clinic_status_changed':
+      return 'Status Change';
+    case 'clinic_branch_added':
+      return 'New Branch';
+    case 'clinic_doctor_added':
+      return 'New Doctor';
+    case 'appointment_booked_online':
+      return 'Online / QR Booking';
+    case 'appointment_booked_manual':
+      return 'Manual Booking';
+    case 'appointment_cancelled':
+      return 'Cancellation';
+    default:
+      return 'Update';
+  }
+}
+
+export function getEventTone(
+  eventType: string,
+): 'success' | 'info' | 'warning' | 'failure' | 'teal' | 'navy' {
+  switch (eventType) {
+    case 'clinic_registered':
+      return 'success';
+    case 'clinic_status_changed':
+      return 'warning';
+    case 'clinic_branch_added':
+      return 'info';
+    case 'clinic_doctor_added':
+      return 'teal';
+    case 'appointment_booked_online':
+      return 'teal';
+    case 'appointment_booked_manual':
+      return 'info';
+    case 'appointment_cancelled':
+      return 'failure';
+    default:
+      return 'navy';
+  }
+}

@@ -35,6 +35,7 @@ import PatientTokensPage from '@/pages/patient-tokens';
 import ClinicsPage from '@/pages/clinics';
 import DoctorsPage from '@/pages/doctors';
 import SpecializationsPage from '@/pages/specializations';
+import NotificationsPage from '@/pages/notifications';
 
 const PUBLIC_PATHS = new Set([
   '/',
@@ -61,7 +62,7 @@ const queryClient = new QueryClient({
   },
 });
 
-const MODULES = ['/patients', '/appointments', '/qr-management', '/queue-management', '/notifications', '/reports-analytics'];
+const MODULES = ['/patients', '/appointments', '/qr-management', '/queue-management', '/reports-analytics'];
 
 function UnauthorizedWatcher() {
   const [location, setLocation] = useLocation();
@@ -112,6 +113,7 @@ function Router() {
               <Route path="/email-templates/:id" component={EmailTemplatesPage} />
               <Route path="/sms-templates" component={SmsTemplatesPage} />
               <Route path="/communication-logs" component={CommunicationLogsPage} />
+              <Route path="/notifications" component={NotificationsPage} />
               {MODULES.map((m) => <Route key={m} path={m} component={ModuleShellPage} />)}
               <Route component={NotFound} />
             </Switch>

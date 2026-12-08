@@ -20,6 +20,7 @@ from app.routers import (
     dashboard,
     doctors,
     health,
+    notifications,
     patient_booking,
     sessions,
     specializations,
@@ -115,6 +116,7 @@ app.include_router(clinic_registration.router, prefix=API_PREFIX)
 app.include_router(clinic_portal.router, prefix=API_PREFIX)
 app.include_router(clinic_queue.router, prefix=API_PREFIX)
 app.include_router(clinics.router, prefix=API_PREFIX)
+app.include_router(notifications.router, prefix=API_PREFIX)
 app.include_router(clinic_auth.router, prefix=API_PREFIX)
 app.include_router(specializations.router, prefix=API_PREFIX)
 app.include_router(doctors.router, prefix=API_PREFIX)

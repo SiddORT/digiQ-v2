@@ -11,6 +11,7 @@ from app.database import get_db
 from app.dependencies import AuthContext, require_superadmin
 from app.models import ClinicRegistration, utcnow
 from app.services.audit_service import record_audit_log
+from app.services.notification_service import notify_super_admin_clinic_status_changed
 
 router = APIRouter(prefix="/clinics", tags=["clinics"])
 
@@ -196,6 +197,14 @@ def update_clinic_status(
             ),
             ip_address=ctx.metadata.ip_address,
             user_agent=ctx.metadata.user_agent,
+        )
+        notify_super_admin_clinic_status_changed(
+            db,
+            clinic,
+            previous_status=previous_status,
+            new_status=new_status,
+            reason=reason or None,
+            actor_name=ctx.user.name,
         )
         db.commit()
         db.refresh(clinic)

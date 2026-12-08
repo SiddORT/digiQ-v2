@@ -17,6 +17,10 @@ from app.models import (
     utcnow,
 )
 from app.routers.clinic_registration import normalize_phone
+from app.services.notification_service import (
+    notify_clinic_appointment_booked,
+    notify_clinic_appointment_cancelled,
+)
 from app.services.patient_booking_service import (
     ACTIVE_CAPACITY_EXCLUDED_STATUSES,
     DATE_ISO_RE,
@@ -763,6 +767,12 @@ def create_manual_queue_token(
         key=lambda b: (b.queue_position, b.token_number),
     )
     _reindex_slot_queue(all_slot_bookings, ordered_waiting=ordered_waiting, now=now)
+    notify_clinic_appointment_booked(
+        db,
+        booking,
+        doctor_name=doctor.full_name,
+        branch_name=branch.branch_name if branch else None,
+    )
     db.commit()
     db.refresh(booking)
 
@@ -900,6 +910,14 @@ def update_queue_token_action(
             booking.updated_at = now
             remaining_waiting = [b for b in current_waiting if b.id != booking.id]
             _reindex_slot_queue(all_bookings, ordered_waiting=remaining_waiting, now=now)
+            notify_clinic_appointment_cancelled(
+                db,
+                booking,
+                doctor_name=booking.doctor.full_name if booking.doctor else "Doctor",
+                branch_name=booking.branch.branch_name if booking.branch else None,
+                cancelled_by="system",
+                reason=booking.cancel_reason,
+            )
             message = f"Token {booking.token_code} missed a 2nd time and was automatically cancelled."
         else:
             # First miss: move back in the waiting sequence to revisit after 3 waiting tokens
@@ -961,6 +979,14 @@ def update_queue_token_action(
             key=lambda b: (b.queue_position, b.token_number),
         )
         _reindex_slot_queue(all_bookings, ordered_waiting=remaining_waiting, now=now)
+        notify_clinic_appointment_cancelled(
+            db,
+            booking,
+            doctor_name=booking.doctor.full_name if booking.doctor else "Doctor",
+            branch_name=booking.branch.branch_name if booking.branch else None,
+            cancelled_by="staff",
+            reason=booking.cancel_reason,
+        )
         message = f"Token {booking.token_code} cancelled."
 
     else:

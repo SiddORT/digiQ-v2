@@ -948,3 +948,57 @@ class QueueSession(Base):
     branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")
     doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor")
     slot: Mapped["ClinicDoctorSlot | None"] = relationship("ClinicDoctorSlot")
+
+
+class InAppNotification(Base):
+    __tablename__ = "in_app_notifications"
+    __table_args__ = (
+        CheckConstraint(
+            "recipient_scope IN ('super_admin', 'clinic')",
+            name="ck_in_app_notifications_recipient_scope",
+        ),
+        Index(
+            "ix_in_app_notifications_scope_read_created",
+            "recipient_scope",
+            "is_read",
+            "created_at",
+        ),
+        Index(
+            "ix_in_app_notifications_clinic_read_created",
+            "clinic_id",
+            "is_read",
+            "created_at",
+        ),
+        Index(
+            "ix_in_app_notifications_clinic_branch_read_created",
+            "clinic_id",
+            "branch_id",
+            "is_read",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    recipient_scope: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    clinic_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    metadata_json: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    is_read: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"), index=True
+    )
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+
+    clinic: Mapped["ClinicRegistration | None"] = relationship("ClinicRegistration")
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")

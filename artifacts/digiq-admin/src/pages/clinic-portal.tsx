@@ -38,7 +38,9 @@ import {
   X,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
+import { ClinicNotificationsView } from '@/components/clinic-notifications-view';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
+import { NotificationsBell } from '@/components/notifications-bell';
 import {
   DoctorScheduleEditor,
   type EditableSlot,
@@ -239,6 +241,7 @@ export default function ClinicPortalPage() {
   const [isAddDoctorRoute] = useRoute('/clinic-portal/doctors/new');
   const [isEditDoctorRoute, editDoctorParams] = useRoute('/clinic-portal/doctors/:doctorId/edit');
   const [isDoctorsListRoute] = useRoute('/clinic-portal/doctors');
+  const [isNotificationsRoute] = useRoute('/clinic-portal/notifications');
   const editDoctorId = isEditDoctorRoute ? (editDoctorParams?.doctorId ?? null) : null;
   const isDoctorFormRoute = isAddDoctorRoute || isEditDoctorRoute;
   const isDoctorsSection = isDoctorsListRoute || isDoctorFormRoute;
@@ -1360,11 +1363,11 @@ export default function ClinicPortalPage() {
               size="sm"
               onClick={() => {
                 setActiveTab('queue');
-                if (isDoctorsSection) setLocation('/clinic-portal/queue');
+                if (isDoctorsSection || isNotificationsRoute) setLocation('/clinic-portal/queue');
               }}
               className={cn(
                 'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
-                !isDoctorsSection && activeTab === 'queue'
+                !isDoctorsSection && !isNotificationsRoute && activeTab === 'queue'
                   ? 'bg-[#EAF3FF] text-[#172C83]'
                   : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
               )}
@@ -1415,6 +1418,18 @@ export default function ClinicPortalPage() {
               <ExternalLink className="h-3.5 w-3.5" />
               Public Page
             </a>
+            <NotificationsBell
+              scope="clinic"
+              onViewAll={() => setLocation('/clinic-portal/notifications')}
+              onNavigate={(href) => {
+                if (href === '/clinic-portal/queue') {
+                  setActiveTab('queue');
+                  setLocation('/clinic-portal/queue');
+                } else {
+                  setLocation(href);
+                }
+              }}
+            />
             <Button
               type="button"
               variant="outline"
@@ -2316,6 +2331,15 @@ export default function ClinicPortalPage() {
             )}
           </Panel>
         </main>
+      ) : isNotificationsRoute ? (
+        <ClinicNotificationsView
+          clinicName={clinic.clinicName}
+          scopedBranch={scopedBranch}
+          onBackToQueue={() => {
+            setActiveTab('queue');
+            setLocation('/clinic-portal/queue');
+          }}
+        />
       ) : (
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         {/* Welcome / Onboarding Banner */}

@@ -7,13 +7,14 @@ import {
   type CurrentAdminResponse,
 } from '@workspace/api-client-react';
 import {
-  LayoutDashboard, Building2, Stethoscope, Award, Users, CalendarClock, QrCode, ListOrdered, Bell, Mail,
+  LayoutDashboard, Building2, Stethoscope, Award, Users, CalendarClock, QrCode, ListOrdered, Mail,
   MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Settings, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
   CheckCircle2, XCircle, Clock,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DigiQWordmark, DigiQMark } from '@/components/brand-logo';
+import { NotificationsBell } from '@/components/notifications-bell';
 import { initials, errorMessage, fmtRelative } from '@/lib/auth';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -44,7 +45,6 @@ export const NAV_GROUPS = [
     id: 'communications',
     label: 'Communications',
     items: [
-      { href: '/notifications', label: 'Notifications', icon: Bell },
       { href: '/email-templates', label: 'Email Templates', icon: Mail },
       { href: '/sms-templates', label: 'SMS Templates', icon: MessageSquareText },
       { href: '/communication-settings', label: 'Communication Settings', icon: Radio },
@@ -461,6 +461,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
 
   const current = [
     ...NAV,
+    { href: '/notifications', label: 'Notifications' },
     { href: '/sessions', label: 'Active Sessions' },
     { href: '/communication-logs', label: 'Communication Logs' },
   ].find((n) => n.href === location);
@@ -521,6 +522,11 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
               </div>
             </div>
             <div className="flex items-center gap-2">
+              <NotificationsBell
+                scope="super_admin"
+                onViewAll={() => setLocation('/notifications')}
+                onNavigate={(href) => setLocation(href)}
+              />
               <Link href="/sessions" data-testid="link-header-sessions" className="hidden items-center gap-2 rounded-xl border border-[#E6ECF7] bg-white/80 px-3 py-2 text-[12px] font-semibold text-[#172C83] transition-colors hover:bg-white sm:flex">
                 <span className="live-dot h-2 w-2 rounded-full bg-[#12BFD0]" />
                 Sessions

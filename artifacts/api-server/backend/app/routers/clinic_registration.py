@@ -22,6 +22,7 @@ from app.security import (
     validate_password_strength,
 )
 from app.services.messaging_service import send_template_email, send_template_sms
+from app.services.notification_service import notify_super_admin_clinic_registered
 
 logger = logging.getLogger("digiq.clinic_registration")
 
@@ -577,6 +578,8 @@ def complete_clinic_registration(
     )
     challenge.consumed_at = now
     db.add(clinic)
+    db.flush()
+    notify_super_admin_clinic_registered(db, clinic)
     db.commit()
     db.refresh(clinic)
 

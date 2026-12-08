@@ -42,6 +42,10 @@ from app.services.clinic_auth_service import (
 from app.services.clinic_dashboard_service import get_clinic_dashboard
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import send_template_email
+from app.services.notification_service import (
+    notify_super_admin_branch_added,
+    notify_super_admin_doctor_added,
+)
 
 logger = logging.getLogger("digiq.clinic_portal")
 
@@ -1370,6 +1374,13 @@ def create_clinic_doctor(
             end_time_input=payload.clinicEndTime,
             branch_id=None,
         )
+    branch_obj = db.get(ClinicBranch, branch_id) if branch_id else None
+    notify_super_admin_doctor_added(
+        db,
+        ctx.clinic,
+        doctor,
+        branch_name=branch_obj.branch_name if branch_obj else None,
+    )
     db.commit()
 
     created = db.scalar(
@@ -2185,6 +2196,8 @@ def create_clinic_branch(
         status=payload.status,
     )
     db.add(branch)
+    db.flush()
+    notify_super_admin_branch_added(db, ctx.clinic, branch)
     db.commit()
     db.refresh(branch)
     return {"branch": _serialize_branch(branch, doctor_count=0)}
