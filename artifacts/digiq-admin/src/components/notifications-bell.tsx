@@ -6,9 +6,12 @@ import {
   CalendarCheck2,
   CalendarX2,
   CheckCheck,
+  CheckCircle2,
+  LifeBuoy,
   Loader2,
   Mail,
   MailOpen,
+  MessageSquareReply,
   Network,
   ShieldAlert,
   Stethoscope,
@@ -50,6 +53,12 @@ export function NotificationEventIcon({
       return <UserPlus className={cn('h-4 w-4 text-[#315CEB]', className)} />;
     case 'appointment_cancelled':
       return <CalendarX2 className={cn('h-4 w-4 text-[#DC2626]', className)} />;
+    case 'support_ticket_created':
+      return <LifeBuoy className={cn('h-4 w-4 text-[#315CEB]', className)} />;
+    case 'support_ticket_replied':
+      return <MessageSquareReply className={cn('h-4 w-4 text-[#0D9488]', className)} />;
+    case 'support_ticket_resolved':
+      return <CheckCircle2 className={cn('h-4 w-4 text-[#16A34A]', className)} />;
     default:
       return <Bell className={cn('h-4 w-4 text-[#315CEB]', className)} />;
   }
@@ -58,14 +67,17 @@ export function NotificationEventIcon({
 export function getEventIconBg(eventType: string): string {
   switch (eventType) {
     case 'clinic_registered':
+    case 'support_ticket_resolved':
       return 'bg-[#DCFCE7] border-[#BBF7D0]';
     case 'clinic_status_changed':
       return 'bg-[#FEF3C7] border-[#FDE68A]';
     case 'clinic_branch_added':
     case 'appointment_booked_manual':
+    case 'support_ticket_created':
       return 'bg-[#E8F1FF] border-[#C9DEFF]';
     case 'clinic_doctor_added':
     case 'appointment_booked_online':
+    case 'support_ticket_replied':
       return 'bg-[#CCFBF1] border-[#99F6E4]';
     case 'appointment_cancelled':
       return 'bg-[#FEE2E2] border-[#FECACA]';
@@ -76,7 +88,7 @@ export function getEventIconBg(eventType: string): string {
 
 interface NotificationsBellProps {
   scope: NotificationScope;
-  onViewAll: () => void;
+  onViewAll?: () => void;
   onNavigate?: (href: string) => void;
   className?: string;
 }
@@ -156,9 +168,17 @@ export function NotificationsBell({
   }
 
   const bellTestId =
-    scope === 'super_admin' ? 'button-admin-notifications-bell' : 'button-clinic-notifications-bell';
+    scope === 'super_admin'
+      ? 'button-admin-notifications-bell'
+      : scope === 'patient'
+        ? 'button-patient-notifications-bell'
+        : 'button-clinic-notifications-bell';
   const badgeTestId =
-    scope === 'super_admin' ? 'badge-admin-unread-count' : 'badge-clinic-unread-count';
+    scope === 'super_admin'
+      ? 'badge-admin-unread-count'
+      : scope === 'patient'
+        ? 'badge-patient-unread-count'
+        : 'badge-clinic-unread-count';
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
@@ -286,8 +306,10 @@ export function NotificationsBell({
                 {filter === 'unread'
                   ? 'You have no unread notifications.'
                   : scope === 'super_admin'
-                    ? 'New clinic registrations, status changes, branches, and doctors will appear here.'
-                    : 'Patient appointments, manual bookings, and cancellations will appear here.'}
+                    ? 'Clinic registrations, status changes, and support ticket updates will appear here.'
+                    : scope === 'patient'
+                      ? 'Replies and resolutions on your support tickets will appear here.'
+                      : 'Appointments, cancellations, and support ticket updates will appear here.'}
               </p>
             </div>
           ) : (
@@ -340,6 +362,11 @@ export function NotificationsBell({
                         {item.metadata.tokenCode}
                       </span>
                     )}
+                    {item.metadata?.ticketNumber && (
+                      <span className="rounded-md bg-[#E8F1FF] px-1.5 py-0.5 font-mono font-bold text-[#172C83]">
+                        {item.metadata.ticketNumber}
+                      </span>
+                    )}
                     {item.metadata?.clinicName && scope === 'super_admin' && (
                       <span className="max-w-[140px] truncate font-medium text-[#4A5975]">
                         {item.metadata.clinicName}
@@ -374,20 +401,22 @@ export function NotificationsBell({
         </div>
 
         {/* Footer */}
-        <div className="border-t border-[#E6ECF7] bg-[#F8FAFE] px-3 py-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-              onViewAll();
-            }}
-            data-testid="button-notifications-view-all"
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-xs font-bold text-[#172C83] ring-1 ring-[#DCE6F7] transition-colors hover:bg-[#EAF3FF]"
-          >
-            View all notifications
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        {onViewAll && (
+          <div className="border-t border-[#E6ECF7] bg-[#F8FAFE] px-3 py-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onViewAll();
+              }}
+              data-testid="button-notifications-view-all"
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white py-2 text-xs font-bold text-[#172C83] ring-1 ring-[#DCE6F7] transition-colors hover:bg-[#EAF3FF]"
+            >
+              View all notifications
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );

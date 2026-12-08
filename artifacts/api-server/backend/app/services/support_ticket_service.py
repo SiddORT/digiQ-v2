@@ -1,0 +1,1142 @@
+import math
+import secrets
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, joinedload, selectinload
+
+from app.models import (
+    AdminUser,
+    ClinicBranch,
+    ClinicRegistration,
+    PatientAccount,
+    QueueBooking,
+    SupportTicket,
+    SupportTicketReply,
+    utcnow,
+)
+from app.services.notification_service import (
+    EVENT_SUPPORT_TICKET_CREATED,
+    EVENT_SUPPORT_TICKET_REPLIED,
+    EVENT_SUPPORT_TICKET_RESOLVED,
+    SCOPE_CLINIC,
+    SCOPE_PATIENT,
+    SCOPE_SUPER_ADMIN,
+    create_notification,
+)
+
+# ---------------------------------------------------------------------------
+# Predefined Category Catalog
+# ---------------------------------------------------------------------------
+
+PATIENT_TO_CLINIC_CATEGORIES: list[dict[str, str]] = [
+    {"key": "appointment_slot", "label": "Appointment & Slot Issue"},
+    {"key": "queue_wait_time", "label": "Queue / Wait Time"},
+    {"key": "doctor_availability", "label": "Doctor Availability"},
+    {"key": "cancellation_reschedule", "label": "Cancellation / Reschedule"},
+    {"key": "clinic_feedback", "label": "Clinic Feedback"},
+    {"key": "other", "label": "Other"},
+]
+
+PATIENT_TO_SYSTEM_CATEGORIES: list[dict[str, str]] = [
+    {"key": "login_otp", "label": "Login / OTP Issue"},
+    {"key": "booking_token", "label": "Booking / Token Issue"},
+    {"key": "account_profile", "label": "Account / Profile"},
+    {"key": "notifications", "label": "Notifications"},
+    {"key": "system_feedback", "label": "System Feedback"},
+    {"key": "other", "label": "Other"},
+]
+
+CLINIC_TO_SYSTEM_CATEGORIES: list[dict[str, str]] = [
+    {"key": "account_profile", "label": "Account & Profile"},
+    {"key": "branch_group_management", "label": "Branch & Group Management"},
+    {"key": "doctor_schedule_setup", "label": "Doctor & Schedule Setup"},
+    {"key": "queue_token_system", "label": "Queue & Token System"},
+    {"key": "technical_bug", "label": "Technical / Bug Report"},
+    {"key": "onboarding_billing", "label": "Onboarding / Billing"},
+    {"key": "other", "label": "Other"},
+]
+
+CATEGORY_MAPS: dict[str, dict[str, str]] = {
+    "patient_to_clinic": {c["key"]: c["label"] for c in PATIENT_TO_CLINIC_CATEGORIES},
+    "patient_to_system": {c["key"]: c["label"] for c in PATIENT_TO_SYSTEM_CATEGORIES},
+    "clinic_to_system": {c["key"]: c["label"] for c in CLINIC_TO_SYSTEM_CATEGORIES},
+}
+
+
+class SupportTicketError(Exception):
+    def __init__(self, message: str, status_code: int = 400, code: str = "SUPPORT_TICKET_ERROR"):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.code = code
+
+
+def _iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
+
+
+def _parse_uuid(raw: str | None, *, field_name: str) -> uuid.UUID | None:
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        return uuid.UUID(str(raw).strip())
+    except ValueError as exc:
+        raise SupportTicketError(
+            f"Invalid {field_name}.", status_code=400, code="INVALID_IDENTIFIER"
+        ) from exc
+
+
+def _generate_ticket_number(db: Session) -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    for _ in range(10):
+        suffix = "".join(secrets.choice(alphabet) for _ in range(6))
+        candidate = f"TKT-{suffix}"
+        exists = db.scalar(
+            select(SupportTicket.id).where(SupportTicket.ticket_number == candidate)
+        )
+        if not exists:
+            return candidate
+    return f"TKT-{uuid.uuid4().hex[:8].upper()}"
+
+
+def _ticket_query_with_relations():
+    return (
+        select(SupportTicket)
+        .execution_options(populate_existing=True)
+        .options(
+            joinedload(SupportTicket.requester_patient),
+            joinedload(SupportTicket.requester_clinic),
+            joinedload(SupportTicket.requester_branch),
+            joinedload(SupportTicket.target_clinic),
+            joinedload(SupportTicket.target_branch),
+            joinedload(SupportTicket.booking).joinedload(QueueBooking.doctor),
+            selectinload(SupportTicket.replies),
+        )
+    )
+
+
+def _serialize_reply(reply: SupportTicketReply) -> dict[str, Any]:
+    return {
+        "id": str(reply.id),
+        "ticketId": str(reply.ticket_id),
+        "senderType": reply.sender_type,
+        "senderLabel": reply.sender_label,
+        "message": reply.message,
+        "createdAt": _iso(reply.created_at),
+    }
+
+
+def serialize_ticket(ticket: SupportTicket, *, include_replies: bool = False) -> dict[str, Any]:
+    replies = list(ticket.replies or [])
+    requester_name = "Unknown"
+    requester_phone = None
+    requester_email = None
+    requester_branch_name = None
+
+    if ticket.requester_type == "patient" and ticket.requester_patient is not None:
+        requester_name = ticket.requester_patient.full_name
+        requester_phone = ticket.requester_patient.phone
+        requester_email = ticket.requester_patient.email
+    elif ticket.requester_type == "clinic" and ticket.requester_clinic is not None:
+        requester_name = ticket.requester_clinic.clinic_name
+        requester_phone = ticket.requester_clinic.phone
+        requester_email = ticket.requester_clinic.email
+        if ticket.requester_branch is not None:
+            requester_branch_name = ticket.requester_branch.branch_name
+
+    target_clinic_name = ticket.target_clinic.clinic_name if ticket.target_clinic else None
+    target_branch_name = ticket.target_branch.branch_name if ticket.target_branch else None
+
+    booking_summary = None
+    if ticket.booking is not None:
+        booking_summary = {
+            "id": str(ticket.booking.id),
+            "tokenCode": ticket.booking.token_code,
+            "bookingDate": ticket.booking.booking_date.isoformat() if ticket.booking.booking_date else None,
+            "doctorName": ticket.booking.doctor.full_name if ticket.booking.doctor else None,
+        }
+
+    data: dict[str, Any] = {
+        "id": str(ticket.id),
+        "ticketNumber": ticket.ticket_number,
+        "requesterType": ticket.requester_type,
+        "targetType": ticket.target_type,
+        "categoryKey": ticket.category_key,
+        "categoryLabel": ticket.category_label,
+        "subject": ticket.subject,
+        "description": ticket.description,
+        "status": ticket.status,
+        "requester": {
+            "type": ticket.requester_type,
+            "id": str(
+                ticket.requester_patient_id
+                if ticket.requester_type == "patient"
+                else ticket.requester_clinic_id
+            ),
+            "name": requester_name,
+            "phone": requester_phone,
+            "email": requester_email,
+            "branchId": str(ticket.requester_branch_id) if ticket.requester_branch_id else None,
+            "branchName": requester_branch_name,
+        },
+        "target": {
+            "type": ticket.target_type,
+            "clinicId": str(ticket.target_clinic_id) if ticket.target_clinic_id else None,
+            "clinicName": target_clinic_name,
+            "branchId": str(ticket.target_branch_id) if ticket.target_branch_id else None,
+            "branchName": target_branch_name,
+        },
+        "booking": booking_summary,
+        "replyCount": len(replies),
+        "lastReplyAt": _iso(ticket.last_reply_at),
+        "resolvedAt": _iso(ticket.resolved_at),
+        "resolvedByType": ticket.resolved_by_type,
+        "resolvedByLabel": ticket.resolved_by_label,
+        "createdAt": _iso(ticket.created_at),
+        "updatedAt": _iso(ticket.updated_at),
+    }
+    if include_replies:
+        data["replies"] = [_serialize_reply(r) for r in replies]
+    return data
+
+
+def get_category_catalog() -> dict[str, list[dict[str, str]]]:
+    return {
+        "patientToClinic": PATIENT_TO_CLINIC_CATEGORIES,
+        "patientToSystem": PATIENT_TO_SYSTEM_CATEGORIES,
+        "clinicToSystem": CLINIC_TO_SYSTEM_CATEGORIES,
+    }
+
+
+def _validate_category(flow_key: str, category_key: str) -> tuple[str, str]:
+    clean_key = (category_key or "").strip()
+    mapping = CATEGORY_MAPS.get(flow_key, {})
+    if clean_key not in mapping:
+        raise SupportTicketError(
+            "Please select a valid support category.",
+            status_code=400,
+            code="INVALID_CATEGORY",
+        )
+    return clean_key, mapping[clean_key]
+
+
+def _validate_text(value: str, *, field_label: str, min_len: int, max_len: int) -> str:
+    clean = (value or "").strip()
+    if len(clean) < min_len:
+        raise SupportTicketError(
+            f"{field_label} must be at least {min_len} characters.",
+            status_code=400,
+            code="VALIDATION_ERROR",
+        )
+    if len(clean) > max_len:
+        raise SupportTicketError(
+            f"{field_label} cannot exceed {max_len} characters.",
+            status_code=400,
+            code="VALIDATION_ERROR",
+        )
+    return clean
+
+
+# ---------------------------------------------------------------------------
+# Notification Emitters
+# ---------------------------------------------------------------------------
+
+def _notify_ticket_event(
+    db: Session,
+    *,
+    recipient_scope: str,
+    event_type: str,
+    title: str,
+    message: str,
+    ticket: SupportTicket,
+    link_target: str,
+    clinic_id: uuid.UUID | None = None,
+    branch_id: uuid.UUID | None = None,
+    patient_id: uuid.UUID | None = None,
+    extra_metadata: dict[str, Any] | None = None,
+) -> None:
+    meta: dict[str, Any] = {
+        "ticketId": str(ticket.id),
+        "ticketNumber": ticket.ticket_number,
+        "categoryKey": ticket.category_key,
+        "categoryLabel": ticket.category_label,
+        "subject": ticket.subject,
+        "ticketStatus": ticket.status,
+        "requesterType": ticket.requester_type,
+        "targetType": ticket.target_type,
+        "linkTarget": link_target,
+    }
+    if extra_metadata:
+        meta.update(extra_metadata)
+    create_notification(
+        db,
+        recipient_scope=recipient_scope,
+        event_type=event_type,
+        title=title,
+        message=message,
+        clinic_id=clinic_id,
+        branch_id=branch_id,
+        patient_id=patient_id,
+        metadata=meta,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Patient Support Operations
+# ---------------------------------------------------------------------------
+
+def list_patient_target_clinics(db: Session, *, patient: PatientAccount) -> list[dict[str, Any]]:
+    booked_clinic_ids = set(
+        db.scalars(
+            select(QueueBooking.clinic_id)
+            .where(
+                or_(
+                    QueueBooking.patient_id == patient.id,
+                    QueueBooking.patient_phone == patient.phone,
+                )
+            )
+            .distinct()
+        ).all()
+    )
+    clinics = db.scalars(
+        select(ClinicRegistration)
+        .options(selectinload(ClinicRegistration.branches))
+        .where(ClinicRegistration.status == "active")
+        .order_by(ClinicRegistration.clinic_name.asc())
+    ).all()
+
+    items: list[dict[str, Any]] = []
+    for c in clinics:
+        active_branches = [
+            {
+                "id": str(b.id),
+                "branchName": b.branch_name,
+                "city": b.city,
+                "isPrimary": bool(b.is_primary),
+            }
+            for b in sorted(
+                (br for br in (c.branches or []) if br.status == "active"),
+                key=lambda br: (not br.is_primary, br.branch_name.lower()),
+            )
+        ]
+        items.append(
+            {
+                "id": str(c.id),
+                "clinicName": c.clinic_name,
+                "slug": c.slug,
+                "clinicType": c.clinic_type,
+                "city": c.city,
+                "hasVisited": c.id in booked_clinic_ids,
+                "branches": active_branches,
+            }
+        )
+
+    items.sort(key=lambda item: (not item["hasVisited"], item["clinicName"].lower()))
+    return items
+
+
+def create_patient_ticket(
+    db: Session,
+    *,
+    patient: PatientAccount,
+    target_type: str,
+    category_key: str,
+    subject: str,
+    description: str,
+    clinic_id_raw: str | None = None,
+    branch_id_raw: str | None = None,
+    booking_id_raw: str | None = None,
+) -> dict[str, Any]:
+    if target_type not in ("clinic", "system"):
+        raise SupportTicketError("Invalid ticket target.", status_code=400, code="INVALID_TARGET")
+
+    flow_key = "patient_to_clinic" if target_type == "clinic" else "patient_to_system"
+    clean_cat_key, clean_cat_label = _validate_category(flow_key, category_key)
+    clean_subject = _validate_text(subject, field_label="Subject", min_len=3, max_len=200)
+    clean_description = _validate_text(description, field_label="Message", min_len=5, max_len=4000)
+
+    target_clinic: ClinicRegistration | None = None
+    target_branch: ClinicBranch | None = None
+    booking: QueueBooking | None = None
+
+    if target_type == "clinic":
+        clinic_uuid = _parse_uuid(clinic_id_raw, field_name="clinicId")
+        if clinic_uuid is None:
+            raise SupportTicketError(
+                "Please select a clinic for your query.",
+                status_code=400,
+                code="CLINIC_REQUIRED",
+            )
+        target_clinic = db.scalar(
+            select(ClinicRegistration).where(
+                ClinicRegistration.id == clinic_uuid,
+                ClinicRegistration.status == "active",
+            )
+        )
+        if target_clinic is None:
+            raise SupportTicketError(
+                "Selected clinic was not found or is inactive.",
+                status_code=404,
+                code="CLINIC_NOT_FOUND",
+            )
+        branch_uuid = _parse_uuid(branch_id_raw, field_name="branchId")
+        if branch_uuid is not None:
+            target_branch = db.scalar(
+                select(ClinicBranch).where(
+                    ClinicBranch.id == branch_uuid,
+                    ClinicBranch.clinic_id == target_clinic.id,
+                )
+            )
+            if target_branch is None:
+                raise SupportTicketError(
+                    "Selected branch does not belong to this clinic.",
+                    status_code=400,
+                    code="INVALID_BRANCH",
+                )
+
+    booking_uuid = _parse_uuid(booking_id_raw, field_name="bookingId")
+    if booking_uuid is not None:
+        booking = db.scalar(
+            select(QueueBooking).where(
+                QueueBooking.id == booking_uuid,
+                or_(
+                    QueueBooking.patient_id == patient.id,
+                    QueueBooking.patient_phone == patient.phone,
+                ),
+            )
+        )
+        if booking is None:
+            raise SupportTicketError(
+                "Referenced appointment was not found.",
+                status_code=404,
+                code="BOOKING_NOT_FOUND",
+            )
+
+    ticket = SupportTicket(
+        ticket_number=_generate_ticket_number(db),
+        requester_type="patient",
+        target_type=target_type,
+        category_key=clean_cat_key,
+        category_label=clean_cat_label,
+        subject=clean_subject,
+        description=clean_description,
+        status="open",
+        requester_patient_id=patient.id,
+        target_clinic_id=target_clinic.id if target_clinic else None,
+        target_branch_id=target_branch.id if target_branch else None,
+        booking_id=booking.id if booking else None,
+    )
+    db.add(ticket)
+    db.flush()
+
+    if target_type == "clinic" and target_clinic is not None:
+        branch_suffix = f" · {target_branch.branch_name}" if target_branch else ""
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=target_clinic.id,
+            branch_id=target_branch.id if target_branch else None,
+            event_type=EVENT_SUPPORT_TICKET_CREATED,
+            title=f"New patient query {ticket.ticket_number}: {clean_subject}",
+            message=(
+                f"{patient.full_name} raised a {clean_cat_label} query"
+                f"{branch_suffix}: \"{clean_description[:160]}\""
+            ),
+            ticket=ticket,
+            link_target="/clinic-portal/support",
+            extra_metadata={
+                "patientName": patient.full_name,
+                "patientPhone": patient.phone,
+                "clinicName": target_clinic.clinic_name,
+                "branchName": target_branch.branch_name if target_branch else None,
+            },
+        )
+    else:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_SUPER_ADMIN,
+            event_type=EVENT_SUPPORT_TICKET_CREATED,
+            title=f"New patient support ticket {ticket.ticket_number}",
+            message=(
+                f"{patient.full_name} ({patient.phone}) raised a system ticket "
+                f"[{clean_cat_label}]: {clean_subject}"
+            ),
+            ticket=ticket,
+            link_target="/support-tickets",
+            extra_metadata={
+                "patientName": patient.full_name,
+                "patientPhone": patient.phone,
+            },
+        )
+
+    db.commit()
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)
+
+
+def list_patient_tickets(
+    db: Session,
+    *,
+    patient: PatientAccount,
+    target_type: str = "all",
+    status: str = "all",
+) -> dict[str, Any]:
+    clauses = [
+        SupportTicket.requester_type == "patient",
+        SupportTicket.requester_patient_id == patient.id,
+    ]
+    base_rows = db.scalars(
+        _ticket_query_with_relations()
+        .where(*clauses)
+        .order_by(SupportTicket.updated_at.desc(), SupportTicket.created_at.desc())
+    ).all()
+
+    summary = {
+        "total": len(base_rows),
+        "open": sum(1 for t in base_rows if t.status == "open"),
+        "replied": sum(1 for t in base_rows if t.status == "replied"),
+        "resolved": sum(1 for t in base_rows if t.status == "resolved"),
+    }
+
+    filtered = base_rows
+    if target_type in ("clinic", "system"):
+        filtered = [t for t in filtered if t.target_type == target_type]
+    if status in ("open", "replied", "resolved"):
+        filtered = [t for t in filtered if t.status == status]
+
+    return {
+        "tickets": [serialize_ticket(t, include_replies=False) for t in filtered],
+        "summary": summary,
+    }
+
+
+def _get_patient_ticket_or_404(
+    db: Session, *, patient: PatientAccount, ticket_id_raw: str
+) -> SupportTicket:
+    ticket_uuid = _parse_uuid(ticket_id_raw, field_name="ticketId")
+    ticket = db.scalar(
+        _ticket_query_with_relations().where(
+            SupportTicket.id == ticket_uuid,
+            SupportTicket.requester_type == "patient",
+            SupportTicket.requester_patient_id == patient.id,
+        )
+    )
+    if ticket is None:
+        raise SupportTicketError("Support ticket not found.", status_code=404, code="TICKET_NOT_FOUND")
+    return ticket
+
+
+def get_patient_ticket_detail(
+    db: Session, *, patient: PatientAccount, ticket_id_raw: str
+) -> dict[str, Any]:
+    ticket = _get_patient_ticket_or_404(db, patient=patient, ticket_id_raw=ticket_id_raw)
+    return serialize_ticket(ticket, include_replies=True)
+
+
+def reply_patient_ticket(
+    db: Session, *, patient: PatientAccount, ticket_id_raw: str, message: str
+) -> dict[str, Any]:
+    ticket = _get_patient_ticket_or_404(db, patient=patient, ticket_id_raw=ticket_id_raw)
+    if ticket.status == "resolved":
+        raise SupportTicketError(
+            "This ticket is already resolved and cannot accept new replies.",
+            status_code=400,
+            code="TICKET_RESOLVED",
+        )
+    clean_msg = _validate_text(message, field_label="Reply", min_len=1, max_len=4000)
+    now = utcnow()
+    reply = SupportTicketReply(
+        ticket_id=ticket.id,
+        sender_type="patient",
+        sender_label=patient.full_name,
+        message=clean_msg,
+        created_at=now,
+    )
+    db.add(reply)
+    ticket.status = "open"
+    ticket.last_reply_at = now
+    ticket.updated_at = now
+
+    if ticket.target_type == "clinic" and ticket.target_clinic_id is not None:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=ticket.target_clinic_id,
+            branch_id=ticket.target_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REPLIED,
+            title=f"Patient replied on {ticket.ticket_number}",
+            message=f"{patient.full_name} replied on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            ticket=ticket,
+            link_target="/clinic-portal/support",
+            extra_metadata={
+                "patientName": patient.full_name,
+                "branchName": ticket.target_branch.branch_name if ticket.target_branch else None,
+            },
+        )
+    else:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_SUPER_ADMIN,
+            event_type=EVENT_SUPPORT_TICKET_REPLIED,
+            title=f"Patient replied on {ticket.ticket_number}",
+            message=f"{patient.full_name} replied on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            ticket=ticket,
+            link_target="/support-tickets",
+            extra_metadata={"patientName": patient.full_name},
+        )
+
+    db.commit()
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)
+
+
+def resolve_patient_ticket(
+    db: Session, *, patient: PatientAccount, ticket_id_raw: str
+) -> dict[str, Any]:
+    ticket = _get_patient_ticket_or_404(db, patient=patient, ticket_id_raw=ticket_id_raw)
+    if ticket.status == "resolved":
+        return serialize_ticket(ticket, include_replies=True)
+
+    now = utcnow()
+    ticket.status = "resolved"
+    ticket.resolved_at = now
+    ticket.resolved_by_type = "patient"
+    ticket.resolved_by_label = patient.full_name
+    ticket.updated_at = now
+
+    if ticket.target_type == "clinic" and ticket.target_clinic_id is not None:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=ticket.target_clinic_id,
+            branch_id=ticket.target_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_RESOLVED,
+            title=f"Ticket {ticket.ticket_number} marked resolved by patient",
+            message=f"{patient.full_name} marked \"{ticket.subject}\" as resolved.",
+            ticket=ticket,
+            link_target="/clinic-portal/support",
+            extra_metadata={"patientName": patient.full_name},
+        )
+    else:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_SUPER_ADMIN,
+            event_type=EVENT_SUPPORT_TICKET_RESOLVED,
+            title=f"Ticket {ticket.ticket_number} marked resolved by patient",
+            message=f"{patient.full_name} marked \"{ticket.subject}\" as resolved.",
+            ticket=ticket,
+            link_target="/support-tickets",
+            extra_metadata={"patientName": patient.full_name},
+        )
+
+    db.commit()
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)
+
+
+# ---------------------------------------------------------------------------
+# Clinic & Clinic Group / Branch Support Operations
+# ---------------------------------------------------------------------------
+
+def _clinic_actor_label(clinic: ClinicRegistration, branch: ClinicBranch | None) -> str:
+    if branch is not None:
+        return f"{clinic.clinic_name} · {branch.branch_name}"
+    return clinic.clinic_name
+
+
+def _clinic_summary(rows: list[SupportTicket]) -> dict[str, int]:
+    return {
+        "total": len(rows),
+        "open": sum(1 for t in rows if t.status == "open"),
+        "replied": sum(1 for t in rows if t.status == "replied"),
+        "resolved": sum(1 for t in rows if t.status == "resolved"),
+    }
+
+
+def _filter_ticket_rows(
+    rows: list[SupportTicket],
+    *,
+    status: str = "all",
+    category: str | None = None,
+    search: str | None = None,
+) -> list[SupportTicket]:
+    result = rows
+    if status in ("open", "replied", "resolved"):
+        result = [t for t in result if t.status == status]
+    if category and category != "all":
+        result = [t for t in result if t.category_key == category]
+    q = (search or "").strip().lower()
+    if q:
+        filtered: list[SupportTicket] = []
+        for t in result:
+            haystack_parts = [
+                t.ticket_number,
+                t.subject,
+                t.description,
+                t.category_label,
+                t.requester_patient.full_name if t.requester_patient else "",
+                t.requester_patient.phone if t.requester_patient else "",
+                t.requester_clinic.clinic_name if t.requester_clinic else "",
+                t.requester_branch.branch_name if t.requester_branch else "",
+                t.target_branch.branch_name if t.target_branch else "",
+            ]
+            if q in " ".join(haystack_parts).lower():
+                filtered.append(t)
+        result = filtered
+    return result
+
+
+def list_clinic_patient_tickets(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None = None,
+    status: str = "all",
+    category: str | None = None,
+    search: str | None = None,
+) -> dict[str, Any]:
+    clauses = [
+        SupportTicket.target_type == "clinic",
+        SupportTicket.target_clinic_id == clinic.id,
+    ]
+    if branch is not None:
+        clauses.append(SupportTicket.target_branch_id == branch.id)
+
+    base_rows = db.scalars(
+        _ticket_query_with_relations()
+        .where(*clauses)
+        .order_by(SupportTicket.updated_at.desc(), SupportTicket.created_at.desc())
+    ).all()
+
+    filtered = _filter_ticket_rows(base_rows, status=status, category=category, search=search)
+    return {
+        "tickets": [serialize_ticket(t, include_replies=False) for t in filtered],
+        "summary": _clinic_summary(base_rows),
+    }
+
+
+def list_clinic_system_tickets(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None = None,
+    status: str = "all",
+    category: str | None = None,
+    search: str | None = None,
+) -> dict[str, Any]:
+    clauses = [
+        SupportTicket.requester_type == "clinic",
+        SupportTicket.target_type == "system",
+        SupportTicket.requester_clinic_id == clinic.id,
+    ]
+    if branch is not None:
+        clauses.append(SupportTicket.requester_branch_id == branch.id)
+
+    base_rows = db.scalars(
+        _ticket_query_with_relations()
+        .where(*clauses)
+        .order_by(SupportTicket.updated_at.desc(), SupportTicket.created_at.desc())
+    ).all()
+
+    filtered = _filter_ticket_rows(base_rows, status=status, category=category, search=search)
+    return {
+        "tickets": [serialize_ticket(t, include_replies=False) for t in filtered],
+        "summary": _clinic_summary(base_rows),
+    }
+
+
+def create_clinic_system_ticket(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None = None,
+    category_key: str,
+    subject: str,
+    description: str,
+) -> dict[str, Any]:
+    clean_cat_key, clean_cat_label = _validate_category("clinic_to_system", category_key)
+    clean_subject = _validate_text(subject, field_label="Subject", min_len=3, max_len=200)
+    clean_description = _validate_text(description, field_label="Message", min_len=5, max_len=4000)
+
+    ticket = SupportTicket(
+        ticket_number=_generate_ticket_number(db),
+        requester_type="clinic",
+        target_type="system",
+        category_key=clean_cat_key,
+        category_label=clean_cat_label,
+        subject=clean_subject,
+        description=clean_description,
+        status="open",
+        requester_clinic_id=clinic.id,
+        requester_branch_id=branch.id if branch else None,
+    )
+    db.add(ticket)
+    db.flush()
+
+    actor_label = _clinic_actor_label(clinic, branch)
+    _notify_ticket_event(
+        db,
+        recipient_scope=SCOPE_SUPER_ADMIN,
+        clinic_id=clinic.id,
+        branch_id=branch.id if branch else None,
+        event_type=EVENT_SUPPORT_TICKET_CREATED,
+        title=f"New clinic support ticket {ticket.ticket_number}",
+        message=f"{actor_label} raised a system ticket [{clean_cat_label}]: {clean_subject}",
+        ticket=ticket,
+        link_target="/support-tickets",
+        extra_metadata={
+            "clinicId": str(clinic.id),
+            "clinicName": clinic.clinic_name,
+            "branchId": str(branch.id) if branch else None,
+            "branchName": branch.branch_name if branch else None,
+        },
+    )
+
+    db.commit()
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)
+
+
+def _get_clinic_scoped_ticket_or_404(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None,
+    ticket_id_raw: str,
+) -> SupportTicket:
+    ticket_uuid = _parse_uuid(ticket_id_raw, field_name="ticketId")
+    ticket = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket_uuid))
+    if ticket is None:
+        raise SupportTicketError("Support ticket not found.", status_code=404, code="TICKET_NOT_FOUND")
+
+    is_incoming_patient = (
+        ticket.target_type == "clinic"
+        and ticket.target_clinic_id == clinic.id
+        and (branch is None or ticket.target_branch_id == branch.id)
+    )
+    is_outgoing_system = (
+        ticket.requester_type == "clinic"
+        and ticket.target_type == "system"
+        and ticket.requester_clinic_id == clinic.id
+        and (branch is None or ticket.requester_branch_id == branch.id)
+    )
+    if not (is_incoming_patient or is_outgoing_system):
+        raise SupportTicketError("Support ticket not found.", status_code=404, code="TICKET_NOT_FOUND")
+    return ticket
+
+
+def get_clinic_ticket_detail(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None,
+    ticket_id_raw: str,
+) -> dict[str, Any]:
+    ticket = _get_clinic_scoped_ticket_or_404(
+        db, clinic=clinic, branch=branch, ticket_id_raw=ticket_id_raw
+    )
+    return serialize_ticket(ticket, include_replies=True)
+
+
+def reply_clinic_ticket(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None,
+    ticket_id_raw: str,
+    message: str,
+) -> dict[str, Any]:
+    ticket = _get_clinic_scoped_ticket_or_404(
+        db, clinic=clinic, branch=branch, ticket_id_raw=ticket_id_raw
+    )
+    if ticket.status == "resolved":
+        raise SupportTicketError(
+            "This ticket is already resolved and cannot accept new replies.",
+            status_code=400,
+            code="TICKET_RESOLVED",
+        )
+    clean_msg = _validate_text(message, field_label="Reply", min_len=1, max_len=4000)
+    actor_label = _clinic_actor_label(clinic, branch)
+    now = utcnow()
+    reply = SupportTicketReply(
+        ticket_id=ticket.id,
+        sender_type="clinic",
+        sender_label=actor_label,
+        message=clean_msg,
+        created_at=now,
+    )
+    db.add(reply)
+    ticket.last_reply_at = now
+    ticket.updated_at = now
+
+    if ticket.target_type == "clinic" and ticket.requester_patient_id is not None:
+        # Clinic replying to a patient's query
+        ticket.status = "replied"
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_PATIENT,
+            patient_id=ticket.requester_patient_id,
+            clinic_id=clinic.id,
+            branch_id=ticket.target_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REPLIED,
+            title=f"{actor_label} replied to {ticket.ticket_number}",
+            message=f"New reply on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            ticket=ticket,
+            link_target=f"/my-tokens?tab=support&ticket={ticket.id}",
+            extra_metadata={"clinicName": clinic.clinic_name},
+        )
+    else:
+        # Clinic following up on its system ticket to Super Admin
+        ticket.status = "open"
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_SUPER_ADMIN,
+            clinic_id=clinic.id,
+            branch_id=branch.id if branch else ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REPLIED,
+            title=f"{actor_label} replied on {ticket.ticket_number}",
+            message=f"Follow-up on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            ticket=ticket,
+            link_target="/support-tickets",
+            extra_metadata={"clinicName": clinic.clinic_name},
+        )
+
+    db.commit()
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)
+
+
+def resolve_clinic_ticket(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None,
+    ticket_id_raw: str,
+) -> dict[str, Any]:
+    ticket = _get_clinic_scoped_ticket_or_404(
+        db, clinic=clinic, branch=branch, ticket_id_raw=ticket_id_raw
+    )
+    if ticket.status == "resolved":
+        return serialize_ticket(ticket, include_replies=True)
+
+    actor_label = _clinic_actor_label(clinic, branch)
+    now = utcnow()
+    ticket.status = "resolved"
+    ticket.resolved_at = now
+    ticket.resolved_by_type = "clinic"
+    ticket.resolved_by_label = actor_label
+    ticket.updated_at = now
+
+    if ticket.target_type == "clinic" and ticket.requester_patient_id is not None:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_PATIENT,
+            patient_id=ticket.requester_patient_id,
+            clinic_id=clinic.id,
+            branch_id=ticket.target_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_RESOLVED,
+            title=f"Ticket {ticket.ticket_number} resolved by {actor_label}",
+            message=f"Your query \"{ticket.subject}\" has been marked as resolved.",
+            ticket=ticket,
+            link_target=f"/my-tokens?tab=support&ticket={ticket.id}",
+            extra_metadata={"clinicName": clinic.clinic_name},
+        )
+    else:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_SUPER_ADMIN,
+            clinic_id=clinic.id,
+            branch_id=branch.id if branch else ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_RESOLVED,
+            title=f"Ticket {ticket.ticket_number} marked resolved by {actor_label}",
+            message=f"{actor_label} marked \"{ticket.subject}\" as resolved.",
+            ticket=ticket,
+            link_target="/support-tickets",
+            extra_metadata={"clinicName": clinic.clinic_name},
+        )
+
+    db.commit()
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)
+
+
+# ---------------------------------------------------------------------------
+# Super Admin Support Operations (all system-targeted tickets)
+# ---------------------------------------------------------------------------
+
+def list_admin_system_tickets(
+    db: Session,
+    *,
+    source: str = "all",
+    status: str = "all",
+    category: str | None = None,
+    search: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict[str, Any]:
+    page = max(1, page)
+    page_size = max(1, min(page_size, 100))
+
+    base_rows = db.scalars(
+        _ticket_query_with_relations()
+        .where(SupportTicket.target_type == "system")
+        .order_by(SupportTicket.updated_at.desc(), SupportTicket.created_at.desc())
+    ).all()
+
+    summary = {
+        "total": len(base_rows),
+        "open": sum(1 for t in base_rows if t.status == "open"),
+        "replied": sum(1 for t in base_rows if t.status == "replied"),
+        "resolved": sum(1 for t in base_rows if t.status == "resolved"),
+        "fromPatients": sum(1 for t in base_rows if t.requester_type == "patient"),
+        "fromClinics": sum(1 for t in base_rows if t.requester_type == "clinic"),
+    }
+
+    rows = base_rows
+    if source in ("patient", "clinic"):
+        rows = [t for t in rows if t.requester_type == source]
+    rows = _filter_ticket_rows(rows, status=status, category=category, search=search)
+
+    total = len(rows)
+    total_pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+    offset = (page - 1) * page_size
+    page_rows = rows[offset : offset + page_size]
+
+    return {
+        "items": [serialize_ticket(t, include_replies=False) for t in page_rows],
+        "summary": summary,
+        "total": total,
+        "page": page,
+        "pageSize": page_size,
+        "totalPages": total_pages,
+    }
+
+
+def _get_admin_system_ticket_or_404(db: Session, *, ticket_id_raw: str) -> SupportTicket:
+    ticket_uuid = _parse_uuid(ticket_id_raw, field_name="ticketId")
+    ticket = db.scalar(
+        _ticket_query_with_relations().where(
+            SupportTicket.id == ticket_uuid,
+            SupportTicket.target_type == "system",
+        )
+    )
+    if ticket is None:
+        raise SupportTicketError("Support ticket not found.", status_code=404, code="TICKET_NOT_FOUND")
+    return ticket
+
+
+def get_admin_ticket_detail(db: Session, *, ticket_id_raw: str) -> dict[str, Any]:
+    ticket = _get_admin_system_ticket_or_404(db, ticket_id_raw=ticket_id_raw)
+    return serialize_ticket(ticket, include_replies=True)
+
+
+def reply_admin_ticket(
+    db: Session,
+    *,
+    admin_user: AdminUser,
+    ticket_id_raw: str,
+    message: str,
+) -> dict[str, Any]:
+    ticket = _get_admin_system_ticket_or_404(db, ticket_id_raw=ticket_id_raw)
+    if ticket.status == "resolved":
+        raise SupportTicketError(
+            "This ticket is already resolved and cannot accept new replies.",
+            status_code=400,
+            code="TICKET_RESOLVED",
+        )
+    clean_msg = _validate_text(message, field_label="Reply", min_len=1, max_len=4000)
+    actor_label = admin_user.name or "DigiQ Support"
+    now = utcnow()
+    reply = SupportTicketReply(
+        ticket_id=ticket.id,
+        sender_type="super_admin",
+        sender_label=actor_label,
+        message=clean_msg,
+        created_at=now,
+    )
+    db.add(reply)
+    ticket.status = "replied"
+    ticket.last_reply_at = now
+    ticket.updated_at = now
+
+    if ticket.requester_type == "patient" and ticket.requester_patient_id is not None:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_PATIENT,
+            patient_id=ticket.requester_patient_id,
+            event_type=EVENT_SUPPORT_TICKET_REPLIED,
+            title=f"DigiQ Support replied to {ticket.ticket_number}",
+            message=f"New reply on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            ticket=ticket,
+            link_target=f"/my-tokens?tab=support&ticket={ticket.id}",
+        )
+    elif ticket.requester_type == "clinic" and ticket.requester_clinic_id is not None:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=ticket.requester_clinic_id,
+            branch_id=ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REPLIED,
+            title=f"DigiQ Support replied to {ticket.ticket_number}",
+            message=f"New reply on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            ticket=ticket,
+            link_target="/clinic-portal/support",
+        )
+
+    db.commit()
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)
+
+
+def resolve_admin_ticket(
+    db: Session,
+    *,
+    admin_user: AdminUser,
+    ticket_id_raw: str,
+) -> dict[str, Any]:
+    ticket = _get_admin_system_ticket_or_404(db, ticket_id_raw=ticket_id_raw)
+    if ticket.status == "resolved":
+        return serialize_ticket(ticket, include_replies=True)
+
+    actor_label = admin_user.name or "DigiQ Support"
+    now = utcnow()
+    ticket.status = "resolved"
+    ticket.resolved_at = now
+    ticket.resolved_by_type = "super_admin"
+    ticket.resolved_by_label = actor_label
+    ticket.updated_at = now
+
+    if ticket.requester_type == "patient" and ticket.requester_patient_id is not None:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_PATIENT,
+            patient_id=ticket.requester_patient_id,
+            event_type=EVENT_SUPPORT_TICKET_RESOLVED,
+            title=f"Ticket {ticket.ticket_number} marked resolved",
+            message=f"DigiQ Support marked your ticket \"{ticket.subject}\" as resolved.",
+            ticket=ticket,
+            link_target=f"/my-tokens?tab=support&ticket={ticket.id}",
+        )
+    elif ticket.requester_type == "clinic" and ticket.requester_clinic_id is not None:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=ticket.requester_clinic_id,
+            branch_id=ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_RESOLVED,
+            title=f"Ticket {ticket.ticket_number} marked resolved",
+            message=f"DigiQ Support marked your ticket \"{ticket.subject}\" as resolved.",
+            ticket=ticket,
+            link_target="/clinic-portal/support",
+        )
+
+    db.commit()
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)

@@ -23,6 +23,7 @@ import {
   Ticket,
   UserRound,
   XCircle,
+  LifeBuoy,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { Button } from '@/components/ui/button';
@@ -47,6 +48,10 @@ import {
 } from '@/lib/patient-api';
 import { formatIsoDateLong, formatSlotRange } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
+
+import { NotificationsBell } from '@/components/notifications-bell';
+import { PatientSupportView } from '@/components/patient-support-view';
+import type { TicketSummaryCounts } from '@/lib/support-api';
 
 type HubTab = 'all' | 'upcoming' | 'visited' | 'cancelled';
 
@@ -135,6 +140,20 @@ export default function PatientTokensPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [hubSection, setHubSection] = useState<'appointments' | 'support'>(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get('tab') === 'support') return 'support';
+    }
+    return 'appointments';
+  });
+  const [initialSupportTicketId, setInitialSupportTicketId] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      return new URLSearchParams(window.location.search).get('ticket');
+    }
+    return null;
+  });
+  const [supportSummary, setSupportSummary] = useState<TicketSummaryCounts | null>(null);
 
   // Edit Profile dialog state
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
@@ -399,6 +418,23 @@ export default function PatientTokensPage() {
                 <span className="ml-1 sm:hidden">Book Next</span>
               </Button>
             </Link>
+            <NotificationsBell
+              scope="patient"
+              onNavigate={(href) => {
+                try {
+                  const parsed = new URL(href, window.location.origin);
+                  if (parsed.searchParams.get('tab') === 'support') {
+                    setHubSection('support');
+                    const tid = parsed.searchParams.get('ticket');
+                    if (tid) setInitialSupportTicketId(tid);
+                    return;
+                  }
+                } catch {
+                  // fallback
+                }
+                setLocation(href);
+              }}
+            />
             <Button
               type="button"
               variant="outline"
@@ -491,6 +527,71 @@ export default function PatientTokensPage() {
           </div>
         </section>
 
+        {/* Primary Section Switcher: Appointments vs Support */}
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#DCE6F7] bg-white p-1.5 shadow-xs"
+          data-testid="patient-hub-section-switcher"
+        >
+          <button
+            type="button"
+            onClick={() => setHubSection('appointments')}
+            data-testid="tab-patient-hub-appointments"
+            className={cn(
+              'inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors sm:flex-none',
+              hubSection === 'appointments'
+                ? 'bg-[#172C83] text-white shadow-xs'
+                : 'text-[#5F6F86] hover:bg-[#F4F7FC] hover:text-[#172B4D]',
+            )}
+          >
+            <Ticket className="h-4 w-4" />
+            My Appointments
+            <span
+              className={cn(
+                'rounded-full px-1.5 py-0.5 text-[10px] font-extrabold',
+                hubSection === 'appointments'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-[#EEF2FA] text-[#172C83]',
+              )}
+            >
+              {summary.total}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setHubSection('support')}
+            data-testid="tab-patient-hub-support"
+            className={cn(
+              'inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-colors sm:flex-none',
+              hubSection === 'support'
+                ? 'bg-[#172C83] text-white shadow-xs'
+                : 'text-[#5F6F86] hover:bg-[#F4F7FC] hover:text-[#172B4D]',
+            )}
+          >
+            <LifeBuoy className="h-4 w-4" />
+            Support & Queries
+            {supportSummary && supportSummary.open + supportSummary.replied > 0 && (
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 text-[10px] font-extrabold',
+                  hubSection === 'support'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-[#EAF3FF] text-[#172C83]',
+                )}
+              >
+                {supportSummary.open + supportSummary.replied}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {hubSection === 'support' ? (
+          <PatientSupportView
+            bookings={allBookings}
+            initialTicketId={initialSupportTicketId}
+            onSummaryChange={setSupportSummary}
+          />
+        ) : (
+          <>
         {/* Four Summary Stat Cards */}
         <section
           className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
@@ -1042,6 +1143,8 @@ export default function PatientTokensPage() {
             </div>
           )}
         </section>
+          </>
+        )}
       </main>
 
       {/* Edit Profile Modal */}

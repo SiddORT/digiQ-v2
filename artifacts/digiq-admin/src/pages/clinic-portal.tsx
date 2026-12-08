@@ -17,6 +17,7 @@ import {
   IndianRupee,
   KeyRound,
   LayoutDashboard,
+  LifeBuoy,
   Loader2,
   LogOut,
   Mail,
@@ -40,6 +41,7 @@ import {
 import { DigiQLogo } from '@/components/brand-logo';
 import { ClinicNotificationsView } from '@/components/clinic-notifications-view';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
+import { ClinicSupportView } from '@/components/clinic-support-view';
 import { NotificationsBell } from '@/components/notifications-bell';
 import {
   DoctorScheduleEditor,
@@ -242,6 +244,7 @@ export default function ClinicPortalPage() {
   const [isEditDoctorRoute, editDoctorParams] = useRoute('/clinic-portal/doctors/:doctorId/edit');
   const [isDoctorsListRoute] = useRoute('/clinic-portal/doctors');
   const [isNotificationsRoute] = useRoute('/clinic-portal/notifications');
+  const [isSupportRoute] = useRoute('/clinic-portal/support');
   const editDoctorId = isEditDoctorRoute ? (editDoctorParams?.doctorId ?? null) : null;
   const isDoctorFormRoute = isAddDoctorRoute || isEditDoctorRoute;
   const isDoctorsSection = isDoctorsListRoute || isDoctorFormRoute;
@@ -1344,11 +1347,13 @@ export default function ClinicPortalPage() {
               size="sm"
               onClick={() => {
                 setActiveTab('dashboard');
-                if (isDoctorsSection) setLocation('/clinic-portal');
+                if (isDoctorsSection || isNotificationsRoute || isSupportRoute) {
+                  setLocation('/clinic-portal');
+                }
               }}
               className={cn(
                 'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
-                !isDoctorsSection && activeTab === 'dashboard'
+                !isDoctorsSection && !isNotificationsRoute && !isSupportRoute && activeTab === 'dashboard'
                   ? 'bg-[#EAF3FF] text-[#172C83]'
                   : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
               )}
@@ -1363,11 +1368,13 @@ export default function ClinicPortalPage() {
               size="sm"
               onClick={() => {
                 setActiveTab('queue');
-                if (isDoctorsSection || isNotificationsRoute) setLocation('/clinic-portal/queue');
+                if (isDoctorsSection || isNotificationsRoute || isSupportRoute) {
+                  setLocation('/clinic-portal/queue');
+                }
               }}
               className={cn(
                 'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
-                !isDoctorsSection && !isNotificationsRoute && activeTab === 'queue'
+                !isDoctorsSection && !isNotificationsRoute && !isSupportRoute && activeTab === 'queue'
                   ? 'bg-[#EAF3FF] text-[#172C83]'
                   : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
               )}
@@ -1394,6 +1401,22 @@ export default function ClinicPortalPage() {
               <span className="ml-1.5 rounded-full bg-[#172C83]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#172C83]">
                 {doctors.length}
               </span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setLocation('/clinic-portal/support')}
+              className={cn(
+                'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
+                isSupportRoute
+                  ? 'bg-[#EAF3FF] text-[#172C83]'
+                  : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+              )}
+              data-testid="button-header-support"
+            >
+              <LifeBuoy className="mr-1.5 h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Support</span>
             </Button>
             {!isBranchSession && (
               <Button
@@ -2339,6 +2362,11 @@ export default function ClinicPortalPage() {
             setActiveTab('queue');
             setLocation('/clinic-portal/queue');
           }}
+        />
+      ) : isSupportRoute ? (
+        <ClinicSupportView
+          clinicName={clinic.clinicName}
+          branchName={scopedBranch?.branchName ?? null}
         />
       ) : (
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">

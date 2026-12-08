@@ -36,6 +36,7 @@ import ClinicsPage from '@/pages/clinics';
 import DoctorsPage from '@/pages/doctors';
 import SpecializationsPage from '@/pages/specializations';
 import NotificationsPage from '@/pages/notifications';
+import SupportTicketsPage from '@/pages/support-tickets';
 
 const PUBLIC_PATHS = new Set([
   '/',
@@ -114,6 +115,7 @@ function Router() {
               <Route path="/sms-templates" component={SmsTemplatesPage} />
               <Route path="/communication-logs" component={CommunicationLogsPage} />
               <Route path="/notifications" component={NotificationsPage} />
+              <Route path="/support-tickets" component={SupportTicketsPage} />
               {MODULES.map((m) => <Route key={m} path={m} component={ModuleShellPage} />)}
               <Route component={NotFound} />
             </Switch>

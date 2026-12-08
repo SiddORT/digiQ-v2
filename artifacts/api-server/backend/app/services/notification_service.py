@@ -20,6 +20,7 @@ logger = logging.getLogger("digiq.notifications")
 
 SCOPE_SUPER_ADMIN = "super_admin"
 SCOPE_CLINIC = "clinic"
+SCOPE_PATIENT = "patient"
 
 # Event type constants
 EVENT_CLINIC_REGISTERED = "clinic_registered"
@@ -30,6 +31,10 @@ EVENT_CLINIC_DOCTOR_ADDED = "clinic_doctor_added"
 EVENT_APPOINTMENT_BOOKED_ONLINE = "appointment_booked_online"
 EVENT_APPOINTMENT_BOOKED_MANUAL = "appointment_booked_manual"
 EVENT_APPOINTMENT_CANCELLED = "appointment_cancelled"
+
+EVENT_SUPPORT_TICKET_CREATED = "support_ticket_created"
+EVENT_SUPPORT_TICKET_REPLIED = "support_ticket_replied"
+EVENT_SUPPORT_TICKET_RESOLVED = "support_ticket_resolved"
 
 BOOKING_SOURCE_LABELS: dict[str, str] = {
     "qr_guest": "QR Guest Booking",
@@ -75,6 +80,7 @@ def serialize_notification(row: InAppNotification) -> dict[str, Any]:
         "recipientScope": row.recipient_scope,
         "clinicId": str(row.clinic_id) if row.clinic_id else None,
         "branchId": str(row.branch_id) if row.branch_id else None,
+        "patientId": str(row.patient_id) if row.patient_id else None,
         "eventType": row.event_type,
         "title": row.title,
         "message": row.message,
@@ -94,6 +100,7 @@ def create_notification(
     message: str,
     clinic_id: uuid.UUID | None = None,
     branch_id: uuid.UUID | None = None,
+    patient_id: uuid.UUID | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> InAppNotification | None:
     """Safely enqueue an in-app notification in the current SQLAlchemy session."""
@@ -103,6 +110,7 @@ def create_notification(
             recipient_scope=recipient_scope,
             clinic_id=clinic_id,
             branch_id=branch_id,
+            patient_id=patient_id,
             event_type=event_type[:64],
             title=title.strip()[:180],
             message=message.strip(),
@@ -369,12 +377,15 @@ def _scope_filters(
     recipient_scope: str,
     clinic_id: uuid.UUID | None = None,
     branch_id: uuid.UUID | None = None,
+    patient_id: uuid.UUID | None = None,
 ) -> list:
     clauses = [InAppNotification.recipient_scope == recipient_scope]
     if recipient_scope == SCOPE_CLINIC:
         clauses.append(InAppNotification.clinic_id == clinic_id)
         if branch_id is not None:
             clauses.append(InAppNotification.branch_id == branch_id)
+    elif recipient_scope == SCOPE_PATIENT:
+        clauses.append(InAppNotification.patient_id == patient_id)
     return clauses
 
 
@@ -384,11 +395,13 @@ def get_unread_count(
     recipient_scope: str,
     clinic_id: uuid.UUID | None = None,
     branch_id: uuid.UUID | None = None,
+    patient_id: uuid.UUID | None = None,
 ) -> int:
     clauses = _scope_filters(
         recipient_scope=recipient_scope,
         clinic_id=clinic_id,
         branch_id=branch_id,
+        patient_id=patient_id,
     )
     clauses.append(InAppNotification.is_read.is_(False))
     return int(db.scalar(select(func.count(InAppNotification.id)).where(*clauses)) or 0)
@@ -400,6 +413,7 @@ def list_notifications(
     recipient_scope: str,
     clinic_id: uuid.UUID | None = None,
     branch_id: uuid.UUID | None = None,
+    patient_id: uuid.UUID | None = None,
     status_filter: str = "all",
     event_type: str | None = None,
     search: str | None = None,
@@ -413,6 +427,7 @@ def list_notifications(
         recipient_scope=recipient_scope,
         clinic_id=clinic_id,
         branch_id=branch_id,
+        patient_id=patient_id,
     )
     query_clauses = list(base_clauses)
 
@@ -440,6 +455,7 @@ def list_notifications(
         recipient_scope=recipient_scope,
         clinic_id=clinic_id,
         branch_id=branch_id,
+        patient_id=patient_id,
     )
     total_all = int(db.scalar(select(func.count(InAppNotification.id)).where(*base_clauses)) or 0)
 
@@ -473,11 +489,13 @@ def set_notification_read_state(
     recipient_scope: str,
     clinic_id: uuid.UUID | None = None,
     branch_id: uuid.UUID | None = None,
+    patient_id: uuid.UUID | None = None,
 ) -> InAppNotification | None:
     clauses = _scope_filters(
         recipient_scope=recipient_scope,
         clinic_id=clinic_id,
         branch_id=branch_id,
+        patient_id=patient_id,
     )
     clauses.append(InAppNotification.id == notification_id)
     notif = db.scalar(select(InAppNotification).where(*clauses))
@@ -496,11 +514,13 @@ def mark_all_notifications_read(
     recipient_scope: str,
     clinic_id: uuid.UUID | None = None,
     branch_id: uuid.UUID | None = None,
+    patient_id: uuid.UUID | None = None,
 ) -> int:
     clauses = _scope_filters(
         recipient_scope=recipient_scope,
         clinic_id=clinic_id,
         branch_id=branch_id,
+        patient_id=patient_id,
     )
     clauses.append(InAppNotification.is_read.is_(False))
     now = utcnow()

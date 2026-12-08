@@ -1,4 +1,4 @@
-export type NotificationScope = 'super_admin' | 'clinic';
+export type NotificationScope = 'super_admin' | 'clinic' | 'patient';
 export type NotificationStatusFilter = 'all' | 'unread' | 'read';
 
 export interface NotificationMetadata {
@@ -33,6 +33,14 @@ export interface NotificationMetadata {
   bookingSourceLabel?: string;
   cancelledBy?: string;
   cancelReason?: string;
+  ticketId?: string;
+  ticketNumber?: string;
+  categoryKey?: string;
+  categoryLabel?: string;
+  subject?: string;
+  ticketStatus?: string;
+  requesterType?: string;
+  targetType?: string;
   linkTarget?: string;
   [key: string]: unknown;
 }
@@ -42,6 +50,7 @@ export interface InAppNotificationItem {
   recipientScope: NotificationScope;
   clinicId: string | null;
   branchId: string | null;
+  patientId?: string | null;
   eventType: string;
   title: string;
   message: string;
@@ -63,6 +72,7 @@ export interface NotificationListResponse {
 
 const ADMIN_CSRF_COOKIE = 'digiq_csrf_token';
 const CLINIC_CSRF_COOKIE = 'digiq_clinic_csrf_token';
+const PATIENT_CSRF_COOKIE = 'digiq_patient_csrf_token';
 
 function readCookie(name: string): string | null {
   if (typeof document === 'undefined') return null;
@@ -72,13 +82,15 @@ function readCookie(name: string): string | null {
 }
 
 function getBasePath(scope: NotificationScope): string {
-  return scope === 'super_admin'
-    ? `${import.meta.env.BASE_URL}api/admin/notifications`
-    : `${import.meta.env.BASE_URL}api/clinic-portal/notifications`;
+  if (scope === 'super_admin') return `${import.meta.env.BASE_URL}api/admin/notifications`;
+  if (scope === 'patient') return `${import.meta.env.BASE_URL}api/patient/notifications`;
+  return `${import.meta.env.BASE_URL}api/clinic-portal/notifications`;
 }
 
 function getCsrfCookieName(scope: NotificationScope): string {
-  return scope === 'super_admin' ? ADMIN_CSRF_COOKIE : CLINIC_CSRF_COOKIE;
+  if (scope === 'super_admin') return ADMIN_CSRF_COOKIE;
+  if (scope === 'patient') return PATIENT_CSRF_COOKIE;
+  return CLINIC_CSRF_COOKIE;
 }
 
 async function notificationFetch<T>(
@@ -189,6 +201,12 @@ export function getEventLabel(eventType: string): string {
       return 'Manual Booking';
     case 'appointment_cancelled':
       return 'Cancellation';
+    case 'support_ticket_created':
+      return 'New Ticket';
+    case 'support_ticket_replied':
+      return 'Ticket Reply';
+    case 'support_ticket_resolved':
+      return 'Ticket Resolved';
     default:
       return 'Update';
   }
@@ -199,17 +217,18 @@ export function getEventTone(
 ): 'success' | 'info' | 'warning' | 'failure' | 'teal' | 'navy' {
   switch (eventType) {
     case 'clinic_registered':
+    case 'support_ticket_resolved':
       return 'success';
     case 'clinic_status_changed':
       return 'warning';
     case 'clinic_branch_added':
+    case 'appointment_booked_manual':
+    case 'support_ticket_created':
       return 'info';
     case 'clinic_doctor_added':
-      return 'teal';
     case 'appointment_booked_online':
+    case 'support_ticket_replied':
       return 'teal';
-    case 'appointment_booked_manual':
-      return 'info';
     case 'appointment_cancelled':
       return 'failure';
     default:

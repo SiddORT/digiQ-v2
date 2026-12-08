@@ -1,0 +1,558 @@
+"""
+End-to-end backend tests for DigiQ Support Ticketing & Patient/Clinic/Admin Notifications:
+- Patient-to-Clinic tickets (create, branch targeting, clinic/branch reply, patient reply, resolve, notifications)
+- Patient-to-System tickets (create, Super Admin filter/reply/resolve, patient follow-up, notifications)
+- Clinic & Group Branch-to-System tickets (create, branch isolation, Super Admin reply/resolve, notifications)
+- Authorization & ownership boundaries (unauthenticated, cross-patient, cross-clinic, cross-branch, resolved ticket lock)
+- Patient in-app notifications API (list, All/Unread filter, unread-count, mark read/unread, mark-all-read)
+"""
+
+import sys
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.config import settings  # noqa: E402
+from app.database import SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import (  # noqa: E402
+    AdminRole,
+    AdminSession,
+    AdminUser,
+    ClinicBranch,
+    ClinicRegistration,
+    InAppNotification,
+    PatientAccount,
+    PatientSession,
+    SupportTicket,
+    utcnow,
+)
+from app.routers import clinic_portal as portal_router  # noqa: E402
+from app.security import (  # noqa: E402
+    generate_csrf_token,
+    generate_session_token,
+    hash_password,
+    hash_session_token,
+)
+
+CLINIC_PHONE_PREFIX = "+9199993"
+PATIENT_PHONE_PREFIX = "+9199994"
+STRONG_PW = "SupportTest#2026!"
+
+
+def _cleanup() -> None:
+    db = SessionLocal()
+    try:
+        clinic_ids = list(
+            db.scalars(
+                select(ClinicRegistration.id).where(
+                    ClinicRegistration.phone.like(f"{CLINIC_PHONE_PREFIX}%")
+                )
+            ).all()
+        )
+        patient_ids = list(
+            db.scalars(
+                select(PatientAccount.id).where(
+                    PatientAccount.phone.like(f"{PATIENT_PHONE_PREFIX}%")
+                )
+            ).all()
+        )
+        if clinic_ids:
+            db.execute(
+                delete(SupportTicket).where(
+                    (SupportTicket.requester_clinic_id.in_(clinic_ids))
+                    | (SupportTicket.target_clinic_id.in_(clinic_ids))
+                )
+            )
+            db.execute(delete(InAppNotification).where(InAppNotification.clinic_id.in_(clinic_ids)))
+        if patient_ids:
+            db.execute(
+                delete(SupportTicket).where(SupportTicket.requester_patient_id.in_(patient_ids))
+            )
+            db.execute(delete(InAppNotification).where(InAppNotification.patient_id.in_(patient_ids)))
+        db.execute(
+            delete(InAppNotification).where(
+                InAppNotification.recipient_scope == "super_admin",
+                InAppNotification.event_type.in_(
+                    [
+                        "support_ticket_created",
+                        "support_ticket_replied",
+                        "support_ticket_resolved",
+                    ]
+                ),
+            )
+        )
+        if clinic_ids:
+            db.execute(delete(ClinicRegistration).where(ClinicRegistration.id.in_(clinic_ids)))
+        if patient_ids:
+            db.execute(delete(PatientAccount).where(PatientAccount.id.in_(patient_ids)))
+        db.commit()
+    finally:
+        db.close()
+
+
+@pytest.fixture(autouse=True)
+def clean_state():
+    portal_router.clinic_login_rate_limiter.reset()
+    _cleanup()
+    yield
+    _cleanup()
+    portal_router.clinic_login_rate_limiter.reset()
+
+
+def _seed_clinic(
+    *,
+    phone: str,
+    email: str,
+    clinic_name: str,
+    slug: str,
+    clinic_type: str = "individual",
+) -> ClinicRegistration:
+    db = SessionLocal()
+    try:
+        clinic = ClinicRegistration(
+            phone=phone,
+            email=email,
+            clinic_name=clinic_name,
+            slug=slug,
+            clinic_type=clinic_type,
+            password_hash=hash_password(STRONG_PW),
+            pincode="560001",
+            country="India",
+            state="Karnataka",
+            city="Bengaluru",
+            address_line_1="100 Residency Road",
+            status="active",
+        )
+        db.add(clinic)
+        db.commit()
+        db.refresh(clinic)
+        return clinic
+    finally:
+        db.close()
+
+
+def _seed_branch(
+    *,
+    clinic_id,
+    branch_name: str,
+    login_id: str,
+    is_primary: bool = False,
+) -> ClinicBranch:
+    db = SessionLocal()
+    try:
+        branch = ClinicBranch(
+            clinic_id=clinic_id,
+            branch_name=branch_name,
+            branch_code=login_id,
+            pincode="560001",
+            country="India",
+            state="Karnataka",
+            city="Bengaluru",
+            address_line_1=f"{branch_name} Street",
+            is_primary=is_primary,
+            status="active",
+            login_id=login_id,
+            password_hash=hash_password(STRONG_PW),
+            login_enabled=True,
+        )
+        db.add(branch)
+        db.commit()
+        db.refresh(branch)
+        return branch
+    finally:
+        db.close()
+
+
+def _seed_patient_and_session(
+    *, phone: str, full_name: str, email: str | None = None
+) -> tuple[PatientAccount, str, str]:
+    db = SessionLocal()
+    try:
+        patient = PatientAccount(
+            phone=phone,
+            full_name=full_name,
+            email=email,
+            status="active",
+        )
+        db.add(patient)
+        db.flush()
+
+        raw_token = generate_session_token()
+        csrf_token = generate_csrf_token()
+        session = PatientSession(
+            patient_id=patient.id,
+            token_hash=hash_session_token(raw_token),
+            csrf_token=csrf_token,
+            remember_me=True,
+            expires_at=utcnow() + timedelta(days=7),
+        )
+        db.add(session)
+        db.commit()
+        db.refresh(patient)
+        return patient, raw_token, csrf_token
+    finally:
+        db.close()
+
+
+def _create_superadmin_session() -> tuple[str, str]:
+    db = SessionLocal()
+    try:
+        role = db.scalar(select(AdminRole).where(AdminRole.id == 1))
+        if role is None:
+            role = AdminRole(id=1, role_name="superadmin", description="Super Admin")
+            db.add(role)
+            db.flush()
+        admin = db.scalar(select(AdminUser).where(AdminUser.role_id == 1))
+        if admin is None:
+            admin = AdminUser(
+                name="DigiQ Super Admin",
+                email="superadmin@digiq.local",
+                password_hash=hash_password(STRONG_PW),
+                role_id=1,
+                status="active",
+            )
+            db.add(admin)
+            db.flush()
+
+        raw_token = generate_session_token()
+        csrf_token = generate_csrf_token()
+        session = AdminSession(
+            admin_user_id=admin.id,
+            session_token_hash=hash_session_token(raw_token),
+            csrf_token=csrf_token,
+            device_name="pytest",
+            browser="pytest",
+            operating_system="Linux",
+            ip_address="127.0.0.1",
+            expires_at=utcnow() + timedelta(hours=4),
+            status="active",
+        )
+        db.add(session)
+        db.commit()
+        return raw_token, csrf_token
+    finally:
+        db.close()
+
+
+def _patient_client(raw_token: str, csrf_token: str) -> tuple[TestClient, dict[str, str]]:
+    client = TestClient(app)
+    client.cookies.set(settings.patient_session_cookie_name, raw_token)
+    client.cookies.set(settings.patient_csrf_cookie_name, csrf_token)
+    return client, {"X-CSRF-Token": csrf_token}
+
+
+def _admin_client(raw_token: str, csrf_token: str) -> tuple[TestClient, dict[str, str]]:
+    client = TestClient(app)
+    client.cookies.set(settings.session_cookie_name, raw_token)
+    client.cookies.set(settings.csrf_cookie_name, csrf_token)
+    return client, {"X-CSRF-Token": csrf_token}
+
+
+def _clinic_login(identifier: str) -> tuple[TestClient, dict[str, str]]:
+    client = TestClient(app)
+    res = client.post(
+        "/api/clinic-portal/auth/login",
+        json={"identifier": identifier, "password": STRONG_PW, "rememberMe": False},
+    )
+    assert res.status_code == 200, res.text
+    csrf = res.json()["csrfToken"]
+    return client, {"X-CSRF-Token": csrf}
+
+
+# ---------------------------------------------------------------------------
+# 1. Patient-to-Clinic Flow + Branch Scoping + Notifications
+# ---------------------------------------------------------------------------
+
+
+def test_patient_to_clinic_ticket_lifecycle_and_notifications():
+    clinic = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}0001",
+        email="support-grp@digiq-test.in",
+        clinic_name="CarePlus Group",
+        slug="careplus-support-grp",
+        clinic_type="group",
+    )
+    branch_a = _seed_branch(
+        clinic_id=clinic.id, branch_name="Indiranagar", login_id="CP-INDIRA-1", is_primary=True
+    )
+    branch_b = _seed_branch(
+        clinic_id=clinic.id, branch_name="Whitefield", login_id="CP-WHITE-2", is_primary=False
+    )
+
+    patient, p_tok, p_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0001", full_name="Aarav Mehta", email="aarav@test.in"
+    )
+    p_client, p_hdr = _patient_client(p_tok, p_csrf)
+
+    # Meta returns predefined categories & clinics with branches
+    meta = p_client.get("/api/patient/support/meta")
+    assert meta.status_code == 200
+    meta_data = meta.json()
+    assert len(meta_data["categories"]["clinic"]) >= 5
+    assert len(meta_data["categories"]["system"]) >= 5
+    found_clinic = next((c for c in meta_data["clinics"] if c["id"] == str(clinic.id)), None)
+    assert found_clinic is not None
+    assert len(found_clinic["branches"]) == 2
+
+    # Patient creates a ticket targeted at clinic + branch_a
+    create_res = p_client.post(
+        "/api/patient/support/tickets",
+        headers=p_hdr,
+        json={
+            "targetType": "clinic",
+            "categoryKey": "queue_wait_time",
+            "subject": "Long delay in morning slot",
+            "description": "Token T-04 has been waiting over 35 minutes past tentative time.",
+            "clinicId": str(clinic.id),
+            "branchId": str(branch_a.id),
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    ticket = create_res.json()["ticket"]
+    assert ticket["ticketNumber"].startswith("TKT-")
+    assert ticket["status"] == "open"
+    assert ticket["target"]["branchId"] == str(branch_a.id)
+
+    # Branch A sees the ticket & notification; Branch B does NOT
+    ba_client, ba_hdr = _clinic_login("CP-INDIRA-1")
+    bb_client, _bb_hdr = _clinic_login("CP-WHITE-2")
+    grp_client, _grp_hdr = _clinic_login(clinic.phone)
+
+    assert len(ba_client.get("/api/clinic-portal/support/patient-tickets").json()["tickets"]) == 1
+    assert len(bb_client.get("/api/clinic-portal/support/patient-tickets").json()["tickets"]) == 0
+    assert len(grp_client.get("/api/clinic-portal/support/patient-tickets").json()["tickets"]) == 1
+
+    # Branch B cannot read or reply to Branch A's ticket
+    assert bb_client.get(f"/api/clinic-portal/support/tickets/{ticket['id']}").status_code == 404
+
+    # Branch A has unread notification
+    ba_notifs = ba_client.get("/api/clinic-portal/notifications").json()
+    assert ba_notifs["unreadCount"] >= 1
+    assert any(n["eventType"] == "support_ticket_created" for n in ba_notifs["items"])
+
+    # Branch A replies -> status becomes 'replied' & Patient gets notification
+    reply_res = ba_client.post(
+        f"/api/clinic-portal/support/tickets/{ticket['id']}/replies",
+        headers=ba_hdr,
+        json={"message": "Sorry for the delay! The doctor is finishing an urgent case and will call T-04 next."},
+    )
+    assert reply_res.status_code == 201, reply_res.text
+    replied = reply_res.json()["ticket"]
+    assert replied["status"] == "replied"
+    assert len(replied["replies"]) == 1
+    assert replied["replies"][0]["senderType"] == "clinic"
+
+    # Check Patient notification bell (unread count + list + filter + mark read)
+    p_unread = p_client.get("/api/patient/notifications/unread-count").json()
+    assert p_unread["unreadCount"] == 1
+    p_notifs = p_client.get("/api/patient/notifications?status=unread").json()
+    assert len(p_notifs["items"]) == 1
+    notif_id = p_notifs["items"][0]["id"]
+    assert p_notifs["items"][0]["eventType"] == "support_ticket_replied"
+
+    mark_res = p_client.patch(
+        f"/api/patient/notifications/{notif_id}/read",
+        headers=p_hdr,
+        json={"isRead": True},
+    )
+    assert mark_res.status_code == 200
+    assert mark_res.json()["unreadCount"] == 0
+
+    # Patient posts follow-up reply -> status returns to 'open', clinic notified
+    p_reply = p_client.post(
+        f"/api/patient/support/tickets/{ticket['id']}/replies",
+        headers=p_hdr,
+        json={"message": "Thanks for the update, I am at the reception desk."},
+    )
+    assert p_reply.status_code == 201
+    assert p_reply.json()["ticket"]["status"] == "open"
+    assert len(p_reply.json()["ticket"]["replies"]) == 2
+
+    # Patient marks ticket resolved -> clinic notified, no further replies allowed
+    resolve_res = p_client.post(
+        f"/api/patient/support/tickets/{ticket['id']}/resolve",
+        headers=p_hdr,
+    )
+    assert resolve_res.status_code == 200
+    resolved_ticket = resolve_res.json()["ticket"]
+    assert resolved_ticket["status"] == "resolved"
+    assert resolved_ticket["resolvedByType"] == "patient"
+
+    # Replying to a resolved ticket fails with 400
+    blocked = ba_client.post(
+        f"/api/clinic-portal/support/tickets/{ticket['id']}/replies",
+        headers=ba_hdr,
+        json={"message": "Trying to reply after resolve"},
+    )
+    assert blocked.status_code == 400
+    assert blocked.json()["code"] == "TICKET_RESOLVED"
+
+
+# ---------------------------------------------------------------------------
+# 2. Patient-to-System & Clinic/Branch-to-System + Super Admin Support Desk
+# ---------------------------------------------------------------------------
+
+
+def test_system_tickets_super_admin_flow_and_notifications():
+    clinic = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}0002",
+        email="support-solo@digiq-test.in",
+        clinic_name="Apex Heart Clinic",
+        slug="apex-heart-support",
+        clinic_type="individual",
+    )
+    patient, p_tok, p_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0002", full_name="Priya Nair"
+    )
+    p_client, p_hdr = _patient_client(p_tok, p_csrf)
+    c_client, c_hdr = _clinic_login(clinic.phone)
+    admin_tok, admin_csrf = _create_superadmin_session()
+    a_client, a_hdr = _admin_client(admin_tok, admin_csrf)
+
+    # Patient raises system ticket
+    p_tkt_res = p_client.post(
+        "/api/patient/support/tickets",
+        headers=p_hdr,
+        json={
+            "targetType": "system",
+            "categoryKey": "login_otp",
+            "subject": "Delayed OTP on Airtel",
+            "description": "OTP took 90 seconds to arrive during sign-in.",
+        },
+    )
+    assert p_tkt_res.status_code == 201, p_tkt_res.text
+    p_tkt = p_tkt_res.json()["ticket"]
+
+    # Clinic raises system ticket
+    c_tkt_res = c_client.post(
+        "/api/clinic-portal/support/system-tickets",
+        headers=c_hdr,
+        json={
+            "categoryKey": "queue_token_system",
+            "subject": "Need help configuring evening slot",
+            "description": "Our evening consultation slot needs a 10-minute buffer.",
+        },
+    )
+    assert c_tkt_res.status_code == 201, c_tkt_res.text
+    c_tkt = c_tkt_res.json()["ticket"]
+
+    # Super Admin received notifications for both system tickets
+    a_notifs = a_client.get("/api/admin/notifications?status=unread").json()
+    created_notifs = [n for n in a_notifs["items"] if n["eventType"] == "support_ticket_created"]
+    assert len(created_notifs) >= 2
+
+    # Super Admin lists & filters by source
+    all_sys = a_client.get("/api/admin/support/tickets").json()
+    assert all_sys["summary"]["fromPatients"] >= 1
+    assert all_sys["summary"]["fromClinics"] >= 1
+
+    only_patients = a_client.get("/api/admin/support/tickets?source=patient").json()
+    assert all(t["requesterType"] == "patient" for t in only_patients["items"])
+    assert any(t["id"] == p_tkt["id"] for t in only_patients["items"])
+
+    only_clinics = a_client.get("/api/admin/support/tickets?source=clinic").json()
+    assert all(t["requesterType"] == "clinic" for t in only_clinics["items"])
+    assert any(t["id"] == c_tkt["id"] for t in only_clinics["items"])
+
+    # Super Admin replies to patient ticket & resolves clinic ticket
+    a_reply_p = a_client.post(
+        f"/api/admin/support/tickets/{p_tkt['id']}/replies",
+        headers=a_hdr,
+        json={"message": "We refreshed our SMS route for Airtel. Please try again."},
+    )
+    assert a_reply_p.status_code == 201
+    assert a_reply_p.json()["ticket"]["status"] == "replied"
+
+    a_resolve_c = a_client.post(
+        f"/api/admin/support/tickets/{c_tkt['id']}/resolve",
+        headers=a_hdr,
+    )
+    assert a_resolve_c.status_code == 200
+    assert a_resolve_c.json()["ticket"]["status"] == "resolved"
+    assert a_resolve_c.json()["ticket"]["resolvedByType"] == "super_admin"
+
+    # Patient received reply notification; Clinic received resolved notification
+    p_bell = p_client.get("/api/patient/notifications?status=unread").json()
+    assert p_bell["unreadCount"] == 1
+    assert p_bell["items"][0]["eventType"] == "support_ticket_replied"
+
+    # Patient mark-all-read clears badge
+    p_mark_all = p_client.post("/api/patient/notifications/mark-all-read", headers=p_hdr).json()
+    assert p_mark_all["unreadCount"] == 0
+
+    c_bell = c_client.get("/api/clinic-portal/notifications?status=unread").json()
+    assert any(n["eventType"] == "support_ticket_resolved" for n in c_bell["items"])
+
+
+# ---------------------------------------------------------------------------
+# 3. Authorization & Ownership Isolation
+# ---------------------------------------------------------------------------
+
+
+def test_support_ticket_authorization_and_isolation():
+    # Unauthenticated requests rejected
+    anon = TestClient(app)
+    assert anon.get("/api/patient/support/tickets").status_code == 401
+    assert anon.get("/api/patient/notifications").status_code == 401
+    assert anon.get("/api/clinic-portal/support/patient-tickets").status_code == 401
+    assert anon.get("/api/admin/support/tickets").status_code == 401
+
+    # Patient A cannot read or reply to Patient B's ticket
+    _, p1_tok, p1_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0003", full_name="Patient One"
+    )
+    _, p2_tok, p2_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0004", full_name="Patient Two"
+    )
+    p1_client, p1_hdr = _patient_client(p1_tok, p1_csrf)
+    p2_client, p2_hdr = _patient_client(p2_tok, p2_csrf)
+
+    tkt = p1_client.post(
+        "/api/patient/support/tickets",
+        headers=p1_hdr,
+        json={
+            "targetType": "system",
+            "categoryKey": "account_profile",
+            "subject": "Private profile inquiry",
+            "description": "Need help updating my email address.",
+        },
+    ).json()["ticket"]
+
+    assert p2_client.get(f"/api/patient/support/tickets/{tkt['id']}").status_code == 404
+    assert (
+        p2_client.post(
+            f"/api/patient/support/tickets/{tkt['id']}/replies",
+            headers=p2_hdr,
+            json={"message": "Unauthorized reply"},
+        ).status_code
+        == 404
+    )
+    assert (
+        p2_client.post(
+            f"/api/patient/support/tickets/{tkt['id']}/resolve",
+            headers=p2_hdr,
+        ).status_code
+        == 404
+    )
+
+    # Invalid category rejected
+    bad_cat = p1_client.post(
+        "/api/patient/support/tickets",
+        headers=p1_hdr,
+        json={
+            "targetType": "system",
+            "categoryKey": "nonexistent_category",
+            "subject": "Bad category",
+            "description": "Should fail validation cleanly.",
+        },
+    )
+    assert bad_cat.status_code == 400
+    assert bad_cat.json()["code"] == "INVALID_CATEGORY"

@@ -954,7 +954,7 @@ class InAppNotification(Base):
     __tablename__ = "in_app_notifications"
     __table_args__ = (
         CheckConstraint(
-            "recipient_scope IN ('super_admin', 'clinic')",
+            "recipient_scope IN ('super_admin', 'clinic', 'patient')",
             name="ck_in_app_notifications_recipient_scope",
         ),
         Index(
@@ -976,6 +976,12 @@ class InAppNotification(Base):
             "is_read",
             "created_at",
         ),
+        Index(
+            "ix_in_app_notifications_patient_read_created",
+            "patient_id",
+            "is_read",
+            "created_at",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -985,6 +991,9 @@ class InAppNotification(Base):
     )
     branch_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    patient_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("patient_accounts.id", ondelete="CASCADE"), nullable=True, index=True
     )
     event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(180), nullable=False)
@@ -1002,3 +1011,140 @@ class InAppNotification(Base):
 
     clinic: Mapped["ClinicRegistration | None"] = relationship("ClinicRegistration")
     branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")
+    patient: Mapped["PatientAccount | None"] = relationship("PatientAccount")
+
+
+class SupportTicket(Base):
+    __tablename__ = "support_tickets"
+    __table_args__ = (
+        CheckConstraint(
+            "requester_type IN ('patient', 'clinic')",
+            name="ck_support_tickets_requester_type",
+        ),
+        CheckConstraint(
+            "target_type IN ('clinic', 'system')",
+            name="ck_support_tickets_target_type",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'replied', 'resolved')",
+            name="ck_support_tickets_status",
+        ),
+        CheckConstraint(
+            "resolved_by_type IS NULL OR resolved_by_type IN ('patient', 'clinic', 'super_admin')",
+            name="ck_support_tickets_resolved_by_type",
+        ),
+        Index(
+            "ix_support_tickets_target_status_created",
+            "target_type",
+            "status",
+            "created_at",
+        ),
+        Index(
+            "ix_support_tickets_target_clinic_status",
+            "target_clinic_id",
+            "target_branch_id",
+            "status",
+        ),
+        Index(
+            "ix_support_tickets_req_patient_created",
+            "requester_patient_id",
+            "created_at",
+        ),
+        Index(
+            "ix_support_tickets_req_clinic_created",
+            "requester_clinic_id",
+            "requester_branch_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ticket_number: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    requester_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    target_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    category_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    category_label: Mapped[str] = mapped_column(String(120), nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="open", server_default="open", index=True
+    )
+    requester_patient_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("patient_accounts.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    requester_clinic_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    requester_branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    target_clinic_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    target_branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    booking_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("queue_bookings.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_by_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    resolved_by_label: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    last_reply_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    requester_patient: Mapped["PatientAccount | None"] = relationship(
+        "PatientAccount", foreign_keys=[requester_patient_id]
+    )
+    requester_clinic: Mapped["ClinicRegistration | None"] = relationship(
+        "ClinicRegistration", foreign_keys=[requester_clinic_id]
+    )
+    requester_branch: Mapped["ClinicBranch | None"] = relationship(
+        "ClinicBranch", foreign_keys=[requester_branch_id]
+    )
+    target_clinic: Mapped["ClinicRegistration | None"] = relationship(
+        "ClinicRegistration", foreign_keys=[target_clinic_id]
+    )
+    target_branch: Mapped["ClinicBranch | None"] = relationship(
+        "ClinicBranch", foreign_keys=[target_branch_id]
+    )
+    booking: Mapped["QueueBooking | None"] = relationship("QueueBooking", foreign_keys=[booking_id])
+    replies: Mapped[list["SupportTicketReply"]] = relationship(
+        "SupportTicketReply",
+        back_populates="ticket",
+        cascade="all, delete-orphan",
+        order_by="SupportTicketReply.created_at",
+    )
+
+
+class SupportTicketReply(Base):
+    __tablename__ = "support_ticket_replies"
+    __table_args__ = (
+        CheckConstraint(
+            "sender_type IN ('patient', 'clinic', 'super_admin')",
+            name="ck_support_ticket_replies_sender_type",
+        ),
+        Index("ix_support_ticket_replies_ticket_created", "ticket_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("support_tickets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    sender_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    sender_label: Mapped[str] = mapped_column(String(180), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+
+    ticket: Mapped["SupportTicket"] = relationship("SupportTicket", back_populates="replies")
