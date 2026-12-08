@@ -52,22 +52,22 @@ export function DigiQWordmark({ light = false, collapsed = false }: { light?: bo
   if (collapsed) {
     return (
       <div className="flex items-center justify-center" data-testid="brand-logo">
-        <DigiQMark />
+        <DigiQMark className="h-9 w-9" />
       </div>
     );
   }
   return (
-    <div className="flex items-center gap-2.5" data-testid="brand-logo">
+    <div className="flex w-full items-center justify-center" data-testid="brand-logo">
       <div
         className={cn(
-          'inline-flex items-center rounded-xl px-2.5 py-1.5',
-          light ? 'bg-white/95 shadow-sm' : 'bg-transparent p-0',
+          'inline-flex items-center justify-center rounded-xl',
+          light ? 'bg-white/95 px-3 py-1.5 shadow-sm' : 'bg-transparent p-0',
         )}
       >
         <img
           src={LOGO_SRC}
           alt="DigiQ Doctors"
-          className="h-9 w-auto object-contain select-none"
+          className="h-12 w-auto max-w-[180px] object-contain select-none"
         />
       </div>
     </div>

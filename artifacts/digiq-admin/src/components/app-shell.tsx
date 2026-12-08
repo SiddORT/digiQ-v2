@@ -142,7 +142,7 @@ function SidebarContent({ collapsed, onNavigate }: { collapsed: boolean; onNavig
           active
             ? 'bg-white/85 font-semibold text-[#172C83] shadow-[0_4px_14px_-6px_rgba(23,44,131,0.22),inset_0_0_0_1px_rgba(255,255,255,0.9)]'
             : 'font-medium text-[#2E4268] hover:bg-white/55 hover:text-[#172C83]',
-          collapsed && 'justify-center px-0',
+          collapsed && 'mx-auto h-10 w-10 justify-center px-0 py-0',
         )}
       >
         {active && (
@@ -424,9 +424,19 @@ function HeaderUserMenu({ admin }: { admin: CurrentAdminResponse }) {
 
 export function ProtectedShell({ children }: { children: ReactNode }) {
   const [location, setLocation] = useLocation();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('digiq_sidebar_collapsed') === 'true'; } catch { return false; }
+  });
   const [mobileOpen, setMobileOpen] = useState(false);
   const { data: admin, isLoading, isError } = useGetCurrentAdmin({ query: { queryKey: getGetCurrentAdminQueryKey(), retry: false } });
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('digiq_sidebar_collapsed', String(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   useEffect(() => { if (isError) setLocation('/admin'); }, [isError, setLocation]);
 
@@ -447,27 +457,33 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
   return (
     <AdminCtx.Provider value={admin}>
       <div className="app-bg flex min-h-[100dvh]">
-        <aside className={cn('sidebar-bg sticky top-0 hidden h-[100dvh] shrink-0 flex-col transition-[width] duration-300 md:flex', collapsed ? 'w-[76px]' : 'w-[264px]')}>
-          <div className={cn('flex h-16 items-center border-b border-[#C5DCF8]/75', collapsed ? 'justify-center' : 'px-5')}>
+        <aside className={cn('sidebar-bg sticky top-0 hidden h-[100dvh] shrink-0 flex-col transition-[width] duration-300 md:flex', collapsed ? 'w-[72px]' : 'w-[264px]')}>
+          <div className={cn('flex h-[76px] items-center justify-center border-b border-[#C5DCF8]/75', collapsed ? 'px-2' : 'px-5')}>
             <DigiQWordmark collapsed={collapsed} />
           </div>
           <SidebarContent collapsed={collapsed} />
-          <button
-            onClick={() => setCollapsed((c) => !c)}
-            className="flex h-11 items-center justify-center gap-2 border-t border-[#C5DCF8]/75 text-xs font-medium text-[#455E87] transition-colors hover:bg-white/55 hover:text-[#172C83]"
-            data-testid="button-toggle-sidebar"
-          >
-            {collapsed ? <ChevronsRight className="h-4 w-4" /> : <><ChevronsLeft className="h-4 w-4" />Collapse</>}
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                onClick={toggleCollapsed}
+                aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar to icons'}
+                className="flex h-11 items-center justify-center gap-2 border-t border-[#C5DCF8]/75 text-xs font-medium text-[#455E87] transition-colors hover:bg-white/55 hover:text-[#172C83]"
+                data-testid="button-toggle-sidebar"
+              >
+                {collapsed ? <ChevronsRight className="h-4 w-4" /> : <><ChevronsLeft className="h-4 w-4" />Collapse</>}
+              </button>
+            </TooltipTrigger>
+            {collapsed && <TooltipContent side="right">Expand sidebar</TooltipContent>}
+          </Tooltip>
         </aside>
 
         {mobileOpen && (
           <div className="fixed inset-0 z-50 md:hidden">
             <div className="absolute inset-0 bg-[#10235D]/35 backdrop-blur-[2px]" onClick={() => setMobileOpen(false)} />
             <aside className="sidebar-bg relative flex h-full w-[274px] flex-col">
-              <div className="flex h-16 items-center justify-between border-b border-[#C5DCF8]/75 px-5">
+              <div className="relative flex h-[76px] items-center justify-center border-b border-[#C5DCF8]/75 px-5">
                 <DigiQWordmark />
-                <button onClick={() => setMobileOpen(false)} className="rounded-lg p-1 text-[#455E87] hover:bg-white/60 hover:text-[#172C83]" data-testid="button-close-mobile-nav"><X className="h-5 w-5" /></button>
+                <button onClick={() => setMobileOpen(false)} className="absolute right-4 rounded-lg p-1 text-[#455E87] hover:bg-white/60 hover:text-[#172C83]" data-testid="button-close-mobile-nav"><X className="h-5 w-5" /></button>
               </div>
               <SidebarContent collapsed={false} onNavigate={() => setMobileOpen(false)} />
             </aside>
@@ -476,8 +492,18 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[#E6ECF7] bg-[#F4F7FC]/80 px-4 backdrop-blur-md md:px-8">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <button className="rounded-lg p-2 text-[#172B4D] md:hidden" onClick={() => setMobileOpen(true)} data-testid="button-open-mobile-nav"><Menu className="h-5 w-5" /></button>
+              <button
+                type="button"
+                onClick={toggleCollapsed}
+                aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar to icons'}
+                title={collapsed ? 'Expand sidebar' : 'Collapse to icons'}
+                className="hidden h-9 w-9 items-center justify-center rounded-xl border border-[#DCE6F7] bg-white/80 text-[#455E87] transition-colors hover:bg-white hover:text-[#172C83] md:inline-flex"
+                data-testid="button-header-toggle-sidebar"
+              >
+                {collapsed ? <ChevronsRight className="h-4 w-4" /> : <ChevronsLeft className="h-4 w-4" />}
+              </button>
               <div className="text-[13px] text-[#718096]">
                 <span className="hidden sm:inline">Super Admin / </span>
                 <span className="font-semibold text-[#172B4D]">{current?.label ?? 'Console'}</span>
