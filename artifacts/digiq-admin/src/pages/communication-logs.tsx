@@ -67,7 +67,10 @@ async function fetchCommunicationLogs(params: {
   const res = await fetch(`${API_BASE}?${qs.toString()}`, { credentials: 'include' });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || 'Failed to load communication logs.');
+    throw Object.assign(new Error(body.error || 'Failed to load communication logs.'), {
+      status: res.status,
+      data: body,
+    });
   }
   return res.json();
 }

@@ -179,7 +179,10 @@ async function fetchEmailTemplates(): Promise<EmailTemplateItem[]> {
   const res = await fetch(`${API_BASE}?channel=email`, { credentials: 'include' });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || 'Failed to load email templates.');
+    throw Object.assign(new Error(body.error || 'Failed to load email templates.'), {
+      status: res.status,
+      data: body,
+    });
   }
   const data = await res.json();
   return data.items || [];

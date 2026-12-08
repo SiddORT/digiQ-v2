@@ -58,7 +58,10 @@ async function fetchSmsTemplates(): Promise<SmsTemplateItem[]> {
   const res = await fetch(`${API_BASE}?channel=sms`, { credentials: 'include' });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || 'Failed to load SMS templates.');
+    throw Object.assign(new Error(body.error || 'Failed to load SMS templates.'), {
+      status: res.status,
+      data: body,
+    });
   }
   const data = await res.json();
   return data.items || [];
