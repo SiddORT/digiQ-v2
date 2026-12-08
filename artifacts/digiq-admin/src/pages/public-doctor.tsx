@@ -58,6 +58,7 @@ export default function PublicDoctorPage() {
   // Booking form state
   const [patientName, setPatientName] = useState('');
   const [patientPhone, setPatientPhone] = useState('');
+  const [patientEmail, setPatientEmail] = useState('');
   const [patientAge, setPatientAge] = useState('');
   const [patientGender, setPatientGender] = useState('');
   const [notes, setNotes] = useState('');
@@ -73,10 +74,13 @@ export default function PublicDoctorPage() {
 
   // Action states
   const [sendingOtp, setSendingOtp] = useState(false);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [submittingBooking, setSubmittingBooking] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
+  const [returningPatientNotice, setReturningPatientNotice] = useState<string | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<QueueBookingItem | null>(null);
+  const [justCreatedAccount, setJustCreatedAccount] = useState(false);
 
   // Load signed-in patient session silently
   useEffect(() => {
@@ -86,6 +90,9 @@ export default function PublicDoctorPage() {
         setPatient(res.patient);
         setPatientName(res.patient.fullName);
         setPatientPhone(res.patient.phone);
+        if (res.patient.email) setPatientEmail(res.patient.email);
+        if (res.patient.age != null) setPatientAge(String(res.patient.age));
+        if (res.patient.gender) setPatientGender(res.patient.gender);
       })
       .catch(() => {
         setPatient(null);
@@ -179,22 +186,26 @@ export default function PublicDoctorPage() {
   const handleSendGuestOtp = async () => {
     setBookingError(null);
     setOtpNotice(null);
-    if (patientName.trim().length < 2) {
-      setBookingError('Please enter the patient full name before verifying mobile.');
-      return;
-    }
+    setReturningPatientNotice(null);
     if (patientPhone.trim().length < 10) {
       setBookingError('Please enter a valid 10-digit mobile number.');
       return;
     }
     setSendingOtp(true);
     try {
-      const res = await patientApi.sendGuestOtp(patientPhone.trim(), patientName.trim());
+      const res = await patientApi.sendGuestOtp(
+        patientPhone.trim(),
+        patientName.trim() || undefined,
+      );
       setOtpChallengeId(res.challengeId);
       setOtpPhoneSentTo(res.phone);
       setDevOtpHint(res.devOtp ?? null);
       setResendCooldown(res.resendAfterSeconds || 30);
-      setOtpNotice(res.message);
+      setOtpNotice(
+        res.accountExists
+          ? 'Existing DigiQ patient account detected — verify OTP to sign in immediately.'
+          : res.message,
+      );
       setGuestVerificationToken(null);
       setVerifiedPhone(null);
     } catch (err: any) {
@@ -202,6 +213,47 @@ export default function PublicDoctorPage() {
       if (err?.retryAfterSeconds) setResendCooldown(err.retryAfterSeconds);
     } finally {
       setSendingOtp(false);
+    }
+  };
+
+  const applyRecognizedPatient = (recognized: PatientAccount, message?: string) => {
+    setPatient(recognized);
+    setPatientName((prev) => (prev.trim().length >= 2 ? prev : recognized.fullName));
+    setPatientPhone(recognized.phone);
+    if (recognized.email) setPatientEmail((prev) => prev || recognized.email || '');
+    if (recognized.age != null) setPatientAge((prev) => prev || String(recognized.age));
+    if (recognized.gender) setPatientGender((prev) => prev || recognized.gender || '');
+    setOtpChallengeId(null);
+    setOtpInput('');
+    setDevOtpHint(null);
+    setGuestVerificationToken(null);
+    setVerifiedPhone(null);
+    setOtpNotice(null);
+    setReturningPatientNotice(
+      message || `Welcome back, ${recognized.fullName}! You are signed in and ready to confirm.`,
+    );
+  };
+
+  const handleVerifyGuestOtp = async () => {
+    if (!otpChallengeId || otpInput.trim().length < 4) {
+      setBookingError('Please enter the 6-digit mobile OTP.');
+      return;
+    }
+    setBookingError(null);
+    setVerifyingOtp(true);
+    try {
+      const verifyRes = await patientApi.verifyGuestOtp(otpChallengeId, otpInput.trim());
+      if (verifyRes.signedIn && verifyRes.patient) {
+        applyRecognizedPatient(verifyRes.patient, verifyRes.message);
+      } else {
+        setGuestVerificationToken(verifyRes.verificationToken);
+        setVerifiedPhone(verifyRes.phone);
+        setOtpNotice(verifyRes.message);
+      }
+    } catch (err: any) {
+      setBookingError(err?.message || 'Incorrect OTP. Please try again.');
+    } finally {
+      setVerifyingOtp(false);
     }
   };
 
@@ -218,15 +270,11 @@ export default function PublicDoctorPage() {
 
     setSubmittingBooking(true);
     try {
+      let activePatient = patient;
       let verificationTokenToUse = guestVerificationToken;
       let verifiedPhoneToUse = verifiedPhone;
 
-      if (!patient) {
-        if (patientName.trim().length < 2) {
-          setBookingError('Please enter the patient full name.');
-          setSubmittingBooking(false);
-          return;
-        }
+      if (!activePatient) {
         // If not yet verified, verify the OTP right now
         if (!verificationTokenToUse || verifiedPhoneToUse !== otpPhoneSentTo) {
           if (!otpChallengeId || otpInput.trim().length < 4) {
@@ -235,10 +283,21 @@ export default function PublicDoctorPage() {
             return;
           }
           const verifyRes = await patientApi.verifyGuestOtp(otpChallengeId, otpInput.trim());
-          verificationTokenToUse = verifyRes.verificationToken;
-          verifiedPhoneToUse = verifyRes.phone;
-          setGuestVerificationToken(verifyRes.verificationToken);
-          setVerifiedPhone(verifyRes.phone);
+          if (verifyRes.signedIn && verifyRes.patient) {
+            activePatient = verifyRes.patient;
+            applyRecognizedPatient(verifyRes.patient, verifyRes.message);
+          } else {
+            verificationTokenToUse = verifyRes.verificationToken;
+            verifiedPhoneToUse = verifyRes.phone;
+            setGuestVerificationToken(verifyRes.verificationToken);
+            setVerifiedPhone(verifyRes.phone);
+          }
+        }
+
+        if (!activePatient && patientName.trim().length < 2) {
+          setBookingError('Please enter the patient full name.');
+          setSubmittingBooking(false);
+          return;
         }
       }
 
@@ -246,15 +305,23 @@ export default function PublicDoctorPage() {
         branchId: availability?.branch?.id ?? selectedBranchId ?? null,
         bookingDate: selectedDate,
         slotId: selectedSlot.id,
-        patientName: patientName.trim() || undefined,
-        patientPhone: patient ? undefined : (verifiedPhoneToUse || patientPhone.trim()),
+        patientName: patientName.trim() || activePatient?.fullName || undefined,
+        patientPhone: activePatient ? undefined : (verifiedPhoneToUse || patientPhone.trim()),
+        patientEmail: patientEmail.trim() || null,
         patientAge: parsedAge,
         patientGender: patientGender || null,
         notes: notes.trim() || null,
-        guestVerificationToken: patient ? null : verificationTokenToUse,
-        bookingSource: patient ? 'qr_patient' : 'qr_guest',
+        guestVerificationToken: activePatient ? null : verificationTokenToUse,
+        bookingSource: activePatient ? 'qr_patient' : 'qr_guest',
       });
 
+      if (res.patient) {
+        setPatient(res.patient);
+        setPatientName(res.patient.fullName);
+        setPatientPhone(res.patient.phone);
+        if (res.patient.email) setPatientEmail(res.patient.email);
+      }
+      setJustCreatedAccount(Boolean(res.accountCreated));
       setConfirmedBooking(res.booking);
       // Reset single-use guest OTP state and refresh availability counts
       setOtpChallengeId(null);
@@ -263,6 +330,7 @@ export default function PublicDoctorPage() {
       setGuestVerificationToken(null);
       setVerifiedPhone(null);
       setOtpNotice(null);
+      setReturningPatientNotice(null);
       setSelectedSlotId(null);
       await loadAvailability(availability?.branch?.id ?? selectedBranchId, true);
     } catch (err: any) {
@@ -303,7 +371,7 @@ export default function PublicDoctorPage() {
               data-testid="link-public-doctor-my-tokens"
             >
               <Ticket className="h-3.5 w-3.5" />
-              My Tokens ({patient.fullName.split(' ')[0]})
+              My Appointments ({patient.fullName.split(' ')[0]})
             </Link>
           ) : (
             <Link
@@ -447,7 +515,11 @@ export default function PublicDoctorPage() {
               <BookingTokenCard
                 booking={confirmedBooking}
                 isSignedIn={Boolean(patient)}
-                onBookAnother={() => setConfirmedBooking(null)}
+                accountCreated={justCreatedAccount}
+                onBookAnother={() => {
+                  setConfirmedBooking(null);
+                  setJustCreatedAccount(false);
+                }}
               />
             ) : (
               <>
@@ -468,7 +540,7 @@ export default function PublicDoctorPage() {
                       href="/my-tokens"
                       className="font-bold text-[#0A7D8C] underline-offset-2 hover:underline"
                     >
-                      View My Tokens →
+                      Open My Appointments →
                     </Link>
                   </div>
                 )}
@@ -749,6 +821,32 @@ export default function PublicDoctorPage() {
                       </div>
                     )}
 
+                    {returningPatientNotice && (
+                      <div
+                        className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800"
+                        data-testid="returning-patient-notice"
+                      >
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                        <span>{returningPatientNotice}</span>
+                      </div>
+                    )}
+
+                    {!patient && (
+                      <div
+                        className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#CBEFF3] bg-[#EFFBFC] px-3.5 py-3 text-xs text-[#103948]"
+                        data-testid="guest-mobile-signup-callout"
+                      >
+                        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0A7D8C]" />
+                        <div>
+                          <span className="font-bold">Quick Mobile Sign-Up:</span>{' '}
+                          <span className="text-[#3C5C69]">
+                            Verify your mobile number via 6-digit OTP to confirm your token and
+                            automatically create or sign in to your DigiQ patient account.
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
                     <form onSubmit={handleConfirmBooking} className="mt-4 space-y-4">
                       <div className="grid gap-3.5 sm:grid-cols-2">
                         <div className="space-y-1.5">
@@ -826,21 +924,45 @@ export default function PublicDoctorPage() {
                               Enter 6-Digit Mobile OTP sent to {otpPhoneSentTo}
                             </Label>
                             {guestVerificationToken && (
-                              <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                              <span
+                                className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700"
+                                data-testid="guest-otp-verified-badge"
+                              >
                                 <CheckCircle2 className="h-3.5 w-3.5" /> Verified
                               </span>
                             )}
                           </div>
-                          <Input
-                            id="booking-guest-otp"
-                            inputMode="numeric"
-                            maxLength={6}
-                            value={otpInput}
-                            onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
-                            placeholder="Enter 6-digit OTP"
-                            className="h-10 max-w-xs rounded-xl border-[#B8D0F5] bg-white font-mono text-base tracking-[0.2em]"
-                            data-testid="input-guest-otp"
-                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Input
+                              id="booking-guest-otp"
+                              inputMode="numeric"
+                              maxLength={6}
+                              value={otpInput}
+                              onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
+                              placeholder="Enter 6-digit OTP"
+                              className="h-10 max-w-[210px] rounded-xl border-[#B8D0F5] bg-white font-mono text-base tracking-[0.2em]"
+                              data-testid="input-guest-otp"
+                            />
+                            {!guestVerificationToken && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                disabled={verifyingOtp || otpInput.trim().length < 4}
+                                onClick={handleVerifyGuestOtp}
+                                className="h-10 rounded-xl border-[#087DE5] bg-white text-xs font-bold text-[#087DE5] hover:bg-[#EAF3FF]"
+                                data-testid="button-verify-guest-otp"
+                              >
+                                {verifyingOtp ? (
+                                  <>
+                                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                    Verifying...
+                                  </>
+                                ) : (
+                                  'Verify OTP'
+                                )}
+                              </Button>
+                            )}
+                          </div>
                           {otpNotice && (
                             <p className="text-[11px] text-[#4A5975]">{otpNotice}</p>
                           )}
@@ -855,8 +977,25 @@ export default function PublicDoctorPage() {
                         </div>
                       )}
 
-                      {/* Optional Age / Gender / Notes */}
-                      <div className="grid gap-3.5 sm:grid-cols-3">
+                      {/* Optional Email / Age / Gender / Notes */}
+                      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="space-y-1.5 sm:col-span-2 lg:col-span-1">
+                          <Label
+                            htmlFor="booking-patient-email"
+                            className="text-xs font-semibold text-[#5F6F86]"
+                          >
+                            Email (optional)
+                          </Label>
+                          <Input
+                            id="booking-patient-email"
+                            type="email"
+                            value={patientEmail}
+                            onChange={(e) => setPatientEmail(e.target.value)}
+                            placeholder="you@example.com"
+                            className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+                            data-testid="input-booking-patient-email"
+                          />
+                        </div>
                         <div className="space-y-1.5">
                           <Label
                             htmlFor="booking-patient-age"

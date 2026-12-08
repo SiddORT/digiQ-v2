@@ -5,7 +5,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
@@ -52,6 +52,9 @@ EARLY_ARRIVAL_MINUTES = 10
 
 ACTIVE_CAPACITY_EXCLUDED_STATUSES = ("cancelled",)
 ACTIVE_QUEUE_AHEAD_STATUSES = ("booked", "checked_in", "in_consultation", "missed")
+BOOKED_ACTIVE_STATUSES = ("booked", "checked_in", "in_consultation")
+VISITED_STATUSES = ("completed",)
+CANCELLED_OR_MISSED_STATUSES = ("cancelled", "missed", "no_show")
 
 
 class PatientBookingError(Exception):
@@ -388,13 +391,56 @@ def _validate_otp_challenge(
     return challenge
 
 
+def _create_patient_session(
+    db: Session,
+    *,
+    patient: PatientAccount,
+    remember_me: bool,
+    metadata: ClientMetadata,
+    now: datetime | None = None,
+) -> tuple[PatientSession, str]:
+    ts = now or utcnow()
+    raw_token = generate_session_token()
+    csrf_token = generate_csrf_token()
+    expires_at = (
+        ts + timedelta(days=settings.session_remember_me_days)
+        if remember_me
+        else ts + timedelta(hours=settings.session_absolute_timeout_hours)
+    )
+    session = PatientSession(
+        patient_id=patient.id,
+        token_hash=hash_session_token(raw_token),
+        csrf_token=csrf_token,
+        remember_me=remember_me,
+        ip_address=metadata.ip_address,
+        user_agent=metadata.user_agent,
+        device_name=metadata.device_name,
+        browser=metadata.browser,
+        operating_system=metadata.operating_system,
+        expires_at=expires_at,
+    )
+    db.add(session)
+    return session, raw_token
+
+
+def _link_unlinked_phone_bookings(db: Session, *, patient: PatientAccount) -> None:
+    db.execute(
+        update(QueueBooking)
+        .where(
+            QueueBooking.patient_phone == patient.phone,
+            QueueBooking.patient_id.is_(None),
+        )
+        .values(patient_id=patient.id)
+    )
+
+
 def verify_guest_booking_otp(
     db: Session,
     *,
     challenge_id: str,
     otp: str,
     metadata: ClientMetadata,
-) -> dict:
+) -> tuple[dict, PatientAccount | None, PatientSession | None, str | None]:
     challenge = _validate_otp_challenge(
         db,
         challenge_id=challenge_id,
@@ -407,15 +453,50 @@ def verify_guest_booking_otp(
     challenge.verified_at = now
     challenge.verification_token_hash = hash_session_token(verification_token)
     challenge.verification_expires_at = now + timedelta(minutes=GUEST_VERIFICATION_TTL_MINUTES)
-    db.commit()
 
-    return {
+    existing_patient = db.scalar(
+        select(PatientAccount).where(PatientAccount.phone == challenge.phone)
+    )
+    session: PatientSession | None = None
+    raw_token: str | None = None
+    recognized_patient: PatientAccount | None = None
+
+    if existing_patient is not None and existing_patient.status == "active":
+        recognized_patient = existing_patient
+        existing_patient.last_login_at = now
+        existing_patient.updated_at = now
+        _link_unlinked_phone_bookings(db, patient=existing_patient)
+        session, raw_token = _create_patient_session(
+            db,
+            patient=existing_patient,
+            remember_me=True,
+            metadata=metadata,
+            now=now,
+        )
+
+    db.commit()
+    if recognized_patient is not None:
+        db.refresh(recognized_patient)
+    if session is not None:
+        db.refresh(session)
+
+    payload: dict = {
         "verified": True,
         "phone": challenge.phone,
         "verificationToken": verification_token,
         "expiresInSeconds": GUEST_VERIFICATION_TTL_MINUTES * 60,
-        "message": "Mobile number verified. You can now confirm your slot booking.",
+        "signedIn": recognized_patient is not None,
+        "accountCreated": False,
+        "patient": serialize_patient(recognized_patient) if recognized_patient is not None else None,
+        "csrfToken": session.csrf_token if session is not None else None,
+        "sessionExpiresAt": _iso(session.expires_at) if session is not None else None,
+        "message": (
+            f"Welcome back, {recognized_patient.full_name}! Mobile verified and signed in."
+            if recognized_patient is not None
+            else "Mobile number verified. Confirm your booking to finish setting up your DigiQ patient account."
+        ),
     }
+    return payload, recognized_patient, session, raw_token
 
 
 def verify_patient_login_otp(
@@ -473,26 +554,14 @@ def verify_patient_login_otp(
     challenge.verified_at = now
     challenge.consumed_at = now
 
-    raw_token = generate_session_token()
-    csrf_token = generate_csrf_token()
-    expires_at = (
-        now + timedelta(days=settings.session_remember_me_days)
-        if remember_me
-        else now + timedelta(hours=settings.session_absolute_timeout_hours)
-    )
-    session = PatientSession(
-        patient_id=patient.id,
-        token_hash=hash_session_token(raw_token),
-        csrf_token=csrf_token,
+    _link_unlinked_phone_bookings(db, patient=patient)
+    session, raw_token = _create_patient_session(
+        db,
+        patient=patient,
         remember_me=remember_me,
-        ip_address=metadata.ip_address,
-        user_agent=metadata.user_agent,
-        device_name=metadata.device_name,
-        browser=metadata.browser,
-        operating_system=metadata.operating_system,
-        expires_at=expires_at,
+        metadata=metadata,
+        now=now,
     )
-    db.add(session)
     db.commit()
     db.refresh(patient)
     db.refresh(session)
@@ -896,7 +965,7 @@ def serialize_booking(
         "queueStatusReason": queue_session.status_reason if queue_session else None,
         "queueSessionUpdatedAt": _iso(queue_session.updated_at) if queue_session else None,
         "isToday": booking.booking_date == today,
-        "isUpcoming": booking.booking_date >= today and booking.status not in ("completed", "cancelled", "no_show"),
+        "isUpcoming": booking.booking_date >= today and booking.status in BOOKED_ACTIVE_STATUSES,
         "patientsAhead": patients_ahead,
         "currentlyServingToken": currently_serving_token,
         "remainingSpotsAfterBooking": remaining_spots_after_booking,
@@ -945,13 +1014,15 @@ def create_slot_booking(
     slot_id_raw: str,
     patient_name_raw: str | None,
     patient_phone_raw: str | None,
+    patient_email_raw: str | None = None,
     patient_age: int | None,
     patient_gender: str | None,
     notes: str | None,
     guest_verification_token: str | None,
     signed_in_patient: PatientAccount | None,
     booking_source_hint: str | None = None,
-) -> dict:
+    metadata: ClientMetadata | None = None,
+) -> tuple[dict, PatientAccount | None, PatientSession | None, str | None, bool]:
     raw_date = booking_date_raw.strip()
     if not DATE_ISO_RE.match(raw_date):
         raise PatientBookingError("Booking date must use YYYY-MM-DD format.", code="INVALID_DATE", status_code=400)
@@ -976,6 +1047,8 @@ def create_slot_booking(
 
     # Verify authentication: either signed-in patient session OR verified guest OTP token
     guest_challenge: PatientOtpChallenge | None = None
+    clean_email = normalize_email(patient_email_raw) if patient_email_raw and patient_email_raw.strip() else None
+    clean_gender = patient_gender.strip()[:24] if patient_gender and patient_gender.strip() else None
     if signed_in_patient is not None:
         resolved_phone = signed_in_patient.phone
         resolved_name = (patient_name_raw or "").strip() or signed_in_patient.full_name
@@ -1158,6 +1231,73 @@ def create_slot_booking(
             status_code=409,
         )
 
+    # Auto-provision or enrich patient account & persistent session for OTP-verified guests
+    now = utcnow()
+    provisioned_patient: PatientAccount | None = signed_in_patient
+    created_session: PatientSession | None = None
+    created_raw_token: str | None = None
+    account_created = False
+
+    if signed_in_patient is not None:
+        profile_changed = False
+        if clean_email and not signed_in_patient.email:
+            signed_in_patient.email = clean_email
+            profile_changed = True
+        if patient_age is not None and signed_in_patient.age is None:
+            signed_in_patient.age = patient_age
+            profile_changed = True
+        if clean_gender and not signed_in_patient.gender:
+            signed_in_patient.gender = clean_gender
+            profile_changed = True
+        if profile_changed:
+            signed_in_patient.updated_at = now
+        _link_unlinked_phone_bookings(db, patient=signed_in_patient)
+    else:
+        existing_account = db.scalar(
+            select(PatientAccount).where(PatientAccount.phone == resolved_phone)
+        )
+        if existing_account is None:
+            provisioned_patient = PatientAccount(
+                phone=resolved_phone,
+                full_name=resolved_name[:160],
+                email=clean_email,
+                age=patient_age,
+                gender=clean_gender,
+                status="active",
+                last_login_at=now,
+            )
+            db.add(provisioned_patient)
+            db.flush()
+            account_created = True
+        elif existing_account.status == "active":
+            provisioned_patient = existing_account
+            if clean_email and not existing_account.email:
+                existing_account.email = clean_email
+            if patient_age is not None and existing_account.age is None:
+                existing_account.age = patient_age
+            if clean_gender and not existing_account.gender:
+                existing_account.gender = clean_gender
+            existing_account.last_login_at = now
+            existing_account.updated_at = now
+
+        if provisioned_patient is not None and provisioned_patient.status == "active":
+            resolved_patient_id = provisioned_patient.id
+            _link_unlinked_phone_bookings(db, patient=provisioned_patient)
+            session_meta = metadata or ClientMetadata(
+                ip_address="unknown",
+                user_agent="",
+                device_name="Unknown Device",
+                browser="Unknown Browser",
+                operating_system="Unknown OS",
+            )
+            created_session, created_raw_token = _create_patient_session(
+                db,
+                patient=provisioned_patient,
+                remember_me=True,
+                metadata=session_meta,
+                now=now,
+            )
+
     next_token_number = max((b.token_number for b in existing_bookings), default=0) + 1
     token_code = f"T-{next_token_number:02d}"
     queue_position = max((b.queue_position for b in active_bookings), default=0) + 1
@@ -1182,7 +1322,7 @@ def create_slot_booking(
         patient_name=resolved_name[:160],
         patient_phone=resolved_phone,
         patient_age=patient_age,
-        patient_gender=(patient_gender.strip()[:24] if patient_gender and patient_gender.strip() else None),
+        patient_gender=clean_gender,
         notes=(notes.strip()[:500] if notes and notes.strip() else None),
         avg_consultation_minutes=avg_mins,
         tentative_time=tentative_time,
@@ -1191,9 +1331,14 @@ def create_slot_booking(
     )
     db.add(booking)
     if guest_challenge is not None:
-        guest_challenge.consumed_at = utcnow()
+        guest_challenge.consumed_at = now
 
     db.commit()
+
+    if provisioned_patient is not None:
+        db.refresh(provisioned_patient)
+    if created_session is not None:
+        db.refresh(created_session)
 
     created = db.scalar(
         select(QueueBooking)
@@ -1206,12 +1351,47 @@ def create_slot_booking(
     )
     remaining_after = max(0, total_spots - (len(active_bookings) + 1))
     patients_ahead = sum(1 for b in active_bookings if b.status in ACTIVE_QUEUE_AHEAD_STATUSES)
-    return serialize_booking(
+    serialized = serialize_booking(
         created or booking,
         patients_ahead=patients_ahead,
         remaining_spots_after_booking=remaining_after,
         queue_session=queue_session,
     )
+    return serialized, provisioned_patient, created_session, created_raw_token, account_created
+
+
+def get_patient_booking_summary(db: Session, *, patient: PatientAccount) -> dict:
+    rows = db.execute(
+        select(QueueBooking.status, func.count(QueueBooking.id))
+        .where(
+            or_(
+                QueueBooking.patient_id == patient.id,
+                QueueBooking.patient_phone == patient.phone,
+            )
+        )
+        .group_by(QueueBooking.status)
+    ).all()
+
+    booked = 0
+    visited = 0
+    cancelled_or_missed = 0
+    total = 0
+    for status, count in rows:
+        c = int(count or 0)
+        total += c
+        if status in BOOKED_ACTIVE_STATUSES:
+            booked += c
+        elif status in VISITED_STATUSES:
+            visited += c
+        elif status in CANCELLED_OR_MISSED_STATUSES:
+            cancelled_or_missed += c
+
+    return {
+        "total": total,
+        "booked": booked,
+        "visited": visited,
+        "cancelledOrMissed": cancelled_or_missed,
+    }
 
 
 def list_patient_bookings(
@@ -1237,14 +1417,21 @@ def list_patient_bookings(
     )
     if scope == "upcoming":
         stmt = stmt.where(
-            QueueBooking.booking_date >= today,
-            QueueBooking.status.notin_(("completed", "cancelled", "no_show")),
+            QueueBooking.status.in_(BOOKED_ACTIVE_STATUSES),
         ).order_by(QueueBooking.booking_date.asc(), QueueBooking.slot_start_time.asc(), QueueBooking.token_number.asc())
+    elif scope == "visited":
+        stmt = stmt.where(
+            QueueBooking.status.in_(VISITED_STATUSES),
+        ).order_by(QueueBooking.booking_date.desc(), QueueBooking.slot_start_time.desc(), QueueBooking.created_at.desc())
+    elif scope == "cancelled":
+        stmt = stmt.where(
+            QueueBooking.status.in_(CANCELLED_OR_MISSED_STATUSES),
+        ).order_by(QueueBooking.booking_date.desc(), QueueBooking.slot_start_time.desc(), QueueBooking.created_at.desc())
     elif scope == "past":
         stmt = stmt.where(
             or_(
                 QueueBooking.booking_date < today,
-                QueueBooking.status.in_(("completed", "cancelled", "no_show")),
+                QueueBooking.status.in_(VISITED_STATUSES + CANCELLED_OR_MISSED_STATUSES),
             )
         ).order_by(QueueBooking.booking_date.desc(), QueueBooking.slot_start_time.desc(), QueueBooking.created_at.desc())
     else:

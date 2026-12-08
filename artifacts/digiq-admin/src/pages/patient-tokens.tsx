@@ -1,15 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import {
   AlertCircle,
+  ArrowRight,
   Building2,
   Calendar,
+  CalendarCheck2,
+  CalendarClock,
   CalendarPlus,
+  CalendarX2,
+  CheckCircle2,
   Clock,
+  History,
   Loader2,
   LogOut,
   MapPin,
   RefreshCw,
+  RotateCcw,
   Stethoscope,
   Ticket,
   UserRound,
@@ -21,70 +28,128 @@ import {
   patientApi,
   type BookingStatus,
   type PatientAccount,
+  type PatientBookingScope,
+  type PatientBookingSummary,
   type QueueBookingItem,
 } from '@/lib/patient-api';
 import { formatIsoDateLong, formatSlotRange } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
 
+type HubTab = 'all' | 'upcoming' | 'visited' | 'cancelled';
+
+const ACTIVE_STATUSES: BookingStatus[] = ['booked', 'checked_in', 'in_consultation'];
+
 const STATUS_BADGE: Record<
   BookingStatus,
-  { label: string; className: string }
+  { label: string; className: string; dotClass: string }
 > = {
   booked: {
-    label: 'Confirmed',
-    className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    label: 'Booked',
+    className: 'bg-sky-50 text-sky-800 border-sky-200',
+    dotClass: 'bg-sky-500',
   },
   checked_in: {
     label: 'Checked In',
-    className: 'bg-sky-50 text-sky-700 border-sky-200',
+    className: 'bg-teal-50 text-teal-800 border-teal-200',
+    dotClass: 'bg-teal-500',
   },
   in_consultation: {
     label: 'In Consultation',
-    className: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    className: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+    dotClass: 'bg-indigo-500',
   },
   completed: {
-    label: 'Completed',
-    className: 'bg-slate-100 text-slate-700 border-slate-200',
+    label: 'Visited',
+    className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    dotClass: 'bg-emerald-500',
   },
   missed: {
     label: 'Missed Turn',
     className: 'bg-amber-50 text-amber-800 border-amber-200',
+    dotClass: 'bg-amber-500',
   },
   cancelled: {
     label: 'Cancelled',
     className: 'bg-rose-50 text-rose-700 border-rose-200',
+    dotClass: 'bg-rose-500',
   },
   no_show: {
-    label: 'No Show',
-    className: 'bg-rose-50 text-rose-700 border-rose-200',
+    label: 'Missed Turn',
+    className: 'bg-amber-50 text-amber-800 border-amber-200',
+    dotClass: 'bg-amber-500',
   },
 };
+
+const EMPTY_SUMMARY: PatientBookingSummary = {
+  total: 0,
+  booked: 0,
+  visited: 0,
+  cancelledOrMissed: 0,
+};
+
+interface QuickRebookDoctor {
+  key: string;
+  doctorId: string;
+  doctorName: string;
+  specialization: string;
+  clinicSlug: string;
+  clinicName: string;
+  branchId: string | null;
+  branchName: string | null;
+  lastDate: string;
+  visitedCount: number;
+  totalVisits: number;
+}
+
+function doctorBookingHref(b: QueueBookingItem): string {
+  if (b.clinic?.slug && b.doctor?.id) {
+    return `/c/${b.clinic.slug}/doctors/${b.doctor.id}${
+      b.branch?.id ? `?branch=${b.branch.id}` : ''
+    }`;
+  }
+  return '/guest-booking';
+}
 
 export default function PatientTokensPage() {
   const [, setLocation] = useLocation();
   const [patient, setPatient] = useState<PatientAccount | null>(null);
   const [bookings, setBookings] = useState<QueueBookingItem[]>([]);
-  const [scope, setScope] = useState<'upcoming' | 'past'>('upcoming');
+  const [allBookings, setAllBookings] = useState<QueueBookingItem[]>([]);
+  const [summary, setSummary] = useState<PatientBookingSummary>(EMPTY_SUMMARY);
+  const [scope, setScope] = useState<HubTab>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadBookings = useCallback(
-    async (targetScope: 'upcoming' | 'past', silent = false) => {
+    async (targetScope: HubTab, silent = false) => {
       if (silent) setRefreshing(true);
       else setLoading(true);
       setError(null);
       try {
-        const res = await patientApi.listMyBookings(targetScope);
-        setPatient(res.patient);
-        setBookings(res.bookings);
+        if (targetScope === 'all') {
+          const res = await patientApi.listMyBookings('all');
+          setPatient(res.patient);
+          setBookings(res.bookings);
+          setAllBookings(res.bookings);
+          setSummary(res.summary ?? EMPTY_SUMMARY);
+        } else {
+          const [scopedRes, allRes] = await Promise.all([
+            patientApi.listMyBookings(targetScope as PatientBookingScope),
+            patientApi.listMyBookings('all'),
+          ]);
+          setPatient(scopedRes.patient);
+          setBookings(scopedRes.bookings);
+          setAllBookings(allRes.bookings);
+          setSummary(scopedRes.summary ?? allRes.summary ?? EMPTY_SUMMARY);
+        }
       } catch (err: any) {
         if (err?.status === 401) {
           setLocation('/patient-login');
           return;
         }
-        setError(err?.message || 'Unable to load your tokens.');
+        setError(err?.message || 'Unable to load your appointments.');
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -104,7 +169,7 @@ export default function PatientTokensPage() {
       await patientApi.cancelMyBooking(bookingId);
       await loadBookings(scope, true);
     } catch (err: any) {
-      setError(err?.message || 'Could not cancel this token.');
+      setError(err?.message || 'Could not cancel this appointment.');
     } finally {
       setCancellingId(null);
     }
@@ -118,21 +183,137 @@ export default function PatientTokensPage() {
     }
   };
 
+  // Next active appointment spotlight (soonest booked / checked-in / in-consultation)
+  const spotlightBooking = useMemo<QueueBookingItem | null>(() => {
+    const active = allBookings.filter((b) => ACTIVE_STATUSES.includes(b.status));
+    if (active.length === 0) return null;
+    const sorted = [...active].sort((a, b) => {
+      // Prioritize in_consultation, then today, then earliest bookingDate + slotStartTime
+      if (a.status === 'in_consultation' && b.status !== 'in_consultation') return -1;
+      if (b.status === 'in_consultation' && a.status !== 'in_consultation') return 1;
+      if (a.isToday && !b.isToday) return -1;
+      if (b.isToday && !a.isToday) return 1;
+      const dateCmp = a.bookingDate.localeCompare(b.bookingDate);
+      if (dateCmp !== 0) return dateCmp;
+      return a.slotStartTime.localeCompare(b.slotStartTime);
+    });
+    return sorted[0] ?? null;
+  }, [allBookings]);
+
+  // Quick Re-book strip: unique previously visited (or booked) doctors
+  const quickRebookDoctors = useMemo<QuickRebookDoctor[]>(() => {
+    const map = new Map<string, QuickRebookDoctor>();
+    for (const b of allBookings) {
+      if (!b.clinic?.slug || !b.doctor?.id) continue;
+      const key = `${b.clinic.slug}:${b.doctor.id}:${b.branch?.id ?? ''}`;
+      const existing = map.get(key);
+      const isVisited = b.status === 'completed';
+      if (!existing) {
+        map.set(key, {
+          key,
+          doctorId: b.doctor.id,
+          doctorName: b.doctor.fullName,
+          specialization: b.doctor.specialization,
+          clinicSlug: b.clinic.slug,
+          clinicName: b.clinic.clinicName,
+          branchId: b.branch?.id ?? null,
+          branchName: b.branch?.branchName ?? null,
+          lastDate: b.bookingDate,
+          visitedCount: isVisited ? 1 : 0,
+          totalVisits: 1,
+        });
+      } else {
+        existing.totalVisits += 1;
+        if (isVisited) existing.visitedCount += 1;
+        if (b.bookingDate > existing.lastDate) existing.lastDate = b.bookingDate;
+      }
+    }
+    return Array.from(map.values())
+      .sort((a, b) => {
+        if (b.visitedCount !== a.visitedCount) return b.visitedCount - a.visitedCount;
+        return b.lastDate.localeCompare(a.lastDate);
+      })
+      .slice(0, 6);
+  }, [allBookings]);
+
+  const statCards: Array<{
+    tab: HubTab;
+    label: string;
+    value: number;
+    hint: string;
+    icon: typeof Calendar;
+    accentClass: string;
+    iconBgClass: string;
+  }> = [
+    {
+      tab: 'all',
+      label: 'Total',
+      value: summary.total,
+      hint: 'All appointments',
+      icon: Calendar,
+      accentClass: 'border-[#DCE6F7] hover:border-[#315CEB]',
+      iconBgClass: 'bg-[#EAF3FF] text-[#172C83]',
+    },
+    {
+      tab: 'upcoming',
+      label: 'Booked',
+      value: summary.booked,
+      hint: 'Active & upcoming',
+      icon: CalendarClock,
+      accentClass: 'border-sky-200/80 hover:border-sky-400',
+      iconBgClass: 'bg-sky-50 text-sky-700',
+    },
+    {
+      tab: 'visited',
+      label: 'Visited',
+      value: summary.visited,
+      hint: 'Completed visits',
+      icon: CalendarCheck2,
+      accentClass: 'border-emerald-200/80 hover:border-emerald-400',
+      iconBgClass: 'bg-emerald-50 text-emerald-700',
+    },
+    {
+      tab: 'cancelled',
+      label: 'Cancelled / Missed',
+      value: summary.cancelledOrMissed,
+      hint: 'Cancelled or missed',
+      icon: CalendarX2,
+      accentClass: 'border-rose-200/80 hover:border-rose-400',
+      iconBgClass: 'bg-rose-50 text-rose-700',
+    },
+  ];
+
+  const filterTabs: Array<{ key: HubTab; label: string; count: number; testId: string }> = [
+    { key: 'all', label: 'All', count: summary.total, testId: 'tab-tokens-all' },
+    { key: 'upcoming', label: 'Booked', count: summary.booked, testId: 'tab-tokens-upcoming' },
+    { key: 'visited', label: 'Visited', count: summary.visited, testId: 'tab-tokens-visited' },
+    {
+      key: 'cancelled',
+      label: 'Cancelled & Missed',
+      count: summary.cancelledOrMissed,
+      testId: 'tab-tokens-cancelled',
+    },
+  ];
+
   return (
     <div className="min-h-[100dvh] bg-[#F4F7FC]">
-      <header className="border-b border-[#E6ECF7] bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          <Link href="/">
-            <DigiQLogo imgClassName="h-10" />
+      {/* Top Navigation */}
+      <header className="sticky top-0 z-20 border-b border-[#E6ECF7] bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
+          <Link href="/" className="shrink-0">
+            <DigiQLogo imgClassName="h-9 sm:h-10" />
           </Link>
+
           <div className="flex items-center gap-2">
             <Link href="/guest-booking">
               <Button
                 size="sm"
-                className="rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-xs font-semibold text-white hover:opacity-95"
+                className="h-9 rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-3 text-xs font-bold text-white shadow-xs hover:opacity-95 sm:px-4"
+                data-testid="button-header-book-next"
               >
-                <CalendarPlus className="mr-1.5 h-3.5 w-3.5" />
-                Book New Token
+                <CalendarPlus className="h-3.5 w-3.5 sm:mr-1.5" />
+                <span className="hidden sm:inline">Book Next Appointment</span>
+                <span className="ml-1 sm:hidden">Book Next</span>
               </Button>
             </Link>
             <Button
@@ -140,36 +321,41 @@ export default function PatientTokensPage() {
               variant="outline"
               size="sm"
               onClick={handleLogout}
-              className="rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975]"
+              className="h-9 rounded-xl border-[#DCE6F7] px-2.5 text-xs font-semibold text-[#4A5975] hover:bg-[#F8FAFE] sm:px-3"
               data-testid="button-patient-logout"
             >
-              <LogOut className="mr-1.5 h-3.5 w-3.5" />
-              Sign Out
+              <LogOut className="h-3.5 w-3.5 sm:mr-1.5" />
+              <span className="hidden sm:inline">Sign Out</span>
             </Button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6">
-        {/* Patient Profile Header */}
-        <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-[#063647] via-[#0A627A] to-[#12BFD0] p-6 text-white shadow-lg">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              <div className="grid h-12 w-12 place-items-center rounded-2xl bg-white/15 backdrop-blur-sm">
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+        {/* Welcome Hero Header */}
+        <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#063647] via-[#0B5B78] to-[#087DE5] p-5 text-white shadow-[0_18px_40px_-18px_rgba(6,54,71,0.55)] sm:p-7">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-white/10 blur-2xl"
+          />
+          <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3.5">
+              <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl border border-white/20 bg-white/15 backdrop-blur-sm">
                 <UserRound className="h-6 w-6 text-white" />
               </div>
-              <div>
-                <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#B6F3F8]">
-                  Patient Portal · My Queue Tokens
+              <div className="min-w-0">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#C6F7FA]">
+                  <Ticket className="h-3 w-3" />
+                  Patient Appointments Hub
                 </div>
                 <h1
-                  className="text-xl font-extrabold tracking-tight sm:text-2xl"
+                  className="mt-1.5 truncate text-xl font-extrabold tracking-tight sm:text-2xl"
                   data-testid="patient-portal-name"
                 >
-                  {patient ? `Welcome, ${patient.fullName}` : 'My Tokens'}
+                  {patient ? `Welcome back, ${patient.fullName}` : 'My Appointments'}
                 </h1>
                 {patient && (
-                  <p className="text-xs text-white/85">
+                  <p className="mt-0.5 truncate text-xs text-white/85">
                     {patient.phone}
                     {patient.email ? ` · ${patient.email}` : ''}
                   </p>
@@ -177,284 +363,584 @@ export default function PatientTokensPage() {
               </div>
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={refreshing}
-              onClick={() => loadBookings(scope, true)}
-              className="rounded-xl border-white/30 bg-white/15 text-xs font-semibold text-white hover:bg-white/25"
-              data-testid="button-refresh-tokens"
-            >
-              <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
-              Refresh Status
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={refreshing}
+                onClick={() => loadBookings(scope, true)}
+                className="h-9 rounded-xl border-white/30 bg-white/15 text-xs font-semibold text-white hover:bg-white/25 hover:text-white"
+                data-testid="button-refresh-tokens"
+              >
+                <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
+                Refresh Live Queue
+              </Button>
+              <Link href="/guest-booking">
+                <Button
+                  size="sm"
+                  className="h-9 rounded-xl bg-white text-xs font-bold text-[#0B5B78] shadow-xs hover:bg-[#EFFBFC]"
+                  data-testid="button-hero-book-next"
+                >
+                  <CalendarPlus className="mr-1.5 h-3.5 w-3.5" />
+                  Book Next Appointment
+                </Button>
+              </Link>
+            </div>
           </div>
         </section>
 
-        {/* Scope Tabs */}
-        <div className="flex items-center justify-between gap-3">
-          <div className="inline-flex rounded-xl border border-[#DCE6F7] bg-white p-1">
-            <button
-              type="button"
-              onClick={() => setScope('upcoming')}
-              className={cn(
-                'rounded-lg px-4 py-1.5 text-xs font-bold transition-all',
-                scope === 'upcoming'
-                  ? 'bg-[#EAF3FF] text-[#172C83]'
-                  : 'text-[#5F6F86] hover:text-[#172B4D]',
-              )}
-              data-testid="tab-tokens-upcoming"
-            >
-              Upcoming & Active
-            </button>
-            <button
-              type="button"
-              onClick={() => setScope('past')}
-              className={cn(
-                'rounded-lg px-4 py-1.5 text-xs font-bold transition-all',
-                scope === 'past'
-                  ? 'bg-[#EAF3FF] text-[#172C83]'
-                  : 'text-[#5F6F86] hover:text-[#172B4D]',
-              )}
-              data-testid="tab-tokens-past"
-            >
-              Past & Cancelled
-            </button>
-          </div>
-          <span className="text-xs font-semibold text-[#718096]">
-            {bookings.length} {bookings.length === 1 ? 'token' : 'tokens'}
-          </span>
-        </div>
+        {/* Four Summary Stat Cards */}
+        <section
+          className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
+          data-testid="appointments-summary-grid"
+        >
+          {statCards.map((card) => {
+            const Icon = card.icon;
+            const isActive = scope === card.tab;
+            return (
+              <button
+                key={card.tab}
+                type="button"
+                onClick={() => setScope(card.tab)}
+                className={cn(
+                  'group flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-xs transition-all',
+                  card.accentClass,
+                  isActive && 'ring-2 ring-[#087DE5]/30 border-[#087DE5]',
+                )}
+                data-testid={`summary-card-${card.tab}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#5F6F86]">{card.label}</span>
+                  <span
+                    className={cn(
+                      'grid h-8 w-8 shrink-0 place-items-center rounded-xl',
+                      card.iconBgClass,
+                    )}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </span>
+                </div>
+                <div className="mt-3">
+                  <div
+                    className="text-2xl font-black tracking-tight text-[#172B4D] sm:text-3xl"
+                    data-testid={`summary-count-${card.tab}`}
+                  >
+                    {card.value}
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-medium text-[#718096]">{card.hint}</div>
+                </div>
+              </button>
+            );
+          })}
+        </section>
 
-        {error && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
-            {error}
-          </div>
+        {/* Next Active Appointment Spotlight */}
+        {!loading && spotlightBooking && (
+          <section
+            className="overflow-hidden rounded-2xl border border-[#BFEAEF] bg-white shadow-[0_14px_34px_-18px_rgba(8,125,229,0.28)]"
+            data-testid="active-appointment-spotlight"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3F4F8] bg-gradient-to-r from-[#EFFBFC] via-[#F4F9FF] to-white px-5 py-3">
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#0A7D8C]">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-teal-400 opacity-75" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-teal-500" />
+                </span>
+                {spotlightBooking.isToday ? "Today's Active Appointment" : 'Next Upcoming Appointment'}
+              </div>
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold',
+                  (STATUS_BADGE[spotlightBooking.status] || STATUS_BADGE.booked).className,
+                )}
+              >
+                <span
+                  className={cn(
+                    'h-1.5 w-1.5 rounded-full',
+                    (STATUS_BADGE[spotlightBooking.status] || STATUS_BADGE.booked).dotClass,
+                  )}
+                />
+                {(STATUS_BADGE[spotlightBooking.status] || STATUS_BADGE.booked).label}
+              </span>
+            </div>
+
+            <div className="p-5">
+              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <div className="flex items-start gap-3.5">
+                  <div className="flex h-16 w-20 shrink-0 flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-[#172C83] via-[#315CEB] to-[#087DE5] text-white shadow-sm">
+                    <span className="text-[9px] font-bold uppercase tracking-widest text-white/80">
+                      Token
+                    </span>
+                    <span className="font-mono text-xl font-black tracking-tight">
+                      {spotlightBooking.tokenCode}
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-base font-extrabold text-[#172B4D] sm:text-lg">
+                      {spotlightBooking.doctor?.fullName || 'Doctor'}
+                    </h2>
+                    {spotlightBooking.doctor?.specialization && (
+                      <p className="text-xs font-semibold text-[#315CEB]">
+                        {spotlightBooking.doctor.specialization}
+                      </p>
+                    )}
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#5F6F86]">
+                      <span className="inline-flex items-center gap-1">
+                        <Building2 className="h-3.5 w-3.5 text-[#718096]" />
+                        {spotlightBooking.clinic?.clinicName}
+                        {spotlightBooking.branch ? ` · ${spotlightBooking.branch.branchName}` : ''}
+                      </span>
+                      {(spotlightBooking.branch?.city || spotlightBooking.clinic?.city) && (
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3.5 w-3.5 text-[#718096]" />
+                          {spotlightBooking.branch?.city || spotlightBooking.clinic?.city}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Queue Progress Pill */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {spotlightBooking.patientsAhead !== null && (
+                    <div className="rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3.5 py-2 text-left sm:text-right">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#0A7D8C]">
+                        Live Queue Progress
+                      </div>
+                      <div className="text-sm font-extrabold text-[#103948]">
+                        {spotlightBooking.status === 'in_consultation'
+                          ? 'Now in consultation'
+                          : spotlightBooking.patientsAhead === 0
+                            ? 'You are next in queue'
+                            : `${spotlightBooking.patientsAhead} ${
+                                spotlightBooking.patientsAhead === 1 ? 'patient' : 'patients'
+                              } ahead`}
+                      </div>
+                      {spotlightBooking.currentlyServingToken && (
+                        <div className="text-[11px] font-semibold text-[#3C5C69]">
+                          Now serving: <span className="font-mono font-bold">{spotlightBooking.currentlyServingToken}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Spotlight timing & 10-minute early arrival guidance */}
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] p-3">
+                  <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
+                    <Calendar className="h-3 w-3 text-[#315CEB]" />
+                    Date & Slot
+                  </div>
+                  <div className="mt-0.5 text-sm font-bold text-[#172B4D]">
+                    {formatIsoDateLong(spotlightBooking.bookingDate)}
+                  </div>
+                  <div className="text-[11px] text-[#5F6F86]">
+                    {formatSlotRange(spotlightBooking.slotStartTime, spotlightBooking.slotEndTime)}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#D4E6FA] bg-[#EFF6FF] p-3">
+                  <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-[#172C83]">
+                    <Clock className="h-3 w-3 text-[#087DE5]" />
+                    Tentative Consultation
+                  </div>
+                  <div className="mt-0.5 text-base font-black text-[#172C83]">
+                    {spotlightBooking.tentativeTimeDisplay}
+                  </div>
+                  <div className="text-[11px] text-[#4A5975]">
+                    Queue position #{spotlightBooking.queuePosition}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-3">
+                  <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-amber-800">
+                    <AlertCircle className="h-3 w-3 text-amber-600" />
+                    Arrive 10 Mins Early
+                  </div>
+                  <div className="mt-0.5 text-base font-black text-amber-950">
+                    {spotlightBooking.recommendedArrivalTimeDisplay}
+                  </div>
+                  <div className="text-[11px] text-amber-900/85">
+                    Recommended clinic arrival time
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
         )}
 
-        {loading ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E6ECF7] bg-white py-16 text-sm text-[#718096]">
-            <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#087DE5]" />
-            Loading your queue tokens...
+        {/* Quick Re-book Strip for Previously Visited Doctors */}
+        {!loading && quickRebookDoctors.length > 0 && (
+          <section className="space-y-3" data-testid="quick-rebook-strip">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <RotateCcw className="h-4 w-4 text-[#087DE5]" />
+                <h2 className="text-sm font-extrabold text-[#172B4D]">Quick Re-book Your Doctors</h2>
+              </div>
+              <Link
+                href="/guest-booking"
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#315CEB] hover:text-[#172C83]"
+              >
+                Browse all clinics
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            <div className="flex gap-3 overflow-x-auto pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-3">
+              {quickRebookDoctors.map((doc) => (
+                <div
+                  key={doc.key}
+                  className="flex w-64 shrink-0 flex-col justify-between rounded-2xl border border-[#E6ECF7] bg-white p-4 shadow-xs transition-all hover:border-[#B8D0F5] hover:shadow-sm sm:w-auto"
+                  data-testid={`quick-rebook-card-${doc.doctorId}`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#EAF3FF] text-[#172C83]">
+                        <Stethoscope className="h-4 w-4" />
+                      </div>
+                      <span className="rounded-full bg-[#F4F7FC] px-2 py-0.5 text-[10px] font-bold text-[#5F6F86]">
+                        {doc.visitedCount > 0
+                          ? `${doc.visitedCount} ${doc.visitedCount === 1 ? 'visit' : 'visits'}`
+                          : `${doc.totalVisits} ${doc.totalVisits === 1 ? 'booking' : 'bookings'}`}
+                      </span>
+                    </div>
+                    <h3 className="mt-2.5 truncate text-sm font-extrabold text-[#172B4D]">
+                      {doc.doctorName}
+                    </h3>
+                    <p className="truncate text-xs font-semibold text-[#315CEB]">
+                      {doc.specialization}
+                    </p>
+                    <p className="mt-1 truncate text-[11px] text-[#5F6F86]">
+                      {doc.clinicName}
+                      {doc.branchName ? ` · ${doc.branchName}` : ''}
+                    </p>
+                  </div>
+
+                  <Link
+                    href={`/c/${doc.clinicSlug}/doctors/${doc.doctorId}${
+                      doc.branchId ? `?branch=${doc.branchId}` : ''
+                    }`}
+                    className="mt-3.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBEFF3] bg-[#EFFBFC] px-3 py-2 text-xs font-bold text-[#0A7D8C] transition-colors hover:bg-[#087DE5] hover:border-[#087DE5] hover:text-white"
+                    data-testid={`button-quick-rebook-${doc.doctorId}`}
+                  >
+                    <CalendarPlus className="h-3.5 w-3.5" />
+                    Book Next
+                  </Link>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Filter Tabs with Counts */}
+        <section className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div
+              className="flex gap-1.5 overflow-x-auto rounded-2xl border border-[#DCE6F7] bg-white p-1.5"
+              role="tablist"
+              aria-label="Filter appointments"
+            >
+              {filterTabs.map((tab) => {
+                const isSelected = scope === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => setScope(tab.key)}
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-all',
+                      isSelected
+                        ? 'bg-[#172C83] text-white shadow-xs'
+                        : 'text-[#5F6F86] hover:bg-[#F4F7FC] hover:text-[#172B4D]',
+                    )}
+                    data-testid={tab.testId}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={cn(
+                        'rounded-full px-1.5 py-0.5 text-[10px] font-extrabold',
+                        isSelected
+                          ? 'bg-white/20 text-white'
+                          : 'bg-[#EEF2F9] text-[#4A5975]',
+                      )}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="text-xs font-semibold text-[#718096]">
+              Showing {bookings.length}{' '}
+              {bookings.length === 1 ? 'appointment' : 'appointments'}
+            </span>
           </div>
-        ) : bookings.length === 0 ? (
-          <div
-            className="rounded-2xl border border-[#E6ECF7] bg-white p-10 text-center"
-            data-testid="empty-tokens-state"
-          >
-            <Ticket className="mx-auto h-10 w-10 text-[#9AA8C2]" />
-            <h2 className="mt-3 text-base font-bold text-[#172B4D]">
-              {scope === 'upcoming' ? 'No upcoming tokens yet' : 'No past tokens found'}
-            </h2>
-            <p className="mt-1 text-xs text-[#718096]">
-              {scope === 'upcoming'
-                ? 'Scan a clinic or doctor QR code, or browse clinics to book your next consultation slot.'
-                : 'Completed and cancelled tokens will appear here for your reference.'}
-            </p>
-            {scope === 'upcoming' && (
+
+          {error && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
+              {error}
+            </div>
+          )}
+
+          {loading ? (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E6ECF7] bg-white py-16 text-sm text-[#718096]">
+              <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#087DE5]" />
+              Loading your appointments...
+            </div>
+          ) : bookings.length === 0 ? (
+            <div
+              className="rounded-2xl border border-[#E6ECF7] bg-white p-10 text-center"
+              data-testid="empty-tokens-state"
+            >
+              <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#F4F7FC] text-[#8A9BB5]">
+                {scope === 'visited' ? (
+                  <CheckCircle2 className="h-6 w-6" />
+                ) : scope === 'cancelled' ? (
+                  <History className="h-6 w-6" />
+                ) : (
+                  <Ticket className="h-6 w-6" />
+                )}
+              </div>
+              <h2 className="mt-3 text-base font-extrabold text-[#172B4D]">
+                {scope === 'upcoming'
+                  ? 'No active booked appointments'
+                  : scope === 'visited'
+                    ? 'No visited appointments yet'
+                    : scope === 'cancelled'
+                      ? 'No cancelled or missed appointments'
+                      : 'No appointments yet'}
+              </h2>
+              <p className="mx-auto mt-1 max-w-md text-xs text-[#718096]">
+                {scope === 'upcoming' || scope === 'all'
+                  ? 'Browse DigiQ clinics or scan a doctor QR code to book your next consultation slot and receive an instant queue token.'
+                  : 'Your appointment history in this category will appear here automatically.'}
+              </p>
               <Link href="/guest-booking" className="mt-5 inline-block">
-                <Button className="rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-xs font-semibold text-white">
+                <Button className="rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-xs font-bold text-white shadow-xs hover:opacity-95">
                   <CalendarPlus className="mr-1.5 h-4 w-4" />
-                  Browse Clinics & Book Token
+                  Book Next Appointment
                 </Button>
               </Link>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {bookings.map((b) => {
-              const badge = STATUS_BADGE[b.status] || STATUS_BADGE.booked;
-              return (
-                <article
-                  key={b.id}
-                  className="overflow-hidden rounded-2xl border border-[#E6ECF7] bg-white p-5 shadow-sm"
-                  data-testid={`patient-token-card-${b.id}`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="flex items-start gap-3.5">
-                      <div className="flex h-14 w-16 shrink-0 flex-col items-center justify-center rounded-xl bg-gradient-to-br from-[#172C83] to-[#087DE5] text-white shadow-sm">
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-white/80">
-                          Token
-                        </span>
-                        <span className="font-mono text-lg font-black">{b.tokenCode}</span>
-                      </div>
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-base font-extrabold text-[#172B4D]">
-                            {b.doctor?.fullName || 'Doctor'}
-                          </h3>
-                          <span
-                            className={cn(
-                              'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold',
-                              badge.className,
-                            )}
-                          >
-                            {badge.label}
-                          </span>
-                          {b.isToday && b.isUpcoming && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[10.5px] font-bold text-teal-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-teal-500" />
-                              Today
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs font-semibold text-[#315CEB]">
-                          {b.doctor?.specialization}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#5F6F86]">
-                          <span className="inline-flex items-center gap-1">
-                            <Building2 className="h-3.5 w-3.5 text-[#718096]" />
-                            {b.clinic?.clinicName}
-                            {b.branch ? ` · ${b.branch.branchName}` : ''}
-                          </span>
-                          {(b.branch?.city || b.clinic?.city) && (
-                            <span className="inline-flex items-center gap-1">
-                              <MapPin className="h-3.5 w-3.5 text-[#718096]" />
-                              {b.branch?.city || b.clinic?.city}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {bookings.map((b) => {
+                const badge = STATUS_BADGE[b.status] || STATUS_BADGE.booked;
+                const isActive = ACTIVE_STATUSES.includes(b.status);
+                const nextHref = doctorBookingHref(b);
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {b.isUpcoming && b.patientsAhead !== null && (
-                        <div className="rounded-xl border border-[#CDE7EE] bg-[#EFFBFC] px-3 py-1.5 text-right">
+                return (
+                  <article
+                    key={b.id}
+                    className="overflow-hidden rounded-2xl border border-[#E6ECF7] bg-white p-4 shadow-xs transition-shadow hover:shadow-md sm:p-5"
+                    data-testid={`patient-token-card-${b.id}`}
+                  >
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="flex items-start gap-3.5">
+                        <div
+                          className={cn(
+                            'flex h-14 w-16 shrink-0 flex-col items-center justify-center rounded-xl text-white shadow-xs',
+                            isActive
+                              ? 'bg-gradient-to-br from-[#172C83] to-[#087DE5]'
+                              : b.status === 'completed'
+                                ? 'bg-gradient-to-br from-emerald-600 to-teal-600'
+                                : 'bg-gradient-to-br from-slate-500 to-slate-600',
+                          )}
+                        >
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-white/80">
+                            Token
+                          </span>
+                          <span className="font-mono text-lg font-black">{b.tokenCode}</span>
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-extrabold text-[#172B4D]">
+                              {b.doctor?.fullName || 'Doctor'}
+                            </h3>
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold',
+                                badge.className,
+                              )}
+                              data-testid={`status-badge-${b.id}`}
+                            >
+                              <span className={cn('h-1.5 w-1.5 rounded-full', badge.dotClass)} />
+                              {badge.label}
+                            </span>
+                            {b.isToday && isActive && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[10.5px] font-bold text-teal-700">
+                                <span className="h-1.5 w-1.5 rounded-full bg-teal-500" />
+                                Today
+                              </span>
+                            )}
+                          </div>
+                          {b.doctor?.specialization && (
+                            <p className="text-xs font-semibold text-[#315CEB]">
+                              {b.doctor.specialization}
+                            </p>
+                          )}
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#5F6F86]">
+                            <span className="inline-flex items-center gap-1">
+                              <Building2 className="h-3.5 w-3.5 text-[#718096]" />
+                              {b.clinic?.clinicName}
+                              {b.branch ? ` · ${b.branch.branchName}` : ''}
+                            </span>
+                            {(b.branch?.city || b.clinic?.city) && (
+                              <span className="inline-flex items-center gap-1">
+                                <MapPin className="h-3.5 w-3.5 text-[#718096]" />
+                                {b.branch?.city || b.clinic?.city}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isActive && b.patientsAhead !== null && (
+                        <div className="self-start rounded-xl border border-[#CDE7EE] bg-[#EFFBFC] px-3 py-1.5 sm:text-right">
                           <div className="text-[10px] font-bold uppercase tracking-wider text-[#0A7D8C]">
                             Live Queue
                           </div>
                           <div className="text-xs font-extrabold text-[#103948]">
-                            {b.patientsAhead === 0
-                              ? 'Next in queue'
-                              : `${b.patientsAhead} ahead`}
+                            {b.status === 'in_consultation'
+                              ? 'In consultation'
+                              : b.patientsAhead === 0
+                                ? 'Next in queue'
+                                : `${b.patientsAhead} ahead`}
                             {b.currentlyServingToken ? ` · Now ${b.currentlyServingToken}` : ''}
                           </div>
                         </div>
                       )}
                     </div>
-                  </div>
 
-                  {/* Queue session status notice when paused, stopped, or ended */}
-                  {b.queueStatus && b.queueStatus !== 'active' && (
-                    <div
-                      className={cn(
-                        'mt-3.5 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs',
-                        b.queueStatus === 'paused'
-                          ? 'border-amber-200 bg-amber-50 text-amber-900'
-                          : 'border-rose-200 bg-rose-50 text-rose-900',
-                      )}
-                      data-testid={`patient-token-queue-status-${b.id}`}
-                    >
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                      <div>
-                        <div className="font-bold">
-                          Queue{' '}
-                          {b.queueStatus === 'paused'
-                            ? 'Temporarily Paused'
-                            : b.queueStatus === 'stopped'
-                              ? 'Stopped by Clinic'
-                              : 'Ended for this Slot'}
-                        </div>
-                        {b.queueStatusReason && (
-                          <div className="mt-0.5 text-[11.5px] opacity-90">
-                            {b.queueStatusReason}
-                          </div>
+                    {/* Queue session status notice when paused, stopped, or ended */}
+                    {b.queueStatus && b.queueStatus !== 'active' && (
+                      <div
+                        className={cn(
+                          'mt-3.5 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs',
+                          b.queueStatus === 'paused'
+                            ? 'border-amber-200 bg-amber-50 text-amber-900'
+                            : 'border-rose-200 bg-rose-50 text-rose-900',
                         )}
-                      </div>
-                    </div>
-                  )}
-
-                  {b.cancelReason && b.status === 'cancelled' && (
-                    <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-2 text-xs text-rose-800">
-                      <span className="font-bold">Cancellation note:</span> {b.cancelReason}
-                    </div>
-                  )}
-
-                  {/* Timing bar */}
-                  <div className="mt-4 grid gap-2.5 rounded-xl bg-[#F8FAFE] p-3.5 text-xs sm:grid-cols-3">
-                    <div>
-                      <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
-                        <Calendar className="h-3 w-3 text-[#315CEB]" />
-                        Date & Slot
-                      </div>
-                      <div className="mt-0.5 font-bold text-[#172B4D]">
-                        {formatIsoDateLong(b.bookingDate)}
-                      </div>
-                      <div className="text-[11px] text-[#5F6F86]">
-                        {formatSlotRange(b.slotStartTime, b.slotEndTime)}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
-                        <Clock className="h-3 w-3 text-[#087DE5]" />
-                        Tentative Consultation
-                      </div>
-                      <div className="mt-0.5 text-sm font-extrabold text-[#172C83]">
-                        {b.tentativeTimeDisplay}
-                      </div>
-                      <div className="text-[11px] text-[#5F6F86]">
-                        Position #{b.queuePosition} in slot
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-amber-800">
-                        <AlertCircle className="h-3 w-3 text-amber-600" />
-                        Recommended Arrival
-                      </div>
-                      <div className="mt-0.5 text-sm font-extrabold text-amber-900">
-                        {b.recommendedArrivalTimeDisplay}
-                      </div>
-                      <div className="text-[11px] text-amber-800/80">
-                        Arrive 10 mins early
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Footer actions */}
-                  <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5FB] pt-3">
-                    <div className="flex items-center gap-2 text-[11px] text-[#718096]">
-                      <Stethoscope className="h-3.5 w-3.5 text-[#315CEB]" />
-                      <span>Booked for {b.patientName}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {b.clinic?.slug && b.doctor?.id && (
-                        <Link
-                          href={`/c/${b.clinic.slug}/doctors/${b.doctor.id}${
-                            b.branch?.id ? `?branch=${b.branch.id}` : ''
-                          }`}
-                          className="text-xs font-semibold text-[#315CEB] hover:text-[#172C83]"
-                        >
-                          Doctor Schedule →
-                        </Link>
-                      )}
-                      {b.status === 'booked' && b.isUpcoming && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={cancellingId === b.id}
-                          onClick={() => handleCancel(b.id)}
-                          className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
-                          data-testid={`button-cancel-token-${b.id}`}
-                        >
-                          {cancellingId === b.id ? (
-                            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                          ) : (
-                            <XCircle className="mr-1 h-3 w-3" />
+                        data-testid={`patient-token-queue-status-${b.id}`}
+                      >
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div>
+                          <div className="font-bold">
+                            Queue{' '}
+                            {b.queueStatus === 'paused'
+                              ? 'Temporarily Paused'
+                              : b.queueStatus === 'stopped'
+                                ? 'Stopped by Clinic'
+                                : 'Ended for this Slot'}
+                          </div>
+                          {b.queueStatusReason && (
+                            <div className="mt-0.5 text-[11.5px] opacity-90">
+                              {b.queueStatusReason}
+                            </div>
                           )}
-                          Cancel Token
-                        </Button>
-                      )}
+                        </div>
+                      </div>
+                    )}
+
+                    {b.cancelReason && b.status === 'cancelled' && (
+                      <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-2 text-xs text-rose-800">
+                        <span className="font-bold">Cancellation note:</span> {b.cancelReason}
+                      </div>
+                    )}
+
+                    {/* Timing grid */}
+                    <div className="mt-4 grid gap-2.5 rounded-xl bg-[#F8FAFE] p-3.5 text-xs sm:grid-cols-3">
+                      <div>
+                        <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
+                          <Calendar className="h-3 w-3 text-[#315CEB]" />
+                          Date & Slot
+                        </div>
+                        <div className="mt-0.5 font-bold text-[#172B4D]">
+                          {formatIsoDateLong(b.bookingDate)}
+                        </div>
+                        <div className="text-[11px] text-[#5F6F86]">
+                          {formatSlotRange(b.slotStartTime, b.slotEndTime)}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
+                          <Clock className="h-3 w-3 text-[#087DE5]" />
+                          Tentative Consultation
+                        </div>
+                        <div className="mt-0.5 text-sm font-extrabold text-[#172C83]">
+                          {b.tentativeTimeDisplay}
+                        </div>
+                        <div className="text-[11px] text-[#5F6F86]">
+                          Position #{b.queuePosition} in slot
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-amber-800">
+                          <AlertCircle className="h-3 w-3 text-amber-600" />
+                          Recommended Arrival
+                        </div>
+                        <div className="mt-0.5 text-sm font-extrabold text-amber-900">
+                          {b.recommendedArrivalTimeDisplay}
+                        </div>
+                        <div className="text-[11px] text-amber-800/80">Arrive 10 mins early</div>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
+
+                    {/* Footer Actions */}
+                    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5FB] pt-3">
+                      <div className="flex items-center gap-2 text-[11px] text-[#718096]">
+                        <Stethoscope className="h-3.5 w-3.5 text-[#315CEB]" />
+                        <span>Booked for {b.patientName}</span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {b.status === 'booked' && b.isUpcoming && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={cancellingId === b.id}
+                            onClick={() => handleCancel(b.id)}
+                            className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                            data-testid={`button-cancel-token-${b.id}`}
+                          >
+                            {cancellingId === b.id ? (
+                              <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                            ) : (
+                              <XCircle className="mr-1 h-3 w-3" />
+                            )}
+                            Cancel
+                          </Button>
+                        )}
+
+                        <Link href={nextHref}>
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="h-8 rounded-lg bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-3 text-xs font-bold text-white hover:opacity-95"
+                            data-testid={`button-book-next-${b.id}`}
+                          >
+                            <CalendarPlus className="mr-1 h-3.5 w-3.5" />
+                            Book Next
+                          </Button>
+                        </Link>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </main>
     </div>
   );

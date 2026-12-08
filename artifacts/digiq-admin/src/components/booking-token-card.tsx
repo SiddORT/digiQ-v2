@@ -7,6 +7,7 @@ import {
   Clock,
   MapPin,
   Phone,
+  ShieldCheck,
   Stethoscope,
   Ticket,
   UserRound,
@@ -18,12 +19,14 @@ import { formatIsoDateLong, formatSlotRange } from '@/lib/schedule-utils';
 interface BookingTokenCardProps {
   booking: QueueBookingItem;
   isSignedIn?: boolean;
+  accountCreated?: boolean;
   onBookAnother?: () => void;
 }
 
 export function BookingTokenCard({
   booking,
   isSignedIn = false,
+  accountCreated = false,
   onBookAnother,
 }: BookingTokenCardProps) {
   return (
@@ -198,6 +201,27 @@ export function BookingTokenCard({
           </div>
         </div>
 
+        {/* Signed-in account status strip */}
+        {isSignedIn && (
+          <div
+            className="flex items-start gap-2.5 rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-4 py-3 text-xs text-[#103948]"
+            data-testid="booking-signed-in-confirmation"
+          >
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0A7D8C]" />
+            <div>
+              <span className="font-bold">
+                {accountCreated
+                  ? 'Your DigiQ patient account is ready & signed in.'
+                  : 'Saved to your DigiQ patient account.'}
+              </span>{' '}
+              <span className="text-[#3C5C69]">
+                You can track live queue progress, review past visits, and book your next
+                appointment in one tap from My Appointments.
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Actions */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           {isSignedIn ? (
@@ -207,7 +231,7 @@ export function BookingTokenCard({
                 data-testid="button-view-my-tokens"
               >
                 <Ticket className="mr-1.5 h-4 w-4" />
-                View My Tokens
+                Open My Appointments
               </Button>
             </Link>
           ) : (
@@ -217,7 +241,7 @@ export function BookingTokenCard({
                 className="rounded-xl border-[#BFEAEF] bg-[#EFFBFC] text-xs font-semibold text-[#0A7D8C] hover:bg-[#E4F8FA]"
               >
                 <Ticket className="mr-1.5 h-4 w-4" />
-                Sign In to Track All Tokens
+                Sign In to Track All Appointments
               </Button>
             </Link>
           )}

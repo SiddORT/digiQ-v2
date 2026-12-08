@@ -349,8 +349,9 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
     assert unauth_resp.json()["code"] == "GUEST_OTP_REQUIRED"
 
     # 3. Guest 1 OTP send -> verify -> book (Token T-01, 10:00 tentative, 09:50 arrival)
+    client1 = TestClient(app)
     phone1 = f"{TEST_PATIENT_PHONE_PREFIX}0001"
-    otp_send = client.post(
+    otp_send = client1.post(
         "/api/patient/guest/otp/send",
         json={"phone": phone1, "patientName": "Riya Sharma"},
     )
@@ -372,14 +373,14 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
     finally:
         db.close()
 
-    otp_verify = client.post(
+    otp_verify = client1.post(
         "/api/patient/guest/otp/verify",
         json={"challengeId": otp_data["challengeId"], "otp": otp_data["devOtp"]},
     )
     assert otp_verify.status_code == 200
     v_token_1 = otp_verify.json()["verificationToken"]
 
-    book1 = client.post(
+    book1 = client1.post(
         f"/api/patient/public/{seed['clinic_slug']}/doctors/{seed['doctor_id']}/book",
         json={
             "bookingDate": seed["tomorrow"],
@@ -399,15 +400,16 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
     assert b1["remainingSpotsAfterBooking"] == 1
 
     # 4. Guest 2 books second (last) spot -> Token T-02, 10:15 tentative, 10:05 arrival
+    client2 = TestClient(app)
     phone2 = f"{TEST_PATIENT_PHONE_PREFIX}0002"
-    otp_send2 = client.post("/api/patient/guest/otp/send", json={"phone": phone2})
-    otp_verify2 = client.post(
+    otp_send2 = client2.post("/api/patient/guest/otp/send", json={"phone": phone2})
+    otp_verify2 = client2.post(
         "/api/patient/guest/otp/verify",
         json={"challengeId": otp_send2.json()["challengeId"], "otp": otp_send2.json()["devOtp"]},
     )
     v_token_2 = otp_verify2.json()["verificationToken"]
 
-    book2 = client.post(
+    book2 = client2.post(
         f"/api/patient/public/{seed['clinic_slug']}/doctors/{seed['doctor_id']}/book",
         json={
             "bookingDate": seed["tomorrow"],
@@ -427,13 +429,14 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
     assert b2["remainingSpotsAfterBooking"] == 0
 
     # 5. Guest 3 attempting to book full slot gets 409 SLOT_FULL
+    client3 = TestClient(app)
     phone3 = f"{TEST_PATIENT_PHONE_PREFIX}0003"
-    otp_send3 = client.post("/api/patient/guest/otp/send", json={"phone": phone3})
-    otp_verify3 = client.post(
+    otp_send3 = client3.post("/api/patient/guest/otp/send", json={"phone": phone3})
+    otp_verify3 = client3.post(
         "/api/patient/guest/otp/verify",
         json={"challengeId": otp_send3.json()["challengeId"], "otp": otp_send3.json()["devOtp"]},
     )
-    book3 = client.post(
+    book3 = client3.post(
         f"/api/patient/public/{seed['clinic_slug']}/doctors/{seed['doctor_id']}/book",
         json={
             "bookingDate": seed["tomorrow"],
@@ -447,7 +450,7 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
     assert book3.json()["code"] == "SLOT_FULL"
 
     # 6. Unavailable slot cannot be booked
-    book_blocked = client.post(
+    book_blocked = client3.post(
         f"/api/patient/public/{seed['clinic_slug']}/doctors/{seed['doctor_id']}/book",
         json={
             "bookingDate": seed["tomorrow"],
@@ -628,4 +631,259 @@ def test_otp_send_hides_pii_and_cancellation_compacts_queue_positions():
     assert t3_list[0]["queuePosition"] == 2
     assert t3_list[0]["tentativeTime"] == "09:20"
     assert t3_list[0]["patientsAhead"] == 1
+
+
+def test_guest_booking_auto_creates_patient_account_and_sets_session_cookies():
+    seed = _seed_group_clinic_with_branches()
+    client = TestClient(app)
+    phone = f"{TEST_PATIENT_PHONE_PREFIX}0031"
+
+    send_resp = client.post(
+        "/api/patient/guest/otp/send",
+        json={"phone": phone, "patientName": "Meera Nair"},
+    )
+    assert send_resp.status_code == 200
+    send_data = send_resp.json()
+    assert send_data["accountExists"] is False
+
+    verify_resp = client.post(
+        "/api/patient/guest/otp/verify",
+        json={"challengeId": send_data["challengeId"], "otp": send_data["devOtp"]},
+    )
+    assert verify_resp.status_code == 200
+    verify_data = verify_resp.json()
+    assert verify_data["verified"] is True
+    assert verify_data["signedIn"] is False
+    assert verify_data["patient"] is None
+
+    book_resp = client.post(
+        f"/api/patient/public/{seed['clinic_slug']}/doctors/{seed['doctor_id']}/book",
+        json={
+            "branchId": seed["branch_a_id"],
+            "bookingDate": seed["tomorrow"],
+            "slotId": seed["slot_a_id"],
+            "patientName": "Meera Nair",
+            "patientPhone": phone,
+            "patientEmail": "meera.nair@example.com",
+            "patientAge": 32,
+            "patientGender": "Female",
+            "guestVerificationToken": verify_data["verificationToken"],
+        },
+    )
+    assert book_resp.status_code == 201
+    book_data = book_resp.json()
+    assert book_data["signedIn"] is True
+    assert book_data["accountCreated"] is True
+    assert book_data["patient"]["fullName"] == "Meera Nair"
+    assert book_data["patient"]["email"] == "meera.nair@example.com"
+    assert book_data["patient"]["age"] == 32
+    assert book_data["patient"]["gender"] == "Female"
+    assert book_data.get("csrfToken")
+
+    # Persistent session + CSRF cookies are immediately active on the client
+    me_resp = client.get("/api/patient/auth/me")
+    assert me_resp.status_code == 200
+    assert me_resp.json()["patient"]["phone"] == phone
+    assert me_resp.json()["patient"]["email"] == "meera.nair@example.com"
+
+    # Patient bookings endpoint returns the newly booked token and summary
+    my_bookings = client.get("/api/patient/bookings", params={"scope": "all"})
+    assert my_bookings.status_code == 200
+    payload = my_bookings.json()
+    assert payload["summary"] == {"total": 1, "booked": 1, "visited": 0, "cancelledOrMissed": 0}
+    assert len(payload["bookings"]) == 1
+    assert payload["bookings"][0]["id"] == book_data["booking"]["id"]
+
+    # Subsequent booking at Branch B works directly without repeating OTP
+    csrf = book_data["csrfToken"]
+    book_b = client.post(
+        f"/api/patient/public/{seed['clinic_slug']}/doctors/{seed['doctor_id']}/book",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "branchId": seed["branch_b_id"],
+            "bookingDate": seed["tomorrow"],
+            "slotId": seed["slot_b_id"],
+        },
+    )
+    assert book_b.status_code == 201
+    assert book_b.json()["accountCreated"] is False
+    assert book_b.json()["booking"]["bookingSource"] == "qr_patient"
+
+
+def test_returning_patient_recognized_on_guest_otp_verify_and_links_prior_bookings():
+    seed = _seed_individual_clinic_with_doctor()
+    phone = f"{TEST_PATIENT_PHONE_PREFIX}0032"
+
+    # Seed an active patient account and a prior unlinked guest QueueBooking for the same phone
+    db = SessionLocal()
+    try:
+        clinic = db.scalar(select(ClinicRegistration).where(ClinicRegistration.slug == seed["clinic_slug"]))
+        doctor = db.scalar(select(ClinicDoctor).where(ClinicDoctor.id == seed["doctor_id"]))
+        assert clinic is not None and doctor is not None
+
+        account = PatientAccount(
+            phone=phone,
+            full_name="Siddharth Rao",
+            email="sid@example.com",
+            status="active",
+        )
+        db.add(account)
+        db.flush()
+
+        prior_guest_booking = QueueBooking(
+            clinic_id=clinic.id,
+            branch_id=None,
+            doctor_id=doctor.id,
+            slot_id=None,
+            patient_id=None,
+            booking_date=today_ist() - timedelta(days=3),
+            slot_start_time="10:00",
+            slot_end_time="10:30",
+            slot_label="Morning Express",
+            token_number=1,
+            token_code="T-01",
+            queue_position=1,
+            booking_source="qr_guest",
+            patient_name="Siddharth Rao",
+            patient_phone=phone,
+            avg_consultation_minutes=15,
+            tentative_time="10:00",
+            recommended_arrival_time="09:50",
+            status="completed",
+        )
+        db.add(prior_guest_booking)
+        db.commit()
+        prior_id = prior_guest_booking.id
+        account_id = account.id
+    finally:
+        db.close()
+
+    # Returning patient on a fresh device enters mobile in guest OTP flow
+    fresh_client = TestClient(app)
+    send_resp = fresh_client.post("/api/patient/guest/otp/send", json={"phone": phone})
+    assert send_resp.status_code == 200
+    send_data = send_resp.json()
+    assert send_data["accountExists"] is True
+
+    verify_resp = fresh_client.post(
+        "/api/patient/guest/otp/verify",
+        json={"challengeId": send_data["challengeId"], "otp": send_data["devOtp"]},
+    )
+    assert verify_resp.status_code == 200
+    verify_data = verify_resp.json()
+    assert verify_data["verified"] is True
+    assert verify_data["signedIn"] is True
+    assert verify_data["accountCreated"] is False
+    assert verify_data["patient"]["fullName"] == "Siddharth Rao"
+    assert verify_data.get("csrfToken")
+
+    # Immediately authenticated via cookies on this fresh client
+    me_resp = fresh_client.get("/api/patient/auth/me")
+    assert me_resp.status_code == 200
+    assert me_resp.json()["patient"]["id"] == str(account_id)
+
+    # Prior unlinked guest booking is now linked to the patient account
+    db = SessionLocal()
+    try:
+        refreshed = db.get(QueueBooking, prior_id)
+        assert refreshed is not None
+        assert refreshed.patient_id == account_id
+    finally:
+        db.close()
+
+    bookings_resp = fresh_client.get("/api/patient/bookings", params={"scope": "visited"})
+    assert bookings_resp.status_code == 200
+    assert bookings_resp.json()["summary"] == {
+        "total": 1,
+        "booked": 0,
+        "visited": 1,
+        "cancelledOrMissed": 0,
+    }
+    assert len(bookings_resp.json()["bookings"]) == 1
+    assert bookings_resp.json()["bookings"][0]["id"] == str(prior_id)
+
+
+def test_patient_bookings_summary_counts_and_scope_filters():
+    seed = _seed_individual_clinic_with_doctor()
+    phone = f"{TEST_PATIENT_PHONE_PREFIX}0033"
+
+    # Sign in patient via OTP
+    client = TestClient(app)
+    send_resp = client.post("/api/patient/auth/otp/send", json={"phone": phone})
+    verify_resp = client.post(
+        "/api/patient/auth/otp/verify",
+        json={
+            "challengeId": send_resp.json()["challengeId"],
+            "otp": send_resp.json()["devOtp"],
+            "fullName": "Anjali Deshmukh",
+        },
+    )
+    assert verify_resp.status_code == 200
+    patient_id = verify_resp.json()["patient"]["id"]
+
+    # Seed bookings across all status buckets: booked, in_consultation, completed, cancelled, missed
+    db = SessionLocal()
+    try:
+        clinic = db.scalar(select(ClinicRegistration).where(ClinicRegistration.slug == seed["clinic_slug"]))
+        doctor = db.scalar(select(ClinicDoctor).where(ClinicDoctor.id == seed["doctor_id"]))
+        assert clinic is not None and doctor is not None
+
+        today = today_ist()
+        statuses = [
+            ("booked", today + timedelta(days=1), 1),
+            ("in_consultation", today, 2),
+            ("completed", today - timedelta(days=2), 3),
+            ("cancelled", today - timedelta(days=1), 4),
+            ("missed", today - timedelta(days=4), 5),
+        ]
+        for st, b_date, num in statuses:
+            db.add(
+                QueueBooking(
+                    clinic_id=clinic.id,
+                    branch_id=None,
+                    doctor_id=doctor.id,
+                    slot_id=None,
+                    patient_id=patient_id,
+                    booking_date=b_date,
+                    slot_start_time="10:00",
+                    slot_end_time="10:30",
+                    slot_label="Morning Express",
+                    token_number=num,
+                    token_code=f"T-{num:02d}",
+                    queue_position=1,
+                    booking_source="qr_patient",
+                    patient_name="Anjali Deshmukh",
+                    patient_phone=phone,
+                    avg_consultation_minutes=15,
+                    tentative_time="10:00",
+                    recommended_arrival_time="09:50",
+                    status=st,
+                )
+            )
+        db.commit()
+    finally:
+        db.close()
+
+    expected_summary = {"total": 5, "booked": 2, "visited": 1, "cancelledOrMissed": 2}
+
+    all_resp = client.get("/api/patient/bookings", params={"scope": "all"})
+    assert all_resp.status_code == 200
+    assert all_resp.json()["summary"] == expected_summary
+    assert all_resp.json()["totalCount"] == 5
+
+    upcoming_resp = client.get("/api/patient/bookings", params={"scope": "upcoming"})
+    assert upcoming_resp.status_code == 200
+    assert upcoming_resp.json()["summary"] == expected_summary
+    assert {b["status"] for b in upcoming_resp.json()["bookings"]} == {"booked", "in_consultation"}
+
+    visited_resp = client.get("/api/patient/bookings", params={"scope": "visited"})
+    assert visited_resp.status_code == 200
+    assert visited_resp.json()["summary"] == expected_summary
+    assert [b["status"] for b in visited_resp.json()["bookings"]] == ["completed"]
+
+    cancelled_resp = client.get("/api/patient/bookings", params={"scope": "cancelled"})
+    assert cancelled_resp.status_code == 200
+    assert cancelled_resp.json()["summary"] == expected_summary
+    assert {b["status"] for b in cancelled_resp.json()["bookings"]} == {"cancelled", "missed"}
+
 

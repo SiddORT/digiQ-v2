@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Stethoscope,
   Ticket,
   UserRound,
@@ -50,7 +51,7 @@ import {
   evaluateClinicPasswordRules,
   PasswordStrengthChecklist,
 } from '@/pages/clinic-reset-password';
-import { patientApi, type PublicClinicListItem } from '@/lib/patient-api';
+import { patientApi, type PatientAccount, type PublicClinicListItem } from '@/lib/patient-api';
 
 const BG_SRC = `${import.meta.env.BASE_URL}login-bg.jpg`;
 const CLINIC_BG_SRC = `${import.meta.env.BASE_URL}clinic-login-bg.jpg`;
@@ -1671,6 +1672,14 @@ export function GuestBookingPage() {
   const [clinics, setClinics] = useState<PublicClinicListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [signedInPatient, setSignedInPatient] = useState<PatientAccount | null>(null);
+
+  useEffect(() => {
+    patientApi
+      .me()
+      .then((res) => setSignedInPatient(res.patient))
+      .catch(() => setSignedInPatient(null));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -1701,15 +1710,50 @@ export function GuestBookingPage() {
       title="Patient Guest Booking"
       subtitle="Select a DigiQ clinic to pick your doctor, view live 30-day slot availability, and generate your queue token via mobile OTP."
       footer={
-        <span>
-          Have a patient account?{' '}
-          <Link href="/patient-login" className="font-semibold text-[#315CEB] hover:text-[#172C83]">
-            Sign in as Patient
-          </Link>
-        </span>
+        signedInPatient ? (
+          <span>
+            Signed in as <strong className="text-[#172B4D]">{signedInPatient.fullName}</strong> ·{' '}
+            <Link href="/my-tokens" className="font-semibold text-[#0A7D8C] hover:text-[#172C83]">
+              Open My Appointments
+            </Link>
+          </span>
+        ) : (
+          <span>
+            Have a patient account?{' '}
+            <Link href="/patient-login" className="font-semibold text-[#315CEB] hover:text-[#172C83]">
+              Sign in as Patient
+            </Link>
+          </span>
+        )
       }
     >
       <div className="space-y-4">
+        {signedInPatient && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3.5 py-3 text-left"
+            data-testid="guest-booking-signed-in-banner"
+          >
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0A7D8C]" />
+              <div className="text-xs">
+                <div className="font-bold text-[#103948]">
+                  Welcome back, {signedInPatient.fullName}
+                </div>
+                <div className="text-[11px] text-[#4E6E78]">
+                  {signedInPatient.phone} · Instant 1-tap booking active
+                </div>
+              </div>
+            </div>
+            <Link
+              href="/my-tokens"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-opacity hover:opacity-95"
+              data-testid="link-guest-booking-my-appointments"
+            >
+              <Ticket className="h-3.5 w-3.5" />
+              My Appointments
+            </Link>
+          </div>
+        )}
         <div className="space-y-1.5">
           <Label htmlFor="guest-clinic-search" className="text-[13px] font-semibold text-[#172B4D]">
             Find a clinic by name or city

@@ -44,8 +44,22 @@ export interface GuestOtpVerifyResponse {
   phone: string;
   verificationToken: string;
   expiresInSeconds: number;
+  signedIn?: boolean;
+  accountCreated?: boolean;
+  patient?: PatientAccount | null;
+  csrfToken?: string | null;
+  sessionExpiresAt?: string | null;
   message: string;
 }
+
+export interface PatientBookingSummary {
+  total: number;
+  booked: number;
+  visited: number;
+  cancelledOrMissed: number;
+}
+
+export type PatientBookingScope = 'all' | 'upcoming' | 'visited' | 'cancelled' | 'past';
 
 export interface PublicClinicListItem {
   id: string;
@@ -215,11 +229,22 @@ export interface CreateSlotBookingPayload {
   slotId: string;
   patientName?: string | null;
   patientPhone?: string | null;
+  patientEmail?: string | null;
   patientAge?: number | null;
   patientGender?: string | null;
   notes?: string | null;
   guestVerificationToken?: string | null;
   bookingSource?: 'qr_guest' | 'qr_patient' | 'portal_guest';
+}
+
+export interface CreateSlotBookingResponse {
+  booking: QueueBookingItem;
+  message: string;
+  patient?: PatientAccount;
+  signedIn?: boolean;
+  accountCreated?: boolean;
+  csrfToken?: string | null;
+  sessionExpiresAt?: string | null;
 }
 
 export class PatientApiError extends Error {
@@ -310,11 +335,12 @@ export const patientApi = {
       method: 'POST',
     }),
 
-  listMyBookings: (scope: 'upcoming' | 'past' | 'all' = 'all') =>
+  listMyBookings: (scope: PatientBookingScope = 'all') =>
     patientFetch<{
       patient: PatientAccount;
       bookings: QueueBookingItem[];
       totalCount: number;
+      summary: PatientBookingSummary;
     }>(`/bookings?scope=${scope}`),
 
   cancelMyBooking: (bookingId: string) =>
@@ -359,7 +385,7 @@ export const patientApi = {
   },
 
   createBooking: (slug: string, doctorId: string, payload: CreateSlotBookingPayload) =>
-    patientFetch<{ booking: QueueBookingItem; message: string }>(
+    patientFetch<CreateSlotBookingResponse>(
       `/public/${encodeURIComponent(slug)}/doctors/${encodeURIComponent(doctorId)}/book`,
       {
         method: 'POST',

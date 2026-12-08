@@ -20,6 +20,7 @@ from app.services.patient_booking_service import (
     cancel_patient_booking,
     create_slot_booking,
     get_doctor_booking_availability,
+    get_patient_booking_summary,
     list_patient_bookings,
     revoke_patient_session,
     search_public_clinics,
@@ -70,6 +71,7 @@ class CreateSlotBookingInput(BaseModel):
     slotId: str = Field(..., min_length=1, max_length=64)
     patientName: str | None = Field(default=None, max_length=160)
     patientPhone: str | None = Field(default=None, max_length=24)
+    patientEmail: str | None = Field(default=None, max_length=255)
     patientAge: int | None = Field(default=None, ge=0, le=120)
     patientGender: str | None = Field(default=None, max_length=24)
     notes: str | None = Field(default=None, max_length=500)
@@ -277,15 +279,17 @@ def patient_logout(
 
 @router.get("/bookings")
 def get_my_bookings(
-    scope: Literal["upcoming", "past", "all"] = Query(default="all"),
+    scope: Literal["upcoming", "visited", "cancelled", "past", "all"] = Query(default="all"),
     ctx: PatientAuthContext = Depends(require_patient_session),
     db: Session = Depends(get_db),
 ) -> dict:
     bookings = list_patient_bookings(db, patient=ctx.patient, scope=scope)
+    summary = get_patient_booking_summary(db, patient=ctx.patient)
     return {
         "patient": serialize_patient(ctx.patient),
         "bookings": bookings,
         "totalCount": len(bookings),
+        "summary": summary,
     }
 
 
@@ -329,11 +333,12 @@ def guest_send_otp(
 def guest_verify_otp(
     payload: GuestOtpVerifyInput,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ):
     metadata = extract_client_metadata(request)
     try:
-        return verify_guest_booking_otp(
+        result, _patient, session, raw_token = verify_guest_booking_otp(
             db,
             challenge_id=payload.challengeId,
             otp=payload.otp,
@@ -341,6 +346,16 @@ def guest_verify_otp(
         )
     except PatientBookingError as exc:
         return _error_response(exc)
+
+    if session is not None and raw_token is not None:
+        _set_patient_cookies(
+            response,
+            request=request,
+            raw_token=raw_token,
+            csrf_token=session.csrf_token,
+            remember_me=True,
+        )
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -383,11 +398,14 @@ def public_create_slot_booking(
     slug: str,
     doctor_id: str,
     payload: CreateSlotBookingInput,
+    request: Request,
+    response: Response,
     patient_ctx: PatientAuthContext | None = Depends(optional_patient_session),
     db: Session = Depends(get_db),
 ):
+    metadata = extract_client_metadata(request)
     try:
-        booking = create_slot_booking(
+        booking, provisioned_patient, created_session, raw_token, account_created = create_slot_booking(
             db,
             slug=slug,
             doctor_id=doctor_id,
@@ -396,16 +414,38 @@ def public_create_slot_booking(
             slot_id_raw=payload.slotId,
             patient_name_raw=payload.patientName,
             patient_phone_raw=payload.patientPhone,
+            patient_email_raw=payload.patientEmail,
             patient_age=payload.patientAge,
             patient_gender=payload.patientGender,
             notes=payload.notes,
             guest_verification_token=payload.guestVerificationToken,
             signed_in_patient=patient_ctx.patient if patient_ctx else None,
             booking_source_hint=payload.bookingSource,
+            metadata=metadata,
         )
-        return {
-            "booking": booking,
-            "message": f"Token {booking['tokenCode']} confirmed.",
-        }
     except PatientBookingError as exc:
         return _error_response(exc)
+
+    if created_session is not None and raw_token is not None:
+        _set_patient_cookies(
+            response,
+            request=request,
+            raw_token=raw_token,
+            csrf_token=created_session.csrf_token,
+            remember_me=True,
+        )
+
+    body: dict = {
+        "booking": booking,
+        "message": f"Token {booking['tokenCode']} confirmed.",
+    }
+    if provisioned_patient is not None:
+        body["patient"] = serialize_patient(provisioned_patient)
+        body["signedIn"] = True
+        body["accountCreated"] = account_created
+        if created_session is not None:
+            body["csrfToken"] = created_session.csrf_token
+            body["sessionExpiresAt"] = (
+                created_session.expires_at.isoformat() if created_session.expires_at else None
+            )
+    return body
