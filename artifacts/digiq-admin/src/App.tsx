@@ -29,6 +29,8 @@ import ModuleShellPage from '@/pages/module-shell';
 import ClinicPortalPage from '@/pages/clinic-portal';
 import PublicClinicPage from '@/pages/public-clinic';
 
+import ClinicsPage from '@/pages/clinics';
+
 const PUBLIC_PATHS = new Set([
   '/',
   '/admin',
@@ -52,7 +54,7 @@ const queryClient = new QueryClient({
   },
 });
 
-const MODULES = ['/clinics', '/doctors', '/patients', '/appointments', '/qr-management', '/queue-management', '/notifications', '/reports-analytics'];
+const MODULES = ['/doctors', '/patients', '/appointments', '/qr-management', '/queue-management', '/notifications', '/reports-analytics'];
 
 function UnauthorizedWatcher() {
   const [location, setLocation] = useLocation();
@@ -85,6 +87,7 @@ function Router() {
           <ProtectedShell>
             <Switch>
               <Route path="/dashboard" component={DashboardPage} />
+              <Route path="/clinics" component={ClinicsPage} />
               <Route path="/sessions" component={SessionsPage} />
               <Route path="/audit-logs" component={AuditLogsPage} />
               <Route path="/admin-users" component={AdminUsersPage} />
