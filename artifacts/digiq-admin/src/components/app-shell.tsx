@@ -391,9 +391,9 @@ function HeaderUserMenu({ admin }: { admin: CurrentAdminResponse }) {
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild className="rounded-lg">
-              <Link href="/settings" data-testid="menu-settings">
-                <Settings className="mr-2 h-4 w-4 text-[#718096]" />
-                Security Settings
+              <Link href="/communication-settings" data-testid="menu-communication-settings">
+                <Radio className="mr-2 h-4 w-4 text-[#315CEB]" />
+                Communication Settings
               </Link>
             </DropdownMenuItem>
             <DropdownMenuSeparator />

@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import settings
-from app.routers import admin_users, audit, auth, dashboard, health, sessions
+from app.routers import admin_users, audit, auth, communication_settings, dashboard, health, sessions
 
 logging.basicConfig(
     level=logging.INFO,
@@ -81,3 +81,4 @@ app.include_router(dashboard.router, prefix=API_PREFIX)
 app.include_router(sessions.router, prefix=API_PREFIX)
 app.include_router(audit.router, prefix=API_PREFIX)
 app.include_router(admin_users.router, prefix=API_PREFIX)
+app.include_router(communication_settings.router, prefix=API_PREFIX)

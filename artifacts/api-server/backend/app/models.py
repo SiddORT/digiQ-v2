@@ -157,3 +157,25 @@ class AdminAuditLog(Base):
     )
 
     admin_user: Mapped["AdminUser | None"] = relationship("AdminUser", back_populates="audit_logs")
+
+
+class CommunicationChannelSetting(Base):
+    __tablename__ = "communication_channel_settings"
+    __table_args__ = (
+        CheckConstraint("channel IN ('sms', 'waba', 'smtp')", name="ck_comm_channel_settings_channel"),
+    )
+
+    channel: Mapped[str] = mapped_column(String(16), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    config_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    secret_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    updated_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
