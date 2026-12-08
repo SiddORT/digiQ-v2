@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  Building2,
   CalendarOff,
   Clock,
   Loader2,
@@ -16,6 +17,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { clinicApi, type ClinicDoctor } from '@/lib/clinic-api';
 import {
@@ -31,6 +39,8 @@ interface DoctorUnavailabilityDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDoctorUpdated: (updated: ClinicDoctor) => void;
+  lockedBranchId?: string | null;
+  lockedBranchName?: string | null;
 }
 
 export function DoctorUnavailabilityDialog({
@@ -38,8 +48,11 @@ export function DoctorUnavailabilityDialog({
   open,
   onOpenChange,
   onDoctorUpdated,
+  lockedBranchId = null,
+  lockedBranchName = null,
 }: DoctorUnavailabilityDialogProps) {
   const { toast } = useToast();
+  const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIsoLocal());
   const [mode, setMode] = useState<'full_day' | 'slots'>('full_day');
   const [selectedSlotIds, setSelectedSlotIds] = useState<string[]>([]);
@@ -48,6 +61,8 @@ export function DoctorUnavailabilityDialog({
   const [saving, setSaving] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
 
+  const mappings = doctor?.branchMappings ?? [];
+
   useEffect(() => {
     if (open) {
       setSelectedDate(getTodayIsoLocal());
@@ -55,8 +70,22 @@ export function DoctorUnavailabilityDialog({
       setSelectedSlotIds([]);
       setReason('');
       setFormError(null);
+      if (lockedBranchId) {
+        setSelectedBranchId(lockedBranchId);
+      } else if (doctor?.branchMappings && doctor.branchMappings.length > 0) {
+        setSelectedBranchId(doctor.branchMappings[0].branchId);
+      } else {
+        setSelectedBranchId('');
+      }
     }
-  }, [open, doctor?.id]);
+  }, [open, doctor?.id, lockedBranchId]);
+
+  const effectiveBranchId = lockedBranchId || selectedBranchId || null;
+
+  const activeMapping = useMemo(() => {
+    if (!effectiveBranchId) return null;
+    return mappings.find((m) => m.branchId === effectiveBranchId) ?? null;
+  }, [mappings, effectiveBranchId]);
 
   const selectedDayOfWeek = useMemo(
     () => getDayOfWeekFromIsoDate(selectedDate),
@@ -65,13 +94,20 @@ export function DoctorUnavailabilityDialog({
 
   const slotsForSelectedDate = useMemo(() => {
     if (!doctor || !selectedDayOfWeek) return [];
-    return (doctor.slots || []).filter((s) => s.dayOfWeek === selectedDayOfWeek);
-  }, [doctor, selectedDayOfWeek]);
+    const sourceSlots = activeMapping ? activeMapping.slots : doctor.slots || [];
+    return sourceSlots.filter((s) => s.dayOfWeek === selectedDayOfWeek);
+  }, [doctor, activeMapping, selectedDayOfWeek]);
 
-  // Reset selected slots when date changes
+  const visibleUnavailabilities = useMemo(() => {
+    if (!doctor) return [];
+    if (activeMapping) return activeMapping.upcomingUnavailabilities || [];
+    return doctor.upcomingUnavailabilities || [];
+  }, [doctor, activeMapping]);
+
+  // Reset selected slots when date or branch changes
   useEffect(() => {
     setSelectedSlotIds([]);
-  }, [selectedDate]);
+  }, [selectedDate, effectiveBranchId]);
 
   function toggleSlotId(slotId: string) {
     setSelectedSlotIds((prev) =>
@@ -100,6 +136,7 @@ export function DoctorUnavailabilityDialog({
         isFullDay: mode === 'full_day',
         slotIds: mode === 'slots' ? selectedSlotIds : [],
         reason: reason.trim() || null,
+        branchId: effectiveBranchId,
       });
       onDoctorUpdated(res.doctor);
       setReason('');
@@ -170,6 +207,38 @@ export function DoctorUnavailabilityDialog({
               <span>{formError}</span>
             </div>
           )}
+
+          {lockedBranchId && lockedBranchName ? (
+            <div className="flex items-center gap-2 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 py-2 text-xs font-semibold text-[#172C83]">
+              <Building2 className="h-3.5 w-3.5 text-[#315CEB]" />
+              <span>Clinic: {lockedBranchName}</span>
+            </div>
+          ) : mappings.length > 0 ? (
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-[#172B4D]">
+                Clinic / Branch <span className="text-red-500">*</span>
+              </Label>
+              <Select
+                value={effectiveBranchId || ''}
+                onValueChange={setSelectedBranchId}
+              >
+                <SelectTrigger
+                  className="h-10 rounded-xl"
+                  data-testid="select-unavailability-branch"
+                >
+                  <SelectValue placeholder="Choose clinic" />
+                </SelectTrigger>
+                <SelectContent>
+                  {mappings.map((m) => (
+                    <SelectItem key={m.branchId} value={m.branchId}>
+                      {m.branchName}
+                      {m.city ? ` · ${m.city}` : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -298,20 +367,21 @@ export function DoctorUnavailabilityDialog({
         <div className="mt-2 border-t border-[#E6ECF7] pt-4">
           <div className="mb-2.5 flex items-center justify-between">
             <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#4A5975]">
-              Upcoming Unavailable Dates ({doctor.upcomingUnavailabilities?.length ?? 0})
+              Upcoming Unavailable Dates
+              {activeMapping ? ` — ${activeMapping.branchName}` : ''} ({visibleUnavailabilities.length})
             </h4>
           </div>
 
-          {!doctor.upcomingUnavailabilities || doctor.upcomingUnavailabilities.length === 0 ? (
+          {visibleUnavailabilities.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#D8E2F2] bg-[#F8FAFE] px-4 py-5 text-center text-xs text-[#718096]">
-              No upcoming unavailability dates marked for this doctor.
+              No upcoming unavailability dates marked{activeMapping ? ` for ${activeMapping.branchName}` : ' for this doctor'}.
             </div>
           ) : (
             <div
               className="max-h-52 space-y-2 overflow-y-auto pr-1"
               data-testid="list-doctor-unavailabilities"
             >
-              {doctor.upcomingUnavailabilities.map((entry) => (
+              {visibleUnavailabilities.map((entry) => (
                 <div
                   key={entry.id}
                   className="flex items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-rose-50/40 px-3 py-2.5"

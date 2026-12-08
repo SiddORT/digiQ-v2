@@ -21,8 +21,32 @@ export interface ClinicProfile {
   lastLoginAt: string | null;
 }
 
+export interface ClinicBranchSummary {
+  id: string;
+  clinicId: string;
+  branchName: string;
+  branchCode: string | null;
+  loginId: string | null;
+  loginEnabled: boolean;
+  hasPassword: boolean;
+  phone: string | null;
+  email: string | null;
+  pincode: string;
+  country: string;
+  state: string;
+  city: string;
+  addressLine1: string;
+  addressLine2: string | null;
+  isPrimary: boolean;
+  status: 'active' | 'inactive';
+  lastLoginAt: string | null;
+  credentialsSentAt: string | null;
+}
+
 export interface ClinicLoginResponse {
   clinic: ClinicProfile;
+  sessionScope?: 'clinic' | 'branch';
+  branch?: ClinicBranchSummary | null;
   sessionId: string;
   csrfToken: string;
   message: string;
@@ -30,6 +54,8 @@ export interface ClinicLoginResponse {
 
 export interface CurrentClinicResponse {
   clinic: ClinicProfile;
+  sessionScope?: 'clinic' | 'branch';
+  branch?: ClinicBranchSummary | null;
   currentSessionId: string;
   csrfToken: string;
   sessionExpiresAt: string;

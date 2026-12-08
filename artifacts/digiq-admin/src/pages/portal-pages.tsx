@@ -669,7 +669,7 @@ export function ClinicLoginPage() {
         view === 'forgot'
           ? 'Recover access using your registered email address or a 6-digit SMS verification OTP.'
           : authMode === 'password'
-            ? 'Sign in with your registered mobile number or email to manage doctors, branches, and your clinic QR code.'
+            ? 'Sign in with your registered mobile number, email, or individual Clinic ID to manage doctors, slots, and QR codes.'
             : 'Sign in quickly with a one-time 6-digit SMS code sent to your registered mobile number.'
       }
       mobileHeroBadge={
@@ -797,7 +797,7 @@ export function ClinicLoginPage() {
         <form onSubmit={onPasswordSubmit} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="clinic-identifier" className="text-[13px] font-semibold text-[#172B4D]">
-              Mobile number or email
+              Mobile number, email, or Clinic ID
             </Label>
             <div className="relative">
               <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
@@ -811,7 +811,7 @@ export function ClinicLoginPage() {
                   setIdentifier(e.target.value);
                   if (loginMutation.isError) loginMutation.reset();
                 }}
-                placeholder="+91 98765 43210 or desk@yourclinic.in"
+                placeholder="+91 98765 43210, desk@clinic.in, or APEX-IND-01"
                 className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10"
                 data-testid="input-clinic-identifier"
               />

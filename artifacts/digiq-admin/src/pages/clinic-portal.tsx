@@ -7,10 +7,14 @@ import {
   CalendarOff,
   CheckCircle2,
   Clock,
+  Copy,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
   IndianRupee,
+  KeyRound,
   Loader2,
   LogOut,
   Mail,
@@ -19,7 +23,10 @@ import {
   Phone,
   Plus,
   QrCode,
+  RefreshCw,
   Search,
+  Send,
+  ShieldCheck,
   Star,
   Stethoscope,
   Trash2,
@@ -61,6 +68,7 @@ import {
   type ClinicBranch,
   type ClinicDoctor,
   type ClinicMeResponse,
+  type DoctorBranchMappingPayload,
   type DoctorPayload,
 } from '@/lib/clinic-api';
 import {
@@ -102,6 +110,8 @@ interface DoctorFormState {
   branchId: string;
   status: 'active' | 'inactive';
   slots: EditableSlot[];
+  mappedBranchIds: string[];
+  branchSlots: Record<string, EditableSlot[]>;
 }
 
 const EMPTY_DOCTOR_FORM: DoctorFormState = {
@@ -118,7 +128,53 @@ const EMPTY_DOCTOR_FORM: DoctorFormState = {
   branchId: 'none',
   status: 'active',
   slots: [],
+  mappedBranchIds: [],
+  branchSlots: {},
 };
+
+interface BranchCredentialsFormState {
+  loginId: string;
+  password: string;
+  loginEnabled: boolean;
+  sendEmail: boolean;
+  recipientEmail: string;
+}
+
+function generateStrongPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '@#$!%*';
+  const all = upper + lower + digits + symbols;
+  const pick = (charset: string): string => {
+    const buf = new Uint32Array(1);
+    window.crypto.getRandomValues(buf);
+    return charset[buf[0] % charset.length];
+  };
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  for (let i = 0; i < 8; i++) {
+    chars.push(pick(all));
+  }
+  const shuffleBuf = new Uint32Array(chars.length);
+  window.crypto.getRandomValues(shuffleBuf);
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = shuffleBuf[i] % (i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+function suggestLoginId(clinicSlug: string, branch: ClinicBranch): string {
+  if (branch.loginId) return branch.loginId;
+  if (branch.branchCode) return branch.branchCode.toUpperCase().replace(/[^A-Z0-9_-]/g, '-');
+  const prefix = clinicSlug.split('-')[0].slice(0, 6).toUpperCase() || 'CLINIC';
+  const suffix = branch.branchName
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 8)
+    .toUpperCase();
+  return `${prefix}-${suffix || '01'}`;
+}
 
 interface BranchFormState {
   branchName: string;
@@ -173,6 +229,7 @@ export default function ClinicPortalPage() {
   const [doctorDialogOpen, setDoctorDialogOpen] = useState(false);
   const [editingDoctor, setEditingDoctor] = useState<ClinicDoctor | null>(null);
   const [doctorForm, setDoctorForm] = useState<DoctorFormState>(EMPTY_DOCTOR_FORM);
+  const [activeMappingBranchId, setActiveMappingBranchId] = useState<string>('');
   const [doctorFormError, setDoctorFormError] = useState<string | null>(null);
   const [savingDoctor, setSavingDoctor] = useState(false);
   const [deletingDoctorId, setDeletingDoctorId] = useState<string | null>(null);
@@ -189,6 +246,20 @@ export default function ClinicPortalPage() {
   const [branchFormError, setBranchFormError] = useState<string | null>(null);
   const [savingBranch, setSavingBranch] = useState(false);
   const [deletingBranchId, setDeletingBranchId] = useState<string | null>(null);
+
+  // Branch Credentials modal state
+  const [credsBranch, setCredsBranch] = useState<ClinicBranch | null>(null);
+  const [credsForm, setCredsForm] = useState<BranchCredentialsFormState>({
+    loginId: '',
+    password: '',
+    loginEnabled: true,
+    sendEmail: true,
+    recipientEmail: '',
+  });
+  const [showCredsPassword, setShowCredsPassword] = useState(false);
+  const [credsError, setCredsError] = useState<string | null>(null);
+  const [savingCreds, setSavingCreds] = useState(false);
+  const [copiedCreds, setCopiedCreds] = useState(false);
 
   // Branch pincode lookup state
   const [pincodeLoading, setPincodeLoading] = useState(false);
@@ -317,16 +388,26 @@ export default function ClinicPortalPage() {
     return doctors.filter((doc) => {
       if (doctorStatusFilter !== 'all' && doc.status !== doctorStatusFilter) return false;
       if (doctorBranchFilter !== 'all') {
-        if (doctorBranchFilter === 'unassigned' && doc.branchId !== null) return false;
-        if (doctorBranchFilter !== 'unassigned' && doc.branchId !== doctorBranchFilter) return false;
+        const mappedIds = (doc.branchMappings || []).map((m) => m.branchId);
+        if (doctorBranchFilter === 'unassigned') {
+          if (mappedIds.length > 0 || doc.branchId !== null) return false;
+        } else {
+          const matchesMapping = mappedIds.includes(doctorBranchFilter);
+          const matchesPrimary = doc.branchId === doctorBranchFilter;
+          if (!matchesMapping && !matchesPrimary) return false;
+        }
       }
       if (!q) return true;
+      const mappedNames = (doc.branchMappings || [])
+        .map((m) => m.branchName.toLowerCase())
+        .join(' ');
       return (
         doc.fullName.toLowerCase().includes(q) ||
         doc.specialization.toLowerCase().includes(q) ||
         (doc.qualification || '').toLowerCase().includes(q) ||
         (doc.registrationNumber || '').toLowerCase().includes(q) ||
-        (doc.branchName || '').toLowerCase().includes(q)
+        (doc.branchName || '').toLowerCase().includes(q) ||
+        mappedNames.includes(q)
       );
     });
   }, [doctors, doctorSearch, doctorStatusFilter, doctorBranchFilter]);
@@ -363,13 +444,23 @@ export default function ClinicPortalPage() {
 
   function openAddDoctor() {
     setEditingDoctor(null);
+    const defaultBranchId =
+      me?.clinic.clinicType === 'group' && branches.length > 0
+        ? (branches.find((b) => b.isPrimary)?.id ?? branches[0].id)
+        : 'none';
+    const initialMappedIds =
+      me?.clinic.clinicType === 'group' && defaultBranchId !== 'none' ? [defaultBranchId] : [];
+    const initialBranchSlots: Record<string, EditableSlot[]> = {};
+    for (const bid of initialMappedIds) {
+      initialBranchSlots[bid] = [];
+    }
+    setActiveMappingBranchId(initialMappedIds[0] || '');
     setDoctorForm({
       ...EMPTY_DOCTOR_FORM,
-      branchId:
-        me?.clinic.clinicType === 'group' && branches.length > 0
-          ? (branches.find((b) => b.isPrimary)?.id ?? branches[0].id)
-          : 'none',
+      branchId: defaultBranchId,
       slots: [],
+      mappedBranchIds: initialMappedIds,
+      branchSlots: initialBranchSlots,
     });
     setDoctorFormError(null);
     setDoctorDialogOpen(true);
@@ -395,6 +486,26 @@ export default function ClinicPortalPage() {
             label: 'OPD',
           }));
 
+    const mappedBranchIds: string[] = [];
+    const branchSlots: Record<string, EditableSlot[]> = {};
+    if (doc.branchMappings && doc.branchMappings.length > 0) {
+      for (const m of doc.branchMappings) {
+        mappedBranchIds.push(m.branchId);
+        branchSlots[m.branchId] = (m.slots || []).map((s) => ({
+          clientKey: s.id,
+          id: s.id,
+          dayOfWeek: s.dayOfWeek,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          label: s.label || '',
+        }));
+      }
+    } else if (doc.branchId) {
+      mappedBranchIds.push(doc.branchId);
+      branchSlots[doc.branchId] = editableSlots;
+    }
+
+    setActiveMappingBranchId(mappedBranchIds[0] || '');
     setDoctorForm({
       fullName: doc.fullName,
       specialization: doc.specialization,
@@ -410,14 +521,89 @@ export default function ClinicPortalPage() {
       branchId: doc.branchId || 'none',
       status: doc.status,
       slots: editableSlots,
+      mappedBranchIds,
+      branchSlots,
     });
     setDoctorFormError(null);
     setDoctorDialogOpen(true);
   }
 
+  function toggleDoctorBranchMapping(branchId: string) {
+    setDoctorForm((prev) => {
+      const exists = prev.mappedBranchIds.includes(branchId);
+      if (exists) {
+        const nextIds = prev.mappedBranchIds.filter((id) => id !== branchId);
+        const nextBranchSlots = { ...prev.branchSlots };
+        delete nextBranchSlots[branchId];
+        if (activeMappingBranchId === branchId) {
+          setActiveMappingBranchId(nextIds[0] || '');
+        }
+        return {
+          ...prev,
+          mappedBranchIds: nextIds,
+          branchSlots: nextBranchSlots,
+        };
+      }
+      const nextIds = [...prev.mappedBranchIds, branchId];
+      const nextBranchSlots = {
+        ...prev.branchSlots,
+        [branchId]: prev.branchSlots[branchId] || [],
+      };
+      setActiveMappingBranchId(branchId);
+      return {
+        ...prev,
+        mappedBranchIds: nextIds,
+        branchSlots: nextBranchSlots,
+      };
+    });
+  }
+
   async function handleSaveDoctor(e: FormEvent) {
     e.preventDefault();
     setDoctorFormError(null);
+
+    const inBranchSession = me?.sessionScope === 'branch' && Boolean(me?.branch);
+    const inGroupMappingMode =
+      !inBranchSession && me?.clinic.clinicType === 'group' && branches.length > 0;
+
+    if (inBranchSession && editingDoctor && me?.branch) {
+      for (const slot of doctorForm.slots) {
+        if (!slot.startTime || !slot.endTime || slot.endTime <= slot.startTime) {
+          setDoctorFormError(
+            `End time must be later than start time for ${slot.dayOfWeek} (${slot.startTime || '--'} - ${slot.endTime || '--'}).`,
+          );
+          return;
+        }
+      }
+      setSavingDoctor(true);
+      try {
+        await clinicApi.upsertDoctorBranchMapping(editingDoctor.id, me.branch.id, {
+          branchId: me.branch.id,
+          status: 'active',
+          slots: doctorForm.slots.map((s) => ({
+            id: s.id || null,
+            dayOfWeek: s.dayOfWeek,
+            startTime: s.startTime,
+            endTime: s.endTime,
+            label: s.label?.trim() || null,
+          })),
+        });
+        toast({
+          title: 'Clinic schedule updated',
+          description: `${editingDoctor.fullName}'s slots at ${me.branch.branchName} have been updated.`,
+        });
+        setDoctorDialogOpen(false);
+        await loadDoctors();
+      } catch (err) {
+        setDoctorFormError(
+          err instanceof Error ? err.message : 'Could not save clinic schedule.',
+        );
+      } finally {
+        setSavingDoctor(false);
+      }
+      return;
+    }
+
     if (doctorForm.fullName.trim().length < 2) {
       setDoctorFormError('Doctor full name is required (at least 2 characters).');
       return;
@@ -427,12 +613,40 @@ export default function ClinicPortalPage() {
       return;
     }
 
-    for (const slot of doctorForm.slots) {
-      if (!slot.startTime || !slot.endTime || slot.endTime <= slot.startTime) {
-        setDoctorFormError(
-          `End time must be later than start time for ${slot.dayOfWeek} (${slot.startTime || '--'} - ${slot.endTime || '--'}).`,
-        );
-        return;
+    let branchMappingsPayload: DoctorBranchMappingPayload[] | null = null;
+    if (inGroupMappingMode) {
+      branchMappingsPayload = [];
+      for (const bid of doctorForm.mappedBranchIds) {
+        const bSlots = doctorForm.branchSlots[bid] || [];
+        const bName = branches.find((b) => b.id === bid)?.branchName || 'selected clinic';
+        for (const slot of bSlots) {
+          if (!slot.startTime || !slot.endTime || slot.endTime <= slot.startTime) {
+            setDoctorFormError(
+              `End time must be later than start time for ${bName} on ${slot.dayOfWeek}.`,
+            );
+            return;
+          }
+        }
+        branchMappingsPayload.push({
+          branchId: bid,
+          status: 'active',
+          slots: bSlots.map((s) => ({
+            id: s.id || null,
+            dayOfWeek: s.dayOfWeek,
+            startTime: s.startTime,
+            endTime: s.endTime,
+            label: s.label?.trim() || null,
+          })),
+        });
+      }
+    } else {
+      for (const slot of doctorForm.slots) {
+        if (!slot.startTime || !slot.endTime || slot.endTime <= slot.startTime) {
+          setDoctorFormError(
+            `End time must be later than start time for ${slot.dayOfWeek} (${slot.startTime || '--'} - ${slot.endTime || '--'}).`,
+          );
+          return;
+        }
       }
     }
 
@@ -453,15 +667,22 @@ export default function ClinicPortalPage() {
         ? Number(doctorForm.avgConsultationMinutes)
         : 15,
       bio: doctorForm.bio.trim() || null,
-      branchId: doctorForm.branchId !== 'none' ? doctorForm.branchId : null,
+      branchId: inGroupMappingMode
+        ? (doctorForm.mappedBranchIds[0] ?? null)
+        : doctorForm.branchId !== 'none'
+          ? doctorForm.branchId
+          : null,
       status: doctorForm.status,
-      slots: doctorForm.slots.map((s) => ({
-        id: s.id || null,
-        dayOfWeek: s.dayOfWeek,
-        startTime: s.startTime,
-        endTime: s.endTime,
-        label: s.label?.trim() || null,
-      })),
+      slots: inGroupMappingMode
+        ? null
+        : doctorForm.slots.map((s) => ({
+            id: s.id || null,
+            dayOfWeek: s.dayOfWeek,
+            startTime: s.startTime,
+            endTime: s.endTime,
+            label: s.label?.trim() || null,
+          })),
+      branchMappings: branchMappingsPayload,
     };
 
     setSavingDoctor(true);
@@ -661,6 +882,106 @@ export default function ClinicPortalPage() {
     }
   }
 
+  function openBranchCredentials(branch: ClinicBranch) {
+    setCredsBranch(branch);
+    setCredsForm({
+      loginId: suggestLoginId(me?.clinic.slug || 'clinic', branch),
+      password: branch.hasPassword ? '' : generateStrongPassword(),
+      loginEnabled: branch.hasPassword ? branch.loginEnabled : true,
+      sendEmail: Boolean(branch.email || me?.clinic.email),
+      recipientEmail: branch.email || me?.clinic.email || '',
+    });
+    setShowCredsPassword(true);
+    setCredsError(null);
+    setCopiedCreds(false);
+  }
+
+  async function handleSaveBranchCredentials(e: FormEvent) {
+    e.preventDefault();
+    if (!credsBranch) return;
+    setCredsError(null);
+
+    const cleanLoginId = credsForm.loginId.trim().toUpperCase();
+    if (cleanLoginId.length < 3) {
+      setCredsError('Clinic ID must be at least 3 characters (letters, numbers, -, _).');
+      return;
+    }
+    if (!credsBranch.hasPassword && credsForm.password.trim().length < 8) {
+      setCredsError('Please set a predefined password of at least 8 characters.');
+      return;
+    }
+    if (credsForm.password.trim() && credsForm.password.trim().length < 8) {
+      setCredsError('Password must be at least 8 characters.');
+      return;
+    }
+    if (credsForm.sendEmail && !credsForm.recipientEmail.trim()) {
+      setCredsError('Enter a recipient email address to send login credentials.');
+      return;
+    }
+    if (credsForm.sendEmail && !credsForm.password.trim()) {
+      setCredsError('Enter a new predefined password when emailing credentials.');
+      return;
+    }
+
+    setSavingCreds(true);
+    try {
+      const res = await clinicApi.configureBranchCredentials(credsBranch.id, {
+        loginId: cleanLoginId,
+        password: credsForm.password.trim() || null,
+        loginEnabled: credsForm.loginEnabled,
+        sendEmail: credsForm.sendEmail,
+        recipientEmail: credsForm.sendEmail ? credsForm.recipientEmail.trim() : null,
+      });
+      await loadBranches();
+      if (credsForm.sendEmail) {
+        if (res.emailSent) {
+          toast({
+            title: 'Credentials saved & emailed',
+            description: `Login credentials for ${credsBranch.branchName} (${cleanLoginId}) were emailed to ${res.recipientEmail}.`,
+          });
+        } else {
+          toast({
+            variant: 'destructive',
+            title: 'Credentials saved, email failed',
+            description:
+              res.emailError ||
+              'Login credentials were saved, but the email could not be delivered. Check SMTP settings.',
+          });
+        }
+      } else {
+        toast({
+          title: 'Clinic login saved',
+          description: `${credsBranch.branchName} can now sign in with Clinic ID ${cleanLoginId}.`,
+        });
+      }
+      setCredsBranch(null);
+    } catch (err) {
+      setCredsError(
+        err instanceof Error ? err.message : 'Could not save clinic login credentials.',
+      );
+    } finally {
+      setSavingCreds(false);
+    }
+  }
+
+  async function handleCopyCredentials() {
+    if (!credsBranch) return;
+    const loginUrl = `${window.location.origin}${import.meta.env.BASE_URL}clinic-login`;
+    const lines = [
+      `Clinic: ${credsBranch.branchName}`,
+      `Login URL: ${loginUrl}`,
+      `Clinic ID: ${credsForm.loginId.trim().toUpperCase()}`,
+      ...(credsForm.password.trim() ? [`Password: ${credsForm.password.trim()}`] : []),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedCreds(true);
+      setTimeout(() => setCopiedCreds(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
   async function handleSignOut() {
     setSigningOut(true);
     try {
@@ -688,49 +1009,75 @@ export default function ClinicPortalPage() {
 
   const { clinic } = me;
   const isGroup = clinic.clinicType === 'group';
+  const isBranchSession = me.sessionScope === 'branch' && Boolean(me.branch);
+  const scopedBranch = isBranchSession ? me.branch : null;
+  const publicPageHref = scopedBranch
+    ? `${import.meta.env.BASE_URL}c/${clinic.slug}?branch=${encodeURIComponent(scopedBranch.id)}`
+    : `${import.meta.env.BASE_URL}c/${clinic.slug}`;
 
-  const onboardingSteps = [
-    {
-      key: 'registered',
-      label: 'Clinic account verified',
-      done: true,
-      action: null,
-    },
-    ...(isGroup
-      ? [
-          {
-            key: 'branches',
-            label:
-              branches.length > 0
-                ? `${branches.length} branch${branches.length === 1 ? '' : 'es'} added`
-                : 'Add your first branch & address',
-            done: branches.length > 0,
-            action: () => {
-              setActiveTab('branches');
-              openAddBranch();
-            },
+  const onboardingSteps = isBranchSession
+    ? [
+        {
+          key: 'branch-login',
+          label: `Signed in as ${scopedBranch?.loginId || scopedBranch?.branchName}`,
+          done: true,
+          action: null,
+        },
+        {
+          key: 'doctors',
+          label: `${doctors.length} mapped doctor${doctors.length === 1 ? '' : 's'}`,
+          done: doctors.length > 0,
+          action: () => setActiveTab('doctors'),
+        },
+        {
+          key: 'qr',
+          label: 'Download clinic & doctor QR codes',
+          done: doctors.length > 0,
+          action: () => setActiveTab('qr'),
+        },
+      ]
+    : [
+        {
+          key: 'registered',
+          label: 'Clinic account verified',
+          done: true,
+          action: null,
+        },
+        ...(isGroup
+          ? [
+              {
+                key: 'branches',
+                label:
+                  branches.length > 0
+                    ? `${branches.length} branch${branches.length === 1 ? '' : 'es'} added`
+                    : 'Add your first branch & address',
+                done: branches.length > 0,
+                action: () => {
+                  setActiveTab('branches');
+                  openAddBranch();
+                },
+              },
+            ]
+          : []),
+        {
+          key: 'doctors',
+          label:
+            doctors.length > 0
+              ? `${doctors.length} doctor${doctors.length === 1 ? '' : 's'} onboarded`
+              : 'Add your doctors',
+          done: doctors.length > 0,
+          action: () => {
+            setActiveTab('doctors');
+            openAddDoctor();
           },
-        ]
-      : []),
-    {
-      key: 'doctors',
-      label:
-        doctors.length > 0
-          ? `${doctors.length} doctor${doctors.length === 1 ? '' : 's'} onboarded`
-          : 'Add your doctors',
-      done: doctors.length > 0,
-      action: () => {
-        setActiveTab('doctors');
-        openAddDoctor();
-      },
-    },
-    {
-      key: 'qr',
-      label: 'Download branded clinic QR code',
-      done: doctors.length > 0,
-      action: () => setActiveTab('qr'),
-    },
-  ];
+        },
+        {
+          key: 'qr',
+          label: 'Download branded clinic QR code',
+          done: doctors.length > 0,
+          action: () => setActiveTab('qr'),
+        },
+      ];
 
   const completedStepCount = onboardingSteps.filter((s) => s.done).length;
 
@@ -750,18 +1097,36 @@ export default function ClinicPortalPage() {
                   className="truncate text-sm font-extrabold text-[#172B4D]"
                   data-testid="clinic-portal-name"
                 >
-                  {clinic.clinicName}
+                  {isBranchSession && scopedBranch ? scopedBranch.branchName : clinic.clinicName}
                 </span>
-                <StatusPill tone={isGroup ? 'info' : 'teal'} dot={false}>
-                  {isGroup ? 'Group Clinic' : 'Individual Clinic'}
+                <StatusPill tone={isBranchSession ? 'teal' : isGroup ? 'info' : 'teal'} dot={false}>
+                  {isBranchSession
+                    ? `Clinic Login · ${scopedBranch?.loginId || 'Branch'}`
+                    : isGroup
+                      ? 'Group Clinic'
+                      : 'Individual Clinic'}
                 </StatusPill>
               </div>
               <div className="flex items-center gap-2 text-[11px] text-[#718096]">
-                <span className="font-mono font-semibold text-[#315CEB]">
-                  /c/{clinic.slug}
-                </span>
-                <span>·</span>
-                <span>{clinic.phone}</span>
+                {isBranchSession && scopedBranch ? (
+                  <>
+                    <span className="truncate font-semibold text-[#4A5975]">
+                      {clinic.clinicName}
+                    </span>
+                    <span>·</span>
+                    <span className="font-mono font-semibold text-[#315CEB]">
+                      {scopedBranch.city}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-mono font-semibold text-[#315CEB]">
+                      /c/{clinic.slug}
+                    </span>
+                    <span>·</span>
+                    <span>{clinic.phone}</span>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -786,19 +1151,21 @@ export default function ClinicPortalPage() {
                 {doctors.length}
               </span>
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={openAddDoctor}
-              className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-semibold text-white hover:opacity-95"
-              data-testid="button-header-add-doctor"
-            >
-              <Plus className="mr-1.5 h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Add Doctor</span>
-              <span className="sm:hidden">Add</span>
-            </Button>
+            {!isBranchSession && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={openAddDoctor}
+                className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-semibold text-white hover:opacity-95"
+                data-testid="button-header-add-doctor"
+              >
+                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Add Doctor</span>
+                <span className="sm:hidden">Add</span>
+              </Button>
+            )}
             <a
-              href={`${import.meta.env.BASE_URL}c/${clinic.slug}`}
+              href={publicPageHref}
               target="_blank"
               rel="noreferrer"
               className="hidden items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 py-2 text-xs font-semibold text-[#172C83] transition-colors hover:bg-[#EAF3FF] md:inline-flex"
@@ -832,27 +1199,31 @@ export default function ClinicPortalPage() {
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/80">
-                Clinic Onboarding Dashboard · {completedStepCount} of {onboardingSteps.length} ready
+                {isBranchSession && scopedBranch
+                  ? `${clinic.clinicName} · Individual Clinic Portal`
+                  : `Clinic Onboarding Dashboard · ${completedStepCount} of ${onboardingSteps.length} ready`}
               </div>
               <h1 className="mt-1 text-xl font-extrabold tracking-tight sm:text-2xl">
-                Welcome, {clinic.clinicName}
+                Welcome, {isBranchSession && scopedBranch ? scopedBranch.branchName : clinic.clinicName}
               </h1>
               <p className="mt-1 max-w-2xl text-xs text-white/85 sm:text-[13px]">
-                Add your doctors, configure{' '}
-                {isGroup ? 'your clinic branches and addresses' : 'your clinic profile'}, and
-                download your branded DigiQ QR code to share with patients.
+                {isBranchSession && scopedBranch
+                  ? `Manage doctors mapped to ${scopedBranch.branchName}, update per-clinic slots and unavailability, and download your clinic and doctor QR codes.`
+                  : `Add your doctors, configure ${isGroup ? 'your clinic branches, per-clinic doctor schedules, and individual clinic logins' : 'your clinic profile'}, and download your branded DigiQ QR code to share with patients.`}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                onClick={openAddDoctor}
-                className="h-10 rounded-xl bg-white text-xs font-bold text-[#172C83] shadow-sm hover:bg-white/95"
-                data-testid="button-banner-add-doctor"
-              >
-                <Plus className="mr-1.5 h-4 w-4" />
-                Add Doctor
-              </Button>
+              {!isBranchSession && (
+                <Button
+                  type="button"
+                  onClick={openAddDoctor}
+                  className="h-10 rounded-xl bg-white text-xs font-bold text-[#172C83] shadow-sm hover:bg-white/95"
+                  data-testid="button-banner-add-doctor"
+                >
+                  <Plus className="mr-1.5 h-4 w-4" />
+                  Add Doctor
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -896,7 +1267,7 @@ export default function ClinicPortalPage() {
         {/* KPI Cards */}
         <section className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
-            label="Total Doctors"
+            label={isBranchSession ? 'Mapped Doctors' : 'Total Doctors'}
             value={doctors.length}
             hint={`${activeDoctorCount} active on patient QR`}
             accent="linear-gradient(135deg, #172C83, #315CEB)"
@@ -904,23 +1275,31 @@ export default function ClinicPortalPage() {
             testId="stat-doctors-total"
           />
           <StatCard
-            label={isGroup ? 'Clinic Branches' : 'Clinic Location'}
-            value={isGroup ? branches.length : clinic.city || 'India'}
+            label={isBranchSession ? 'Clinic Location' : isGroup ? 'Clinic Branches' : 'Clinic Location'}
+            value={
+              isBranchSession && scopedBranch
+                ? scopedBranch.city
+                : isGroup
+                  ? branches.length
+                  : clinic.city || 'India'
+            }
             hint={
-              isGroup
-                ? `${activeBranchCount} active branch${activeBranchCount === 1 ? '' : 'es'}`
-                : `${clinic.state || ''} ${clinic.pincode || ''}`.trim() || 'Registered address'
+              isBranchSession && scopedBranch
+                ? `${scopedBranch.state} ${scopedBranch.pincode}`
+                : isGroup
+                  ? `${activeBranchCount} active branch${activeBranchCount === 1 ? '' : 'es'}`
+                  : `${clinic.state || ''} ${clinic.pincode || ''}`.trim() || 'Registered address'
             }
             accent="linear-gradient(135deg, #087DE5, #12BFD0)"
-            icon={isGroup ? <Network className="h-4.5 w-4.5" /> : <MapPin className="h-4.5 w-4.5" />}
+            icon={isGroup && !isBranchSession ? <Network className="h-4.5 w-4.5" /> : <MapPin className="h-4.5 w-4.5" />}
             testId="stat-branches-or-location"
           />
           <StatCard
-            label="Clinic Slug"
-            value={`/${clinic.slug}`}
-            hint="Unique patient QR link"
+            label={isBranchSession ? 'Clinic Login ID' : 'Clinic Slug'}
+            value={isBranchSession && scopedBranch?.loginId ? scopedBranch.loginId : `/${clinic.slug}`}
+            hint={isBranchSession ? 'Individual clinic credential' : 'Unique patient QR link'}
             accent="linear-gradient(135deg, #315CEB, #087DE5)"
-            icon={<Globe className="h-4.5 w-4.5" />}
+            icon={isBranchSession ? <KeyRound className="h-4.5 w-4.5" /> : <Globe className="h-4.5 w-4.5" />}
             testId="stat-clinic-slug"
           />
           <StatCard
@@ -952,40 +1331,48 @@ export default function ClinicPortalPage() {
               <QrCode className="mr-1.5 h-3.5 w-3.5" />
               Branded QR Code
             </TabsTrigger>
-            <TabsTrigger
-              value="branches"
-              className="rounded-xl px-4 py-2 text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
-              data-testid="tab-branches"
-            >
-              {isGroup ? (
-                <>
-                  <Network className="mr-1.5 h-3.5 w-3.5" />
-                  Branches & Addresses ({branches.length})
-                </>
-              ) : (
-                <>
-                  <MapPin className="mr-1.5 h-3.5 w-3.5" />
-                  Clinic Address
-                </>
-              )}
-            </TabsTrigger>
+            {!isBranchSession && (
+              <TabsTrigger
+                value="branches"
+                className="rounded-xl px-4 py-2 text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
+                data-testid="tab-branches"
+              >
+                {isGroup ? (
+                  <>
+                    <Network className="mr-1.5 h-3.5 w-3.5" />
+                    Clinics & Logins ({branches.length})
+                  </>
+                ) : (
+                  <>
+                    <MapPin className="mr-1.5 h-3.5 w-3.5" />
+                    Clinic Address
+                  </>
+                )}
+              </TabsTrigger>
+            )}
           </TabsList>
 
           {/* TAB 1: DOCTORS */}
           <TabsContent value="doctors" ref={doctorsSectionRef}>
             <Panel
-              title="Clinic Doctors"
-              subtitle="Add, edit, and manage the doctors practicing at your clinic."
+              title={isBranchSession && scopedBranch ? `Doctors at ${scopedBranch.branchName}` : 'Clinic Doctors'}
+              subtitle={
+                isBranchSession && scopedBranch
+                  ? 'Manage clinic-specific slots, unavailability, and QR codes for doctors mapped to this clinic.'
+                  : 'Add, edit, and map doctors to clinics with independent per-clinic schedules.'
+              }
               actions={
-                <Button
-                  type="button"
-                  onClick={openAddDoctor}
-                  className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-semibold text-white hover:opacity-95"
-                  data-testid="button-add-doctor"
-                >
-                  <Plus className="mr-1.5 h-4 w-4" />
-                  Add Doctor
-                </Button>
+                !isBranchSession ? (
+                  <Button
+                    type="button"
+                    onClick={openAddDoctor}
+                    className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-semibold text-white hover:opacity-95"
+                    data-testid="button-add-doctor"
+                  >
+                    <Plus className="mr-1.5 h-4 w-4" />
+                    Add Doctor
+                  </Button>
+                ) : undefined
               }
             >
               {/* Filter Bar */}
@@ -1016,7 +1403,7 @@ export default function ClinicPortalPage() {
                     </SelectContent>
                   </Select>
 
-                  {isGroup && branches.length > 0 && (
+                  {isGroup && !isBranchSession && branches.length > 0 && (
                     <Select value={doctorBranchFilter} onValueChange={setDoctorBranchFilter}>
                       <SelectTrigger
                         className="h-9 w-[175px] rounded-xl border-[#D8E2F2] bg-white text-xs"
@@ -1058,7 +1445,7 @@ export default function ClinicPortalPage() {
                         : 'Try clearing your search or changing the status/branch filter.'
                     }
                   />
-                  {doctors.length === 0 && (
+                  {doctors.length === 0 && !isBranchSession && (
                     <div className="pb-6 text-center">
                       <Button
                         type="button"
@@ -1130,8 +1517,27 @@ export default function ClinicPortalPage() {
                             )}
                           </div>
 
-                          {/* Working days & predefined slots */}
-                          {(doc.clinicDays?.length > 0 || slotWindows.length > 0) && (
+                          {/* Per-clinic mappings (Group admin) OR single schedule summary */}
+                          {isGroup && !isBranchSession && doc.branchMappings && doc.branchMappings.length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                              {doc.branchMappings.map((m) => (
+                                <span
+                                  key={m.branchId}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE6F7] bg-[#F8FAFE] px-2.5 py-1 text-[#172C83]"
+                                  data-testid={`badge-doctor-mapping-${doc.id}-${m.branchId}`}
+                                >
+                                  <MapPin className="h-3 w-3 text-[#315CEB]" />
+                                  <span className="font-bold">{m.branchName}</span>
+                                  <span className="text-[#718096]">·</span>
+                                  <span className="font-medium text-[#4A5975]">
+                                    {m.clinicDays?.length > 0
+                                      ? `${m.clinicDays.join(', ')} (${m.slots.length} slot${m.slots.length === 1 ? '' : 's'})`
+                                      : 'No slots yet'}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          ) : (doc.clinicDays?.length > 0 || slotWindows.length > 0) && (
                             <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
                               {doc.clinicDays?.length > 0 && (
                                 <span className="inline-flex items-center gap-1 rounded-lg bg-[#F4F7FC] px-2 py-0.5 font-semibold text-[#172C83]">
@@ -1164,7 +1570,7 @@ export default function ClinicPortalPage() {
                           )}
 
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#718096]">
-                            {doc.branchName && (
+                            {(!isGroup || isBranchSession) && doc.branchName && (
                               <span className="inline-flex items-center gap-1 font-semibold text-[#315CEB]">
                                 <MapPin className="h-3 w-3" />
                                 {doc.branchName}
@@ -1217,23 +1623,25 @@ export default function ClinicPortalPage() {
                             data-testid={`button-edit-doctor-${doc.id}`}
                           >
                             <Edit3 className="mr-1.5 h-3.5 w-3.5" />
-                            Edit
+                            {isBranchSession ? 'Slots' : 'Edit'}
                           </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={deletingDoctorId === doc.id}
-                            onClick={() => handleDeleteDoctor(doc)}
-                            className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                            data-testid={`button-delete-doctor-${doc.id}`}
-                          >
-                            {deletingDoctorId === doc.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Trash2 className="h-3.5 w-3.5" />
-                            )}
-                          </Button>
+                          {!isBranchSession && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={deletingDoctorId === doc.id}
+                              onClick={() => handleDeleteDoctor(doc)}
+                              className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                              data-testid={`button-delete-doctor-${doc.id}`}
+                            >
+                              {deletingDoctorId === doc.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-3.5 w-3.5" />
+                              )}
+                            </Button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1250,6 +1658,7 @@ export default function ClinicPortalPage() {
               branches={branches}
               doctors={doctors}
               activeDoctorCount={activeDoctorCount}
+              lockedBranch={scopedBranch}
             />
           </TabsContent>
 
@@ -1348,6 +1757,25 @@ export default function ClinicPortalPage() {
                               <Stethoscope className="h-3 w-3 text-[#087DE5]" />
                               {branch.doctorCount} doctor{branch.doctorCount === 1 ? '' : 's'}
                             </span>
+                            {branch.loginId && branch.hasPassword ? (
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold',
+                                  branch.loginEnabled
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-amber-50 text-amber-700',
+                                )}
+                                data-testid={`badge-branch-login-${branch.id}`}
+                              >
+                                <ShieldCheck className="h-3 w-3" />
+                                {branch.loginEnabled ? `ID: ${branch.loginId}` : `Disabled (${branch.loginId})`}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#F4F7FC] px-2 py-0.5 text-[10px] font-semibold text-[#718096]">
+                                <KeyRound className="h-3 w-3" />
+                                No individual login yet
+                              </span>
+                            )}
                             {branch.phone && (
                               <span className="inline-flex items-center gap-1">
                                 <Phone className="h-3 w-3" />
@@ -1378,7 +1806,18 @@ export default function ClinicPortalPage() {
                               Main reception location
                             </span>
                           )}
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openBranchCredentials(branch)}
+                              className="h-8 rounded-lg border-[#D8E2F2] bg-[#F4F8FF] text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+                              data-testid={`button-branch-login-${branch.id}`}
+                            >
+                              <KeyRound className="mr-1.5 h-3.5 w-3.5" />
+                              {branch.hasPassword ? 'Reset Login' : 'Clinic Login'}
+                            </Button>
                             <Button
                               type="button"
                               variant="outline"
@@ -1448,15 +1887,21 @@ export default function ClinicPortalPage() {
 
       {/* ADD / EDIT DOCTOR DIALOG */}
       <Dialog open={doctorDialogOpen} onOpenChange={setDoctorDialogOpen}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-extrabold text-[#172B4D]">
-              {editingDoctor ? 'Edit Doctor' : 'Add New Doctor'}
+              {isBranchSession && editingDoctor && scopedBranch
+                ? `Edit Clinic Slots — ${editingDoctor.fullName}`
+                : editingDoctor
+                  ? 'Edit Doctor'
+                  : 'Add New Doctor'}
             </DialogTitle>
             <DialogDescription>
-              {editingDoctor
-                ? 'Update doctor profile, specialization, consultation details, or status.'
-                : 'Add a doctor under your clinic account so patients can discover them via your QR code.'}
+              {isBranchSession && scopedBranch
+                ? `Update weekly working days and predefined time slots for this doctor at ${scopedBranch.branchName}.`
+                : editingDoctor
+                  ? 'Update doctor profile, clinic mappings, per-clinic slots, or status.'
+                  : 'Add a doctor under your clinic account and configure their schedule.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -1471,6 +1916,21 @@ export default function ClinicPortalPage() {
               </div>
             )}
 
+            {isBranchSession && scopedBranch ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3.5 py-2.5 text-xs font-semibold text-[#172C83]">
+                  <Building2 className="h-4 w-4 text-[#315CEB]" />
+                  <span>
+                    {scopedBranch.branchName} · {doctorForm.fullName} ({doctorForm.specialization})
+                  </span>
+                </div>
+                <DoctorScheduleEditor
+                  slots={doctorForm.slots}
+                  onChange={(nextSlots) => setDoctorForm((f) => ({ ...f, slots: nextSlots }))}
+                />
+              </div>
+            ) : (
+              <>
             <div className="grid gap-3.5 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="doc-name" className="text-xs font-semibold text-[#172B4D]">
@@ -1545,28 +2005,44 @@ export default function ClinicPortalPage() {
               </div>
             </div>
 
-            {isGroup && (
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-[#172B4D]">Assigned Branch</Label>
-                <Select
-                  value={doctorForm.branchId}
-                  onValueChange={(v) => setDoctorForm((f) => ({ ...f, branchId: v }))}
-                >
-                  <SelectTrigger
-                    className="h-10 rounded-xl"
-                    data-testid="select-doctor-branch"
-                  >
-                    <SelectValue placeholder="Select branch (optional)" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">Not assigned to a specific branch</SelectItem>
-                    {branches.map((b) => (
-                      <SelectItem key={b.id} value={b.id}>
-                        {b.branchName} ({b.city})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+            {isGroup && !isBranchSession && branches.length > 0 && (
+              <div className="space-y-2.5 rounded-2xl border border-[#DCE6F7] bg-[#F8FAFE] p-3.5">
+                <div>
+                  <Label className="text-xs font-bold text-[#172B4D]">
+                    Map Doctor to Clinics ({doctorForm.mappedBranchIds.length} selected)
+                  </Label>
+                  <p className="text-[11px] text-[#718096]">
+                    Select every clinic where this doctor practices, then configure independent working days and slots per clinic below.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {branches.map((b) => {
+                    const selected = doctorForm.mappedBranchIds.includes(b.id);
+                    const slotCount = (doctorForm.branchSlots[b.id] || []).length;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => toggleDoctorBranchMapping(b.id)}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all',
+                          selected
+                            ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
+                            : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#EAF3FF]',
+                        )}
+                        data-testid={`toggle-doctor-branch-${b.id}`}
+                      >
+                        <Building2 className="h-3.5 w-3.5" />
+                        <span>{b.branchName}</span>
+                        {selected && (
+                          <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10px]">
+                            {slotCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -1661,10 +2137,65 @@ export default function ClinicPortalPage() {
               </div>
             </div>
 
-            <DoctorScheduleEditor
-              slots={doctorForm.slots}
-              onChange={(nextSlots) => setDoctorForm((f) => ({ ...f, slots: nextSlots }))}
-            />
+            {isGroup && !isBranchSession && branches.length > 0 ? (
+              doctorForm.mappedBranchIds.length > 0 ? (
+                <div className="space-y-3 rounded-2xl border border-[#DCE6F7] bg-white p-3.5">
+                  <div className="flex flex-wrap items-center gap-1.5 border-b border-[#E6ECF7] pb-2.5">
+                    {doctorForm.mappedBranchIds.map((bid) => {
+                      const b = branches.find((br) => br.id === bid);
+                      const isCurrent = (activeMappingBranchId || doctorForm.mappedBranchIds[0]) === bid;
+                      const slotCount = (doctorForm.branchSlots[bid] || []).length;
+                      return (
+                        <button
+                          key={bid}
+                          type="button"
+                          onClick={() => setActiveMappingBranchId(bid)}
+                          className={cn(
+                            'rounded-lg px-3 py-1.5 text-xs font-bold transition-all',
+                            isCurrent
+                              ? 'bg-[#EAF3FF] text-[#172C83] ring-1 ring-[#315CEB]/30'
+                              : 'bg-[#F8FAFE] text-[#4A5975] hover:bg-[#EAF3FF]/60',
+                          )}
+                          data-testid={`tab-doctor-branch-schedule-${bid}`}
+                        >
+                          {b?.branchName || 'Clinic'} ({slotCount} slot{slotCount === 1 ? '' : 's'})
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(() => {
+                    const currentBid =
+                      activeMappingBranchId && doctorForm.mappedBranchIds.includes(activeMappingBranchId)
+                        ? activeMappingBranchId
+                        : doctorForm.mappedBranchIds[0];
+                    return (
+                      <DoctorScheduleEditor
+                        key={currentBid}
+                        slots={doctorForm.branchSlots[currentBid] || []}
+                        onChange={(nextSlots) =>
+                          setDoctorForm((f) => ({
+                            ...f,
+                            branchSlots: {
+                              ...f.branchSlots,
+                              [currentBid]: nextSlots,
+                            },
+                          }))
+                        }
+                      />
+                    );
+                  })()}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-[#D8E2F2] bg-[#F8FAFE] px-4 py-4 text-center text-xs text-[#718096]">
+                  Select at least one clinic above to configure per-clinic working days and time slots.
+                </div>
+              )
+            ) : (
+              <DoctorScheduleEditor
+                slots={doctorForm.slots}
+                onChange={(nextSlots) => setDoctorForm((f) => ({ ...f, slots: nextSlots }))}
+              />
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="doc-bio" className="text-xs font-semibold text-[#172B4D]">
@@ -1696,6 +2227,8 @@ export default function ClinicPortalPage() {
                 data-testid="switch-doctor-status"
               />
             </div>
+              </>
+            )}
 
             <DialogFooter className="gap-2 pt-2">
               <Button
@@ -1736,6 +2269,8 @@ export default function ClinicPortalPage() {
           if (!open) setUnavailabilityDoctorId(null);
         }}
         onDoctorUpdated={handleDoctorUpdated}
+        lockedBranchId={scopedBranch?.id ?? null}
+        lockedBranchName={scopedBranch?.branchName ?? null}
       />
 
       {/* QUICK DOCTOR QR CODE DIALOG */}
@@ -1766,8 +2301,212 @@ export default function ClinicPortalPage() {
               doctors={doctors}
               activeDoctorCount={activeDoctorCount}
               lockedDoctor={qrModalDoctor}
+              lockedBranch={scopedBranch}
             />
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* INDIVIDUAL CLINIC LOGIN CREDENTIALS DIALOG (Group Clinics) */}
+      <Dialog
+        open={Boolean(credsBranch)}
+        onOpenChange={(open) => {
+          if (!open) setCredsBranch(null);
+        }}
+      >
+        <DialogContent
+          className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
+          data-testid="dialog-branch-credentials"
+        >
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-extrabold text-[#172B4D]">
+              <KeyRound className="h-5 w-5 text-[#315CEB]" />
+              Individual Clinic Login — {credsBranch?.branchName}
+            </DialogTitle>
+            <DialogDescription>
+              Create or reset a unique Clinic ID and predefined password so staff at this clinic
+              can sign in at /clinic-login and manage only their clinic&apos;s mapped doctors, slots,
+              unavailability, and QR codes.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSaveBranchCredentials} className="space-y-4">
+            {credsError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                <span>{credsError}</span>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="creds-login-id" className="text-xs font-semibold text-[#172B4D]">
+                Unique Clinic ID <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                id="creds-login-id"
+                required
+                value={credsForm.loginId}
+                onChange={(e) =>
+                  setCredsForm((f) => ({
+                    ...f,
+                    loginId: e.target.value.toUpperCase().replace(/[^A-Z0-9._-]/g, ''),
+                  }))
+                }
+                placeholder="APEX-IND-01"
+                className="h-10 rounded-xl font-mono uppercase"
+                data-testid="input-branch-login-id"
+              />
+              <p className="text-[11px] text-[#718096]">
+                3–64 characters (letters, numbers, hyphens, underscores). Must be unique across DigiQ.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="creds-password" className="text-xs font-semibold text-[#172B4D]">
+                  Predefined Password {!credsBranch?.hasPassword && <span className="text-red-500">*</span>}
+                </Label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCredsForm((f) => ({ ...f, password: generateStrongPassword() }));
+                    setShowCredsPassword(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#315CEB] hover:text-[#172C83]"
+                  data-testid="button-generate-branch-password"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Generate strong password
+                </button>
+              </div>
+              <div className="relative">
+                <Input
+                  id="creds-password"
+                  type={showCredsPassword ? 'text' : 'password'}
+                  required={!credsBranch?.hasPassword}
+                  value={credsForm.password}
+                  onChange={(e) => setCredsForm((f) => ({ ...f, password: e.target.value }))}
+                  placeholder={
+                    credsBranch?.hasPassword
+                      ? 'Leave blank to keep existing password, or enter a new password'
+                      : 'Minimum 8 characters'
+                  }
+                  className="h-10 rounded-xl pr-10 font-mono"
+                  data-testid="input-branch-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCredsPassword((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718096] hover:text-[#172B4D]"
+                  aria-label="Toggle password visibility"
+                >
+                  {showCredsPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-2.5">
+              <div>
+                <div className="text-xs font-semibold text-[#172B4D]">Enable Individual Login</div>
+                <div className="text-[11px] text-[#718096]">
+                  Turn off to temporarily revoke this clinic&apos;s sign-in access.
+                </div>
+              </div>
+              <Switch
+                checked={credsForm.loginEnabled}
+                onCheckedChange={(checked) =>
+                  setCredsForm((f) => ({ ...f, loginEnabled: checked }))
+                }
+                data-testid="switch-branch-login-enabled"
+              />
+            </div>
+
+            <div className="space-y-2.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-3.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-semibold text-[#172B4D]">
+                    Share Credentials via Email
+                  </div>
+                  <div className="text-[11px] text-[#718096]">
+                    Send Clinic ID, password, and login link using the configured email template.
+                  </div>
+                </div>
+                <Switch
+                  checked={credsForm.sendEmail}
+                  onCheckedChange={(checked) =>
+                    setCredsForm((f) => ({ ...f, sendEmail: checked }))
+                  }
+                  data-testid="switch-branch-send-email"
+                />
+              </div>
+              {credsForm.sendEmail && (
+                <div className="space-y-1">
+                  <Label htmlFor="creds-email" className="text-xs font-semibold text-[#172B4D]">
+                    Recipient Email <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="creds-email"
+                    type="email"
+                    required
+                    value={credsForm.recipientEmail}
+                    onChange={(e) =>
+                      setCredsForm((f) => ({ ...f, recipientEmail: e.target.value }))
+                    }
+                    placeholder="branch-manager@clinic.in"
+                    className="h-9 rounded-xl bg-white"
+                    data-testid="input-branch-creds-email"
+                  />
+                </div>
+              )}
+            </div>
+
+            <DialogFooter className="flex-wrap items-center justify-between gap-2 pt-2 sm:justify-between">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCopyCredentials}
+                className="rounded-xl text-xs"
+                data-testid="button-copy-branch-creds"
+              >
+                <Copy className="mr-1.5 h-3.5 w-3.5" />
+                {copiedCreds ? 'Copied!' : 'Copy Details'}
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setCredsBranch(null)}
+                  className="rounded-xl"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={savingCreds}
+                  className="rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] font-semibold text-white"
+                  data-testid="button-save-branch-creds"
+                >
+                  {savingCreds ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      Saving...
+                    </>
+                  ) : credsForm.sendEmail ? (
+                    <>
+                      <Send className="mr-1.5 h-3.5 w-3.5" />
+                      Save & Email
+                    </>
+                  ) : (
+                    'Save Credentials'
+                  )}
+                </Button>
+              </div>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 

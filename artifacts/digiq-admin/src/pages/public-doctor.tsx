@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'wouter';
+import { Link, useParams, useSearch } from 'wouter';
 import {
   ArrowLeft,
   Building2,
@@ -31,6 +31,9 @@ import { cn } from '@/lib/utils';
 
 export default function PublicDoctorPage() {
   const params = useParams<{ slug: string; doctorId: string }>();
+  const search = useSearch();
+  const initialBranch = new URLSearchParams(search).get('branch');
+  const [selectedBranchId, setSelectedBranchId] = useState<string | null>(initialBranch);
   const [data, setData] = useState<PublicDoctorResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +44,7 @@ export default function PublicDoctorPage() {
     setLoading(true);
     setError(null);
     clinicApi
-      .getPublicDoctor(params.slug, params.doctorId)
+      .getPublicDoctor(params.slug, params.doctorId, selectedBranchId)
       .then((res) => {
         if (active) setData(res);
       })
@@ -54,7 +57,7 @@ export default function PublicDoctorPage() {
     return () => {
       active = false;
     };
-  }, [params.slug, params.doctorId]);
+  }, [params.slug, params.doctorId, selectedBranchId]);
 
   const addressParts = data?.branch
     ? [
@@ -228,6 +231,39 @@ export default function PublicDoctorPage() {
                 </div>
               )}
             </section>
+
+            {/* Clinic / Branch switcher when doctor practices at multiple clinics */}
+            {data.mappedBranches && data.mappedBranches.length > 1 && (
+              <section
+                className="rounded-2xl border border-[#E6ECF7] bg-white p-4 sm:p-5"
+                data-testid="section-public-doctor-branches"
+              >
+                <div className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[#718096]">
+                  Viewing Schedule At Clinic ({data.mappedBranches.length} Locations)
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {data.mappedBranches.map((b) => {
+                    const isCurrent = (data.branch?.id ?? selectedBranchId) === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => setSelectedBranchId(b.id)}
+                        className={cn(
+                          'rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-all',
+                          isCurrent
+                            ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83]'
+                            : 'border-[#DCE6F7] bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                        )}
+                        data-testid={`button-public-doctor-branch-${b.id}`}
+                      >
+                        {b.branchName} · {b.city}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {/* Weekly Predefined Schedule */}
             <section

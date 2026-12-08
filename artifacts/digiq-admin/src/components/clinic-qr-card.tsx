@@ -36,6 +36,7 @@ interface ClinicQrCardProps {
   activeDoctorCount: number;
   lockedDoctor?: ClinicDoctor | null;
   initialDoctorId?: string | null;
+  lockedBranch?: ClinicBranch | null;
 }
 
 type PosterTheme = 'navy' | 'light';
@@ -115,6 +116,7 @@ export function ClinicQrCard({
   activeDoctorCount,
   lockedDoctor = null,
   initialDoctorId = null,
+  lockedBranch = null,
 }: ClinicQrCardProps) {
   const [targetMode, setTargetMode] = useState<QrTargetMode>(
     lockedDoctor || initialDoctorId ? 'doctor' : 'clinic',
@@ -122,7 +124,12 @@ export function ClinicQrCard({
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>(
     lockedDoctor?.id || initialDoctorId || doctors[0]?.id || '',
   );
-  const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(
+    lockedBranch ? lockedBranch.id : 'all',
+  );
+  const [selectedDoctorBranchId, setSelectedDoctorBranchId] = useState<string>(
+    lockedBranch ? lockedBranch.id : '',
+  );
   const [theme, setTheme] = useState<PosterTheme>('navy');
   const [showAddress, setShowAddress] = useState(true);
   const [scanPrompt, setScanPrompt] = useState(
@@ -131,6 +138,13 @@ export function ClinicQrCard({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
+
+  useEffect(() => {
+    if (lockedBranch) {
+      setSelectedBranchId(lockedBranch.id);
+      setSelectedDoctorBranchId(lockedBranch.id);
+    }
+  }, [lockedBranch]);
 
   useEffect(() => {
     if (lockedDoctor) {
@@ -164,20 +178,64 @@ export function ClinicQrCard({
 
   const isDoctorMode = Boolean(activeDoctor) && (Boolean(lockedDoctor) || targetMode === 'doctor');
 
-  const selectedBranch = useMemo(() => {
-    if (isDoctorMode && activeDoctor?.branchId) {
-      return branches.find((b) => b.id === activeDoctor.branchId) ?? null;
+  const doctorMappedBranches = useMemo(() => {
+    if (!activeDoctor) return [];
+    const mappedIds = new Set(
+      (activeDoctor.branchMappings || []).map((m) => m.branchId),
+    );
+    if (mappedIds.size > 0) {
+      return branches.filter((b) => mappedIds.has(b.id));
     }
-    if (isDoctorMode) return null;
+    if (activeDoctor.branchId) {
+      return branches.filter((b) => b.id === activeDoctor.branchId);
+    }
+    return [];
+  }, [activeDoctor, branches]);
+
+  useEffect(() => {
+    if (lockedBranch) {
+      setSelectedDoctorBranchId(lockedBranch.id);
+      return;
+    }
+    if (isDoctorMode && doctorMappedBranches.length > 0) {
+      const stillValid = doctorMappedBranches.some((b) => b.id === selectedDoctorBranchId);
+      if (!stillValid) {
+        setSelectedDoctorBranchId(doctorMappedBranches[0].id);
+      }
+    } else if (isDoctorMode) {
+      setSelectedDoctorBranchId('');
+    }
+  }, [lockedBranch, isDoctorMode, doctorMappedBranches, selectedDoctorBranchId]);
+
+  const selectedBranch = useMemo(() => {
+    if (lockedBranch) return lockedBranch;
+    if (isDoctorMode) {
+      if (selectedDoctorBranchId) {
+        return (
+          doctorMappedBranches.find((b) => b.id === selectedDoctorBranchId) ??
+          branches.find((b) => b.id === selectedDoctorBranchId) ??
+          null
+        );
+      }
+      if (doctorMappedBranches.length > 0) return doctorMappedBranches[0];
+      if (activeDoctor?.branchId) {
+        return branches.find((b) => b.id === activeDoctor.branchId) ?? null;
+      }
+      return null;
+    }
     return branches.find((b) => b.id === selectedBranchId) ?? null;
-  }, [branches, selectedBranchId, isDoctorMode, activeDoctor]);
+  }, [lockedBranch, branches, doctorMappedBranches, selectedBranchId, selectedDoctorBranchId, isDoctorMode, activeDoctor]);
 
   const shareUrl = useMemo(() => {
     const origin =
       typeof window !== 'undefined' ? window.location.origin : 'https://app.digi-q.in';
     const basePrefix = import.meta.env.BASE_URL.replace(/\/$/, '');
     if (isDoctorMode && activeDoctor) {
-      return `${origin}${basePrefix}/c/${clinic.slug}/doctors/${encodeURIComponent(activeDoctor.id)}`;
+      const docPath = `${basePrefix}/c/${clinic.slug}/doctors/${encodeURIComponent(activeDoctor.id)}`;
+      if (selectedBranch) {
+        return `${origin}${docPath}?branch=${encodeURIComponent(selectedBranch.id)}`;
+      }
+      return `${origin}${docPath}`;
     }
     const path = `${basePrefix}/c/${clinic.slug}`;
     if (selectedBranch) {
@@ -188,7 +246,7 @@ export function ClinicQrCard({
 
   const publicRelativeHref =
     isDoctorMode && activeDoctor
-      ? `${import.meta.env.BASE_URL}c/${clinic.slug}/doctors/${encodeURIComponent(activeDoctor.id)}`
+      ? `${import.meta.env.BASE_URL}c/${clinic.slug}/doctors/${encodeURIComponent(activeDoctor.id)}${selectedBranch ? `?branch=${encodeURIComponent(selectedBranch.id)}` : ''}`
       : selectedBranch
         ? `${import.meta.env.BASE_URL}c/${clinic.slug}?branch=${encodeURIComponent(selectedBranch.id)}`
         : `${import.meta.env.BASE_URL}c/${clinic.slug}`;
@@ -709,8 +767,38 @@ export function ClinicQrCard({
               </div>
             </div>
 
+            {/* Branch selector for Doctor QR mode when doctor is mapped to multiple clinics */}
+            {isDoctorMode && !lockedBranch && doctorMappedBranches.length > 0 && (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-[#172B4D]">
+                  Clinic Location for this Doctor QR
+                </Label>
+                <Select
+                  value={selectedDoctorBranchId}
+                  onValueChange={setSelectedDoctorBranchId}
+                >
+                  <SelectTrigger
+                    className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+                    data-testid="select-qr-doctor-branch"
+                  >
+                    <SelectValue placeholder="Choose clinic" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {doctorMappedBranches.map((b) => (
+                      <SelectItem key={b.id} value={b.id}>
+                        {b.branchName} — {b.city}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-[#718096]">
+                  Patients scanning this QR see {activeDoctor?.fullName}&apos;s slots and availability specifically at this clinic.
+                </p>
+              </div>
+            )}
+
             {/* Branch selector for Group clinics in Clinic QR mode */}
-            {!isDoctorMode && clinic.clinicType === 'group' && (
+            {!isDoctorMode && !lockedBranch && clinic.clinicType === 'group' && (
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-[#172B4D]">
                   Target Branch (optional)

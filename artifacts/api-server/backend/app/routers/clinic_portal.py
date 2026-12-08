@@ -15,6 +15,7 @@ from app.database import get_db
 from app.models import (
     ClinicBranch,
     ClinicDoctor,
+    ClinicDoctorBranchMapping,
     ClinicDoctorSlot,
     ClinicDoctorUnavailability,
     ClinicRegistration,
@@ -29,10 +30,17 @@ from app.security import (
     extract_client_metadata,
     generate_csrf_token,
     generate_session_token,
+    hash_password,
     hash_session_token,
     is_secure_request,
     verify_password,
 )
+from app.services.clinic_auth_service import (
+    ClinicAuthError,
+    authenticate_clinic,
+)
+from app.services.communication_log_service import record_communication_log
+from app.services.messaging_service import send_template_email
 
 logger = logging.getLogger("digiq.clinic_portal")
 
@@ -50,6 +58,11 @@ class ClinicAuthContext:
     clinic: ClinicRegistration
     session: ClinicSession
     metadata: ClientMetadata
+    branch: ClinicBranch | None = None
+
+    @property
+    def is_branch_scoped(self) -> bool:
+        return self.branch is not None
 
 
 class ClinicLoginPayload(BaseModel):
@@ -77,6 +90,15 @@ class DoctorSlotInput(BaseModel):
     label: str | None = Field(default=None, max_length=80)
 
 
+class DoctorBranchMappingInput(BaseModel):
+    branchId: str = Field(..., min_length=1, max_length=64)
+    status: Literal["active", "inactive"] = "active"
+    clinicDays: list[Literal["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]] | None = None
+    clinicStartTime: str | None = Field(default=None, max_length=10)
+    clinicEndTime: str | None = Field(default=None, max_length=10)
+    slots: list[DoctorSlotInput] = Field(default_factory=list)
+
+
 class DoctorInput(BaseModel):
     fullName: str = Field(..., min_length=2, max_length=160)
     specialization: str = Field(..., min_length=2, max_length=120)
@@ -94,6 +116,7 @@ class DoctorInput(BaseModel):
     clinicStartTime: str | None = Field(default=None, max_length=10)
     clinicEndTime: str | None = Field(default=None, max_length=10)
     slots: list[DoctorSlotInput] | None = None
+    branchMappings: list[DoctorBranchMappingInput] | None = None
 
 
 class DoctorUnavailabilityInput(BaseModel):
@@ -101,6 +124,7 @@ class DoctorUnavailabilityInput(BaseModel):
     isFullDay: bool = True
     slotIds: list[str] = Field(default_factory=list)
     reason: str | None = Field(default=None, max_length=255)
+    branchId: str | None = Field(default=None, max_length=64)
 
 
 class BranchInput(BaseModel):
@@ -116,6 +140,14 @@ class BranchInput(BaseModel):
     addressLine2: str | None = Field(default=None, max_length=255)
     isPrimary: bool = False
     status: Literal["active", "inactive"] = "active"
+
+
+class BranchCredentialsInput(BaseModel):
+    loginId: str = Field(..., min_length=3, max_length=64)
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+    loginEnabled: bool = True
+    sendEmail: bool = False
+    recipientEmail: str | None = Field(default=None, max_length=255)
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -148,13 +180,23 @@ def _build_share_url(request: Request, slug: str, branch_id: str | None = None) 
     return base
 
 
-def _build_doctor_share_url(request: Request, slug: str, doctor_id: str) -> str:
-    return f"{_build_public_origin(request)}/c/{slug}/doctors/{doctor_id}"
+def _build_doctor_share_path(slug: str, doctor_id: str, branch_id: str | None = None) -> str:
+    base = f"/c/{slug}/doctors/{doctor_id}"
+    if branch_id:
+        return f"{base}?branch={branch_id}"
+    return base
+
+
+def _build_doctor_share_url(
+    request: Request, slug: str, doctor_id: str, branch_id: str | None = None
+) -> str:
+    return f"{_build_public_origin(request)}{_build_doctor_share_path(slug, doctor_id, branch_id)}"
 
 
 def _serialize_slot(slot: ClinicDoctorSlot) -> dict:
     return {
         "id": str(slot.id),
+        "branchId": str(slot.branch_id) if slot.branch_id else None,
         "dayOfWeek": slot.day_of_week,
         "startTime": slot.start_time,
         "endTime": slot.end_time,
@@ -167,6 +209,7 @@ def _serialize_unavailability(entry: ClinicDoctorUnavailability) -> dict:
     return {
         "id": str(entry.id),
         "doctorId": str(entry.doctor_id),
+        "branchId": str(entry.branch_id) if entry.branch_id else None,
         "date": entry.unavailable_date.isoformat(),
         "isFullDay": entry.is_full_day,
         "slotId": str(entry.slot_id) if entry.slot_id else None,
@@ -178,23 +221,54 @@ def _serialize_unavailability(entry: ClinicDoctorUnavailability) -> dict:
     }
 
 
-def _sorted_doctor_slots(doctor: ClinicDoctor) -> list[ClinicDoctorSlot]:
+def _sorted_doctor_slots(
+    doctor: ClinicDoctor,
+    *,
+    branch_id: uuid.UUID | None = None,
+    filter_by_branch: bool = False,
+) -> list[ClinicDoctorSlot]:
+    raw = list(doctor.slots or [])
+    if filter_by_branch:
+        raw = [s for s in raw if s.branch_id == branch_id]
     return sorted(
-        doctor.slots or [],
+        raw,
         key=lambda s: (DAY_INDEX.get(s.day_of_week, 99), s.start_time, s.display_order),
     )
 
 
-def _compute_today_availability(doctor: ClinicDoctor, today: date) -> dict:
+def _filter_doctor_unavailabilities(
+    doctor: ClinicDoctor,
+    *,
+    branch_id: uuid.UUID | None = None,
+    filter_by_branch: bool = False,
+) -> list[ClinicDoctorUnavailability]:
+    raw = list(doctor.unavailabilities or [])
+    if filter_by_branch:
+        raw = [u for u in raw if u.branch_id == branch_id]
+    return raw
+
+
+def _compute_today_availability(
+    doctor: ClinicDoctor,
+    today: date,
+    *,
+    branch_id: uuid.UUID | None = None,
+    filter_by_branch: bool = False,
+    fallback_clinic_days: list[str] | None = None,
+) -> dict:
     today_dow = VALID_DAYS[today.weekday()]
-    slots = _sorted_doctor_slots(doctor)
-    today_slots = [s for s in slots if s.day_of_week == today_dow]
-    has_schedule_today = bool(today_slots) or (
-        not slots and today_dow in (doctor.clinic_days or [])
+    slots = _sorted_doctor_slots(
+        doctor, branch_id=branch_id, filter_by_branch=filter_by_branch
     )
-    today_unavails = [
-        u for u in (doctor.unavailabilities or []) if u.unavailable_date == today
-    ]
+    days_fallback = (
+        fallback_clinic_days if fallback_clinic_days is not None else (doctor.clinic_days or [])
+    )
+    today_slots = [s for s in slots if s.day_of_week == today_dow]
+    has_schedule_today = bool(today_slots) or (not slots and today_dow in days_fallback)
+    unavails = _filter_doctor_unavailabilities(
+        doctor, branch_id=branch_id, filter_by_branch=filter_by_branch
+    )
+    today_unavails = [u for u in unavails if u.unavailable_date == today]
     full_day_entry = next((u for u in today_unavails if u.is_full_day), None)
     if full_day_entry:
         return {
@@ -232,11 +306,25 @@ def _compute_today_availability(doctor: ClinicDoctor, today: date) -> dict:
 
 
 def _build_upcoming_days(
-    doctor: ClinicDoctor, start_date: date, num_days: int = 14
+    doctor: ClinicDoctor,
+    start_date: date,
+    num_days: int = 14,
+    *,
+    branch_id: uuid.UUID | None = None,
+    filter_by_branch: bool = False,
+    fallback_clinic_days: list[str] | None = None,
 ) -> list[dict]:
-    slots = _sorted_doctor_slots(doctor)
+    slots = _sorted_doctor_slots(
+        doctor, branch_id=branch_id, filter_by_branch=filter_by_branch
+    )
+    days_fallback = (
+        fallback_clinic_days if fallback_clinic_days is not None else (doctor.clinic_days or [])
+    )
+    unavails = _filter_doctor_unavailabilities(
+        doctor, branch_id=branch_id, filter_by_branch=filter_by_branch
+    )
     unavails_by_date: dict[date, list[ClinicDoctorUnavailability]] = {}
-    for u in doctor.unavailabilities or []:
+    for u in unavails:
         unavails_by_date.setdefault(u.unavailable_date, []).append(u)
 
     days_out: list[dict] = []
@@ -249,9 +337,7 @@ def _build_upcoming_days(
         slot_unavail_map = {
             u.slot_id: u for u in day_unavails if not u.is_full_day and u.slot_id
         }
-        is_working = bool(day_slots) or (
-            not slots and dow in (doctor.clinic_days or [])
-        )
+        is_working = bool(day_slots) or (not slots and dow in days_fallback)
         serialized_day_slots = []
         for s in day_slots:
             slot_u = slot_unavail_map.get(s.id)
@@ -340,10 +426,14 @@ def _sync_doctor_schedule(
     clinic_days_input: list[str] | None,
     start_time_input: str | None,
     end_time_input: str | None,
+    *,
+    branch_id: uuid.UUID | None = None,
+    mapping: ClinicDoctorBranchMapping | None = None,
 ) -> None:
+    target = mapping if mapping is not None else doctor
     if slots_input is not None:
         normalized = _validate_slots_input(slots_input)
-        existing_slots = list(doctor.slots or [])
+        existing_slots = [s for s in (doctor.slots or []) if s.branch_id == branch_id]
         existing_by_id = {str(s.id): s for s in existing_slots}
         existing_by_key = {
             (s.day_of_week, s.start_time, s.end_time): s for s in existing_slots
@@ -374,6 +464,7 @@ def _sync_doctor_schedule(
             else:
                 new_slot = ClinicDoctorSlot(
                     doctor_id=doctor.id,
+                    branch_id=branch_id,
                     day_of_week=item["day_of_week"],
                     start_time=item["start_time"],
                     end_time=item["end_time"],
@@ -391,27 +482,109 @@ def _sync_doctor_schedule(
                 {item["day_of_week"] for item in normalized},
                 key=lambda d: DAY_INDEX[d],
             )
-            doctor.clinic_days = days_sorted
-            doctor.clinic_start_time = min(item["start_time"] for item in normalized)
-            doctor.clinic_end_time = max(item["end_time"] for item in normalized)
+            target.clinic_days = days_sorted
+            target.clinic_start_time = min(item["start_time"] for item in normalized)
+            target.clinic_end_time = max(item["end_time"] for item in normalized)
         else:
-            doctor.clinic_days = (
+            target.clinic_days = (
                 sorted(set(clinic_days_input), key=lambda d: DAY_INDEX[d])
                 if clinic_days_input
                 else None
             )
-            doctor.clinic_start_time = _clean_optional_str(start_time_input)
-            doctor.clinic_end_time = _clean_optional_str(end_time_input)
+            target.clinic_start_time = _clean_optional_str(start_time_input)
+            target.clinic_end_time = _clean_optional_str(end_time_input)
     elif clinic_days_input is not None:
-        doctor.clinic_days = (
+        target.clinic_days = (
             sorted(set(clinic_days_input), key=lambda d: DAY_INDEX[d])
             if clinic_days_input
             else None
         )
         if start_time_input is not None:
-            doctor.clinic_start_time = _clean_optional_str(start_time_input)
+            target.clinic_start_time = _clean_optional_str(start_time_input)
         if end_time_input is not None:
-            doctor.clinic_end_time = _clean_optional_str(end_time_input)
+            target.clinic_end_time = _clean_optional_str(end_time_input)
+
+
+def _sync_doctor_branch_mappings(
+    db: Session,
+    *,
+    doctor: ClinicDoctor,
+    clinic: ClinicRegistration,
+    mappings_input: list[DoctorBranchMappingInput],
+) -> None:
+    clinic_branches = {
+        b.id: b
+        for b in db.scalars(
+            select(ClinicBranch).where(ClinicBranch.clinic_id == clinic.id)
+        ).all()
+    }
+    seen_branch_ids: set[uuid.UUID] = set()
+    parsed_items: list[tuple[uuid.UUID, DoctorBranchMappingInput]] = []
+    for item in mappings_input:
+        b_uuid = _parse_uuid(item.branchId, "branch")
+        if b_uuid not in clinic_branches:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "One or more selected clinics do not belong to this group.", "code": "BRANCH_NOT_FOUND"},
+            )
+        if b_uuid in seen_branch_ids:
+            continue
+        seen_branch_ids.add(b_uuid)
+        parsed_items.append((b_uuid, item))
+
+    existing_mappings = {m.branch_id: m for m in (doctor.branch_mappings or [])}
+
+    # Remove dropped branch mappings and their branch-scoped slots/unavailabilities
+    for existing_bid, existing_mapping in existing_mappings.items():
+        if existing_bid not in seen_branch_ids:
+            for slot in list(doctor.slots or []):
+                if slot.branch_id == existing_bid:
+                    db.delete(slot)
+            for unavail in list(doctor.unavailabilities or []):
+                if unavail.branch_id == existing_bid:
+                    db.delete(unavail)
+            db.delete(existing_mapping)
+
+    all_days: set[str] = set()
+    all_starts: list[str] = []
+    all_ends: list[str] = []
+
+    for b_uuid, item in parsed_items:
+        mapping = existing_mappings.get(b_uuid)
+        if mapping is None:
+            mapping = ClinicDoctorBranchMapping(
+                doctor_id=doctor.id,
+                branch_id=b_uuid,
+                status=item.status,
+            )
+            db.add(mapping)
+            db.flush()
+        else:
+            mapping.status = item.status
+            mapping.updated_at = utcnow()
+
+        _sync_doctor_schedule(
+            db,
+            doctor=doctor,
+            slots_input=item.slots,
+            clinic_days_input=item.clinicDays,
+            start_time_input=item.clinicStartTime,
+            end_time_input=item.clinicEndTime,
+            branch_id=b_uuid,
+            mapping=mapping,
+        )
+        if mapping.clinic_days:
+            all_days.update(mapping.clinic_days)
+        if mapping.clinic_start_time:
+            all_starts.append(mapping.clinic_start_time)
+        if mapping.clinic_end_time:
+            all_ends.append(mapping.clinic_end_time)
+
+    # Keep legacy doctor.branch_id / summary fields in sync
+    doctor.branch_id = parsed_items[0][0] if parsed_items else None
+    doctor.clinic_days = sorted(all_days, key=lambda d: DAY_INDEX[d]) if all_days else None
+    doctor.clinic_start_time = min(all_starts) if all_starts else None
+    doctor.clinic_end_time = max(all_ends) if all_ends else None
 
 
 def _serialize_clinic(clinic: ClinicRegistration) -> dict:
@@ -439,6 +612,11 @@ def _serialize_branch(branch: ClinicBranch, doctor_count: int = 0) -> dict:
         "clinicId": str(branch.clinic_id),
         "branchName": branch.branch_name,
         "branchCode": branch.branch_code,
+        "loginId": branch.login_id,
+        "loginEnabled": branch.login_enabled,
+        "hasPassword": bool(branch.password_hash),
+        "lastLoginAt": _iso(branch.last_login_at),
+        "credentialsSentAt": _iso(branch.credentials_sent_at),
         "phone": branch.phone,
         "email": branch.email,
         "pincode": branch.pincode,
@@ -455,33 +633,167 @@ def _serialize_branch(branch: ClinicBranch, doctor_count: int = 0) -> dict:
     }
 
 
-def _serialize_doctor(
+def _serialize_doctor_mapping(
     doctor: ClinicDoctor,
+    mapping: ClinicDoctorBranchMapping,
+    *,
     clinic_slug: str | None = None,
     request: Request | None = None,
 ) -> dict:
     today = _today_local()
-    sorted_slots = _sorted_doctor_slots(doctor)
+    b_id = mapping.branch_id
+    sorted_slots = _sorted_doctor_slots(doctor, branch_id=b_id, filter_by_branch=True)
     derived_days = (
         sorted({s.day_of_week for s in sorted_slots}, key=lambda d: DAY_INDEX[d])
         if sorted_slots
-        else list(doctor.clinic_days or [])
+        else list(mapping.clinic_days or [])
     )
     upcoming_unavails = sorted(
-        [u for u in (doctor.unavailabilities or []) if u.unavailable_date >= today],
+        [
+            u
+            for u in _filter_doctor_unavailabilities(doctor, branch_id=b_id, filter_by_branch=True)
+            if u.unavailable_date >= today
+        ],
         key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
     )
-    share_path = f"/c/{clinic_slug}/doctors/{doctor.id}" if clinic_slug else None
+    share_path = (
+        _build_doctor_share_path(clinic_slug, str(doctor.id), str(b_id)) if clinic_slug else None
+    )
     share_url = (
-        _build_doctor_share_url(request, clinic_slug, str(doctor.id))
+        _build_doctor_share_url(request, clinic_slug, str(doctor.id), str(b_id))
         if (clinic_slug and request is not None)
         else None
     )
+    branch = mapping.branch
+    return {
+        "id": str(mapping.id),
+        "branchId": str(b_id),
+        "branchName": branch.branch_name if branch else "",
+        "branchCode": branch.branch_code if branch else None,
+        "city": branch.city if branch else None,
+        "status": mapping.status,
+        "clinicDays": derived_days,
+        "clinicStartTime": mapping.clinic_start_time,
+        "clinicEndTime": mapping.clinic_end_time,
+        "slots": [_serialize_slot(s) for s in sorted_slots],
+        "upcomingUnavailabilities": [_serialize_unavailability(u) for u in upcoming_unavails],
+        "todayAvailability": _compute_today_availability(
+            doctor,
+            today,
+            branch_id=b_id,
+            filter_by_branch=True,
+            fallback_clinic_days=derived_days,
+        ),
+        "doctorSharePath": share_path,
+        "doctorShareUrl": share_url,
+    }
+
+
+def _serialize_doctor(
+    doctor: ClinicDoctor,
+    clinic_slug: str | None = None,
+    request: Request | None = None,
+    scope_branch_id: uuid.UUID | None = None,
+) -> dict:
+    today = _today_local()
+    all_mappings = list(doctor.branch_mappings or [])
+    if scope_branch_id is not None:
+        visible_mappings = [m for m in all_mappings if m.branch_id == scope_branch_id]
+        active_mapping = visible_mappings[0] if visible_mappings else None
+        sorted_slots = _sorted_doctor_slots(
+            doctor, branch_id=scope_branch_id, filter_by_branch=True
+        )
+        fallback_days = list(active_mapping.clinic_days or []) if active_mapping else []
+        derived_days = (
+            sorted({s.day_of_week for s in sorted_slots}, key=lambda d: DAY_INDEX[d])
+            if sorted_slots
+            else fallback_days
+        )
+        upcoming_unavails = sorted(
+            [
+                u
+                for u in _filter_doctor_unavailabilities(
+                    doctor, branch_id=scope_branch_id, filter_by_branch=True
+                )
+                if u.unavailable_date >= today
+            ],
+            key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
+        )
+        today_avail = _compute_today_availability(
+            doctor,
+            today,
+            branch_id=scope_branch_id,
+            filter_by_branch=True,
+            fallback_clinic_days=derived_days,
+        )
+        resolved_branch_id = str(scope_branch_id)
+        resolved_branch_name = (
+            active_mapping.branch.branch_name
+            if (active_mapping and active_mapping.branch)
+            else (doctor.branch.branch_name if doctor.branch_id == scope_branch_id and doctor.branch else None)
+        )
+        start_time = active_mapping.clinic_start_time if active_mapping else doctor.clinic_start_time
+        end_time = active_mapping.clinic_end_time if active_mapping else doctor.clinic_end_time
+        share_path = (
+            _build_doctor_share_path(clinic_slug, str(doctor.id), resolved_branch_id)
+            if clinic_slug
+            else None
+        )
+        share_url = (
+            _build_doctor_share_url(request, clinic_slug, str(doctor.id), resolved_branch_id)
+            if (clinic_slug and request is not None)
+            else None
+        )
+    else:
+        visible_mappings = all_mappings
+        sorted_slots = _sorted_doctor_slots(doctor, filter_by_branch=False)
+        derived_days = (
+            sorted({s.day_of_week for s in sorted_slots}, key=lambda d: DAY_INDEX[d])
+            if sorted_slots
+            else list(doctor.clinic_days or [])
+        )
+        upcoming_unavails = sorted(
+            [u for u in (doctor.unavailabilities or []) if u.unavailable_date >= today],
+            key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
+        )
+        today_avail = _compute_today_availability(
+            doctor, today, filter_by_branch=False, fallback_clinic_days=derived_days
+        )
+        first_branch = (
+            visible_mappings[0].branch
+            if (visible_mappings and visible_mappings[0].branch)
+            else doctor.branch
+        )
+        resolved_branch_id = (
+            str(visible_mappings[0].branch_id)
+            if visible_mappings
+            else (str(doctor.branch_id) if doctor.branch_id else None)
+        )
+        resolved_branch_name = first_branch.branch_name if first_branch else None
+        start_time = doctor.clinic_start_time
+        end_time = doctor.clinic_end_time
+        share_path = (
+            _build_doctor_share_path(clinic_slug, str(doctor.id), resolved_branch_id)
+            if clinic_slug
+            else None
+        )
+        share_url = (
+            _build_doctor_share_url(request, clinic_slug, str(doctor.id), resolved_branch_id)
+            if (clinic_slug and request is not None)
+            else None
+        )
+
+    serialized_mappings = [
+        _serialize_doctor_mapping(doctor, m, clinic_slug=clinic_slug, request=request)
+        for m in visible_mappings
+    ]
+
     return {
         "id": str(doctor.id),
         "clinicId": str(doctor.clinic_id),
-        "branchId": str(doctor.branch_id) if doctor.branch_id else None,
-        "branchName": doctor.branch.branch_name if doctor.branch else None,
+        "branchId": resolved_branch_id,
+        "branchName": resolved_branch_name,
+        "branchMappings": serialized_mappings,
         "fullName": doctor.full_name,
         "specialization": doctor.specialization,
         "qualification": doctor.qualification,
@@ -494,13 +806,13 @@ def _serialize_doctor(
         "bio": doctor.bio,
         "status": doctor.status,
         "clinicDays": derived_days,
-        "clinicStartTime": doctor.clinic_start_time,
-        "clinicEndTime": doctor.clinic_end_time,
+        "clinicStartTime": start_time,
+        "clinicEndTime": end_time,
         "slots": [_serialize_slot(s) for s in sorted_slots],
         "upcomingUnavailabilities": [
             _serialize_unavailability(u) for u in upcoming_unavails
         ],
-        "todayAvailability": _compute_today_availability(doctor, today),
+        "todayAvailability": today_avail,
         "doctorSharePath": share_path,
         "doctorShareUrl": share_url,
         "createdAt": _iso(doctor.created_at),
@@ -575,7 +887,7 @@ def require_clinic_session(
     token_hash = hash_session_token(raw_token)
     session = db.scalar(
         select(ClinicSession)
-        .options(joinedload(ClinicSession.clinic))
+        .options(joinedload(ClinicSession.clinic), joinedload(ClinicSession.branch))
         .where(ClinicSession.session_token_hash == token_hash)
     )
     if session is None or session.status != "active" or session.revoked_at is not None:
@@ -600,6 +912,18 @@ def require_clinic_session(
             detail={"error": "This clinic account is not active.", "code": "CLINIC_INACTIVE"},
         )
 
+    branch: ClinicBranch | None = None
+    if session.branch_id is not None:
+        branch = session.branch
+        if branch is None or branch.status != "active" or not branch.login_enabled:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "This individual clinic login is inactive or disabled.",
+                    "code": "BRANCH_LOGIN_DISABLED",
+                },
+            )
+
     if request.method.upper() in MUTATING_METHODS:
         csrf_header = request.headers.get("x-csrf-token")
         csrf_cookie = request.cookies.get(CLINIC_CSRF_COOKIE)
@@ -614,7 +938,26 @@ def require_clinic_session(
 
     session.last_activity_at = now
     db.commit()
-    return ClinicAuthContext(clinic=clinic, session=session, metadata=metadata)
+    return ClinicAuthContext(clinic=clinic, session=session, metadata=metadata, branch=branch)
+
+
+def _require_group_admin(ctx: ClinicAuthContext) -> None:
+    if ctx.clinic.clinic_type != "group":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "Multi-branch management is only available for Group clinic accounts.",
+                "code": "GROUP_CLINIC_REQUIRED",
+            },
+        )
+    if ctx.is_branch_scoped:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "Only the Group Clinic administrator can perform this action.",
+                "code": "GROUP_ADMIN_REQUIRED",
+            },
+        )
 
 
 def _clean_optional_str(val: str | None) -> str | None:
@@ -686,85 +1029,39 @@ def clinic_login(
     db: Session = Depends(get_db),
 ) -> dict:
     metadata = extract_client_metadata(request)
-    allowed, retry_after = clinic_login_rate_limiter.check_and_record(f"clinic-login:{metadata.ip_address}")
-    if not allowed:
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "error": f"Too many sign-in attempts. Please try again in {retry_after} seconds.",
-                "code": "RATE_LIMITED",
-                "retryAfterSeconds": retry_after,
-            },
+    try:
+        result = authenticate_clinic(
+            db,
+            identifier=payload.identifier,
+            password=payload.password,
+            remember_me=payload.rememberMe,
+            metadata=metadata,
         )
-
-    identifier = payload.identifier.strip()
-    clinic: ClinicRegistration | None = None
-
-    if "@" in identifier:
-        email = identifier.lower()
-        clinic = db.scalar(select(ClinicRegistration).where(func.lower(ClinicRegistration.email) == email))
-    else:
-        try:
-            normalized = normalize_phone(identifier)
-        except HTTPException:
-            normalized = identifier
-        clinic = db.scalar(select(ClinicRegistration).where(ClinicRegistration.phone == normalized))
-
-    if clinic is None or not verify_password(clinic.password_hash, payload.password):
-        raise HTTPException(
-            status_code=401,
-            detail={"error": "Invalid mobile/email or password.", "code": "INVALID_CREDENTIALS"},
-        )
-
-    if clinic.status != "active":
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error": f"This clinic account is currently {clinic.status}. Please contact DigiQ support.",
-                "code": "CLINIC_INACTIVE",
-            },
-        )
-
-    now = utcnow()
-    raw_token = generate_session_token()
-    csrf_token = generate_csrf_token()
-    expires_at = (
-        now + timedelta(days=settings.session_remember_me_days)
-        if payload.rememberMe
-        else now + timedelta(hours=settings.session_absolute_timeout_hours)
-    )
-
-    session = ClinicSession(
-        clinic_id=clinic.id,
-        session_token_hash=hash_session_token(raw_token),
-        csrf_token=csrf_token,
-        device_name=metadata.device_name,
-        browser=metadata.browser,
-        operating_system=metadata.operating_system,
-        ip_address=metadata.ip_address,
-        created_at=now,
-        last_activity_at=now,
-        expires_at=expires_at,
-        status="active",
-    )
-    db.add(session)
-    db.commit()
-    db.refresh(session)
+    except ClinicAuthError as exc:
+        detail: dict = {"error": exc.message, "code": exc.code}
+        if exc.locked_until:
+            detail["lockedUntil"] = exc.locked_until
+        if exc.retry_after_seconds is not None:
+            detail["retryAfterSeconds"] = exc.retry_after_seconds
+        raise HTTPException(status_code=exc.status_code, detail=detail)
 
     _set_clinic_cookies(
         response,
         request=request,
-        raw_token=raw_token,
-        csrf_token=csrf_token,
+        raw_token=result.raw_token,
+        csrf_token=result.csrf_token,
         remember_me=payload.rememberMe,
     )
 
+    branch_id_str = str(result.branch.id) if result.branch is not None else None
     return {
-        "clinic": _serialize_clinic(clinic),
-        "sessionId": str(session.id),
-        "csrfToken": csrf_token,
-        "sessionExpiresAt": _iso(session.expires_at),
-        "shareUrl": _build_share_url(request, clinic.slug),
+        "clinic": _serialize_clinic(result.clinic),
+        "sessionScope": "branch" if result.branch is not None else "clinic",
+        "branch": _serialize_branch(result.branch) if result.branch is not None else None,
+        "sessionId": str(result.session.id),
+        "csrfToken": result.csrf_token,
+        "sessionExpiresAt": _iso(result.session.expires_at),
+        "shareUrl": _build_share_url(request, result.clinic.slug, branch_id_str),
         "message": "Signed in to Clinic Portal.",
     }
 
@@ -775,30 +1072,59 @@ def get_clinic_me(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
-    doctor_total = db.scalar(
-        select(func.count(ClinicDoctor.id)).where(ClinicDoctor.clinic_id == ctx.clinic.id)
-    ) or 0
-    doctor_active = db.scalar(
-        select(func.count(ClinicDoctor.id)).where(
-            ClinicDoctor.clinic_id == ctx.clinic.id,
-            ClinicDoctor.status == "active",
-        )
-    ) or 0
-    branch_total = db.scalar(
-        select(func.count(ClinicBranch.id)).where(ClinicBranch.clinic_id == ctx.clinic.id)
-    ) or 0
-    branch_active = db.scalar(
-        select(func.count(ClinicBranch.id)).where(
-            ClinicBranch.clinic_id == ctx.clinic.id,
-            ClinicBranch.status == "active",
-        )
-    ) or 0
+    if ctx.branch is not None:
+        branch_id = ctx.branch.id
+        doctor_total = db.scalar(
+            select(func.count(func.distinct(ClinicDoctorBranchMapping.doctor_id)))
+            .join(ClinicDoctor, ClinicDoctor.id == ClinicDoctorBranchMapping.doctor_id)
+            .where(
+                ClinicDoctor.clinic_id == ctx.clinic.id,
+                ClinicDoctorBranchMapping.branch_id == branch_id,
+            )
+        ) or 0
+        doctor_active = db.scalar(
+            select(func.count(func.distinct(ClinicDoctorBranchMapping.doctor_id)))
+            .join(ClinicDoctor, ClinicDoctor.id == ClinicDoctorBranchMapping.doctor_id)
+            .where(
+                ClinicDoctor.clinic_id == ctx.clinic.id,
+                ClinicDoctor.status == "active",
+                ClinicDoctorBranchMapping.branch_id == branch_id,
+                ClinicDoctorBranchMapping.status == "active",
+            )
+        ) or 0
+        branch_total = 1
+        branch_active = 1 if ctx.branch.status == "active" else 0
+        share_url = _build_share_url(request, ctx.clinic.slug, str(branch_id))
+        branch_payload = _serialize_branch(ctx.branch, doctor_count=int(doctor_total))
+    else:
+        doctor_total = db.scalar(
+            select(func.count(ClinicDoctor.id)).where(ClinicDoctor.clinic_id == ctx.clinic.id)
+        ) or 0
+        doctor_active = db.scalar(
+            select(func.count(ClinicDoctor.id)).where(
+                ClinicDoctor.clinic_id == ctx.clinic.id,
+                ClinicDoctor.status == "active",
+            )
+        ) or 0
+        branch_total = db.scalar(
+            select(func.count(ClinicBranch.id)).where(ClinicBranch.clinic_id == ctx.clinic.id)
+        ) or 0
+        branch_active = db.scalar(
+            select(func.count(ClinicBranch.id)).where(
+                ClinicBranch.clinic_id == ctx.clinic.id,
+                ClinicBranch.status == "active",
+            )
+        ) or 0
+        share_url = _build_share_url(request, ctx.clinic.slug)
+        branch_payload = None
 
     return {
         "clinic": _serialize_clinic(ctx.clinic),
+        "sessionScope": "branch" if ctx.branch is not None else "clinic",
+        "branch": branch_payload,
         "csrfToken": ctx.session.csrf_token,
         "sessionExpiresAt": _iso(ctx.session.expires_at),
-        "shareUrl": _build_share_url(request, ctx.clinic.slug),
+        "shareUrl": share_url,
         "stats": {
             "doctorCount": int(doctor_total),
             "activeDoctorCount": int(doctor_active),
@@ -830,9 +1156,14 @@ def clinic_logout(
 def _doctor_eager_options():
     return (
         joinedload(ClinicDoctor.branch),
+        selectinload(ClinicDoctor.branch_mappings).joinedload(ClinicDoctorBranchMapping.branch),
         selectinload(ClinicDoctor.slots),
         selectinload(ClinicDoctor.unavailabilities),
     )
+
+
+def _doctor_mapped_to_branch(doctor: ClinicDoctor, branch_id: uuid.UUID) -> bool:
+    return any(m.branch_id == branch_id for m in (doctor.branch_mappings or []))
 
 
 @router.get("/doctors")
@@ -851,18 +1182,26 @@ def list_clinic_doctors(
         .order_by(ClinicDoctor.created_at.desc())
     ).unique().all()
 
+    scope_branch_id: uuid.UUID | None = ctx.branch.id if ctx.branch is not None else None
+    if scope_branch_id is not None:
+        all_doctors = [d for d in all_doctors if _doctor_mapped_to_branch(d, scope_branch_id)]
+
     total_count = len(all_doctors)
     active_count = sum(1 for d in all_doctors if d.status == "active")
 
     filtered = list(all_doctors)
     if status:
         filtered = [d for d in filtered if d.status == status]
-    if branchId:
+
+    selected_filter_branch_id: uuid.UUID | None = scope_branch_id
+    if scope_branch_id is None and branchId:
         if branchId == "unassigned":
-            filtered = [d for d in filtered if d.branch_id is None]
+            filtered = [d for d in filtered if not (d.branch_mappings or [])]
         else:
             b_uuid = _parse_uuid(branchId, "branch")
-            filtered = [d for d in filtered if d.branch_id == b_uuid]
+            selected_filter_branch_id = b_uuid
+            filtered = [d for d in filtered if _doctor_mapped_to_branch(d, b_uuid)]
+
     if search and search.strip():
         q = search.strip().lower()
         filtered = [
@@ -873,11 +1212,17 @@ def list_clinic_doctors(
             or (d.qualification and q in d.qualification.lower())
             or (d.registration_number and q in d.registration_number.lower())
             or (d.branch and q in d.branch.branch_name.lower())
+            or any(m.branch and q in m.branch.branch_name.lower() for m in (d.branch_mappings or []))
         ]
 
     return {
         "doctors": [
-            _serialize_doctor(d, clinic_slug=ctx.clinic.slug, request=request)
+            _serialize_doctor(
+                d,
+                clinic_slug=ctx.clinic.slug,
+                request=request,
+                scope_branch_id=selected_filter_branch_id,
+            )
             for d in filtered
         ],
         "totalCount": total_count,
@@ -892,6 +1237,14 @@ def create_clinic_doctor(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
+    if ctx.is_branch_scoped:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "Only the Group Clinic admin or clinic owner can add doctors.",
+                "code": "GROUP_ADMIN_REQUIRED",
+            },
+        )
     full_name = payload.fullName.strip()
     specialization = payload.specialization.strip()
     if len(full_name) < 2:
@@ -907,7 +1260,12 @@ def create_clinic_doctor(
 
     phone = _clean_optional_phone(payload.phone)
     email = normalize_email(payload.email)
-    branch_id = _resolve_branch_for_clinic(db, clinic=ctx.clinic, branch_id_raw=payload.branchId)
+    scope_branch_id = ctx.branch.id if ctx.branch is not None else None
+    branch_id = (
+        scope_branch_id
+        if scope_branch_id is not None
+        else _resolve_branch_for_clinic(db, clinic=ctx.clinic, branch_id_raw=payload.branchId)
+    )
 
     doctor = ClinicDoctor(
         clinic_id=ctx.clinic.id,
@@ -927,14 +1285,66 @@ def create_clinic_doctor(
     db.add(doctor)
     db.flush()
 
-    _sync_doctor_schedule(
-        db,
-        doctor=doctor,
-        slots_input=payload.slots,
-        clinic_days_input=payload.clinicDays,
-        start_time_input=payload.clinicStartTime,
-        end_time_input=payload.clinicEndTime,
-    )
+    if scope_branch_id is not None:
+        # Branch-scoped session: map strictly to ctx.branch
+        mapping = ClinicDoctorBranchMapping(
+            doctor_id=doctor.id,
+            branch_id=scope_branch_id,
+            status="active",
+        )
+        db.add(mapping)
+        db.flush()
+        _sync_doctor_schedule(
+            db,
+            doctor=doctor,
+            slots_input=payload.slots if payload.slots is not None else [],
+            clinic_days_input=payload.clinicDays,
+            start_time_input=payload.clinicStartTime,
+            end_time_input=payload.clinicEndTime,
+            branch_id=scope_branch_id,
+            mapping=mapping,
+        )
+        doctor.clinic_days = mapping.clinic_days
+        doctor.clinic_start_time = mapping.clinic_start_time
+        doctor.clinic_end_time = mapping.clinic_end_time
+    elif ctx.clinic.clinic_type == "group" and payload.branchMappings is not None:
+        _sync_doctor_branch_mappings(
+            db,
+            doctor=doctor,
+            clinic=ctx.clinic,
+            mappings_input=payload.branchMappings,
+        )
+    elif ctx.clinic.clinic_type == "group" and branch_id is not None:
+        mapping = ClinicDoctorBranchMapping(
+            doctor_id=doctor.id,
+            branch_id=branch_id,
+            status="active",
+        )
+        db.add(mapping)
+        db.flush()
+        _sync_doctor_schedule(
+            db,
+            doctor=doctor,
+            slots_input=payload.slots if payload.slots is not None else [],
+            clinic_days_input=payload.clinicDays,
+            start_time_input=payload.clinicStartTime,
+            end_time_input=payload.clinicEndTime,
+            branch_id=branch_id,
+            mapping=mapping,
+        )
+        doctor.clinic_days = mapping.clinic_days
+        doctor.clinic_start_time = mapping.clinic_start_time
+        doctor.clinic_end_time = mapping.clinic_end_time
+    else:
+        _sync_doctor_schedule(
+            db,
+            doctor=doctor,
+            slots_input=payload.slots,
+            clinic_days_input=payload.clinicDays,
+            start_time_input=payload.clinicStartTime,
+            end_time_input=payload.clinicEndTime,
+            branch_id=None,
+        )
     db.commit()
 
     created = db.scalar(
@@ -945,7 +1355,10 @@ def create_clinic_doctor(
     )
     return {
         "doctor": _serialize_doctor(
-            created or doctor, clinic_slug=ctx.clinic.slug, request=request
+            created or doctor,
+            clinic_slug=ctx.clinic.slug,
+            request=request,
+            scope_branch_id=scope_branch_id,
         )
     }
 
@@ -959,6 +1372,14 @@ def update_clinic_doctor(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
+    if ctx.is_branch_scoped:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "Individual clinic logins can only update their own clinic's slots and unavailability.",
+                "code": "GROUP_ADMIN_REQUIRED",
+            },
+        )
     d_uuid = _parse_uuid(doctor_id, "doctor")
     doctor = db.scalar(
         select(ClinicDoctor)
@@ -969,6 +1390,13 @@ def update_clinic_doctor(
         raise HTTPException(
             status_code=404,
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
+        )
+
+    scope_branch_id = ctx.branch.id if ctx.branch is not None else None
+    if scope_branch_id is not None and not _doctor_mapped_to_branch(doctor, scope_branch_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Doctor is not mapped to this clinic.", "code": "DOCTOR_NOT_FOUND"},
         )
 
     full_name = payload.fullName.strip()
@@ -989,18 +1417,66 @@ def update_clinic_doctor(
     doctor.consultation_fee = payload.consultationFee
     doctor.avg_consultation_minutes = payload.avgConsultationMinutes or 15
     doctor.bio = _clean_optional_str(payload.bio)
-    doctor.branch_id = _resolve_branch_for_clinic(db, clinic=ctx.clinic, branch_id_raw=payload.branchId)
     doctor.status = payload.status
     doctor.updated_at = utcnow()
 
-    _sync_doctor_schedule(
-        db,
-        doctor=doctor,
-        slots_input=payload.slots,
-        clinic_days_input=payload.clinicDays,
-        start_time_input=payload.clinicStartTime,
-        end_time_input=payload.clinicEndTime,
-    )
+    if scope_branch_id is not None:
+        # Branch-scoped session only updates its own branch mapping & slots
+        mapping = next((m for m in (doctor.branch_mappings or []) if m.branch_id == scope_branch_id), None)
+        if mapping is None:
+            mapping = ClinicDoctorBranchMapping(
+                doctor_id=doctor.id,
+                branch_id=scope_branch_id,
+                status="active",
+            )
+            db.add(mapping)
+            db.flush()
+        _sync_doctor_schedule(
+            db,
+            doctor=doctor,
+            slots_input=payload.slots,
+            clinic_days_input=payload.clinicDays,
+            start_time_input=payload.clinicStartTime,
+            end_time_input=payload.clinicEndTime,
+            branch_id=scope_branch_id,
+            mapping=mapping,
+        )
+    elif ctx.clinic.clinic_type == "group" and payload.branchMappings is not None:
+        _sync_doctor_branch_mappings(
+            db,
+            doctor=doctor,
+            clinic=ctx.clinic,
+            mappings_input=payload.branchMappings,
+        )
+    elif ctx.clinic.clinic_type == "group" and payload.branchId is not None:
+        b_uuid = _resolve_branch_for_clinic(db, clinic=ctx.clinic, branch_id_raw=payload.branchId)
+        if b_uuid is not None:
+            _sync_doctor_branch_mappings(
+                db,
+                doctor=doctor,
+                clinic=ctx.clinic,
+                mappings_input=[
+                    DoctorBranchMappingInput(
+                        branchId=str(b_uuid),
+                        status="active",
+                        clinicDays=payload.clinicDays,
+                        clinicStartTime=payload.clinicStartTime,
+                        clinicEndTime=payload.clinicEndTime,
+                        slots=payload.slots or [],
+                    )
+                ],
+            )
+    else:
+        doctor.branch_id = _resolve_branch_for_clinic(db, clinic=ctx.clinic, branch_id_raw=payload.branchId)
+        _sync_doctor_schedule(
+            db,
+            doctor=doctor,
+            slots_input=payload.slots,
+            clinic_days_input=payload.clinicDays,
+            start_time_input=payload.clinicStartTime,
+            end_time_input=payload.clinicEndTime,
+            branch_id=None,
+        )
     db.commit()
 
     updated = db.scalar(
@@ -1011,8 +1487,145 @@ def update_clinic_doctor(
     )
     return {
         "doctor": _serialize_doctor(
-            updated or doctor, clinic_slug=ctx.clinic.slug, request=request
+            updated or doctor,
+            clinic_slug=ctx.clinic.slug,
+            request=request,
+            scope_branch_id=scope_branch_id,
         )
+    }
+
+
+@router.put("/doctors/{doctor_id}/branches/{branch_id}")
+def upsert_doctor_branch_mapping(
+    request: Request,
+    doctor_id: str,
+    branch_id: str,
+    payload: DoctorBranchMappingInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    d_uuid = _parse_uuid(doctor_id, "doctor")
+    b_uuid = _parse_uuid(branch_id, "branch")
+    if ctx.branch is not None and ctx.branch.id != b_uuid:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "You can only update schedules for your own clinic.", "code": "BRANCH_SCOPE_FORBIDDEN"},
+        )
+    branch = db.scalar(
+        select(ClinicBranch).where(ClinicBranch.id == b_uuid, ClinicBranch.clinic_id == ctx.clinic.id)
+    )
+    if branch is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Clinic branch not found.", "code": "BRANCH_NOT_FOUND"},
+        )
+    doctor = db.scalar(
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == ctx.clinic.id)
+    )
+    if doctor is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
+        )
+    mapping = next((m for m in (doctor.branch_mappings or []) if m.branch_id == b_uuid), None)
+    if mapping is None:
+        if ctx.is_branch_scoped:
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "Only the Group Clinic administrator can map doctors to clinics.", "code": "GROUP_ADMIN_REQUIRED"},
+            )
+        mapping = ClinicDoctorBranchMapping(
+            doctor_id=doctor.id,
+            branch_id=b_uuid,
+            status=payload.status,
+        )
+        db.add(mapping)
+        db.flush()
+    else:
+        mapping.status = payload.status
+        mapping.updated_at = utcnow()
+
+    _sync_doctor_schedule(
+        db,
+        doctor=doctor,
+        slots_input=payload.slots,
+        clinic_days_input=payload.clinicDays,
+        start_time_input=payload.clinicStartTime,
+        end_time_input=payload.clinicEndTime,
+        branch_id=b_uuid,
+        mapping=mapping,
+    )
+    if doctor.branch_id is None:
+        doctor.branch_id = b_uuid
+    doctor.updated_at = utcnow()
+    db.commit()
+
+    refreshed = db.scalar(
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(ClinicDoctor.id == doctor.id)
+        .execution_options(populate_existing=True)
+    )
+    return {
+        "doctor": _serialize_doctor(
+            refreshed or doctor,
+            clinic_slug=ctx.clinic.slug,
+            request=request,
+            scope_branch_id=ctx.branch.id if ctx.branch is not None else None,
+        )
+    }
+
+
+@router.delete("/doctors/{doctor_id}/branches/{branch_id}")
+def remove_doctor_branch_mapping(
+    request: Request,
+    doctor_id: str,
+    branch_id: str,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    _require_group_admin(ctx)
+    d_uuid = _parse_uuid(doctor_id, "doctor")
+    b_uuid = _parse_uuid(branch_id, "branch")
+    doctor = db.scalar(
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == ctx.clinic.id)
+    )
+    if doctor is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
+        )
+    mapping = next((m for m in (doctor.branch_mappings or []) if m.branch_id == b_uuid), None)
+    if mapping is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Doctor mapping for this clinic was not found.", "code": "MAPPING_NOT_FOUND"},
+        )
+    for slot in list(doctor.slots or []):
+        if slot.branch_id == b_uuid:
+            db.delete(slot)
+    for unavail in list(doctor.unavailabilities or []):
+        if unavail.branch_id == b_uuid:
+            db.delete(unavail)
+    db.delete(mapping)
+    remaining = [m.branch_id for m in (doctor.branch_mappings or []) if m.branch_id != b_uuid]
+    doctor.branch_id = remaining[0] if remaining else None
+    doctor.updated_at = utcnow()
+    db.commit()
+
+    refreshed = db.scalar(
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(ClinicDoctor.id == doctor.id)
+        .execution_options(populate_existing=True)
+    )
+    return {
+        "deleted": True,
+        "doctor": _serialize_doctor(refreshed or doctor, clinic_slug=ctx.clinic.slug, request=request),
     }
 
 
@@ -1022,6 +1635,14 @@ def delete_clinic_doctor(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
+    if ctx.is_branch_scoped:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "Only the Group Clinic administrator can remove doctors from the group.",
+                "code": "GROUP_ADMIN_REQUIRED",
+            },
+        )
     d_uuid = _parse_uuid(doctor_id, "doctor")
     doctor = db.scalar(
         select(ClinicDoctor).where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == ctx.clinic.id)
@@ -1040,6 +1661,7 @@ def delete_clinic_doctor(
 def list_doctor_unavailabilities(
     doctor_id: str,
     includePast: bool = Query(default=False),
+    branchId: str | None = Query(default=None, max_length=64),
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -1054,13 +1676,29 @@ def list_doctor_unavailabilities(
             status_code=404,
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
         )
+    scope_branch_id = ctx.branch.id if ctx.branch is not None else None
+    if scope_branch_id is not None and not _doctor_mapped_to_branch(doctor, scope_branch_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Doctor is not mapped to this clinic.", "code": "DOCTOR_NOT_FOUND"},
+        )
+
+    target_branch_id: uuid.UUID | None = scope_branch_id
+    filter_by_branch = scope_branch_id is not None
+    if scope_branch_id is None and branchId:
+        target_branch_id = _resolve_branch_for_clinic(db, clinic=ctx.clinic, branch_id_raw=branchId)
+        filter_by_branch = True
+
     today = _today_local()
-    entries = list(doctor.unavailabilities or [])
+    entries = _filter_doctor_unavailabilities(
+        doctor, branch_id=target_branch_id, filter_by_branch=filter_by_branch
+    )
     if not includePast:
         entries = [u for u in entries if u.unavailable_date >= today]
     entries.sort(key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""))
     return {
         "doctorId": str(doctor.id),
+        "branchId": str(target_branch_id) if target_branch_id else None,
         "unavailabilities": [_serialize_unavailability(u) for u in entries],
     }
 
@@ -1085,6 +1723,32 @@ def create_doctor_unavailability(
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
         )
 
+    scope_branch_id = ctx.branch.id if ctx.branch is not None else None
+    if scope_branch_id is not None and not _doctor_mapped_to_branch(doctor, scope_branch_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Doctor is not mapped to this clinic.", "code": "DOCTOR_NOT_FOUND"},
+        )
+
+    target_branch_id: uuid.UUID | None = scope_branch_id
+    if scope_branch_id is None and payload.branchId:
+        target_branch_id = _resolve_branch_for_clinic(
+            db, clinic=ctx.clinic, branch_id_raw=payload.branchId
+        )
+        if target_branch_id is not None and not _doctor_mapped_to_branch(doctor, target_branch_id):
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "Doctor is not mapped to the selected clinic.", "code": "BRANCH_NOT_MAPPED"},
+            )
+    elif scope_branch_id is None and ctx.clinic.clinic_type == "group" and (doctor.branch_mappings or []):
+        if len(doctor.branch_mappings) == 1:
+            target_branch_id = doctor.branch_mappings[0].branch_id
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "Select a clinic branch for this unavailability.", "code": "BRANCH_REQUIRED"},
+            )
+
     raw_date = payload.date.strip()
     if not DATE_ISO_RE.match(raw_date):
         raise HTTPException(
@@ -1101,7 +1765,11 @@ def create_doctor_unavailability(
 
     reason = _clean_optional_str(payload.reason)
     existing_for_date = [
-        u for u in (doctor.unavailabilities or []) if u.unavailable_date == target_date
+        u
+        for u in _filter_doctor_unavailabilities(
+            doctor, branch_id=target_branch_id, filter_by_branch=True
+        )
+        if u.unavailable_date == target_date
     ]
     created_entries: list[ClinicDoctorUnavailability] = []
 
@@ -1110,6 +1778,7 @@ def create_doctor_unavailability(
             db.delete(existing)
         entry = ClinicDoctorUnavailability(
             doctor_id=doctor.id,
+            branch_id=target_branch_id,
             unavailable_date=target_date,
             slot_id=None,
             slot_start_time=None,
@@ -1139,7 +1808,10 @@ def create_doctor_unavailability(
             )
 
         target_dow = VALID_DAYS[target_date.weekday()]
-        slots_by_id = {str(s.id): s for s in (doctor.slots or [])}
+        scoped_slots = _sorted_doctor_slots(
+            doctor, branch_id=target_branch_id, filter_by_branch=True
+        )
+        slots_by_id = {str(s.id): s for s in scoped_slots}
         existing_slot_ids = {str(u.slot_id) for u in existing_for_date if u.slot_id}
 
         seen_ids: set[str] = set()
@@ -1152,7 +1824,7 @@ def create_doctor_unavailability(
             if slot is None:
                 raise HTTPException(
                     status_code=400,
-                    detail={"error": "One or more selected slots do not belong to this doctor.", "code": "INVALID_SLOT"},
+                    detail={"error": "One or more selected slots do not belong to this doctor at the selected clinic.", "code": "INVALID_SLOT"},
                 )
             if slot.day_of_week != target_dow:
                 raise HTTPException(
@@ -1166,6 +1838,7 @@ def create_doctor_unavailability(
                 continue
             entry = ClinicDoctorUnavailability(
                 doctor_id=doctor.id,
+                branch_id=target_branch_id,
                 unavailable_date=target_date,
                 slot_id=slot.id,
                 slot_start_time=slot.start_time,
@@ -1188,7 +1861,10 @@ def create_doctor_unavailability(
     return {
         "created": [_serialize_unavailability(u) for u in created_entries],
         "doctor": _serialize_doctor(
-            refreshed or doctor, clinic_slug=ctx.clinic.slug, request=request
+            refreshed or doctor,
+            clinic_slug=ctx.clinic.slug,
+            request=request,
+            scope_branch_id=scope_branch_id,
         ),
     }
 
@@ -1222,6 +1898,11 @@ def delete_doctor_unavailability(
             status_code=404,
             detail={"error": "Unavailability entry not found.", "code": "UNAVAILABILITY_NOT_FOUND"},
         )
+    if ctx.branch is not None and entry.branch_id != ctx.branch.id:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "You can only manage unavailability for your own clinic.", "code": "BRANCH_SCOPE_FORBIDDEN"},
+        )
     db.delete(entry)
     db.commit()
 
@@ -1235,7 +1916,10 @@ def delete_doctor_unavailability(
         "deleted": True,
         "id": unavailability_id,
         "doctor": _serialize_doctor(
-            refreshed or doctor, clinic_slug=ctx.clinic.slug, request=request
+            refreshed or doctor,
+            clinic_slug=ctx.clinic.slug,
+            request=request,
+            scope_branch_id=ctx.branch.id if ctx.branch is not None else None,
         ),
     }
 
@@ -1244,6 +1928,7 @@ def delete_doctor_unavailability(
 def get_doctor_qr_info(
     request: Request,
     doctor_id: str,
+    branchId: str | None = Query(default=None, max_length=64),
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -1258,13 +1943,47 @@ def get_doctor_qr_info(
             status_code=404,
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
         )
+
+    selected_branch: ClinicBranch | None = None
+    if ctx.branch is not None:
+        if not _doctor_mapped_to_branch(doctor, ctx.branch.id):
+            raise HTTPException(
+                status_code=404,
+                detail={"error": "Doctor is not mapped to this clinic.", "code": "DOCTOR_NOT_FOUND"},
+            )
+        selected_branch = ctx.branch
+    elif branchId:
+        b_uuid = _resolve_branch_for_clinic(db, clinic=ctx.clinic, branch_id_raw=branchId)
+        mapping = next((m for m in (doctor.branch_mappings or []) if m.branch_id == b_uuid), None)
+        if mapping is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": "Doctor is not mapped to the selected clinic.", "code": "BRANCH_NOT_MAPPED"},
+            )
+        selected_branch = mapping.branch
+    elif doctor.branch_mappings:
+        selected_branch = doctor.branch_mappings[0].branch
+    elif doctor.branch:
+        selected_branch = doctor.branch
+
+    scope_branch_id = selected_branch.id if selected_branch is not None else None
     return {
         "clinicName": ctx.clinic.clinic_name,
         "slug": ctx.clinic.slug,
         "clinicType": ctx.clinic.clinic_type,
-        "doctor": _serialize_doctor(doctor, clinic_slug=ctx.clinic.slug, request=request),
-        "branch": _serialize_branch(doctor.branch) if doctor.branch else None,
-        "shareUrl": _build_doctor_share_url(request, ctx.clinic.slug, str(doctor.id)),
+        "doctor": _serialize_doctor(
+            doctor,
+            clinic_slug=ctx.clinic.slug,
+            request=request,
+            scope_branch_id=scope_branch_id,
+        ),
+        "branch": _serialize_branch(selected_branch) if selected_branch else None,
+        "shareUrl": _build_doctor_share_url(
+            request,
+            ctx.clinic.slug,
+            str(doctor.id),
+            str(scope_branch_id) if scope_branch_id else None,
+        ),
         "tagline": "Know. Plan. Arrive. Consult.",
     }
 
@@ -1290,16 +2009,23 @@ def list_clinic_branches(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
-    branches = db.scalars(
-        select(ClinicBranch)
-        .where(ClinicBranch.clinic_id == ctx.clinic.id)
-        .order_by(ClinicBranch.is_primary.desc(), ClinicBranch.created_at.asc())
-    ).all()
+    if ctx.branch is not None:
+        branches = [ctx.branch]
+    else:
+        branches = db.scalars(
+            select(ClinicBranch)
+            .where(ClinicBranch.clinic_id == ctx.clinic.id)
+            .order_by(ClinicBranch.is_primary.desc(), ClinicBranch.created_at.asc())
+        ).all()
 
     counts_rows = db.execute(
-        select(ClinicDoctor.branch_id, func.count(ClinicDoctor.id))
-        .where(ClinicDoctor.clinic_id == ctx.clinic.id, ClinicDoctor.branch_id.isnot(None))
-        .group_by(ClinicDoctor.branch_id)
+        select(
+            ClinicDoctorBranchMapping.branch_id,
+            func.count(func.distinct(ClinicDoctorBranchMapping.doctor_id)),
+        )
+        .join(ClinicDoctor, ClinicDoctor.id == ClinicDoctorBranchMapping.doctor_id)
+        .where(ClinicDoctor.clinic_id == ctx.clinic.id)
+        .group_by(ClinicDoctorBranchMapping.branch_id)
     ).all()
     counts_by_branch = {row[0]: int(row[1]) for row in counts_rows}
 
@@ -1317,7 +2043,7 @@ def create_clinic_branch(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_group_clinic(ctx.clinic)
+    _require_group_admin(ctx)
 
     pincode = payload.pincode.strip()
     if not PINCODE_RE.match(pincode):
@@ -1370,7 +2096,7 @@ def update_clinic_branch(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_group_clinic(ctx.clinic)
+    _require_group_admin(ctx)
     b_uuid = _parse_uuid(branch_id, "branch")
     branch = db.scalar(
         select(ClinicBranch).where(ClinicBranch.id == b_uuid, ClinicBranch.clinic_id == ctx.clinic.id)
@@ -1416,9 +2142,8 @@ def update_clinic_branch(
     db.refresh(branch)
 
     doc_count = db.scalar(
-        select(func.count(ClinicDoctor.id)).where(
-            ClinicDoctor.clinic_id == ctx.clinic.id,
-            ClinicDoctor.branch_id == branch.id,
+        select(func.count(func.distinct(ClinicDoctorBranchMapping.doctor_id))).where(
+            ClinicDoctorBranchMapping.branch_id == branch.id,
         )
     ) or 0
     return {"branch": _serialize_branch(branch, doctor_count=int(doc_count))}
@@ -1430,7 +2155,7 @@ def delete_clinic_branch(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
-    _require_group_clinic(ctx.clinic)
+    _require_group_admin(ctx)
     b_uuid = _parse_uuid(branch_id, "branch")
     branch = db.scalar(
         select(ClinicBranch).where(ClinicBranch.id == b_uuid, ClinicBranch.clinic_id == ctx.clinic.id)
@@ -1458,6 +2183,185 @@ def delete_clinic_branch(
     return {"deleted": True, "id": branch_id}
 
 
+@router.post("/branches/{branch_id}/credentials")
+def configure_branch_credentials(
+    request: Request,
+    branch_id: str,
+    payload: BranchCredentialsInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    _require_group_admin(ctx)
+    b_uuid = _parse_uuid(branch_id, "branch")
+    branch = db.scalar(
+        select(ClinicBranch).where(ClinicBranch.id == b_uuid, ClinicBranch.clinic_id == ctx.clinic.id)
+    )
+    if branch is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Clinic branch not found.", "code": "BRANCH_NOT_FOUND"},
+        )
+
+    raw_login_id = re.sub(r"[^A-Za-z0-9._-]+", "", payload.loginId.strip()).upper()
+    if len(raw_login_id) < 3 or len(raw_login_id) > 64:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Clinic ID must be 3–64 characters using letters, numbers, dots, underscores, or hyphens.",
+                "code": "INVALID_LOGIN_ID",
+            },
+        )
+    if "@" in raw_login_id:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Clinic ID cannot contain '@'.", "code": "INVALID_LOGIN_ID"},
+        )
+
+    conflict = db.scalar(
+        select(ClinicBranch).where(
+            func.upper(ClinicBranch.login_id) == raw_login_id,
+            ClinicBranch.id != branch.id,
+        )
+    )
+    if conflict is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": f"Clinic ID '{raw_login_id}' is already in use. Please choose a unique Clinic ID.",
+                "code": "LOGIN_ID_CONFLICT",
+            },
+        )
+
+    plain_password = payload.password.strip() if payload.password else None
+    if not branch.password_hash and not plain_password:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "A predefined password is required when creating a clinic login.", "code": "PASSWORD_REQUIRED"},
+        )
+    if payload.sendEmail and not plain_password:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Enter a password to include in the credentials email.",
+                "code": "PASSWORD_REQUIRED_FOR_EMAIL",
+            },
+        )
+
+    now = utcnow()
+    branch.login_id = raw_login_id
+    branch.login_enabled = payload.loginEnabled
+    branch.updated_at = now
+
+    if plain_password:
+        branch.password_hash = hash_password(plain_password)
+        branch.failed_login_count = 0
+        branch.locked_until = None
+        # Revoke active sessions for this branch on password reset
+        active_sessions = db.scalars(
+            select(ClinicSession).where(
+                ClinicSession.branch_id == branch.id,
+                ClinicSession.status == "active",
+            )
+        ).all()
+        for sess in active_sessions:
+            sess.status = "revoked"
+            sess.revoked_at = now
+    elif not payload.loginEnabled:
+        active_sessions = db.scalars(
+            select(ClinicSession).where(
+                ClinicSession.branch_id == branch.id,
+                ClinicSession.status == "active",
+            )
+        ).all()
+        for sess in active_sessions:
+            sess.status = "revoked"
+            sess.revoked_at = now
+
+    email_sent = False
+    email_error: str | None = None
+    recipient_email: str | None = None
+
+    if payload.sendEmail:
+        recipient_email = normalize_email(payload.recipientEmail) or branch.email or ctx.clinic.email
+        if not recipient_email:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "Provide a recipient email address to send login credentials.",
+                    "code": "RECIPIENT_EMAIL_REQUIRED",
+                },
+            )
+        login_url = f"{_build_public_origin(request)}/clinic-login"
+        log_subject = f"Your DigiQ Clinic Portal Login Credentials — {branch.branch_name}"
+        redacted_preview = (
+            f"Individual clinic login credentials for {branch.branch_name} "
+            f"(Clinic ID: {raw_login_id}). Password redacted."
+        )
+        owner_label = f"{ctx.clinic.clinic_name} — {branch.branch_name}"
+        try:
+            delivery = send_template_email(
+                db,
+                template_key="clinic_branch_login_credentials",
+                to_email=recipient_email,
+                variables={
+                    "group_name": ctx.clinic.clinic_name,
+                    "branch_name": branch.branch_name,
+                    "clinic_login_id": raw_login_id,
+                    "password": plain_password or "",
+                    "login_url": login_url,
+                },
+            )
+            if delivery.sent:
+                branch.credentials_sent_at = now
+                email_sent = True
+            else:
+                email_error = delivery.reason or "Email delivery failed."
+            record_communication_log(
+                db,
+                channel="email",
+                recipient=recipient_email,
+                owner_name=owner_label,
+                owner_type="clinic",
+                status="sent" if delivery.sent else "failed",
+                template_key="clinic_branch_login_credentials",
+                subject=log_subject,
+                message_preview=redacted_preview,
+                provider="smtp",
+                error_message=None if delivery.sent else email_error,
+            )
+        except Exception as exc:
+            email_error = str(exc)
+            logger.warning("Failed to email branch credentials to %s: %s", recipient_email, exc)
+            record_communication_log(
+                db,
+                channel="email",
+                recipient=recipient_email,
+                owner_name=owner_label,
+                owner_type="clinic",
+                status="failed",
+                template_key="clinic_branch_login_credentials",
+                subject=log_subject,
+                message_preview=redacted_preview,
+                provider="smtp",
+                error_message=email_error,
+            )
+
+    db.commit()
+    db.refresh(branch)
+
+    doc_count = db.scalar(
+        select(func.count(func.distinct(ClinicDoctorBranchMapping.doctor_id))).where(
+            ClinicDoctorBranchMapping.branch_id == branch.id,
+        )
+    ) or 0
+    return {
+        "branch": _serialize_branch(branch, doctor_count=int(doc_count)),
+        "emailSent": email_sent,
+        "recipientEmail": recipient_email,
+        "emailError": email_error,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Branded QR Metadata & Public Clinic Page
 # ---------------------------------------------------------------------------
@@ -1471,7 +2375,9 @@ def get_clinic_qr_info(
     db: Session = Depends(get_db),
 ) -> dict:
     branch_obj: ClinicBranch | None = None
-    if branchId:
+    if ctx.branch is not None:
+        branch_obj = ctx.branch
+    elif branchId:
         b_uuid = _parse_uuid(branchId, "branch")
         branch_obj = db.scalar(
             select(ClinicBranch).where(
@@ -1485,13 +2391,30 @@ def get_clinic_qr_info(
                 detail={"error": "Branch not found.", "code": "BRANCH_NOT_FOUND"},
             )
 
-    doctor_query = select(func.count(ClinicDoctor.id)).where(
-        ClinicDoctor.clinic_id == ctx.clinic.id,
-        ClinicDoctor.status == "active",
-    )
     if branch_obj is not None:
-        doctor_query = doctor_query.where(ClinicDoctor.branch_id == branch_obj.id)
-    active_doctor_count = int(db.scalar(doctor_query) or 0)
+        active_doctor_count = int(
+            db.scalar(
+                select(func.count(func.distinct(ClinicDoctorBranchMapping.doctor_id)))
+                .join(ClinicDoctor, ClinicDoctor.id == ClinicDoctorBranchMapping.doctor_id)
+                .where(
+                    ClinicDoctor.clinic_id == ctx.clinic.id,
+                    ClinicDoctor.status == "active",
+                    ClinicDoctorBranchMapping.branch_id == branch_obj.id,
+                    ClinicDoctorBranchMapping.status == "active",
+                )
+            )
+            or 0
+        )
+    else:
+        active_doctor_count = int(
+            db.scalar(
+                select(func.count(ClinicDoctor.id)).where(
+                    ClinicDoctor.clinic_id == ctx.clinic.id,
+                    ClinicDoctor.status == "active",
+                )
+            )
+            or 0
+        )
 
     return {
         "clinicName": ctx.clinic.clinic_name,
@@ -1527,12 +2450,13 @@ def get_public_clinic_profile(
         .where(ClinicBranch.clinic_id == clinic.id, ClinicBranch.status == "active")
         .order_by(ClinicBranch.is_primary.desc(), ClinicBranch.created_at.asc())
     ).all()
+    active_branch_ids = {b.id for b in branches}
 
     selected_branch_id: uuid.UUID | None = None
     if branch:
         try:
             b_uuid = uuid.UUID(branch)
-            if any(b.id == b_uuid for b in branches):
+            if b_uuid in active_branch_ids:
                 selected_branch_id = b_uuid
         except ValueError:
             pass
@@ -1543,23 +2467,93 @@ def get_public_clinic_profile(
         .where(ClinicDoctor.clinic_id == clinic.id, ClinicDoctor.status == "active")
         .order_by(ClinicDoctor.full_name.asc())
     )
-    if selected_branch_id is not None:
-        doctor_stmt = doctor_stmt.where(ClinicDoctor.branch_id == selected_branch_id)
+    all_doctors = db.scalars(doctor_stmt).unique().all()
 
-    doctors = db.scalars(doctor_stmt).unique().all()
+    if selected_branch_id is not None:
+        doctors = [
+            d
+            for d in all_doctors
+            if any(
+                m.branch_id == selected_branch_id and m.status == "active"
+                for m in (d.branch_mappings or [])
+            )
+        ]
+    else:
+        doctors = list(all_doctors)
+
     today = _today_local()
 
     def _serialize_public_doctor(d: ClinicDoctor) -> dict:
-        sorted_slots = _sorted_doctor_slots(d)
-        derived_days = (
-            sorted({s.day_of_week for s in sorted_slots}, key=lambda day: DAY_INDEX[day])
-            if sorted_slots
-            else list(d.clinic_days or [])
-        )
-        upcoming_unavails = sorted(
-            [u for u in (d.unavailabilities or []) if u.unavailable_date >= today],
-            key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
-        )
+        if selected_branch_id is not None:
+            active_mapping = next(
+                (m for m in (d.branch_mappings or []) if m.branch_id == selected_branch_id),
+                None,
+            )
+            sorted_slots = _sorted_doctor_slots(
+                d, branch_id=selected_branch_id, filter_by_branch=True
+            )
+            fallback_days = list(active_mapping.clinic_days or []) if active_mapping else []
+            derived_days = (
+                sorted({s.day_of_week for s in sorted_slots}, key=lambda day: DAY_INDEX[day])
+                if sorted_slots
+                else fallback_days
+            )
+            upcoming_unavails = sorted(
+                [
+                    u
+                    for u in _filter_doctor_unavailabilities(
+                        d, branch_id=selected_branch_id, filter_by_branch=True
+                    )
+                    if u.unavailable_date >= today
+                ],
+                key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
+            )
+            today_avail = _compute_today_availability(
+                d,
+                today,
+                branch_id=selected_branch_id,
+                filter_by_branch=True,
+                fallback_clinic_days=derived_days,
+            )
+            b_name = (
+                active_mapping.branch.branch_name
+                if (active_mapping and active_mapping.branch)
+                else None
+            )
+            start_time = active_mapping.clinic_start_time if active_mapping else d.clinic_start_time
+            end_time = active_mapping.clinic_end_time if active_mapping else d.clinic_end_time
+            share_path = _build_doctor_share_path(clinic.slug, str(d.id), str(selected_branch_id))
+            visible_mappings = [active_mapping] if active_mapping else []
+        else:
+            visible_mappings = [
+                m
+                for m in (d.branch_mappings or [])
+                if m.status == "active" and m.branch_id in active_branch_ids
+            ]
+            sorted_slots = _sorted_doctor_slots(d, filter_by_branch=False)
+            derived_days = (
+                sorted({s.day_of_week for s in sorted_slots}, key=lambda day: DAY_INDEX[day])
+                if sorted_slots
+                else list(d.clinic_days or [])
+            )
+            upcoming_unavails = sorted(
+                [u for u in (d.unavailabilities or []) if u.unavailable_date >= today],
+                key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
+            )
+            today_avail = _compute_today_availability(
+                d, today, filter_by_branch=False, fallback_clinic_days=derived_days
+            )
+            first_branch = (
+                visible_mappings[0].branch
+                if (visible_mappings and visible_mappings[0].branch)
+                else d.branch
+            )
+            b_name = first_branch.branch_name if first_branch else None
+            start_time = d.clinic_start_time
+            end_time = d.clinic_end_time
+            default_bid = str(visible_mappings[0].branch_id) if visible_mappings else None
+            share_path = _build_doctor_share_path(clinic.slug, str(d.id), default_bid)
+
         return {
             "id": str(d.id),
             "fullName": d.full_name,
@@ -1569,17 +2563,21 @@ def get_public_clinic_profile(
             "consultationFee": d.consultation_fee,
             "avgConsultationMinutes": d.avg_consultation_minutes,
             "bio": d.bio,
-            "branchId": str(d.branch_id) if d.branch_id else None,
-            "branchName": d.branch.branch_name if d.branch else None,
+            "branchId": str(selected_branch_id) if selected_branch_id else (str(d.branch_id) if d.branch_id else None),
+            "branchName": b_name,
+            "branchMappings": [
+                _serialize_doctor_mapping(d, m, clinic_slug=clinic.slug)
+                for m in visible_mappings
+            ],
             "clinicDays": derived_days,
-            "clinicStartTime": d.clinic_start_time,
-            "clinicEndTime": d.clinic_end_time,
+            "clinicStartTime": start_time,
+            "clinicEndTime": end_time,
             "slots": [_serialize_slot(s) for s in sorted_slots],
             "upcomingUnavailabilities": [
                 _serialize_unavailability(u) for u in upcoming_unavails
             ],
-            "todayAvailability": _compute_today_availability(d, today),
-            "doctorSharePath": f"/c/{clinic.slug}/doctors/{d.id}",
+            "todayAvailability": today_avail,
+            "doctorSharePath": share_path,
         }
 
     return {
@@ -1605,6 +2603,7 @@ def get_public_clinic_profile(
 def get_public_doctor_profile(
     slug: str,
     doctor_id: str,
+    branch: str | None = Query(default=None, max_length=64),
     db: Session = Depends(get_db),
 ) -> dict:
     clinic = db.scalar(
@@ -1635,15 +2634,47 @@ def get_public_doctor_profile(
             detail={"error": "Doctor not found at this clinic.", "code": "DOCTOR_NOT_FOUND"},
         )
 
+    active_mappings = [
+        m
+        for m in (doctor.branch_mappings or [])
+        if m.status == "active" and m.branch is not None and m.branch.status == "active"
+    ]
+    selected_mapping: ClinicDoctorBranchMapping | None = None
+    if branch:
+        try:
+            b_uuid = uuid.UUID(branch)
+            selected_mapping = next((m for m in active_mappings if m.branch_id == b_uuid), None)
+        except ValueError:
+            selected_mapping = None
+    if selected_mapping is None and active_mappings:
+        selected_mapping = next((m for m in active_mappings if m.branch and m.branch.is_primary), active_mappings[0])
+
+    selected_branch = selected_mapping.branch if selected_mapping else doctor.branch
+    scope_branch_id = selected_mapping.branch_id if selected_mapping else None
+    filter_by_branch = scope_branch_id is not None
+
     today = _today_local()
-    sorted_slots = _sorted_doctor_slots(doctor)
+    sorted_slots = _sorted_doctor_slots(
+        doctor, branch_id=scope_branch_id, filter_by_branch=filter_by_branch
+    )
+    fallback_days = (
+        list(selected_mapping.clinic_days or [])
+        if selected_mapping is not None
+        else list(doctor.clinic_days or [])
+    )
     derived_days = (
         sorted({s.day_of_week for s in sorted_slots}, key=lambda day: DAY_INDEX[day])
         if sorted_slots
-        else list(doctor.clinic_days or [])
+        else fallback_days
     )
     upcoming_unavails = sorted(
-        [u for u in (doctor.unavailabilities or []) if u.unavailable_date >= today],
+        [
+            u
+            for u in _filter_doctor_unavailabilities(
+                doctor, branch_id=scope_branch_id, filter_by_branch=filter_by_branch
+            )
+            if u.unavailable_date >= today
+        ],
         key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
     )
 
@@ -1660,7 +2691,10 @@ def get_public_doctor_profile(
             "addressLine1": clinic.address_line_1,
             "addressLine2": clinic.address_line_2,
         },
-        "branch": _serialize_branch(doctor.branch) if doctor.branch else None,
+        "branch": _serialize_branch(selected_branch) if selected_branch else None,
+        "mappedBranches": [
+            _serialize_branch(m.branch) for m in active_mappings if m.branch is not None
+        ],
         "doctor": {
             "id": str(doctor.id),
             "fullName": doctor.full_name,
@@ -1670,17 +2704,34 @@ def get_public_doctor_profile(
             "consultationFee": doctor.consultation_fee,
             "avgConsultationMinutes": doctor.avg_consultation_minutes,
             "bio": doctor.bio,
-            "branchId": str(doctor.branch_id) if doctor.branch_id else None,
-            "branchName": doctor.branch.branch_name if doctor.branch else None,
+            "branchId": str(scope_branch_id) if scope_branch_id else None,
+            "branchName": selected_branch.branch_name if selected_branch else None,
             "clinicDays": derived_days,
-            "clinicStartTime": doctor.clinic_start_time,
-            "clinicEndTime": doctor.clinic_end_time,
+            "clinicStartTime": selected_mapping.clinic_start_time if selected_mapping else doctor.clinic_start_time,
+            "clinicEndTime": selected_mapping.clinic_end_time if selected_mapping else doctor.clinic_end_time,
             "slots": [_serialize_slot(s) for s in sorted_slots],
             "upcomingUnavailabilities": [
                 _serialize_unavailability(u) for u in upcoming_unavails
             ],
-            "todayAvailability": _compute_today_availability(doctor, today),
-            "doctorSharePath": f"/c/{clinic.slug}/doctors/{doctor.id}",
+            "todayAvailability": _compute_today_availability(
+                doctor,
+                today,
+                branch_id=scope_branch_id,
+                filter_by_branch=filter_by_branch,
+                fallback_clinic_days=derived_days,
+            ),
+            "doctorSharePath": _build_doctor_share_path(
+                clinic.slug,
+                str(doctor.id),
+                str(scope_branch_id) if scope_branch_id else None,
+            ),
         },
-        "upcomingDays": _build_upcoming_days(doctor, today, num_days=14),
+        "upcomingDays": _build_upcoming_days(
+            doctor,
+            today,
+            num_days=14,
+            branch_id=scope_branch_id,
+            filter_by_branch=filter_by_branch,
+            fallback_clinic_days=derived_days,
+        ),
     }

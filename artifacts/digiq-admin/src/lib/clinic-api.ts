@@ -9,6 +9,7 @@ export const DAYS_OF_WEEK: DayOfWeek[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sa
 
 export interface DoctorSlot {
   id: string;
+  branchId?: string | null;
   dayOfWeek: DayOfWeek;
   startTime: string;
   endTime: string;
@@ -27,6 +28,7 @@ export interface DoctorSlotPayload {
 export interface DoctorUnavailability {
   id: string;
   doctorId: string;
+  branchId?: string | null;
   date: string;
   isFullDay: boolean;
   slotId: string | null;
@@ -42,12 +44,39 @@ export interface DoctorUnavailabilityPayload {
   isFullDay: boolean;
   slotIds?: string[];
   reason?: string | null;
+  branchId?: string | null;
 }
 
 export interface TodayAvailability {
   status: 'available' | 'partial_unavailable' | 'unavailable_today' | 'off_today';
   label: string;
   reason: string | null;
+}
+
+export interface DoctorBranchMapping {
+  id: string;
+  branchId: string;
+  branchName: string;
+  branchCode: string | null;
+  city: string | null;
+  status: 'active' | 'inactive';
+  clinicDays: DayOfWeek[];
+  clinicStartTime: string | null;
+  clinicEndTime: string | null;
+  slots: DoctorSlot[];
+  upcomingUnavailabilities: DoctorUnavailability[];
+  todayAvailability: TodayAvailability;
+  doctorSharePath: string | null;
+  doctorShareUrl: string | null;
+}
+
+export interface DoctorBranchMappingPayload {
+  branchId: string;
+  status?: 'active' | 'inactive';
+  clinicDays?: DayOfWeek[] | null;
+  clinicStartTime?: string | null;
+  clinicEndTime?: string | null;
+  slots: DoctorSlotPayload[];
 }
 
 export interface ClinicProfile {
@@ -76,6 +105,8 @@ export interface ClinicStats {
 
 export interface ClinicMeResponse {
   clinic: ClinicProfile;
+  sessionScope: 'clinic' | 'branch';
+  branch: ClinicBranch | null;
   csrfToken: string;
   sessionExpiresAt: string | null;
   shareUrl: string;
@@ -87,6 +118,7 @@ export interface ClinicDoctor {
   clinicId: string;
   branchId: string | null;
   branchName: string | null;
+  branchMappings: DoctorBranchMapping[];
   fullName: string;
   specialization: string;
   qualification: string | null;
@@ -127,6 +159,7 @@ export interface DoctorPayload {
   clinicStartTime?: string | null;
   clinicEndTime?: string | null;
   slots?: DoctorSlotPayload[] | null;
+  branchMappings?: DoctorBranchMappingPayload[] | null;
 }
 
 export interface ClinicBranch {
@@ -134,6 +167,11 @@ export interface ClinicBranch {
   clinicId: string;
   branchName: string;
   branchCode: string | null;
+  loginId: string | null;
+  loginEnabled: boolean;
+  hasPassword: boolean;
+  lastLoginAt: string | null;
+  credentialsSentAt: string | null;
   phone: string | null;
   email: string | null;
   pincode: string;
@@ -147,6 +185,21 @@ export interface ClinicBranch {
   doctorCount: number;
   createdAt: string | null;
   updatedAt: string | null;
+}
+
+export interface BranchCredentialsPayload {
+  loginId: string;
+  password?: string | null;
+  loginEnabled: boolean;
+  sendEmail?: boolean;
+  recipientEmail?: string | null;
+}
+
+export interface BranchCredentialsResponse {
+  branch: ClinicBranch;
+  emailSent: boolean;
+  recipientEmail: string | null;
+  emailError: string | null;
 }
 
 export interface BranchPayload {
@@ -195,6 +248,7 @@ export interface PublicDoctorSummary {
   bio: string | null;
   branchId: string | null;
   branchName: string | null;
+  branchMappings?: DoctorBranchMapping[];
   clinicDays: DayOfWeek[];
   clinicStartTime: string | null;
   clinicEndTime: string | null;
@@ -245,6 +299,7 @@ export interface PublicDoctorUpcomingDay {
 export interface PublicDoctorResponse {
   clinic: PublicClinicResponse['clinic'];
   branch: ClinicBranch | null;
+  mappedBranches?: ClinicBranch[];
   doctor: PublicDoctorSummary;
   upcomingDays: PublicDoctorUpcomingDay[];
 }
@@ -384,8 +439,31 @@ export const clinicApi = {
       },
     ),
 
-  getDoctorQrInfo: (doctorId: string) =>
-    clinicFetch<DoctorQrResponse>(`/doctors/${encodeURIComponent(doctorId)}/qr`),
+  getDoctorQrInfo: (doctorId: string, branchId?: string | null) => {
+    const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
+    return clinicFetch<DoctorQrResponse>(`/doctors/${encodeURIComponent(doctorId)}/qr${qs}`);
+  },
+
+  upsertDoctorBranchMapping: (
+    doctorId: string,
+    branchId: string,
+    payload: DoctorBranchMappingPayload,
+  ) =>
+    clinicFetch<{ doctor: ClinicDoctor }>(
+      `/doctors/${encodeURIComponent(doctorId)}/branches/${encodeURIComponent(branchId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  removeDoctorBranchMapping: (doctorId: string, branchId: string) =>
+    clinicFetch<{ deleted: boolean; doctor: ClinicDoctor }>(
+      `/doctors/${encodeURIComponent(doctorId)}/branches/${encodeURIComponent(branchId)}`,
+      {
+        method: 'DELETE',
+      },
+    ),
 
   listBranches: () =>
     clinicFetch<{
@@ -412,6 +490,15 @@ export const clinicApi = {
       method: 'DELETE',
     }),
 
+  configureBranchCredentials: (branchId: string, payload: BranchCredentialsPayload) =>
+    clinicFetch<BranchCredentialsResponse>(
+      `/branches/${encodeURIComponent(branchId)}/credentials`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
   getQrInfo: (branchId?: string | null) => {
     const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
     return clinicFetch<ClinicQrResponse>(`/qr${qs}`);
@@ -422,10 +509,12 @@ export const clinicApi = {
     return clinicFetch<PublicClinicResponse>(`/public/${encodeURIComponent(slug)}${qs}`);
   },
 
-  getPublicDoctor: (slug: string, doctorId: string) =>
-    clinicFetch<PublicDoctorResponse>(
-      `/public/${encodeURIComponent(slug)}/doctors/${encodeURIComponent(doctorId)}`,
-    ),
+  getPublicDoctor: (slug: string, doctorId: string, branchId?: string | null) => {
+    const qs = branchId ? `?branch=${encodeURIComponent(branchId)}` : '';
+    return clinicFetch<PublicDoctorResponse>(
+      `/public/${encodeURIComponent(slug)}/doctors/${encodeURIComponent(doctorId)}${qs}`,
+    );
+  },
 
   lookupPincode: (pincode: string) =>
     clinicFetch<PincodeLookupResponse>(`/pincode/${encodeURIComponent(pincode)}`, {}, REG_API),

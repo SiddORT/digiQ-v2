@@ -178,6 +178,74 @@ DEFAULT_CLINIC_PASSWORD_RESET_EMAIL_HTML = """<!DOCTYPE html>
 </body>
 </html>"""
 
+DEFAULT_BRANCH_CREDENTIALS_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Your DigiQ Clinic Portal Login Credentials</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Doctors</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Individual Clinic Access</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{branch_name}}</strong> team,</p>
+              <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your Group Clinic administrator at <strong>{{group_name}}</strong> has configured individual Clinic Portal login credentials for <strong>{{branch_name}}</strong>. Use the credentials below to sign in and manage your mapped doctors, schedules, unavailability, and clinic QR codes.
+              </p>
+              <div style="margin:0 0 24px;padding:20px 22px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#315CEB;margin-bottom:12px;">Your Clinic Login Credentials</div>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13.5px;color:#172B4D;">
+                  <tr>
+                    <td style="padding:5px 0;color:#4A5975;width:130px;">Clinic Group:</td>
+                    <td style="padding:5px 0;font-weight:700;">{{group_name}}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 0;color:#4A5975;">Clinic / Branch:</td>
+                    <td style="padding:5px 0;font-weight:700;">{{branch_name}}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 0;color:#4A5975;">Clinic ID:</td>
+                    <td style="padding:5px 0;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:15px;font-weight:800;color:#10235D;">{{clinic_login_id}}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:5px 0;color:#4A5975;">Password:</td>
+                    <td style="padding:5px 0;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:15px;font-weight:800;color:#10235D;">{{password}}</td>
+                  </tr>
+                </table>
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Sign In to Clinic Portal</a>
+              </div>
+              <p style="margin:0 0 10px;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                Login URL: {{login_url}}
+              </p>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;">
+                Please keep these credentials confidential. If you need a password reset, contact your Group Clinic administrator at {{group_name}}.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
 DEFAULT_TEMPLATES = [
     {
         "channel": "email",
@@ -208,6 +276,16 @@ DEFAULT_TEMPLATES = [
         "body": DEFAULT_CLINIC_PASSWORD_RESET_EMAIL_HTML,
         "dlt_template_id": None,
         "variables": ["clinic_name", "reset_url", "expiry_minutes"],
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_branch_login_credentials",
+        "name": "Individual Clinic Login Credentials",
+        "description": "Sent to an individual clinic branch under a Group account with its unique Clinic ID, predefined password, and Clinic Portal sign-in link.",
+        "subject": "Your DigiQ Clinic Portal Login Credentials — {{branch_name}}",
+        "body": DEFAULT_BRANCH_CREDENTIALS_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["group_name", "branch_name", "clinic_login_id", "password", "login_url"],
     },
     {
         "channel": "sms",
@@ -244,6 +322,10 @@ DEFAULT_TEMPLATES = [
 SAMPLE_TEMPLATE_DATA: dict[str, str] = {
     "clinic_name": "Apex Care Clinic",
     "clinic_slug": "apex-care-clinic",
+    "group_name": "Apex Care Group",
+    "branch_name": "Indiranagar Flagship Clinic",
+    "clinic_login_id": "APEX-IND-01",
+    "password": "Clinic@2026!",
     "login_url": "https://app.digi-q.in/clinic-login",
     "reset_url": "https://app.digi-q.in/clinic-reset-password?token=sample-reset-token",
     "otp": "482916",

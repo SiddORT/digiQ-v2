@@ -10,6 +10,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -278,6 +279,9 @@ class ClinicSession(Base):
     clinic_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     session_token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
     csrf_token: Mapped[str] = mapped_column(String(128), nullable=False)
     device_name: Mapped[str] = mapped_column(String(160), nullable=False)
@@ -297,6 +301,7 @@ class ClinicSession(Base):
     )
 
     clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration", back_populates="sessions")
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch", back_populates="sessions")
 
 
 class ClinicAuthChallenge(Base):
@@ -372,6 +377,13 @@ class ClinicBranch(Base):
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="active", server_default="active", index=True
     )
+    login_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    login_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    credentials_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
     )
@@ -385,6 +397,12 @@ class ClinicBranch(Base):
 
     clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration", back_populates="branches")
     doctors: Mapped[list["ClinicDoctor"]] = relationship("ClinicDoctor", back_populates="branch")
+    doctor_mappings: Mapped[list["ClinicDoctorBranchMapping"]] = relationship(
+        "ClinicDoctorBranchMapping", back_populates="branch", cascade="all, delete-orphan"
+    )
+    sessions: Mapped[list["ClinicSession"]] = relationship(
+        "ClinicSession", back_populates="branch", cascade="all, delete-orphan"
+    )
 
 
 class DoctorSpecialization(Base):
@@ -478,6 +496,48 @@ class ClinicDoctor(Base):
         cascade="all, delete-orphan",
         order_by="ClinicDoctorUnavailability.unavailable_date, ClinicDoctorUnavailability.slot_start_time",
     )
+    branch_mappings: Mapped[list["ClinicDoctorBranchMapping"]] = relationship(
+        "ClinicDoctorBranchMapping",
+        back_populates="doctor",
+        cascade="all, delete-orphan",
+        order_by="ClinicDoctorBranchMapping.created_at",
+    )
+
+
+class ClinicDoctorBranchMapping(Base):
+    __tablename__ = "clinic_doctor_branch_mappings"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'inactive')", name="ck_doctor_branch_mappings_status"),
+        UniqueConstraint("doctor_id", "branch_id", name="uq_doctor_branch_mapping"),
+        Index("ix_doctor_branch_mappings_branch_status", "branch_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    doctor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctors.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    branch_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    clinic_days: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    clinic_start_time: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    clinic_end_time: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active", index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor", back_populates="branch_mappings")
+    branch: Mapped["ClinicBranch"] = relationship("ClinicBranch", back_populates="doctor_mappings")
 
 
 class ClinicDoctorSlot(Base):
@@ -488,11 +548,15 @@ class ClinicDoctorSlot(Base):
             name="ck_clinic_doctor_slots_day_of_week",
         ),
         Index("ix_clinic_doctor_slots_doctor_day_start", "doctor_id", "day_of_week", "start_time"),
+        Index("ix_clinic_doctor_slots_doctor_branch_day", "doctor_id", "branch_id", "day_of_week"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     doctor_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("clinic_doctors.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="CASCADE"), nullable=True, index=True
     )
     day_of_week: Mapped[str] = mapped_column(String(10), nullable=False)
     start_time: Mapped[str] = mapped_column(String(10), nullable=False)
@@ -511,6 +575,7 @@ class ClinicDoctorSlot(Base):
     )
 
     doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor", back_populates="slots")
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")
     unavailabilities: Mapped[list["ClinicDoctorUnavailability"]] = relationship(
         "ClinicDoctorUnavailability", back_populates="slot", cascade="all, delete-orphan"
     )
@@ -520,11 +585,20 @@ class ClinicDoctorUnavailability(Base):
     __tablename__ = "clinic_doctor_unavailabilities"
     __table_args__ = (
         Index("ix_clinic_doctor_unavailabilities_doctor_date", "doctor_id", "unavailable_date"),
+        Index(
+            "ix_clinic_doctor_unavailabilities_doctor_branch_date",
+            "doctor_id",
+            "branch_id",
+            "unavailable_date",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     doctor_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("clinic_doctors.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="CASCADE"), nullable=True, index=True
     )
     unavailable_date: Mapped[date] = mapped_column(Date, nullable=False)
     slot_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -540,6 +614,7 @@ class ClinicDoctorUnavailability(Base):
     )
 
     doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor", back_populates="unavailabilities")
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")
     slot: Mapped["ClinicDoctorSlot | None"] = relationship("ClinicDoctorSlot", back_populates="unavailabilities")
 
 

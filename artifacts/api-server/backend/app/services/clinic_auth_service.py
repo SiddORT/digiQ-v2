@@ -9,7 +9,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
-from app.models import ClinicAuthChallenge, ClinicRegistration, ClinicSession, utcnow
+from app.models import ClinicAuthChallenge, ClinicBranch, ClinicRegistration, ClinicSession, utcnow
 from app.security import (
     ClientMetadata,
     clinic_login_rate_limiter,
@@ -70,6 +70,7 @@ class ClinicLoginResult:
     session: ClinicSession
     raw_token: str
     csrf_token: str
+    branch: ClinicBranch | None = None
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -81,7 +82,7 @@ def _iso(dt: datetime | None) -> str | None:
 
 
 def normalize_login_identifier(raw: str) -> tuple[str, str]:
-    """Return (kind, normalized_value) where kind is 'email' or 'phone'."""
+    """Return (kind, normalized_value) where kind is 'email', 'phone', or 'clinic_id'."""
     trimmed = (raw or "").strip()
     if "@" in trimmed:
         return "email", trimmed.lower()
@@ -91,14 +92,39 @@ def normalize_login_identifier(raw: str) -> tuple[str, str]:
         digits = cleaned[1:]
         if digits.isdigit() and 10 <= len(digits) <= 15:
             return "phone", f"+{digits}"
-        return "phone", cleaned
     if cleaned.startswith("0") and len(cleaned) == 11 and cleaned[1:].isdigit():
         cleaned = cleaned[1:]
     if len(cleaned) == 10 and cleaned.isdigit() and cleaned[0] in "6789":
         return "phone", f"+91{cleaned}"
     if len(cleaned) == 12 and cleaned.startswith("91") and cleaned.isdigit():
         return "phone", f"+{cleaned}"
-    return "phone", cleaned
+
+    # Otherwise treat as a Clinic ID (case-insensitive uppercase)
+    return "clinic_id", trimmed.upper()
+
+
+def serialize_branch_summary(branch: ClinicBranch) -> dict:
+    return {
+        "id": str(branch.id),
+        "clinicId": str(branch.clinic_id),
+        "branchName": branch.branch_name,
+        "branchCode": branch.branch_code,
+        "loginId": branch.login_id,
+        "loginEnabled": branch.login_enabled,
+        "hasPassword": bool(branch.password_hash),
+        "phone": branch.phone,
+        "email": branch.email,
+        "pincode": branch.pincode,
+        "country": branch.country,
+        "state": branch.state,
+        "city": branch.city,
+        "addressLine1": branch.address_line_1,
+        "addressLine2": branch.address_line_2,
+        "isPrimary": branch.is_primary,
+        "status": branch.status,
+        "lastLoginAt": _iso(branch.last_login_at),
+        "credentialsSentAt": _iso(branch.credentials_sent_at),
+    }
 
 
 def serialize_clinic(clinic: ClinicRegistration) -> dict:
@@ -142,6 +168,7 @@ def create_clinic_session(
     clinic: ClinicRegistration,
     metadata: ClientMetadata,
     remember_me: bool = False,
+    branch: ClinicBranch | None = None,
 ) -> tuple[ClinicSession, str, str]:
     now = utcnow()
     raw_token = generate_session_token()
@@ -155,6 +182,7 @@ def create_clinic_session(
 
     session = ClinicSession(
         clinic_id=clinic.id,
+        branch_id=branch.id if branch is not None else None,
         session_token_hash=token_hash,
         csrf_token=csrf_token,
         device_name=metadata.device_name,
@@ -177,7 +205,7 @@ def validate_clinic_session_token(
     token_hash = hash_session_token(raw_token)
     session = db.scalar(
         select(ClinicSession)
-        .options(joinedload(ClinicSession.clinic))
+        .options(joinedload(ClinicSession.clinic), joinedload(ClinicSession.branch))
         .where(ClinicSession.session_token_hash == token_hash)
     )
     if session is None:
@@ -195,6 +223,11 @@ def validate_clinic_session_token(
     clinic = session.clinic
     if clinic is None or clinic.status != "active":
         return None
+
+    if session.branch_id is not None:
+        branch = session.branch
+        if branch is None or branch.status != "active" or not branch.login_enabled:
+            return None
 
     session.last_activity_at = now
     db.commit()
@@ -247,23 +280,125 @@ def authenticate_clinic(
             retry_after_seconds=retry_after,
         )
 
-    # 2. Look up clinic by email or normalized mobile number
+    # 2. Look up clinic by email or normalized mobile number, or individual branch by Clinic ID
+    clinic: ClinicRegistration | None = None
+    branch: ClinicBranch | None = None
+
     if kind == "email":
         clinic = db.scalar(
             select(ClinicRegistration).where(
                 func.lower(ClinicRegistration.email) == normalized_id
             )
         )
-    else:
+    elif kind == "phone":
         clinic = db.scalar(
             select(ClinicRegistration).where(ClinicRegistration.phone == normalized_id)
+        )
+        if clinic is None:
+            branch = db.scalar(
+                select(ClinicBranch)
+                .options(joinedload(ClinicBranch.clinic))
+                .where(func.upper(ClinicBranch.login_id) == (identifier or "").strip().upper())
+            )
+    else:
+        branch = db.scalar(
+            select(ClinicBranch)
+            .options(joinedload(ClinicBranch.clinic))
+            .where(func.upper(ClinicBranch.login_id) == normalized_id)
+        )
+
+    # 2b. Individual branch login path (Clinic ID + predefined password)
+    if branch is not None:
+        parent_clinic = branch.clinic
+        if branch.locked_until is not None:
+            locked_until = branch.locked_until
+            if locked_until.tzinfo is None:
+                locked_until = locked_until.replace(tzinfo=timezone.utc)
+            if locked_until > now:
+                raise ClinicAuthError(
+                    "This clinic login is temporarily locked due to multiple failed sign-in attempts.",
+                    status_code=423,
+                    code="ACCOUNT_LOCKED",
+                    locked_until=_iso(locked_until),
+                )
+            branch.locked_until = None
+            branch.failed_login_count = 0
+
+        if parent_clinic is None or parent_clinic.status == "suspended":
+            raise ClinicAuthError(
+                "This clinic group account is suspended. Please contact DigiQ support.",
+                status_code=403,
+                code="CLINIC_SUSPENDED",
+            )
+        if parent_clinic.status != "active":
+            raise ClinicAuthError(
+                "This clinic group account is not active yet. Please contact DigiQ support.",
+                status_code=403,
+                code="CLINIC_INACTIVE",
+            )
+        if branch.status != "active":
+            raise ClinicAuthError(
+                "This clinic branch is inactive. Please contact your Group Clinic administrator.",
+                status_code=403,
+                code="CLINIC_INACTIVE",
+            )
+        if not branch.login_enabled or not branch.password_hash:
+            raise ClinicAuthError(
+                "Individual login is disabled for this clinic. Please contact your Group Clinic administrator.",
+                status_code=403,
+                code="BRANCH_LOGIN_DISABLED",
+            )
+
+        if not verify_password(branch.password_hash, password):
+            branch.failed_login_count = (branch.failed_login_count or 0) + 1
+            if branch.failed_login_count >= settings.max_failed_attempts:
+                lock_until = now + timedelta(minutes=settings.lockout_duration_minutes)
+                branch.locked_until = lock_until
+                branch.failed_login_count = 0
+                db.commit()
+                raise ClinicAuthError(
+                    f"Clinic login locked for {settings.lockout_duration_minutes} minutes after repeated failed sign-in attempts.",
+                    status_code=423,
+                    code="ACCOUNT_LOCKED",
+                    locked_until=_iso(lock_until),
+                )
+            db.commit()
+            raise ClinicAuthError(
+                "Invalid mobile number, email, Clinic ID, or password.",
+                status_code=401,
+                code="INVALID_CREDENTIALS",
+            )
+
+        if password_needs_rehash(branch.password_hash):
+            branch.password_hash = hash_password(password)
+
+        branch.failed_login_count = 0
+        branch.locked_until = None
+        branch.last_login_at = now
+        branch.updated_at = now
+
+        session, raw_token, csrf_token = create_clinic_session(
+            db,
+            clinic=parent_clinic,
+            branch=branch,
+            metadata=metadata,
+            remember_me=remember_me,
+        )
+        db.commit()
+
+        return ClinicLoginResult(
+            clinic=parent_clinic,
+            branch=branch,
+            session=session,
+            raw_token=raw_token,
+            csrf_token=csrf_token,
         )
 
     if clinic is None:
         # Equalize response timing against user enumeration
         verify_password(_DUMMY_CLINIC_HASH, password)
         raise ClinicAuthError(
-            "Invalid mobile number, email, or password.",
+            "Invalid mobile number, email, Clinic ID, or password.",
             status_code=401,
             code="INVALID_CREDENTIALS",
         )

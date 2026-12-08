@@ -216,7 +216,7 @@ export default function PublicClinicPage() {
                               </span>
                               <div>
                                 <Link
-                                  href={`/c/${data.clinic.slug}/doctors/${doc.id}`}
+                                  href={doc.doctorSharePath || `/c/${data.clinic.slug}/doctors/${doc.id}`}
                                   className="font-bold text-[#172B4D] hover:text-[#315CEB]"
                                 >
                                   {doc.fullName}
@@ -334,7 +334,7 @@ export default function PublicClinicPage() {
                           </div>
                           <div className="flex items-center gap-3">
                             <Link
-                              href={`/c/${data.clinic.slug}/doctors/${doc.id}`}
+                              href={doc.doctorSharePath || `/c/${data.clinic.slug}/doctors/${doc.id}`}
                               className="font-semibold text-[#172C83] hover:text-[#315CEB]"
                               data-testid={`link-doctor-schedule-${doc.id}`}
                             >

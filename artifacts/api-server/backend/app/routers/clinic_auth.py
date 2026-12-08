@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.models import ClinicRegistration, ClinicSession
+from app.models import ClinicBranch, ClinicRegistration, ClinicSession
 from app.security import (
     ClientMetadata,
     constant_time_equals,
@@ -24,6 +24,7 @@ from app.services.clinic_auth_service import (
     revoke_clinic_session,
     send_clinic_login_otp,
     send_clinic_password_reset_otp,
+    serialize_branch_summary,
     serialize_clinic,
     validate_clinic_reset_token,
     validate_clinic_session_token,
@@ -72,6 +73,7 @@ class ClinicAuthContext:
     clinic: ClinicRegistration
     session: ClinicSession
     metadata: ClientMetadata
+    branch: ClinicBranch | None = None
 
 
 def require_clinic_session(
@@ -110,7 +112,7 @@ def require_clinic_session(
                 detail={"error": "Invalid or missing CSRF token.", "code": "CSRF_INVALID"},
             )
 
-    return ClinicAuthContext(clinic=clinic, session=session, metadata=metadata)
+    return ClinicAuthContext(clinic=clinic, session=session, metadata=metadata, branch=session.branch)
 
 
 def _set_clinic_auth_cookies(
@@ -250,6 +252,8 @@ def login_clinic(
 
     return {
         "clinic": serialize_clinic(result.clinic),
+        "sessionScope": "branch" if result.branch is not None else "clinic",
+        "branch": serialize_branch_summary(result.branch) if result.branch is not None else None,
         "sessionId": str(result.session.id),
         "csrfToken": result.csrf_token,
         "message": "Signed in to Clinic Portal.",
@@ -298,6 +302,8 @@ def clinic_login_otp_verify(
 
     return {
         "clinic": serialize_clinic(result.clinic),
+        "sessionScope": "branch" if result.branch is not None else "clinic",
+        "branch": serialize_branch_summary(result.branch) if result.branch is not None else None,
         "sessionId": str(result.session.id),
         "csrfToken": result.csrf_token,
         "message": "Signed in to Clinic Portal.",
@@ -395,6 +401,8 @@ def get_current_clinic(ctx: ClinicAuthContext = Depends(require_clinic_session))
         expires_at = expires_at.replace(tzinfo=timezone.utc)
     return {
         "clinic": serialize_clinic(ctx.clinic),
+        "sessionScope": "branch" if ctx.branch is not None else "clinic",
+        "branch": serialize_branch_summary(ctx.branch) if ctx.branch is not None else None,
         "currentSessionId": str(ctx.session.id),
         "csrfToken": ctx.session.csrf_token,
         "sessionExpiresAt": expires_at.isoformat(),
