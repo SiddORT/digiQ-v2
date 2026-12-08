@@ -28,6 +28,9 @@ from app.models import (  # noqa: E402
     AdminUser,
     ClinicBranch,
     ClinicRegistration,
+    CommunicationChannelSetting,
+    CommunicationLog,
+    CommunicationTemplate,
     InAppNotification,
     PatientAccount,
     PatientSession,
@@ -35,6 +38,8 @@ from app.models import (  # noqa: E402
     utcnow,
 )
 from app.routers import clinic_portal as portal_router  # noqa: E402
+from app.services import notification_service  # noqa: E402
+from app.services.messaging_service import DeliveryResult, ensure_default_templates  # noqa: E402
 from app.security import (  # noqa: E402
     generate_csrf_token,
     generate_session_token,
@@ -87,6 +92,13 @@ def _cleanup() -> None:
                         "support_ticket_resolved",
                     ]
                 ),
+            )
+        )
+        db.execute(
+            delete(CommunicationLog).where(
+                CommunicationLog.template_key.in_(
+                    ["support_ticket_replied", "support_ticket_resolved"]
+                )
             )
         )
         if clinic_ids:
@@ -556,3 +568,340 @@ def test_support_ticket_authorization_and_isolation():
     )
     assert bad_cat.status_code == 400
     assert bad_cat.json()["code"] == "INVALID_CATEGORY"
+
+
+# ---------------------------------------------------------------------------
+# 4. External Email & SMS Alerts + Communication Settings & Logs
+# ---------------------------------------------------------------------------
+
+
+def _set_channel_enabled(channel: str, enabled: bool) -> bool | None:
+    db = SessionLocal()
+    try:
+        row = db.get(CommunicationChannelSetting, channel)
+        prev = row.enabled if row is not None else None
+        if row is None:
+            row = CommunicationChannelSetting(
+                channel=channel,
+                enabled=enabled,
+                config_json="{}",
+                secret_json="{}",
+            )
+            db.add(row)
+        else:
+            row.enabled = enabled
+        db.commit()
+        return prev
+    finally:
+        db.close()
+
+
+def _restore_channel(channel: str, prev: bool | None) -> None:
+    db = SessionLocal()
+    try:
+        row = db.get(CommunicationChannelSetting, channel)
+        if prev is None:
+            if row is not None:
+                db.delete(row)
+        elif row is not None:
+            row.enabled = prev
+        db.commit()
+    finally:
+        db.close()
+
+
+def _set_template_active(channel: str, template_key: str, is_active: bool) -> None:
+    db = SessionLocal()
+    try:
+        ensure_default_templates(db)
+        tpl = (
+            db.query(CommunicationTemplate)
+            .filter(
+                CommunicationTemplate.channel == channel,
+                CommunicationTemplate.template_key == template_key,
+            )
+            .first()
+        )
+        assert tpl is not None
+        tpl.is_active = is_active
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_support_ticket_email_and_sms_alerts_respect_settings_and_log(monkeypatch):
+    prev_smtp = _set_channel_enabled("smtp", True)
+    prev_sms = _set_channel_enabled("sms", True)
+    sent_emails: list[dict] = []
+    sent_sms: list[dict] = []
+
+    def fake_send_email(db, *, template_key, to_email, variables):
+        sent_emails.append({"template_key": template_key, "to_email": to_email, "variables": variables})
+        return DeliveryResult(attempted=True, sent=True)
+
+    def fake_send_sms(db, *, template_key, to_phone, variables):
+        sent_sms.append({"template_key": template_key, "to_phone": to_phone, "variables": variables})
+        return DeliveryResult(attempted=True, sent=True)
+
+    monkeypatch.setattr(notification_service, "send_template_email", fake_send_email)
+    monkeypatch.setattr(notification_service, "send_template_sms", fake_send_sms)
+
+    try:
+        clinic = _seed_clinic(
+            phone=f"{CLINIC_PHONE_PREFIX}0010",
+            email="alerts-clinic@digiq-test.in",
+            clinic_name="VitalCare Clinic",
+            slug="vitalcare-alerts",
+            clinic_type="group",
+        )
+        branch = _seed_branch(
+            clinic_id=clinic.id,
+            branch_name="Koramangala",
+            login_id="VC-KORA-1",
+            is_primary=True,
+        )
+        # Give branch a distinct email so we verify branch contact precedence
+        db = SessionLocal()
+        try:
+            br_row = db.get(ClinicBranch, branch.id)
+            br_row.email = "koramangala@digiq-test.in"
+            db.commit()
+        finally:
+            db.close()
+
+        patient_with_email, p1_tok, p1_csrf = _seed_patient_and_session(
+            phone=f"{PATIENT_PHONE_PREFIX}0010",
+            full_name="Meera Krishnan",
+            email="meera@digiq-test.in",
+        )
+        patient_phone_only, p2_tok, p2_csrf = _seed_patient_and_session(
+            phone=f"{PATIENT_PHONE_PREFIX}0011",
+            full_name="Rohan Das",
+            email=None,
+        )
+
+        p1_client, p1_hdr = _patient_client(p1_tok, p1_csrf)
+        p2_client, p2_hdr = _patient_client(p2_tok, p2_csrf)
+        c_client, c_hdr = _clinic_login("VC-KORA-1")
+        admin_tok, admin_csrf = _create_superadmin_session()
+        a_client, a_hdr = _admin_client(admin_tok, admin_csrf)
+
+        # 1. Patient -> Clinic ticket: clinic replies & resolves -> patient gets email + SMS for both
+        t1 = p1_client.post(
+            "/api/patient/support/tickets",
+            headers=p1_hdr,
+            json={
+                "targetType": "clinic",
+                "categoryKey": "queue_wait_time",
+                "subject": "Queue moving slowly",
+                "description": "Please confirm estimated consultation time.",
+                "clinicId": str(clinic.id),
+                "branchId": str(branch.id),
+            },
+        ).json()["ticket"]
+
+        assert (
+            c_client.post(
+                f"/api/clinic-portal/support/tickets/{t1['id']}/replies",
+                headers=c_hdr,
+                json={"message": "Your token will be called in 10 minutes."},
+            ).status_code
+            == 201
+        )
+        assert (
+            c_client.post(
+                f"/api/clinic-portal/support/tickets/{t1['id']}/resolve",
+                headers=c_hdr,
+            ).status_code
+            == 200
+        )
+
+        assert len(sent_emails) == 2
+        assert [e["template_key"] for e in sent_emails] == [
+            "support_ticket_replied",
+            "support_ticket_resolved",
+        ]
+        assert all(e["to_email"] == "meera@digiq-test.in" for e in sent_emails)
+        assert len(sent_sms) == 2
+        assert all(s["to_phone"] == patient_with_email.phone for s in sent_sms)
+
+        # 2. Phone-only patient -> System ticket: Super Admin replies & resolves -> SMS only (no email)
+        t2 = p2_client.post(
+            "/api/patient/support/tickets",
+            headers=p2_hdr,
+            json={
+                "targetType": "system",
+                "categoryKey": "login_otp",
+                "subject": "OTP delivery check",
+                "description": "Checking OTP route on my mobile.",
+            },
+        ).json()["ticket"]
+
+        assert (
+            a_client.post(
+                f"/api/admin/support/tickets/{t2['id']}/replies",
+                headers=a_hdr,
+                json={"message": "SMS route verified."},
+            ).status_code
+            == 201
+        )
+        assert (
+            a_client.post(
+                f"/api/admin/support/tickets/{t2['id']}/resolve",
+                headers=a_hdr,
+            ).status_code
+            == 200
+        )
+
+        assert len(sent_emails) == 2  # No email sent for phone-only patient
+        assert len(sent_sms) == 4
+        assert [s["to_phone"] for s in sent_sms[2:]] == [
+            patient_phone_only.phone,
+            patient_phone_only.phone,
+        ]
+
+        # 3. Clinic branch -> System ticket: Super Admin replies & resolves -> branch email + clinic phone fallback
+        t3 = c_client.post(
+            "/api/clinic-portal/support/system-tickets",
+            headers=c_hdr,
+            json={
+                "categoryKey": "technical_bug",
+                "subject": "TV display refresh lag",
+                "description": "Token board lags by 30 seconds.",
+            },
+        ).json()["ticket"]
+
+        assert (
+            a_client.post(
+                f"/api/admin/support/tickets/{t3['id']}/replies",
+                headers=a_hdr,
+                json={"message": "We pushed a fix for board polling."},
+            ).status_code
+            == 201
+        )
+        assert (
+            a_client.post(
+                f"/api/admin/support/tickets/{t3['id']}/resolve",
+                headers=a_hdr,
+            ).status_code
+            == 200
+        )
+
+        assert len(sent_emails) == 4
+        assert [e["to_email"] for e in sent_emails[2:]] == [
+            "koramangala@digiq-test.in",
+            "koramangala@digiq-test.in",
+        ]
+        assert len(sent_sms) == 6
+        assert [s["to_phone"] for s in sent_sms[4:]] == [clinic.phone, clinic.phone]
+
+        # Verify Communication Logs via Super Admin API
+        logs_res = a_client.get("/api/communication-logs?pageSize=50")
+        assert logs_res.status_code == 200
+        support_logs = [
+            item
+            for item in logs_res.json()["items"]
+            if item["templateKey"] in ("support_ticket_replied", "support_ticket_resolved")
+        ]
+        assert len(support_logs) == 10  # 4 email + 6 sms
+        assert all(item["status"] == "sent" for item in support_logs)
+        assert any(item["ownerType"] == "patient" and item["channel"] == "email" for item in support_logs)
+        assert any(item["ownerType"] == "patient" and item["channel"] == "sms" for item in support_logs)
+        assert any(item["ownerType"] == "clinic" and item["channel"] == "email" for item in support_logs)
+        assert any(item["ownerType"] == "clinic" and item["channel"] == "sms" for item in support_logs)
+    finally:
+        _restore_channel("smtp", prev_smtp)
+        _restore_channel("sms", prev_sms)
+
+
+def test_support_ticket_alerts_skip_disabled_channels_and_log_failures(monkeypatch):
+    prev_smtp = _set_channel_enabled("smtp", False)
+    prev_sms = _set_channel_enabled("sms", False)
+    email_calls: list[str] = []
+    sms_calls: list[str] = []
+
+    def fake_send_email(db, *, template_key, to_email, variables):
+        email_calls.append(to_email)
+        return DeliveryResult(attempted=True, sent=False, reason="SMTP connection refused")
+
+    def fake_send_sms(db, *, template_key, to_phone, variables):
+        sms_calls.append(to_phone)
+        raise RuntimeError("Gateway timeout")
+
+    monkeypatch.setattr(notification_service, "send_template_email", fake_send_email)
+    monkeypatch.setattr(notification_service, "send_template_sms", fake_send_sms)
+
+    try:
+        patient, p_tok, p_csrf = _seed_patient_and_session(
+            phone=f"{PATIENT_PHONE_PREFIX}0012",
+            full_name="Kavya Sharma",
+            email="kavya@digiq-test.in",
+        )
+        p_client, p_hdr = _patient_client(p_tok, p_csrf)
+        admin_tok, admin_csrf = _create_superadmin_session()
+        a_client, a_hdr = _admin_client(admin_tok, admin_csrf)
+
+        tkt = p_client.post(
+            "/api/patient/support/tickets",
+            headers=p_hdr,
+            json={
+                "targetType": "system",
+                "categoryKey": "notifications",
+                "subject": "Alert settings test",
+                "description": "Testing disabled vs enabled channel behavior.",
+            },
+        ).json()["ticket"]
+
+        # With both SMTP & SMS disabled: reply succeeds, no external calls, no comm logs
+        res1 = a_client.post(
+            f"/api/admin/support/tickets/{tkt['id']}/replies",
+            headers=a_hdr,
+            json={"message": "Reply while channels disabled."},
+        )
+        assert res1.status_code == 201
+        assert email_calls == []
+        assert sms_calls == []
+
+        db = SessionLocal()
+        try:
+            count_disabled = (
+                db.query(CommunicationLog)
+                .filter(CommunicationLog.template_key == "support_ticket_replied")
+                .count()
+            )
+            assert count_disabled == 0
+        finally:
+            db.close()
+
+        # Enable both channels, but deactivate email resolved template -> only SMS attempted;
+        # SMS raises RuntimeError -> resolve still succeeds (200) and failure is logged
+        _set_channel_enabled("smtp", True)
+        _set_channel_enabled("sms", True)
+        _set_template_active("email", "support_ticket_resolved", False)
+
+        res2 = a_client.post(
+            f"/api/admin/support/tickets/{tkt['id']}/resolve",
+            headers=a_hdr,
+        )
+        assert res2.status_code == 200
+        assert res2.json()["ticket"]["status"] == "resolved"
+        assert email_calls == []  # Skipped because email template is inactive
+        assert sms_calls == [patient.phone]
+
+        db = SessionLocal()
+        try:
+            failed_logs = (
+                db.query(CommunicationLog)
+                .filter(CommunicationLog.template_key == "support_ticket_resolved")
+                .all()
+            )
+            assert len(failed_logs) == 1
+            assert failed_logs[0].channel == "sms"
+            assert failed_logs[0].status == "failed"
+            assert "Gateway timeout" in (failed_logs[0].error_message or "")
+        finally:
+            db.close()
+    finally:
+        _set_template_active("email", "support_ticket_resolved", True)
+        _restore_channel("smtp", prev_smtp)
+        _restore_channel("sms", prev_sms)

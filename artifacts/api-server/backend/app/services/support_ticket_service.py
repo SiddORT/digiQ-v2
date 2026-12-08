@@ -25,6 +25,7 @@ from app.services.notification_service import (
     SCOPE_PATIENT,
     SCOPE_SUPER_ADMIN,
     create_notification,
+    send_support_ticket_external_alerts,
 )
 
 # ---------------------------------------------------------------------------
@@ -876,9 +877,11 @@ def reply_clinic_ticket(
     ticket.last_reply_at = now
     ticket.updated_at = now
 
+    external_alert_kwargs: dict[str, Any] | None = None
     if ticket.target_type == "clinic" and ticket.requester_patient_id is not None:
         # Clinic replying to a patient's query
         ticket.status = "replied"
+        link_target = f"/my-tokens?tab=support&ticket={ticket.id}"
         _notify_ticket_event(
             db,
             recipient_scope=SCOPE_PATIENT,
@@ -889,9 +892,24 @@ def reply_clinic_ticket(
             title=f"{actor_label} replied to {ticket.ticket_number}",
             message=f"New reply on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
             ticket=ticket,
-            link_target=f"/my-tokens?tab=support&ticket={ticket.id}",
+            link_target=link_target,
             extra_metadata={"clinicName": clinic.clinic_name},
         )
+        patient = ticket.requester_patient
+        if patient is not None:
+            external_alert_kwargs = {
+                "event_type": EVENT_SUPPORT_TICKET_REPLIED,
+                "owner_type": "patient",
+                "recipient_name": patient.full_name,
+                "recipient_email": patient.email,
+                "recipient_phone": patient.phone,
+                "responder_name": actor_label,
+                "ticket_number": ticket.ticket_number,
+                "ticket_subject": ticket.subject,
+                "category_label": ticket.category_label,
+                "link_target": link_target,
+                "reply_message": clean_msg,
+            }
     else:
         # Clinic following up on its system ticket to Super Admin
         ticket.status = "open"
@@ -909,6 +927,8 @@ def reply_clinic_ticket(
         )
 
     db.commit()
+    if external_alert_kwargs is not None:
+        send_support_ticket_external_alerts(db, **external_alert_kwargs)
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)
 
@@ -934,7 +954,9 @@ def resolve_clinic_ticket(
     ticket.resolved_by_label = actor_label
     ticket.updated_at = now
 
+    external_alert_kwargs: dict[str, Any] | None = None
     if ticket.target_type == "clinic" and ticket.requester_patient_id is not None:
+        link_target = f"/my-tokens?tab=support&ticket={ticket.id}"
         _notify_ticket_event(
             db,
             recipient_scope=SCOPE_PATIENT,
@@ -945,9 +967,23 @@ def resolve_clinic_ticket(
             title=f"Ticket {ticket.ticket_number} resolved by {actor_label}",
             message=f"Your query \"{ticket.subject}\" has been marked as resolved.",
             ticket=ticket,
-            link_target=f"/my-tokens?tab=support&ticket={ticket.id}",
+            link_target=link_target,
             extra_metadata={"clinicName": clinic.clinic_name},
         )
+        patient = ticket.requester_patient
+        if patient is not None:
+            external_alert_kwargs = {
+                "event_type": EVENT_SUPPORT_TICKET_RESOLVED,
+                "owner_type": "patient",
+                "recipient_name": patient.full_name,
+                "recipient_email": patient.email,
+                "recipient_phone": patient.phone,
+                "responder_name": actor_label,
+                "ticket_number": ticket.ticket_number,
+                "ticket_subject": ticket.subject,
+                "category_label": ticket.category_label,
+                "link_target": link_target,
+            }
     else:
         _notify_ticket_event(
             db,
@@ -963,6 +999,8 @@ def resolve_clinic_ticket(
         )
 
     db.commit()
+    if external_alert_kwargs is not None:
+        send_support_ticket_external_alerts(db, **external_alert_kwargs)
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)
 
@@ -1066,7 +1104,9 @@ def reply_admin_ticket(
     ticket.last_reply_at = now
     ticket.updated_at = now
 
+    external_alert_kwargs: dict[str, Any] | None = None
     if ticket.requester_type == "patient" and ticket.requester_patient_id is not None:
+        link_target = f"/my-tokens?tab=support&ticket={ticket.id}"
         _notify_ticket_event(
             db,
             recipient_scope=SCOPE_PATIENT,
@@ -1075,9 +1115,25 @@ def reply_admin_ticket(
             title=f"DigiQ Support replied to {ticket.ticket_number}",
             message=f"New reply on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
             ticket=ticket,
-            link_target=f"/my-tokens?tab=support&ticket={ticket.id}",
+            link_target=link_target,
         )
+        patient = ticket.requester_patient
+        if patient is not None:
+            external_alert_kwargs = {
+                "event_type": EVENT_SUPPORT_TICKET_REPLIED,
+                "owner_type": "patient",
+                "recipient_name": patient.full_name,
+                "recipient_email": patient.email,
+                "recipient_phone": patient.phone,
+                "responder_name": actor_label,
+                "ticket_number": ticket.ticket_number,
+                "ticket_subject": ticket.subject,
+                "category_label": ticket.category_label,
+                "link_target": link_target,
+                "reply_message": clean_msg,
+            }
     elif ticket.requester_type == "clinic" and ticket.requester_clinic_id is not None:
+        link_target = "/clinic-portal/support"
         _notify_ticket_event(
             db,
             recipient_scope=SCOPE_CLINIC,
@@ -1087,10 +1143,34 @@ def reply_admin_ticket(
             title=f"DigiQ Support replied to {ticket.ticket_number}",
             message=f"New reply on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
             ticket=ticket,
-            link_target="/clinic-portal/support",
+            link_target=link_target,
         )
+        req_clinic = ticket.requester_clinic
+        req_branch = ticket.requester_branch
+        if req_clinic is not None:
+            recipient_email = (
+                req_branch.email if req_branch is not None and req_branch.email else req_clinic.email
+            )
+            recipient_phone = (
+                req_branch.phone if req_branch is not None and req_branch.phone else req_clinic.phone
+            )
+            external_alert_kwargs = {
+                "event_type": EVENT_SUPPORT_TICKET_REPLIED,
+                "owner_type": "clinic",
+                "recipient_name": _clinic_actor_label(req_clinic, req_branch),
+                "recipient_email": recipient_email,
+                "recipient_phone": recipient_phone,
+                "responder_name": actor_label,
+                "ticket_number": ticket.ticket_number,
+                "ticket_subject": ticket.subject,
+                "category_label": ticket.category_label,
+                "link_target": link_target,
+                "reply_message": clean_msg,
+            }
 
     db.commit()
+    if external_alert_kwargs is not None:
+        send_support_ticket_external_alerts(db, **external_alert_kwargs)
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)
 
@@ -1113,7 +1193,9 @@ def resolve_admin_ticket(
     ticket.resolved_by_label = actor_label
     ticket.updated_at = now
 
+    external_alert_kwargs: dict[str, Any] | None = None
     if ticket.requester_type == "patient" and ticket.requester_patient_id is not None:
+        link_target = f"/my-tokens?tab=support&ticket={ticket.id}"
         _notify_ticket_event(
             db,
             recipient_scope=SCOPE_PATIENT,
@@ -1122,9 +1204,24 @@ def resolve_admin_ticket(
             title=f"Ticket {ticket.ticket_number} marked resolved",
             message=f"DigiQ Support marked your ticket \"{ticket.subject}\" as resolved.",
             ticket=ticket,
-            link_target=f"/my-tokens?tab=support&ticket={ticket.id}",
+            link_target=link_target,
         )
+        patient = ticket.requester_patient
+        if patient is not None:
+            external_alert_kwargs = {
+                "event_type": EVENT_SUPPORT_TICKET_RESOLVED,
+                "owner_type": "patient",
+                "recipient_name": patient.full_name,
+                "recipient_email": patient.email,
+                "recipient_phone": patient.phone,
+                "responder_name": actor_label,
+                "ticket_number": ticket.ticket_number,
+                "ticket_subject": ticket.subject,
+                "category_label": ticket.category_label,
+                "link_target": link_target,
+            }
     elif ticket.requester_type == "clinic" and ticket.requester_clinic_id is not None:
+        link_target = "/clinic-portal/support"
         _notify_ticket_event(
             db,
             recipient_scope=SCOPE_CLINIC,
@@ -1134,9 +1231,32 @@ def resolve_admin_ticket(
             title=f"Ticket {ticket.ticket_number} marked resolved",
             message=f"DigiQ Support marked your ticket \"{ticket.subject}\" as resolved.",
             ticket=ticket,
-            link_target="/clinic-portal/support",
+            link_target=link_target,
         )
+        req_clinic = ticket.requester_clinic
+        req_branch = ticket.requester_branch
+        if req_clinic is not None:
+            recipient_email = (
+                req_branch.email if req_branch is not None and req_branch.email else req_clinic.email
+            )
+            recipient_phone = (
+                req_branch.phone if req_branch is not None and req_branch.phone else req_clinic.phone
+            )
+            external_alert_kwargs = {
+                "event_type": EVENT_SUPPORT_TICKET_RESOLVED,
+                "owner_type": "clinic",
+                "recipient_name": _clinic_actor_label(req_clinic, req_branch),
+                "recipient_email": recipient_email,
+                "recipient_phone": recipient_phone,
+                "responder_name": actor_label,
+                "ticket_number": ticket.ticket_number,
+                "ticket_subject": ticket.subject,
+                "category_label": ticket.category_label,
+                "link_target": link_target,
+            }
 
     db.commit()
+    if external_alert_kwargs is not None:
+        send_support_ticket_external_alerts(db, **external_alert_kwargs)
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)

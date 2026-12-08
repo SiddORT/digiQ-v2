@@ -138,6 +138,113 @@ DEFAULT_PATIENT_GUEST_BOOKING_SMS_BODY = (
     "Valid for {{expiry_minutes}} minutes. Do not share this code with anyone. - DigiQ Doctors"
 )
 
+DEFAULT_SUPPORT_TICKET_REPLIED_SMS_BODY = (
+    "DigiQ Support: {{responder_name}} replied to ticket {{ticket_number}} ({{ticket_subject}}). "
+    "Sign in to DigiQ to view the reply."
+)
+
+DEFAULT_SUPPORT_TICKET_RESOLVED_SMS_BODY = (
+    "DigiQ Support: Ticket {{ticket_number}} ({{ticket_subject}}) has been marked resolved by {{responder_name}}. - DigiQ"
+)
+
+DEFAULT_SUPPORT_TICKET_REPLIED_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>New Reply on Support Ticket {{ticket_number}}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Support</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Ticket Update · {{ticket_number}}</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{recipient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                <strong>{{responder_name}}</strong> posted a new reply on your support ticket <strong>{{ticket_number}}</strong> ({{category_label}}): <strong>{{ticket_subject}}</strong>.
+              </p>
+              <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#315CEB;margin-bottom:8px;">Latest Reply</div>
+                <p style="margin:0;font-size:14px;line-height:1.6;color:#172B4D;white-space:pre-line;">{{reply_preview}}</p>
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Ticket in DigiQ</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                If the button above does not work, copy and paste this link into your browser: {{portal_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+DEFAULT_SUPPORT_TICKET_RESOLVED_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Support Ticket {{ticket_number}} Resolved</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Support</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Ticket Resolved · {{ticket_number}}</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{recipient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your support ticket <strong>{{ticket_number}}</strong> ({{category_label}}) — <strong>{{ticket_subject}}</strong> — has been marked as resolved by <strong>{{responder_name}}</strong>.
+              </p>
+              <div style="margin:0 0 24px;padding:16px 20px;border-radius:14px;background-color:#ECFDF5;border:1px solid #A7F3D0;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#047857;margin-bottom:6px;">Status: Resolved</div>
+                <p style="margin:0;font-size:13.5px;line-height:1.6;color:#065F46;">
+                  You can review the full conversation history anytime in DigiQ. If you need further assistance, feel free to raise a new support ticket.
+                </p>
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Ticket in DigiQ</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                If the button above does not work, copy and paste this link into your browser: {{portal_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
 DEFAULT_CLINIC_PASSWORD_RESET_EMAIL_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -347,6 +454,61 @@ DEFAULT_TEMPLATES = [
         "dlt_template_id": "",
         "variables": ["otp", "expiry_minutes"],
     },
+    {
+        "channel": "email",
+        "template_key": "support_ticket_replied",
+        "name": "Support Ticket Reply Alert",
+        "description": "Sent to a patient or clinic when a clinic or DigiQ Support replies to their support ticket.",
+        "subject": "New reply on Support Ticket {{ticket_number}} — {{ticket_subject}}",
+        "body": DEFAULT_SUPPORT_TICKET_REPLIED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "recipient_name",
+            "responder_name",
+            "ticket_number",
+            "ticket_subject",
+            "category_label",
+            "reply_preview",
+            "portal_url",
+        ],
+    },
+    {
+        "channel": "email",
+        "template_key": "support_ticket_resolved",
+        "name": "Support Ticket Resolved Alert",
+        "description": "Sent to a patient or clinic when a clinic or DigiQ Support marks their support ticket as resolved.",
+        "subject": "Support Ticket {{ticket_number}} Resolved — {{ticket_subject}}",
+        "body": DEFAULT_SUPPORT_TICKET_RESOLVED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "recipient_name",
+            "responder_name",
+            "ticket_number",
+            "ticket_subject",
+            "category_label",
+            "portal_url",
+        ],
+    },
+    {
+        "channel": "sms",
+        "template_key": "support_ticket_replied",
+        "name": "Support Ticket Reply Alert",
+        "description": "DLT-approved SMS sent via KIT API when a clinic or DigiQ Support replies to a support ticket.",
+        "subject": None,
+        "body": DEFAULT_SUPPORT_TICKET_REPLIED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["recipient_name", "responder_name", "ticket_number", "ticket_subject"],
+    },
+    {
+        "channel": "sms",
+        "template_key": "support_ticket_resolved",
+        "name": "Support Ticket Resolved Alert",
+        "description": "DLT-approved SMS sent via KIT API when a clinic or DigiQ Support marks a support ticket as resolved.",
+        "subject": None,
+        "body": DEFAULT_SUPPORT_TICKET_RESOLVED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["recipient_name", "responder_name", "ticket_number", "ticket_subject"],
+    },
 ]
 
 SAMPLE_TEMPLATE_DATA: dict[str, str] = {
@@ -360,6 +522,13 @@ SAMPLE_TEMPLATE_DATA: dict[str, str] = {
     "reset_url": "https://app.digi-q.in/clinic-reset-password?token=sample-reset-token",
     "otp": "482916",
     "expiry_minutes": "10",
+    "recipient_name": "Aarav Mehta",
+    "responder_name": "DigiQ Support",
+    "ticket_number": "TKT-8X4P2M",
+    "ticket_subject": "Appointment slot confirmation issue",
+    "category_label": "Booking / Token Issue",
+    "reply_preview": "We have reviewed your slot booking and updated your queue token.",
+    "portal_url": "https://app.digi-q.in/my-tokens?tab=support",
 }
 
 

@@ -1,5 +1,7 @@
+import html
 import logging
 import math
+import os
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -11,9 +13,18 @@ from app.models import (
     ClinicBranch,
     ClinicDoctor,
     ClinicRegistration,
+    CommunicationChannelSetting,
+    CommunicationTemplate,
     InAppNotification,
     QueueBooking,
     utcnow,
+)
+from app.services.communication_log_service import record_communication_log
+from app.services.messaging_service import (
+    ensure_default_templates,
+    render_template_text,
+    send_template_email,
+    send_template_sms,
 )
 
 logger = logging.getLogger("digiq.notifications")
@@ -366,6 +377,232 @@ def notify_clinic_appointment_cancelled(
             "linkTarget": "/clinic-portal/queue",
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# External (Email / SMS) Support Ticket Alert Dispatch
+# ---------------------------------------------------------------------------
+
+def _build_portal_url(link_target: str) -> str:
+    explicit = os.getenv("DIGIQ_PUBLIC_ORIGIN", "").strip().rstrip("/")
+    if explicit:
+        origin = explicit
+    else:
+        replit_domains = os.getenv("REPLIT_DOMAINS", "").strip()
+        first_domain = next((d.strip() for d in replit_domains.split(",") if d.strip()), "")
+        dev_domain = os.getenv("REPLIT_DEV_DOMAIN", "").strip()
+        domain = first_domain or dev_domain
+        if domain:
+            origin = domain if domain.startswith(("http://", "https://")) else f"https://{domain}"
+        else:
+            origin = "https://app.digi-q.in"
+    path = link_target if link_target.startswith("/") else f"/{link_target}"
+    return f"{origin.rstrip('/')}{path}"
+
+
+def send_support_ticket_external_alerts(
+    db: Session,
+    *,
+    event_type: str,
+    owner_type: str,
+    recipient_name: str,
+    recipient_email: str | None,
+    recipient_phone: str | None,
+    responder_name: str,
+    ticket_number: str,
+    ticket_subject: str,
+    category_label: str,
+    link_target: str,
+    reply_message: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """
+    Dispatch optional email and/or SMS alerts for support ticket replies and resolutions.
+
+    Respects CommunicationChannelSetting.enabled and CommunicationTemplate.is_active:
+    - Skips channels that are disabled or whose template is inactive (no noisy failed logs).
+    - Records every enabled-channel delivery attempt (sent or failed) in CommunicationLog.
+    - Never raises to callers so support ticket operations cannot fail due to external gateways.
+    """
+    summary: dict[str, dict[str, Any]] = {
+        "email": {"attempted": False, "sent": False, "skipped": True},
+        "sms": {"attempted": False, "sent": False, "skipped": True},
+    }
+    if event_type not in (EVENT_SUPPORT_TICKET_REPLIED, EVENT_SUPPORT_TICKET_RESOLVED):
+        return summary
+
+    template_key = event_type
+    clean_email = (recipient_email or "").strip()
+    clean_phone = (recipient_phone or "").strip()
+    clean_name = (recipient_name or "").strip() or ("Patient" if owner_type == "patient" else "Clinic")
+    clean_responder = (responder_name or "").strip() or "DigiQ Support"
+    clean_subject = (ticket_subject or "").strip()
+    clean_category = (category_label or "").strip() or "Support"
+    portal_url = _build_portal_url(link_target)
+
+    raw_reply = (reply_message or "").strip()
+    truncated_reply = f"{raw_reply[:277]}..." if len(raw_reply) > 280 else raw_reply
+
+    try:
+        ensure_default_templates(db)
+    except Exception:
+        logger.exception("Failed to ensure default communication templates for %s", template_key)
+        db.rollback()
+        return summary
+
+    logged_any = False
+
+    # 1. Email delivery (if SMTP channel enabled, template active, and recipient has an email)
+    if clean_email:
+        smtp_row = db.get(CommunicationChannelSetting, "smtp")
+        email_template = (
+            db.query(CommunicationTemplate)
+            .filter(
+                CommunicationTemplate.channel == "email",
+                CommunicationTemplate.template_key == template_key,
+            )
+            .first()
+        )
+        if smtp_row is not None and smtp_row.enabled and email_template is not None and email_template.is_active:
+            email_vars = {
+                "recipient_name": clean_name,
+                "responder_name": clean_responder,
+                "ticket_number": ticket_number,
+                "ticket_subject": clean_subject,
+                "category_label": clean_category,
+                "reply_preview": html.escape(truncated_reply),
+                "portal_url": portal_url,
+            }
+            rendered_subject = render_template_text(email_template.subject or "", email_vars)
+            email_preview = (
+                f"{clean_responder} replied to ticket {ticket_number} ({clean_subject}): {truncated_reply}"
+                if event_type == EVENT_SUPPORT_TICKET_REPLIED
+                else f"{clean_responder} marked ticket {ticket_number} ({clean_subject}) as resolved."
+            )
+            try:
+                delivery = send_template_email(
+                    db,
+                    template_key=template_key,
+                    to_email=clean_email,
+                    variables=email_vars,
+                )
+                summary["email"] = {
+                    "attempted": True,
+                    "sent": bool(delivery.sent),
+                    "skipped": False,
+                    "reason": delivery.reason,
+                }
+                record_communication_log(
+                    db,
+                    channel="email",
+                    recipient=clean_email,
+                    owner_name=clean_name,
+                    owner_type=owner_type,
+                    template_key=template_key,
+                    subject=rendered_subject,
+                    message_preview=email_preview,
+                    provider="smtp",
+                    status="sent" if delivery.sent else "failed",
+                    error_message=None if delivery.sent else (delivery.reason or "Email delivery failed."),
+                )
+                logged_any = True
+            except Exception as exc:
+                logger.warning("Failed to send support ticket email alert to %s: %s", clean_email, exc)
+                summary["email"] = {
+                    "attempted": True,
+                    "sent": False,
+                    "skipped": False,
+                    "reason": str(exc),
+                }
+                record_communication_log(
+                    db,
+                    channel="email",
+                    recipient=clean_email,
+                    owner_name=clean_name,
+                    owner_type=owner_type,
+                    template_key=template_key,
+                    subject=rendered_subject,
+                    message_preview=email_preview,
+                    provider="smtp",
+                    status="failed",
+                    error_message=str(exc),
+                )
+                logged_any = True
+
+    # 2. SMS delivery (if SMS channel enabled, template active, and recipient has a phone number)
+    if clean_phone:
+        sms_row = db.get(CommunicationChannelSetting, "sms")
+        sms_template = (
+            db.query(CommunicationTemplate)
+            .filter(
+                CommunicationTemplate.channel == "sms",
+                CommunicationTemplate.template_key == template_key,
+            )
+            .first()
+        )
+        if sms_row is not None and sms_row.enabled and sms_template is not None and sms_template.is_active:
+            sms_vars = {
+                "recipient_name": clean_name,
+                "responder_name": clean_responder,
+                "ticket_number": ticket_number,
+                "ticket_subject": clean_subject[:100],
+            }
+            rendered_sms = render_template_text(sms_template.body or "", sms_vars)
+            try:
+                delivery = send_template_sms(
+                    db,
+                    template_key=template_key,
+                    to_phone=clean_phone,
+                    variables=sms_vars,
+                )
+                summary["sms"] = {
+                    "attempted": True,
+                    "sent": bool(delivery.sent),
+                    "skipped": False,
+                    "reason": delivery.reason,
+                }
+                record_communication_log(
+                    db,
+                    channel="sms",
+                    recipient=clean_phone,
+                    owner_name=clean_name,
+                    owner_type=owner_type,
+                    template_key=template_key,
+                    message_preview=rendered_sms,
+                    provider="KIT API",
+                    status="sent" if delivery.sent else "failed",
+                    error_message=None if delivery.sent else (delivery.reason or "SMS delivery failed."),
+                )
+                logged_any = True
+            except Exception as exc:
+                logger.warning("Failed to send support ticket SMS alert to %s: %s", clean_phone, exc)
+                summary["sms"] = {
+                    "attempted": True,
+                    "sent": False,
+                    "skipped": False,
+                    "reason": str(exc),
+                }
+                record_communication_log(
+                    db,
+                    channel="sms",
+                    recipient=clean_phone,
+                    owner_name=clean_name,
+                    owner_type=owner_type,
+                    template_key=template_key,
+                    message_preview=rendered_sms,
+                    provider="KIT API",
+                    status="failed",
+                    error_message=str(exc),
+                )
+                logged_any = True
+
+    if logged_any:
+        try:
+            db.commit()
+        except Exception:
+            logger.exception("Failed to commit communication logs for support ticket %s", ticket_number)
+            db.rollback()
+
+    return summary
 
 
 # ---------------------------------------------------------------------------
