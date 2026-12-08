@@ -47,7 +47,6 @@ export const NAV_GROUPS = [
       { href: '/notifications', label: 'Notifications', icon: Bell },
       { href: '/email-templates', label: 'Email Templates', icon: Mail },
       { href: '/sms-templates', label: 'SMS Templates', icon: MessageSquareText },
-      { href: '/communication-logs', label: 'Communication Logs', icon: FileClock },
       { href: '/communication-settings', label: 'Communication Settings', icon: Radio },
     ],
   },
@@ -393,6 +392,12 @@ function HeaderUserMenu({ admin }: { admin: CurrentAdminResponse }) {
               </Link>
             </DropdownMenuItem>
             <DropdownMenuItem asChild className="rounded-lg">
+              <Link href="/communication-logs" data-testid="menu-communication-logs">
+                <FileClock className="mr-2 h-4 w-4 text-[#315CEB]" />
+                Communication Logs
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild className="rounded-lg">
               <Link href="/communication-settings" data-testid="menu-communication-settings">
                 <Radio className="mr-2 h-4 w-4 text-[#315CEB]" />
                 Communication Settings
@@ -454,7 +459,11 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const current = [...NAV, { href: '/sessions', label: 'Active Sessions' }].find((n) => n.href === location);
+  const current = [
+    ...NAV,
+    { href: '/sessions', label: 'Active Sessions' },
+    { href: '/communication-logs', label: 'Communication Logs' },
+  ].find((n) => n.href === location);
 
   return (
     <AdminCtx.Provider value={admin}>
