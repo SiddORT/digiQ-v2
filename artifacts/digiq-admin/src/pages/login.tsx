@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   useLoginAdmin, useRequestPasswordReset, useGetCurrentAdmin, getGetCurrentAdminQueryKey,
 } from '@workspace/api-client-react';
-import { Eye, EyeOff, Lock, Mail, ShieldAlert, ShieldCheck, Clock, Ban, Activity, ArrowRight, KeyRound, CheckCircle2 } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ShieldAlert, Clock, Ban, Activity, ArrowRight, KeyRound, CheckCircle2 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -121,8 +121,8 @@ export default function LoginPage() {
         <div className="hidden max-w-xl flex-1 flex-col justify-between text-white lg:flex">
           <div className="rise">
             <div className="mb-8 flex items-center gap-3.5">
-              <DigiQLogo onDark imgClassName="h-11" />
-              <div className="h-8 w-px bg-white/20" />
+              <DigiQLogo onDark imgClassName="h-14" />
+              <div className="h-9 w-px bg-white/20" />
               <span className="text-xs font-semibold uppercase tracking-[0.2em] text-[#9DEAF2]">
                 Super Admin
               </span>
@@ -168,7 +168,7 @@ export default function LoginPage() {
           <div className="rounded-2xl border border-white/40 bg-white/[0.95] p-6 shadow-[0_24px_60px_-15px_rgba(7,18,56,0.55)] backdrop-blur-md sm:p-8">
             {/* Official DigiQ Logo prominently displayed on clean white surface */}
             <div className="mb-6 flex flex-col items-center text-center">
-              <DigiQLogo imgClassName="h-14 sm:h-16" />
+              <DigiQLogo imgClassName="h-20 sm:h-24" />
               <div className="mt-4 h-px w-full bg-gradient-to-r from-transparent via-[#DCE6F7] to-transparent" />
               <h2 className="mt-4 text-xl font-extrabold tracking-tight text-[#172B4D]">
                 Super Admin sign in
@@ -281,11 +281,6 @@ export default function LoginPage() {
                 )}
               </Button>
             </form>
-
-            <div className="mt-6 flex items-center justify-center gap-2 border-t border-[#E6ECF7] pt-5 text-center text-[12px] text-[#718096]">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-[#12BFD0]" />
-              <span>Encrypted session · lockout after repeated failures</span>
-            </div>
           </div>
 
           <p className="mt-5 text-center text-[11px] font-medium text-white/75">
