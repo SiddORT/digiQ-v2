@@ -57,6 +57,52 @@ export function getTodayIsoLocal(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function addDaysIso(isoDate: string, days: number): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + days));
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function countInclusiveDays(startIso: string, endIso: string): number | null {
+  const s = startIso.split('-').map(Number);
+  const e = endIso.split('-').map(Number);
+  if (s.length !== 3 || e.length !== 3 || s.some(Number.isNaN) || e.some(Number.isNaN)) {
+    return null;
+  }
+  const startUtc = Date.UTC(s[0], s[1] - 1, s[2]);
+  const endUtc = Date.UTC(e[0], e[1] - 1, e[2]);
+  return Math.floor((endUtc - startUtc) / 86_400_000) + 1;
+}
+
+export function getConfiguredWorkingDays(slots: DoctorSlot[]): DayOfWeek[] {
+  const present = new Set<DayOfWeek>();
+  for (const slot of slots) {
+    present.add(slot.dayOfWeek);
+  }
+  return DAYS_OF_WEEK.filter((day) => present.has(day));
+}
+
+export function findNearestWorkingDate(
+  slots: DoctorSlot[],
+  fromIsoDate: string = getTodayIsoLocal(),
+): string {
+  const baseDate = getDayOfWeekFromIsoDate(fromIsoDate) ? fromIsoDate : getTodayIsoLocal();
+  const workingDays = new Set<DayOfWeek>(slots.map((s) => s.dayOfWeek));
+  if (workingDays.size === 0) return baseDate;
+  for (let offset = 0; offset < 7; offset += 1) {
+    const candidate = addDaysIso(baseDate, offset);
+    const dow = getDayOfWeekFromIsoDate(candidate);
+    if (dow && workingDays.has(dow)) {
+      return candidate;
+    }
+  }
+  return baseDate;
+}
+
 export function groupSlotsByDay(slots: DoctorSlot[]): Record<DayOfWeek, DoctorSlot[]> {
   const grouped: Record<DayOfWeek, DoctorSlot[]> = {
     Mon: [],

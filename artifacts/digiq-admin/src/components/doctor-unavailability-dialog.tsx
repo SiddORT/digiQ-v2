@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Building2,
   CalendarOff,
+  CalendarRange,
   Clock,
   Loader2,
   Trash2,
@@ -27,12 +29,19 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { clinicApi, type ClinicDoctor } from '@/lib/clinic-api';
 import {
+  addDaysIso,
+  countInclusiveDays,
+  findNearestWorkingDate,
   formatIsoDateLong,
+  formatIsoDateShort,
   formatSlotRange,
+  getConfiguredWorkingDays,
   getDayOfWeekFromIsoDate,
   getTodayIsoLocal,
 } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
+
+const MAX_UNAVAILABILITY_RANGE_DAYS = 90;
 
 interface DoctorUnavailabilityDialogProps {
   doctor: ClinicDoctor | null;
@@ -53,7 +62,9 @@ export function DoctorUnavailabilityDialog({
 }: DoctorUnavailabilityDialogProps) {
   const { toast } = useToast();
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
+  const [dateSelectionMode, setDateSelectionMode] = useState<'single' | 'range'>('single');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIsoLocal());
+  const [endDate, setEndDate] = useState<string>(getTodayIsoLocal());
   const [mode, setMode] = useState<'full_day' | 'slots'>('full_day');
   const [selectedSlotIds, setSelectedSlotIds] = useState<string[]>([]);
   const [reason, setReason] = useState<string>('');
@@ -65,18 +76,27 @@ export function DoctorUnavailabilityDialog({
 
   useEffect(() => {
     if (open) {
-      setSelectedDate(getTodayIsoLocal());
+      const today = getTodayIsoLocal();
+      let initialBranchId = '';
+      if (lockedBranchId) {
+        initialBranchId = lockedBranchId;
+      } else if (doctor?.branchMappings && doctor.branchMappings.length > 0) {
+        initialBranchId = doctor.branchMappings[0].branchId;
+      }
+      const initialMapping = initialBranchId
+        ? (doctor?.branchMappings ?? []).find((m) => m.branchId === initialBranchId) ?? null
+        : null;
+      const initialSlots = initialMapping ? initialMapping.slots : doctor?.slots || [];
+      const defaultDate = findNearestWorkingDate(initialSlots, today);
+
+      setSelectedBranchId(initialBranchId);
+      setDateSelectionMode('single');
+      setSelectedDate(defaultDate);
+      setEndDate(defaultDate);
       setMode('full_day');
       setSelectedSlotIds([]);
       setReason('');
       setFormError(null);
-      if (lockedBranchId) {
-        setSelectedBranchId(lockedBranchId);
-      } else if (doctor?.branchMappings && doctor.branchMappings.length > 0) {
-        setSelectedBranchId(doctor.branchMappings[0].branchId);
-      } else {
-        setSelectedBranchId('');
-      }
     }
   }, [open, doctor?.id, lockedBranchId]);
 
@@ -87,16 +107,37 @@ export function DoctorUnavailabilityDialog({
     return mappings.find((m) => m.branchId === effectiveBranchId) ?? null;
   }, [mappings, effectiveBranchId]);
 
+  const activeSlots = useMemo(() => {
+    if (!doctor) return [];
+    return activeMapping ? activeMapping.slots : doctor.slots || [];
+  }, [doctor, activeMapping]);
+
+  const configuredWorkingDays = useMemo(
+    () => getConfiguredWorkingDays(activeSlots),
+    [activeSlots],
+  );
+
   const selectedDayOfWeek = useMemo(
     () => getDayOfWeekFromIsoDate(selectedDate),
     [selectedDate],
   );
 
   const slotsForSelectedDate = useMemo(() => {
-    if (!doctor || !selectedDayOfWeek) return [];
-    const sourceSlots = activeMapping ? activeMapping.slots : doctor.slots || [];
-    return sourceSlots.filter((s) => s.dayOfWeek === selectedDayOfWeek);
-  }, [doctor, activeMapping, selectedDayOfWeek]);
+    if (!selectedDayOfWeek) return [];
+    return activeSlots.filter((s) => s.dayOfWeek === selectedDayOfWeek);
+  }, [activeSlots, selectedDayOfWeek]);
+
+  const nextWorkingDateFromSelected = useMemo(() => {
+    if (configuredWorkingDays.length === 0) return null;
+    const today = getTodayIsoLocal();
+    const anchor = selectedDate && selectedDate >= today ? selectedDate : today;
+    return findNearestWorkingDate(activeSlots, anchor);
+  }, [activeSlots, configuredWorkingDays.length, selectedDate]);
+
+  const rangeDayCount = useMemo(() => {
+    if (dateSelectionMode !== 'range' || !selectedDate || !endDate) return null;
+    return countInclusiveDays(selectedDate, endDate);
+  }, [dateSelectionMode, selectedDate, endDate]);
 
   const visibleUnavailabilities = useMemo(() => {
     if (!doctor) return [];
@@ -108,6 +149,41 @@ export function DoctorUnavailabilityDialog({
   useEffect(() => {
     setSelectedSlotIds([]);
   }, [selectedDate, effectiveBranchId]);
+
+  function handleBranchChange(nextBranchId: string) {
+    setSelectedBranchId(nextBranchId);
+    setFormError(null);
+    const nextMapping = mappings.find((m) => m.branchId === nextBranchId) ?? null;
+    const nextSlots = nextMapping ? nextMapping.slots : doctor?.slots || [];
+    const currentDow = getDayOfWeekFromIsoDate(selectedDate);
+    const hasSlotsOnCurrentDate =
+      Boolean(currentDow) && nextSlots.some((s) => s.dayOfWeek === currentDow);
+    if (!hasSlotsOnCurrentDate && nextSlots.length > 0) {
+      const nextDate = findNearestWorkingDate(nextSlots, getTodayIsoLocal());
+      setSelectedDate(nextDate);
+      if (endDate < nextDate) {
+        setEndDate(nextDate);
+      }
+    }
+  }
+
+  function handleDateSelectionModeChange(nextMode: 'single' | 'range') {
+    setDateSelectionMode(nextMode);
+    setFormError(null);
+    if (nextMode === 'range') {
+      if (!endDate || (selectedDate && endDate < selectedDate)) {
+        setEndDate(selectedDate || getTodayIsoLocal());
+      }
+    }
+  }
+
+  function handleStartDateChange(nextDate: string) {
+    setSelectedDate(nextDate);
+    setFormError(null);
+    if (dateSelectionMode === 'range' && nextDate && (!endDate || endDate < nextDate)) {
+      setEndDate(nextDate);
+    }
+  }
 
   function toggleSlotId(slotId: string) {
     setSelectedSlotIds((prev) =>
@@ -121,33 +197,63 @@ export function DoctorUnavailabilityDialog({
     setFormError(null);
 
     if (!selectedDate) {
-      setFormError('Please pick a calendar date.');
+      setFormError(
+        dateSelectionMode === 'range'
+          ? 'Please pick a start date.'
+          : 'Please pick a calendar date.',
+      );
       return;
     }
-    if (mode === 'slots' && selectedSlotIds.length === 0) {
+
+    if (dateSelectionMode === 'range') {
+      if (!endDate) {
+        setFormError('Please pick an end date.');
+        return;
+      }
+      const days = countInclusiveDays(selectedDate, endDate);
+      if (days === null || days < 1) {
+        setFormError('End date must be on or after the start date.');
+        return;
+      }
+      if (days > MAX_UNAVAILABILITY_RANGE_DAYS) {
+        setFormError(`Date range cannot exceed ${MAX_UNAVAILABILITY_RANGE_DAYS} days.`);
+        return;
+      }
+    } else if (mode === 'slots' && selectedSlotIds.length === 0) {
       setFormError('Select at least one slot on that date, or choose Full Day.');
       return;
     }
 
     setSaving(true);
     try {
+      const isRange = dateSelectionMode === 'range';
       const res = await clinicApi.createDoctorUnavailability(doctor.id, {
         date: selectedDate,
-        isFullDay: mode === 'full_day',
-        slotIds: mode === 'slots' ? selectedSlotIds : [],
+        endDate: isRange ? endDate : null,
+        isFullDay: isRange ? true : mode === 'full_day',
+        slotIds: !isRange && mode === 'slots' ? selectedSlotIds : [],
         reason: reason.trim() || null,
         branchId: effectiveBranchId,
       });
       onDoctorUpdated(res.doctor);
       setReason('');
       setSelectedSlotIds([]);
-      toast({
-        title: 'Unavailability saved',
-        description:
-          mode === 'full_day'
-            ? `${doctor.fullName} marked unavailable for ${formatIsoDateLong(selectedDate)}.`
-            : `Marked ${selectedSlotIds.length} slot(s) unavailable on ${formatIsoDateLong(selectedDate)}.`,
-      });
+
+      if (isRange && endDate > selectedDate) {
+        const days = countInclusiveDays(selectedDate, endDate) ?? res.created.length;
+        toast({
+          title: 'Unavailability range saved',
+          description: `${doctor.fullName} marked unavailable for ${days} days (${formatIsoDateLong(selectedDate)} – ${formatIsoDateLong(endDate)}).`,
+        });
+      } else {
+        toast({
+          title: 'Unavailability saved',
+          description:
+            isRange || mode === 'full_day'
+              ? `${doctor.fullName} marked unavailable for ${formatIsoDateLong(selectedDate)}.`
+              : `Marked ${selectedSlotIds.length} slot(s) unavailable on ${formatIsoDateLong(selectedDate)}.`,
+        });
+      }
     } catch (err) {
       setFormError(
         err instanceof Error ? err.message : 'Could not save unavailability.',
@@ -220,7 +326,7 @@ export function DoctorUnavailabilityDialog({
               </Label>
               <Select
                 value={effectiveBranchId || ''}
-                onValueChange={setSelectedBranchId}
+                onValueChange={handleBranchChange}
               >
                 <SelectTrigger
                   className="h-10 rounded-xl"
@@ -240,66 +346,203 @@ export function DoctorUnavailabilityDialog({
             </div>
           ) : null}
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="unavail-date" className="text-xs font-semibold text-[#172B4D]">
-                Date <span className="text-red-500">*</span>
-              </Label>
-              <Input
-                id="unavail-date"
-                type="date"
-                required
-                min={getTodayIsoLocal()}
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="h-10 rounded-xl"
-                data-testid="input-unavailability-date"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-[#172B4D]">Scope</Label>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setMode('full_day')}
-                  className={cn(
-                    'h-10 rounded-xl border text-xs font-bold transition-all',
-                    mode === 'full_day'
-                      ? 'border-rose-500 bg-rose-50 text-rose-700 ring-1 ring-rose-400'
-                      : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
-                  )}
-                  data-testid="button-unavail-full-day"
-                >
-                  Full Day
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('slots')}
-                  className={cn(
-                    'h-10 rounded-xl border text-xs font-bold transition-all',
-                    mode === 'slots'
-                      ? 'border-rose-500 bg-rose-50 text-rose-700 ring-1 ring-rose-400'
-                      : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
-                  )}
-                  data-testid="button-unavail-slots"
-                >
-                  Specific Slots
-                </button>
-              </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs font-semibold text-[#172B4D]">Duration</Label>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleDateSelectionModeChange('single')}
+                className={cn(
+                  'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-all',
+                  dateSelectionMode === 'single'
+                    ? 'border-[#315CEB] bg-[#EEF4FF] text-[#172C83] ring-1 ring-[#315CEB]/40'
+                    : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                )}
+                data-testid="button-unavail-single-day"
+              >
+                <CalendarOff className="h-3.5 w-3.5" />
+                Single Day
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDateSelectionModeChange('range')}
+                className={cn(
+                  'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-all',
+                  dateSelectionMode === 'range'
+                    ? 'border-[#315CEB] bg-[#EEF4FF] text-[#172C83] ring-1 ring-[#315CEB]/40'
+                    : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                )}
+                data-testid="button-unavail-date-range"
+              >
+                <CalendarRange className="h-3.5 w-3.5" />
+                Date Range
+              </button>
             </div>
           </div>
 
-          {mode === 'slots' && (
+          {dateSelectionMode === 'single' ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="unavail-date" className="text-xs font-semibold text-[#172B4D]">
+                  Date <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="unavail-date"
+                  type="date"
+                  required
+                  min={getTodayIsoLocal()}
+                  value={selectedDate}
+                  onChange={(e) => handleStartDateChange(e.target.value)}
+                  className="h-10 rounded-xl"
+                  data-testid="input-unavailability-date"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-[#172B4D]">Scope</Label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMode('full_day')}
+                    className={cn(
+                      'h-10 rounded-xl border text-xs font-bold transition-all',
+                      mode === 'full_day'
+                        ? 'border-rose-500 bg-rose-50 text-rose-700 ring-1 ring-rose-400'
+                        : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                    )}
+                    data-testid="button-unavail-full-day"
+                  >
+                    Full Day
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('slots')}
+                    className={cn(
+                      'h-10 rounded-xl border text-xs font-bold transition-all',
+                      mode === 'slots'
+                        ? 'border-rose-500 bg-rose-50 text-rose-700 ring-1 ring-rose-400'
+                        : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                    )}
+                    data-testid="button-unavail-slots"
+                  >
+                    Specific Slots
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="unavail-date" className="text-xs font-semibold text-[#172B4D]">
+                    From Date <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="unavail-date"
+                    type="date"
+                    required
+                    min={getTodayIsoLocal()}
+                    value={selectedDate}
+                    onChange={(e) => handleStartDateChange(e.target.value)}
+                    className="h-10 rounded-xl"
+                    data-testid="input-unavailability-date"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="unavail-end-date" className="text-xs font-semibold text-[#172B4D]">
+                    To Date <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="unavail-end-date"
+                    type="date"
+                    required
+                    min={selectedDate || getTodayIsoLocal()}
+                    max={
+                      selectedDate
+                        ? addDaysIso(selectedDate, MAX_UNAVAILABILITY_RANGE_DAYS - 1)
+                        : undefined
+                    }
+                    value={endDate}
+                    onChange={(e) => {
+                      setEndDate(e.target.value);
+                      setFormError(null);
+                    }}
+                    className="h-10 rounded-xl"
+                    data-testid="input-unavailability-end-date"
+                  />
+                </div>
+              </div>
+
+              {rangeDayCount !== null && (
+                <div
+                  className={cn(
+                    'rounded-xl border px-3 py-2 text-xs',
+                    rangeDayCount < 1 || rangeDayCount > MAX_UNAVAILABILITY_RANGE_DAYS
+                      ? 'border-red-200 bg-red-50 font-medium text-red-700'
+                      : 'border-[#DCE6F7] bg-[#F8FAFE] text-[#4A5975]',
+                  )}
+                  data-testid="text-unavailability-range-summary"
+                >
+                  {rangeDayCount < 1 ? (
+                    'End date must be on or after the start date.'
+                  ) : rangeDayCount > MAX_UNAVAILABILITY_RANGE_DAYS ? (
+                    `Date range cannot exceed ${MAX_UNAVAILABILITY_RANGE_DAYS} days (selected ${rangeDayCount} days).`
+                  ) : (
+                    <>
+                      Marks{' '}
+                      <span className="font-bold text-[#172B4D]">
+                        {rangeDayCount} {rangeDayCount === 1 ? 'day' : 'days'}
+                      </span>{' '}
+                      unavailable for the full day (
+                      {rangeDayCount === 1
+                        ? formatIsoDateShort(selectedDate)
+                        : `${formatIsoDateShort(selectedDate)} – ${formatIsoDateShort(endDate)}`}
+                      ).
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {dateSelectionMode === 'single' && mode === 'slots' && (
             <div className="space-y-2 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-3">
               <div className="text-xs font-bold text-[#172B4D]">
                 Predefined slots on {selectedDayOfWeek || 'selected day'}
               </div>
               {slotsForSelectedDate.length === 0 ? (
-                <p className="text-xs text-[#718096]">
-                  No predefined slots are configured for {selectedDayOfWeek}. Edit this doctor to
-                  add weekly slots, or mark the full day unavailable.
-                </p>
+                configuredWorkingDays.length > 0 ? (
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-[#4A5975]">
+                      No predefined slots are configured for {selectedDayOfWeek}. Configured
+                      working days:{' '}
+                      <span className="font-bold text-[#172B4D]">
+                        {configuredWorkingDays.join(', ')}
+                      </span>
+                      .
+                    </p>
+                    {nextWorkingDateFromSelected && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          handleStartDateChange(nextWorkingDateFromSelected);
+                        }}
+                        className="h-8 rounded-lg border-[#BBD0F7] bg-white px-2.5 text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+                        data-testid="button-jump-next-working-day"
+                      >
+                        Jump to next working day ({formatIsoDateShort(nextWorkingDateFromSelected)})
+                        <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#718096]">
+                    No predefined slots are configured for {selectedDayOfWeek}. Edit this doctor to
+                    add weekly slots, or mark the full day unavailable.
+                  </p>
+                )
               ) : (
                 <div className="flex flex-wrap gap-2">
                   {slotsForSelectedDate.map((slot) => {
@@ -357,7 +600,12 @@ export function DoctorUnavailabilityDialog({
             ) : (
               <>
                 <CalendarOff className="mr-2 h-4 w-4" />
-                Mark Unavailable
+                {dateSelectionMode === 'range' &&
+                rangeDayCount !== null &&
+                rangeDayCount > 1 &&
+                rangeDayCount <= MAX_UNAVAILABILITY_RANGE_DAYS
+                  ? `Mark ${rangeDayCount} Days Unavailable`
+                  : 'Mark Unavailable'}
               </>
             )}
           </Button>

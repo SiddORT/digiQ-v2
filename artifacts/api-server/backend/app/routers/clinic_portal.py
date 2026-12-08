@@ -119,8 +119,12 @@ class DoctorInput(BaseModel):
     branchMappings: list[DoctorBranchMappingInput] | None = None
 
 
+MAX_UNAVAILABILITY_RANGE_DAYS = 90
+
+
 class DoctorUnavailabilityInput(BaseModel):
     date: str = Field(..., min_length=10, max_length=10)
+    endDate: str | None = Field(default=None, min_length=10, max_length=10)
     isFullDay: bool = True
     slotIds: list[str] = Field(default_factory=list)
     reason: str | None = Field(default=None, max_length=255)
@@ -1763,33 +1767,81 @@ def create_doctor_unavailability(
             detail={"error": "Invalid calendar date.", "code": "INVALID_DATE"},
         )
 
-    reason = _clean_optional_str(payload.reason)
-    existing_for_date = [
-        u
-        for u in _filter_doctor_unavailabilities(
-            doctor, branch_id=target_branch_id, filter_by_branch=True
+    end_date = target_date
+    if payload.endDate is not None:
+        raw_end_date = payload.endDate.strip()
+        if not DATE_ISO_RE.match(raw_end_date):
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "End date must be in YYYY-MM-DD format.", "code": "INVALID_END_DATE"},
+            )
+        try:
+            end_date = date.fromisoformat(raw_end_date)
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "Invalid calendar end date.", "code": "INVALID_END_DATE"},
+            )
+        if end_date < target_date:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "End date must be on or after the start date.", "code": "INVALID_DATE_RANGE"},
+            )
+
+    range_days = (end_date - target_date).days + 1
+    if range_days > MAX_UNAVAILABILITY_RANGE_DAYS:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": f"Date range cannot exceed {MAX_UNAVAILABILITY_RANGE_DAYS} days.",
+                "code": "DATE_RANGE_TOO_LONG",
+            },
         )
-        if u.unavailable_date == target_date
-    ]
+
+    is_multi_day = end_date > target_date
+    if is_multi_day and (not payload.isFullDay or payload.slotIds):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Multi-day date ranges apply to full days only and cannot be combined with specific slots.",
+                "code": "RANGE_SLOTS_NOT_SUPPORTED",
+            },
+        )
+
+    reason = _clean_optional_str(payload.reason)
+    branch_unavailabilities = _filter_doctor_unavailabilities(
+        doctor, branch_id=target_branch_id, filter_by_branch=True
+    )
     created_entries: list[ClinicDoctorUnavailability] = []
 
     if payload.isFullDay:
-        for existing in existing_for_date:
+        target_dates = [target_date + timedelta(days=offset) for offset in range(range_days)]
+        target_date_set = set(target_dates)
+        existing_in_range = [
+            u for u in branch_unavailabilities if u.unavailable_date in target_date_set
+        ]
+        for existing in existing_in_range:
             db.delete(existing)
-        entry = ClinicDoctorUnavailability(
-            doctor_id=doctor.id,
-            branch_id=target_branch_id,
-            unavailable_date=target_date,
-            slot_id=None,
-            slot_start_time=None,
-            slot_end_time=None,
-            slot_label=None,
-            is_full_day=True,
-            reason=reason,
-        )
-        db.add(entry)
-        created_entries.append(entry)
+        if existing_in_range:
+            db.flush()
+        for day_date in target_dates:
+            entry = ClinicDoctorUnavailability(
+                doctor_id=doctor.id,
+                branch_id=target_branch_id,
+                unavailable_date=day_date,
+                slot_id=None,
+                slot_start_time=None,
+                slot_end_time=None,
+                slot_label=None,
+                is_full_day=True,
+                reason=reason,
+            )
+            db.add(entry)
+            created_entries.append(entry)
     else:
+        existing_for_date = [
+            u for u in branch_unavailabilities if u.unavailable_date == target_date
+        ]
         if not payload.slotIds:
             raise HTTPException(
                 status_code=400,

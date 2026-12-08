@@ -41,6 +41,7 @@ export interface DoctorUnavailability {
 
 export interface DoctorUnavailabilityPayload {
   date: string;
+  endDate?: string | null;
   isFullDay: boolean;
   slotIds?: string[];
   reason?: string | null;
