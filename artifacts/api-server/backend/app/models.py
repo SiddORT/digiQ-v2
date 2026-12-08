@@ -11,7 +11,7 @@ from sqlalchemy import (
     Text,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -386,6 +386,33 @@ class ClinicBranch(Base):
     doctors: Mapped[list["ClinicDoctor"]] = relationship("ClinicDoctor", back_populates="branch")
 
 
+class DoctorSpecialization(Base):
+    __tablename__ = "doctor_specializations"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'inactive')", name="ck_doctor_specializations_status"),
+        Index("ix_doctor_specializations_status_name", "status", "name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False, index=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active", index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    doctors: Mapped[list["ClinicDoctor"]] = relationship("ClinicDoctor", back_populates="specialization_ref")
+
+
 class ClinicDoctor(Base):
     __tablename__ = "clinic_doctors"
     __table_args__ = (
@@ -394,18 +421,27 @@ class ClinicDoctor(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    clinic_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    clinic_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=True, index=True
     )
     branch_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    specialization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("doctor_specializations.id", ondelete="SET NULL"), nullable=True, index=True
     )
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     specialization: Mapped[str] = mapped_column(String(120), nullable=False)
     qualification: Mapped[str | None] = mapped_column(String(160), nullable=True)
     registration_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    phone_country_code: Mapped[str | None] = mapped_column(
+        String(12), nullable=True, default="+91", server_default="+91"
+    )
     phone: Mapped[str | None] = mapped_column(String(24), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    clinic_days: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    clinic_start_time: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    clinic_end_time: Mapped[str | None] = mapped_column(String(10), nullable=True)
     experience_years: Mapped[int | None] = mapped_column(Integer, nullable=True)
     consultation_fee: Mapped[int | None] = mapped_column(Integer, nullable=True)
     avg_consultation_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True, default=15, server_default="15")
@@ -424,8 +460,11 @@ class ClinicDoctor(Base):
         server_default=text("now()"),
     )
 
-    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration", back_populates="doctors")
+    clinic: Mapped["ClinicRegistration | None"] = relationship("ClinicRegistration", back_populates="doctors")
     branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch", back_populates="doctors")
+    specialization_ref: Mapped["DoctorSpecialization | None"] = relationship(
+        "DoctorSpecialization", back_populates="doctors"
+    )
 
 
 class ClinicRegistrationOtpChallenge(Base):

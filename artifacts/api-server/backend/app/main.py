@@ -17,8 +17,10 @@ from app.routers import (
     communication_settings,
     communication_templates,
     dashboard,
+    doctors,
     health,
     sessions,
+    specializations,
 )
 
 logging.basicConfig(
@@ -58,6 +60,8 @@ async def security_headers_middleware(request: Request, call_next):
         or request.url.path.startswith("/api/clinic-registration")
         or request.url.path.startswith("/api/clinic-portal")
         or request.url.path.startswith("/api/clinics")
+        or request.url.path.startswith("/api/specializations")
+        or request.url.path.startswith("/api/doctors")
     ):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
         response.headers["Pragma"] = "no-cache"
@@ -109,3 +113,5 @@ app.include_router(clinic_registration.router, prefix=API_PREFIX)
 app.include_router(clinic_portal.router, prefix=API_PREFIX)
 app.include_router(clinics.router, prefix=API_PREFIX)
 app.include_router(clinic_auth.router, prefix=API_PREFIX)
+app.include_router(specializations.router, prefix=API_PREFIX)
+app.include_router(doctors.router, prefix=API_PREFIX)

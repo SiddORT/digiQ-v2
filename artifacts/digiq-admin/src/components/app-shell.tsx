@@ -7,7 +7,7 @@ import {
   type CurrentAdminResponse,
 } from '@workspace/api-client-react';
 import {
-  LayoutDashboard, Building2, Stethoscope, Users, CalendarClock, QrCode, ListOrdered, Bell, Mail,
+  LayoutDashboard, Building2, Stethoscope, Award, Users, CalendarClock, QrCode, ListOrdered, Bell, Mail,
   MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Settings, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
   CheckCircle2, XCircle, Clock,
@@ -33,6 +33,7 @@ export const NAV_GROUPS = [
       { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { href: '/clinics', label: 'Clinics', icon: Building2 },
       { href: '/doctors', label: 'Doctors', icon: Stethoscope },
+      { href: '/specializations', label: 'Specializations', icon: Award },
       { href: '/patients', label: 'Patients', icon: Users },
       { href: '/appointments', label: 'Appointments', icon: CalendarClock },
       { href: '/qr-management', label: 'QR Management', icon: QrCode },

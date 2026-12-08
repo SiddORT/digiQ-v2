@@ -31,6 +31,8 @@ import ClinicResetPasswordPage from '@/pages/clinic-reset-password';
 import PublicClinicPage from '@/pages/public-clinic';
 
 import ClinicsPage from '@/pages/clinics';
+import DoctorsPage from '@/pages/doctors';
+import SpecializationsPage from '@/pages/specializations';
 
 const PUBLIC_PATHS = new Set([
   '/',
@@ -56,7 +58,7 @@ const queryClient = new QueryClient({
   },
 });
 
-const MODULES = ['/doctors', '/patients', '/appointments', '/qr-management', '/queue-management', '/notifications', '/reports-analytics'];
+const MODULES = ['/patients', '/appointments', '/qr-management', '/queue-management', '/notifications', '/reports-analytics'];
 
 function UnauthorizedWatcher() {
   const [location, setLocation] = useLocation();
@@ -92,6 +94,8 @@ function Router() {
             <Switch>
               <Route path="/dashboard" component={DashboardPage} />
               <Route path="/clinics" component={ClinicsPage} />
+              <Route path="/doctors" component={DoctorsPage} />
+              <Route path="/specializations" component={SpecializationsPage} />
               <Route path="/sessions" component={SessionsPage} />
               <Route path="/audit-logs" component={AuditLogsPage} />
               <Route path="/admin-users" component={AdminUsersPage} />
