@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Ban,
+  Building2,
   CalendarPlus,
   CheckCircle2,
   Clock,
@@ -12,11 +13,14 @@ import {
   EyeOff,
   Loader2,
   Lock,
+  QrCode,
   ShieldAlert,
   Stethoscope,
+  Ticket,
   UserRound,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
+import { PortalSplitLayout } from '@/components/portal-split-layout';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -31,6 +35,8 @@ import {
 } from '@/lib/clinic-auth';
 
 const BG_SRC = `${import.meta.env.BASE_URL}login-bg.jpg`;
+const CLINIC_BG_SRC = `${import.meta.env.BASE_URL}clinic-login-bg.jpg`;
+const PATIENT_BG_SRC = `${import.meta.env.BASE_URL}patient-login-bg.jpg`;
 
 function PortalCardLayout({
   badge,
@@ -107,17 +113,74 @@ export function PatientLoginPage() {
   };
 
   return (
-    <PortalCardLayout
+    <PortalSplitLayout
+      orientation="photo-left"
+      theme="teal"
+      imageSrc={PATIENT_BG_SRC}
+      imageAlt="Sunlit patient lounge at a modern clinic"
+      imageClassName="object-[34%_center]"
       badge="Patient Portal"
+      badgeIcon={<Ticket className="h-3 w-3" />}
       title="Patient Sign In"
       subtitle="Sign in with your mobile number or email to view appointments and live queue tokens."
+      mobileHeroBadge={
+        <div className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-[#063647]/55 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md">
+          <span className="live-dot h-2 w-2 rounded-full bg-[#2DD4BF]" />
+          <span>Token A-14</span>
+          <span className="text-white/75">· ~8m wait</span>
+        </div>
+      }
+      photoHighlight={
+        <div className="max-w-md space-y-4">
+          <div className="inline-flex items-center gap-3.5 rounded-2xl border border-white/35 bg-white/95 px-4 py-3 text-[#172B4D] shadow-[0_18px_40px_-14px_rgba(6,54,71,0.55)] backdrop-blur-md">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#087DE5] to-[#12BFD0] font-mono text-[15px] font-bold text-white shadow-xs">
+              A-14
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0A7D8C]">
+                <span className="live-dot h-2 w-2 rounded-full bg-[#10B981]" />
+                Live Queue Token
+              </div>
+              <div className="mt-0.5 text-[13.5px] font-bold text-[#172B4D]">
+                Est. wait ~8 min · 2 patients ahead
+              </div>
+              <div className="text-[11.5px] text-[#5F6F86]">
+                Arrive right on time — skip crowded waiting rooms
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[22px] font-bold leading-snug tracking-tight text-white drop-shadow-xs">
+            Care that respects your time.
+          </p>
+        </div>
+      }
       footer={
-        <span>
-          Prefer not to sign in?{' '}
-          <Link href="/guest-booking" className="font-semibold text-[#315CEB] hover:text-[#172C83]">
-            Continue with Patient Guest Booking
+        <div className="space-y-3">
+          <p className="text-center text-[11px] font-bold uppercase tracking-[0.12em] text-[#6B7E96] lg:text-left">
+            Prefer not to sign in?
+          </p>
+          <Link
+            href="/guest-booking"
+            data-testid="link-patient-guest-booking"
+            className="group flex items-center justify-between gap-3 rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-4 py-3 text-left transition-all hover:border-[#12BFD0] hover:bg-[#E4F8FA] hover:shadow-xs"
+          >
+            <div className="flex items-center gap-3">
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-[#0A7D8C] shadow-xs ring-1 ring-[#CBEFF3]">
+                <CalendarPlus className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="text-[13.5px] font-bold text-[#103948]">
+                  Continue with Patient Guest Booking
+                </div>
+                <div className="text-[11.5px] text-[#4E6E78]">
+                  Request a consultation token in seconds — no account needed
+                </div>
+              </div>
+            </div>
+            <ArrowRight className="h-4 w-4 shrink-0 text-[#0A7D8C] transition-transform group-hover:translate-x-0.5" />
           </Link>
-        </span>
+        </div>
       }
     >
       {submitted ? (
@@ -142,14 +205,15 @@ export function PatientLoginPage() {
               Mobile number or email
             </Label>
             <div className="relative">
-              <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+              <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B8594]" />
               <Input
                 id="patient-id"
+                autoComplete="username"
                 required
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 placeholder="+91 98765 43210 or you@example.com"
-                className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10"
+                className="h-11 rounded-xl border-[#CFE4EA] bg-white pl-10 focus-visible:ring-[#12BFD0]"
                 data-testid="input-patient-identifier"
               />
             </div>
@@ -160,22 +224,23 @@ export function PatientLoginPage() {
               Password or OTP
             </Label>
             <div className="relative">
-              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B8594]" />
               <Input
                 id="patient-pw"
                 type={show ? 'text' : 'password'}
+                autoComplete="current-password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter password or 6-digit OTP"
-                className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10 pr-11"
+                className="h-11 rounded-xl border-[#CFE4EA] bg-white pl-10 pr-11 focus-visible:ring-[#12BFD0]"
                 data-testid="input-patient-password"
               />
               <button
                 type="button"
                 onClick={() => setShow((s) => !s)}
                 aria-label={show ? 'Hide password' : 'Show password'}
-                className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-[#718096] hover:bg-[#F4F7FC]"
+                className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-[#6B8594] hover:bg-[#EDF9FA]"
               >
                 {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -192,7 +257,7 @@ export function PatientLoginPage() {
           </Button>
         </form>
       )}
-    </PortalCardLayout>
+    </PortalSplitLayout>
   );
 }
 
@@ -303,17 +368,72 @@ export function ClinicLoginPage() {
   const BannerIcon = banner?.icon;
 
   return (
-    <PortalCardLayout
+    <PortalSplitLayout
+      orientation="form-left"
+      theme="royal"
+      imageSrc={CLINIC_BG_SRC}
+      imageAlt="Modern clinic reception and doctor workspace"
+      imageClassName="object-[62%_25%] lg:object-[62%_center]"
       badge="Clinic & Doctor Portal"
+      badgeIcon={<Stethoscope className="h-3 w-3" />}
       title="Clinic Sign In"
       subtitle="Sign in with your registered mobile number or email to manage doctors, branches, and your clinic QR code."
+      mobileHeroBadge={
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#0B1B4D]/55 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8]" />
+          <span>QR Desk · Roster · Branches</span>
+        </div>
+      }
+      photoHighlight={
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[#93C5FD]">
+              <span className="h-2 w-2 rounded-full bg-[#38BDF8]" />
+              Clinic Operations Suite
+            </div>
+            <p className="max-w-md text-[22px] font-bold leading-snug tracking-tight text-white">
+              Built for modern front desks, doctors, and multi-branch teams.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5 rounded-2xl border border-white/15 bg-[#0A1847]/72 p-2.5 shadow-[0_16px_40px_-12px_rgba(7,18,56,0.65)] backdrop-blur-md">
+            <div className="rounded-xl bg-white/[0.08] px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-white">
+                <QrCode className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
+                <span>QR Desk</span>
+              </div>
+              <p className="mt-0.5 text-[11px] leading-snug text-white/75">
+                Instant walk-in check-in
+              </p>
+            </div>
+            <div className="rounded-xl bg-white/[0.08] px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-white">
+                <Stethoscope className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
+                <span>Doctor Roster</span>
+              </div>
+              <p className="mt-0.5 text-[11px] leading-snug text-white/75">
+                Live OPD &amp; slot sync
+              </p>
+            </div>
+            <div className="rounded-xl bg-white/[0.08] px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-white">
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
+                <span>Multi-Branch</span>
+              </div>
+              <p className="mt-0.5 text-[11px] leading-snug text-white/75">
+                Unified group control
+              </p>
+            </div>
+          </div>
+        </div>
+      }
       footer={
-        <span>
+        <div className="text-center lg:text-left">
           New to DigiQ?{' '}
           <Link href="/register-clinic" className="font-semibold text-[#315CEB] hover:text-[#172C83]">
             Register your clinic
           </Link>
-        </span>
+        </div>
       }
     >
       {banner && BannerIcon && (
@@ -424,7 +544,7 @@ export function ClinicLoginPage() {
           )}
         </Button>
       </form>
-    </PortalCardLayout>
+    </PortalSplitLayout>
   );
 }
 
