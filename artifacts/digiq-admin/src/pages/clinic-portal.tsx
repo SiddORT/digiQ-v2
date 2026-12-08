@@ -1294,57 +1294,62 @@ export default function ClinicPortalPage() {
     <div className="min-h-[100dvh] bg-[#F4F7FC]">
       {/* Clinic Portal Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[#E6ECF7] bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
+          {/* Left: Brand & Clinic Identity */}
           <div className="flex min-w-0 items-center gap-3">
             <Link href="/clinic-portal" className="shrink-0">
-              <DigiQLogo imgClassName="h-10" />
+              <DigiQLogo imgClassName="h-9" />
             </Link>
-            <div className="hidden h-6 w-px bg-[#E6ECF7] sm:block" />
+            <div className="hidden h-7 w-px shrink-0 bg-[#E6ECF7] sm:block" />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span
-                  className="truncate text-sm font-extrabold text-[#172B4D]"
+                  className="max-w-[160px] truncate text-sm font-extrabold text-[#172B4D] xl:max-w-[220px]"
                   data-testid="clinic-portal-name"
                 >
                   {isBranchSession && scopedBranch ? scopedBranch.branchName : clinic.clinicName}
                 </span>
-                <StatusPill tone={isBranchSession ? 'teal' : isGroup ? 'info' : 'teal'} dot={false}>
-                  {isBranchSession
-                    ? `Clinic Login · ${scopedBranch?.loginId || 'Branch'}`
-                    : isGroup
-                      ? 'Group Clinic'
-                      : 'Individual Clinic'}
-                </StatusPill>
+                <span className="hidden shrink-0 sm:inline-flex">
+                  <StatusPill tone={isBranchSession ? 'teal' : isGroup ? 'info' : 'teal'} dot={false}>
+                    {isBranchSession
+                      ? `Clinic · ${scopedBranch?.loginId || 'Branch'}`
+                      : isGroup
+                        ? 'Group Clinic'
+                        : 'Individual'}
+                  </StatusPill>
+                </span>
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-[#718096]">
+              <div className="hidden items-center gap-1.5 text-[11px] text-[#718096] sm:flex">
                 {isBranchSession && scopedBranch ? (
                   <>
-                    <span className="truncate font-semibold text-[#4A5975]">
+                    <span className="max-w-[140px] truncate font-semibold text-[#4A5975]">
                       {clinic.clinicName}
                     </span>
                     <span>·</span>
-                    <span className="font-mono font-semibold text-[#315CEB]">
+                    <span className="shrink-0 font-mono font-semibold text-[#315CEB]">
                       {scopedBranch.city}
                     </span>
                   </>
                 ) : (
                   <>
-                    <span className="font-mono font-semibold text-[#315CEB]">
+                    <span className="truncate font-mono font-semibold text-[#315CEB]">
                       /c/{clinic.slug}
                     </span>
-                    <span>·</span>
-                    <span>{clinic.phone}</span>
+                    <span className="hidden xl:inline">·</span>
+                    <span className="hidden whitespace-nowrap xl:inline">{clinic.phone}</span>
                   </>
                 )}
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <Button
+          {/* Center: Primary Navigation */}
+          <nav
+            aria-label="Clinic portal navigation"
+            className="hidden items-center gap-1 rounded-xl border border-[#E6ECF7] bg-[#F4F7FC]/90 p-1 lg:flex"
+          >
+            <button
               type="button"
-              variant="outline"
-              size="sm"
               onClick={() => {
                 setActiveTab('dashboard');
                 if (isDoctorsSection || isNotificationsRoute || isSupportRoute) {
@@ -1352,20 +1357,18 @@ export default function ClinicPortalPage() {
                 }
               }}
               className={cn(
-                'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
+                'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-all',
                 !isDoctorsSection && !isNotificationsRoute && !isSupportRoute && activeTab === 'dashboard'
-                  ? 'bg-[#EAF3FF] text-[#172C83]'
-                  : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                  ? 'bg-white text-[#172C83] shadow-sm'
+                  : 'text-[#4A5975] hover:bg-white/60 hover:text-[#172B4D]',
               )}
               data-testid="button-header-dashboard"
             >
-              <LayoutDashboard className="mr-1.5 h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Dashboard</span>
-            </Button>
-            <Button
+              <LayoutDashboard className="h-3.5 w-3.5" />
+              Dashboard
+            </button>
+            <button
               type="button"
-              variant="outline"
-              size="sm"
               onClick={() => {
                 setActiveTab('queue');
                 if (isDoctorsSection || isNotificationsRoute || isSupportRoute) {
@@ -1373,69 +1376,56 @@ export default function ClinicPortalPage() {
                 }
               }}
               className={cn(
-                'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
+                'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-all',
                 !isDoctorsSection && !isNotificationsRoute && !isSupportRoute && activeTab === 'queue'
-                  ? 'bg-[#EAF3FF] text-[#172C83]'
-                  : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                  ? 'bg-white text-[#172C83] shadow-sm'
+                  : 'text-[#4A5975] hover:bg-white/60 hover:text-[#172B4D]',
               )}
               data-testid="button-header-queue"
             >
-              <ListOrdered className="mr-1.5 h-3.5 w-3.5" />
+              <ListOrdered className="h-3.5 w-3.5" />
               Queue
-            </Button>
-            <Button
+            </button>
+            <button
               type="button"
-              variant="outline"
-              size="sm"
               onClick={handleJumpToDoctors}
               className={cn(
-                'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
+                'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-all',
                 isDoctorsSection
-                  ? 'bg-[#EAF3FF] text-[#172C83]'
-                  : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                  ? 'bg-white text-[#172C83] shadow-sm'
+                  : 'text-[#4A5975] hover:bg-white/60 hover:text-[#172B4D]',
               )}
               data-testid="button-header-doctors"
             >
-              <Stethoscope className="mr-1.5 h-3.5 w-3.5" />
+              <Stethoscope className="h-3.5 w-3.5" />
               Doctors
-              <span className="ml-1.5 rounded-full bg-[#172C83]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#172C83]">
+              <span className="rounded-full bg-[#172C83]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#172C83]">
                 {doctors.length}
               </span>
-            </Button>
-            <Button
+            </button>
+            <button
               type="button"
-              variant="outline"
-              size="sm"
               onClick={() => setLocation('/clinic-portal/support')}
               className={cn(
-                'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
+                'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-all',
                 isSupportRoute
-                  ? 'bg-[#EAF3FF] text-[#172C83]'
-                  : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                  ? 'bg-white text-[#172C83] shadow-sm'
+                  : 'text-[#4A5975] hover:bg-white/60 hover:text-[#172B4D]',
               )}
               data-testid="button-header-support"
             >
-              <LifeBuoy className="mr-1.5 h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Support</span>
-            </Button>
-            {!isBranchSession && (
-              <Button
-                type="button"
-                size="sm"
-                onClick={openAddDoctor}
-                className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-semibold text-white hover:opacity-95"
-                data-testid="button-header-add-doctor"
-              >
-                <Plus className="mr-1.5 h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Add Doctor</span>
-                <span className="sm:hidden">Add</span>
-              </Button>
-            )}
+              <LifeBuoy className="h-3.5 w-3.5" />
+              Support
+            </button>
+          </nav>
+
+          {/* Right: Utility Actions */}
+          <div className="flex shrink-0 items-center gap-2">
             <a
               href={publicPageHref}
               target="_blank"
               rel="noreferrer"
-              className="hidden items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 py-2 text-xs font-semibold text-[#172C83] transition-colors hover:bg-[#EAF3FF] md:inline-flex"
+              className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 text-xs font-semibold text-[#172C83] transition-colors hover:bg-[#EAF3FF] md:inline-flex"
               data-testid="link-header-public-page"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -1459,12 +1449,76 @@ export default function ClinicPortalPage() {
               size="sm"
               disabled={signingOut}
               onClick={handleSignOut}
-              className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975]"
+              className="h-9 whitespace-nowrap rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975] hover:bg-[#F8FAFE] hover:text-[#172B4D]"
               data-testid="button-clinic-signout"
             >
               <LogOut className="mr-1.5 h-3.5 w-3.5" />
               <span className="hidden sm:inline">Sign out</span>
             </Button>
+          </div>
+        </div>
+
+        {/* Compact Mobile / Tablet Navigation Bar */}
+        <div className="border-t border-[#EEF2FA] bg-[#FAFBFD] px-4 py-1.5 lg:hidden">
+          <div className="mx-auto flex max-w-7xl items-center gap-1.5 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('dashboard');
+                if (isDoctorsSection || isNotificationsRoute || isSupportRoute) {
+                  setLocation('/clinic-portal');
+                }
+              }}
+              className={cn(
+                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold',
+                !isDoctorsSection && !isNotificationsRoute && !isSupportRoute && activeTab === 'dashboard'
+                  ? 'bg-[#EAF3FF] text-[#172C83]'
+                  : 'text-[#4A5975]',
+              )}
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" />
+              Dashboard
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('queue');
+                if (isDoctorsSection || isNotificationsRoute || isSupportRoute) {
+                  setLocation('/clinic-portal/queue');
+                }
+              }}
+              className={cn(
+                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold',
+                !isDoctorsSection && !isNotificationsRoute && !isSupportRoute && activeTab === 'queue'
+                  ? 'bg-[#EAF3FF] text-[#172C83]'
+                  : 'text-[#4A5975]',
+              )}
+            >
+              <ListOrdered className="h-3.5 w-3.5" />
+              Queue
+            </button>
+            <button
+              type="button"
+              onClick={handleJumpToDoctors}
+              className={cn(
+                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold',
+                isDoctorsSection ? 'bg-[#EAF3FF] text-[#172C83]' : 'text-[#4A5975]',
+              )}
+            >
+              <Stethoscope className="h-3.5 w-3.5" />
+              Doctors ({doctors.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocation('/clinic-portal/support')}
+              className={cn(
+                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold',
+                isSupportRoute ? 'bg-[#EAF3FF] text-[#172C83]' : 'text-[#4A5975]',
+              )}
+            >
+              <LifeBuoy className="h-3.5 w-3.5" />
+              Support
+            </button>
           </div>
         </div>
       </header>
