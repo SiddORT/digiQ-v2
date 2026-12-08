@@ -1,5 +1,7 @@
 import { cn } from '@/lib/utils';
 
+const LOGO_SRC = `${import.meta.env.BASE_URL}digiq-logo.png`;
+
 export function DigiQMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 48 48" className={cn('h-9 w-9', className)} aria-label="DigiQ" role="img">
@@ -19,20 +21,55 @@ export function DigiQMark({ className }: { className?: string }) {
   );
 }
 
+export function DigiQLogo({
+  className,
+  onDark = false,
+  imgClassName,
+}: {
+  className?: string;
+  onDark?: boolean;
+  imgClassName?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'inline-flex items-center justify-center',
+        onDark && 'rounded-2xl bg-white/95 px-4 py-2.5 shadow-[0_8px_24px_-8px_rgba(16,35,93,0.45)] ring-1 ring-white/40 backdrop-blur-sm',
+        className,
+      )}
+      data-testid="brand-logo"
+    >
+      <img
+        src={LOGO_SRC}
+        alt="DigiQ Doctors — Know. Plan. Arrive. Consult."
+        className={cn('h-12 w-auto max-w-full object-contain select-none', imgClassName)}
+      />
+    </div>
+  );
+}
+
 export function DigiQWordmark({ light = false, collapsed = false }: { light?: boolean; collapsed?: boolean }) {
+  if (collapsed) {
+    return (
+      <div className="flex items-center justify-center" data-testid="brand-logo">
+        <DigiQMark />
+      </div>
+    );
+  }
   return (
     <div className="flex items-center gap-2.5" data-testid="brand-logo">
-      <DigiQMark />
-      {!collapsed && (
-        <div className="leading-tight">
-          <div className={cn('text-[17px] font-extrabold tracking-tight', light ? 'text-white' : 'text-[#172C83]')}>
-            Digi<span className="text-[#12BFD0]">Q</span>
-          </div>
-          <div className={cn('text-[10px] font-semibold uppercase tracking-[0.18em]', light ? 'text-white/55' : 'text-[#718096]')}>
-            Super Admin
-          </div>
-        </div>
-      )}
+      <div
+        className={cn(
+          'inline-flex items-center rounded-xl px-2.5 py-1.5',
+          light ? 'bg-white/95 shadow-sm' : 'bg-transparent p-0',
+        )}
+      >
+        <img
+          src={LOGO_SRC}
+          alt="DigiQ Doctors"
+          className="h-9 w-auto object-contain select-none"
+        />
+      </div>
     </div>
   );
 }
