@@ -334,7 +334,7 @@ export default function CommunicationSettingsPage() {
                 </div>
               </div>
               {!isLoading && (
-                <StatusPill tone={t.enabled ? 'success' : 'muted'}>
+                <StatusPill tone={t.enabled ? 'success' : 'expired'}>
                   {t.enabled ? 'Active' : 'Inactive'}
                 </StatusPill>
               )}
@@ -363,12 +363,27 @@ export default function CommunicationSettingsPage() {
             <Panel
               title="SMS Gateway Configuration"
               subtitle={data?.sms.updatedAt ? `Last updated ${fmtDateTime(data.sms.updatedAt)}` : 'Not configured yet'}
-              action={
+              actions={
                 <label className="flex cursor-pointer items-center gap-2.5 text-[13px] font-semibold text-[#172B4D]">
-                  <span>Enable SMS</span>
+                  <span>{sms.enabled ? 'Active' : 'Enable SMS'}</span>
                   <Switch
                     checked={sms.enabled}
-                    onCheckedChange={(v) => setSms((p) => ({ ...p, enabled: v }))}
+                    disabled={saveMutation.isPending}
+                    onCheckedChange={(v) => {
+                      setSms((p) => ({ ...p, enabled: v }));
+                      saveMutation.mutate({
+                        channel: 'sms',
+                        payload: {
+                          enabled: v,
+                          provider: sms.provider,
+                          senderId: sms.senderId,
+                          apiBaseUrl: sms.apiBaseUrl,
+                          bearerToken: sms.bearerToken || undefined,
+                          clientKey: sms.clientKey || undefined,
+                          apiKey: sms.apiKey || undefined,
+                        },
+                      });
+                    }}
                     data-testid="switch-sms-enabled"
                   />
                 </label>
@@ -487,12 +502,28 @@ export default function CommunicationSettingsPage() {
             <Panel
               title="WABA (WhatsApp Business API) Configuration"
               subtitle={data?.waba.updatedAt ? `Last updated ${fmtDateTime(data.waba.updatedAt)}` : 'Not configured yet'}
-              action={
+              actions={
                 <label className="flex cursor-pointer items-center gap-2.5 text-[13px] font-semibold text-[#172B4D]">
-                  <span>Enable WABA</span>
+                  <span>{waba.enabled ? 'Active' : 'Enable WABA'}</span>
                   <Switch
                     checked={waba.enabled}
-                    onCheckedChange={(v) => setWaba((p) => ({ ...p, enabled: v }))}
+                    disabled={saveMutation.isPending}
+                    onCheckedChange={(v) => {
+                      setWaba((p) => ({ ...p, enabled: v }));
+                      saveMutation.mutate({
+                        channel: 'waba',
+                        payload: {
+                          enabled: v,
+                          provider: waba.provider,
+                          phoneNumberId: waba.phoneNumberId,
+                          businessAccountId: waba.businessAccountId,
+                          apiVersion: waba.apiVersion,
+                          displayPhoneNumber: waba.displayPhoneNumber,
+                          accessToken: waba.accessToken || undefined,
+                          webhookVerifyToken: waba.webhookVerifyToken || undefined,
+                        },
+                      });
+                    }}
                     data-testid="switch-waba-enabled"
                   />
                 </label>
@@ -613,12 +644,29 @@ export default function CommunicationSettingsPage() {
             <Panel
               title="SMTP Email Configuration"
               subtitle={data?.smtp.updatedAt ? `Last updated ${fmtDateTime(data.smtp.updatedAt)}` : 'Not configured yet'}
-              action={
+              actions={
                 <label className="flex cursor-pointer items-center gap-2.5 text-[13px] font-semibold text-[#172B4D]">
-                  <span>Enable SMTP</span>
+                  <span>{smtp.enabled ? 'Active' : 'Enable SMTP'}</span>
                   <Switch
                     checked={smtp.enabled}
-                    onCheckedChange={(v) => setSmtp((p) => ({ ...p, enabled: v }))}
+                    disabled={saveMutation.isPending}
+                    onCheckedChange={(v) => {
+                      setSmtp((p) => ({ ...p, enabled: v }));
+                      saveMutation.mutate({
+                        channel: 'smtp',
+                        payload: {
+                          enabled: v,
+                          host: smtp.host,
+                          port: Number(smtp.port) || 587,
+                          encryption: smtp.encryption,
+                          username: smtp.username,
+                          password: smtp.password || undefined,
+                          fromName: smtp.fromName,
+                          fromEmail: smtp.fromEmail,
+                          replyToEmail: smtp.replyToEmail,
+                        },
+                      });
+                    }}
                     data-testid="switch-smtp-enabled"
                   />
                 </label>
