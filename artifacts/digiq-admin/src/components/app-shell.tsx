@@ -140,8 +140,8 @@ function SidebarContent({ collapsed, onNavigate }: { collapsed: boolean; onNavig
         className={cn(
           'group relative flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] transition-all duration-150',
           active
-            ? 'bg-[#EAF3FF]/90 font-semibold text-[#172C83] shadow-[inset_0_0_0_1px_rgba(49,92,235,0.14)]'
-            : 'font-medium text-[#4A5975] hover:bg-[#EEF4FC]/85 hover:text-[#172B4D]',
+            ? 'bg-white/85 font-semibold text-[#172C83] shadow-[0_4px_14px_-6px_rgba(23,44,131,0.22),inset_0_0_0_1px_rgba(255,255,255,0.9)]'
+            : 'font-medium text-[#2E4268] hover:bg-white/55 hover:text-[#172C83]',
           collapsed && 'justify-center px-0',
         )}
       >
@@ -151,7 +151,7 @@ function SidebarContent({ collapsed, onNavigate }: { collapsed: boolean; onNavig
         <Icon
           className={cn(
             'h-[17px] w-[17px] shrink-0 transition-colors',
-            active ? 'text-[#315CEB]' : 'text-[#718096] group-hover:text-[#315CEB]',
+            active ? 'text-[#315CEB]' : 'text-[#526B94] group-hover:text-[#315CEB]',
           )}
         />
         {!collapsed && <span className="truncate">{label}</span>}
@@ -448,13 +448,13 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
     <AdminCtx.Provider value={admin}>
       <div className="app-bg flex min-h-[100dvh]">
         <aside className={cn('sidebar-bg sticky top-0 hidden h-[100dvh] shrink-0 flex-col transition-[width] duration-300 md:flex', collapsed ? 'w-[76px]' : 'w-[264px]')}>
-          <div className={cn('flex h-16 items-center border-b border-[#E2EAF6]', collapsed ? 'justify-center' : 'px-5')}>
+          <div className={cn('flex h-16 items-center border-b border-[#C5DCF8]/75', collapsed ? 'justify-center' : 'px-5')}>
             <DigiQWordmark collapsed={collapsed} />
           </div>
           <SidebarContent collapsed={collapsed} />
           <button
             onClick={() => setCollapsed((c) => !c)}
-            className="flex h-11 items-center justify-center gap-2 border-t border-[#E2EAF6] text-xs font-medium text-[#64748B] transition-colors hover:bg-[#EEF4FC]/70 hover:text-[#172B4D]"
+            className="flex h-11 items-center justify-center gap-2 border-t border-[#C5DCF8]/75 text-xs font-medium text-[#455E87] transition-colors hover:bg-white/55 hover:text-[#172C83]"
             data-testid="button-toggle-sidebar"
           >
             {collapsed ? <ChevronsRight className="h-4 w-4" /> : <><ChevronsLeft className="h-4 w-4" />Collapse</>}
@@ -464,10 +464,10 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
         {mobileOpen && (
           <div className="fixed inset-0 z-50 md:hidden">
             <div className="absolute inset-0 bg-[#10235D]/35 backdrop-blur-[2px]" onClick={() => setMobileOpen(false)} />
-            <aside className="sidebar-bg relative flex h-full w-[274px] flex-col bg-white/95">
-              <div className="flex h-16 items-center justify-between border-b border-[#E2EAF6] px-5">
+            <aside className="sidebar-bg relative flex h-full w-[274px] flex-col">
+              <div className="flex h-16 items-center justify-between border-b border-[#C5DCF8]/75 px-5">
                 <DigiQWordmark />
-                <button onClick={() => setMobileOpen(false)} className="rounded-lg p-1 text-[#64748B] hover:bg-[#EEF4FC] hover:text-[#172B4D]" data-testid="button-close-mobile-nav"><X className="h-5 w-5" /></button>
+                <button onClick={() => setMobileOpen(false)} className="rounded-lg p-1 text-[#455E87] hover:bg-white/60 hover:text-[#172C83]" data-testid="button-close-mobile-nav"><X className="h-5 w-5" /></button>
               </div>
               <SidebarContent collapsed={false} onNavigate={() => setMobileOpen(false)} />
             </aside>
