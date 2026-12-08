@@ -16,6 +16,7 @@ import {
   Globe,
   IndianRupee,
   KeyRound,
+  LayoutDashboard,
   Loader2,
   LogOut,
   Mail,
@@ -80,7 +81,14 @@ import {
 } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
 
-import { ClinicQueueWorkspace } from '@/components/clinic-queue-workspace';
+import {
+  ClinicDashboardView,
+  type OpenQueueSlotRequest,
+} from '@/components/clinic-dashboard-view';
+import {
+  ClinicQueueWorkspace,
+  type QueueWorkspaceInitialSelection,
+} from '@/components/clinic-queue-workspace';
 
 const SPECIALIZATIONS = [
   'General Medicine',
@@ -223,10 +231,26 @@ export default function ClinicPortalPage() {
   const [me, setMe] = useState<ClinicMeResponse | null>(null);
   const [loadingMe, setLoadingMe] = useState(true);
   const [activeTab, setActiveTab] = useState(() => {
+    if (location.includes('/clinic-portal/queue')) return 'queue';
     if (location.includes('/clinic-portal/qr')) return 'qr';
     if (location.includes('/clinic-portal/branches')) return 'branches';
-    return 'queue';
+    return 'dashboard';
   });
+  const [queueSelection, setQueueSelection] = useState<QueueWorkspaceInitialSelection | null>(null);
+
+  const handleOpenQueueSlot = useCallback(
+    (selection: OpenQueueSlotRequest) => {
+      setQueueSelection({
+        branchId: selection.branchId,
+        doctorId: selection.doctorId,
+        date: selection.date,
+        slotId: selection.slotId,
+        selectionKey: Date.now(),
+      });
+      setActiveTab('queue');
+    },
+    [],
+  );
 
   // Doctors state
   const [doctors, setDoctors] = useState<ClinicDoctor[]>([]);
@@ -1204,6 +1228,25 @@ export default function ClinicPortalPage() {
               variant="outline"
               size="sm"
               onClick={() => {
+                setActiveTab('dashboard');
+                if (isDoctorsSection) setLocation('/clinic-portal');
+              }}
+              className={cn(
+                'h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold',
+                !isDoctorsSection && activeTab === 'dashboard'
+                  ? 'bg-[#EAF3FF] text-[#172C83]'
+                  : 'bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+              )}
+              data-testid="button-header-dashboard"
+            >
+              <LayoutDashboard className="mr-1.5 h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Dashboard</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
                 setActiveTab('queue');
                 if (isDoctorsSection) setLocation('/clinic-portal/queue');
               }}
@@ -2123,57 +2166,17 @@ export default function ClinicPortalPage() {
           </div>
         </section>
 
-        {/* KPI Cards */}
-        <section className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <StatCard
-            label={isBranchSession ? 'Mapped Doctors' : 'Total Doctors'}
-            value={doctors.length}
-            hint={`${activeDoctorCount} active on patient QR`}
-            accent="linear-gradient(135deg, #172C83, #315CEB)"
-            icon={<Stethoscope className="h-4.5 w-4.5" />}
-            testId="stat-doctors-total"
-          />
-          <StatCard
-            label={isBranchSession ? 'Clinic Location' : isGroup ? 'Clinic Branches' : 'Clinic Location'}
-            value={
-              isBranchSession && scopedBranch
-                ? scopedBranch.city
-                : isGroup
-                  ? branches.length
-                  : clinic.city || 'India'
-            }
-            hint={
-              isBranchSession && scopedBranch
-                ? `${scopedBranch.state} ${scopedBranch.pincode}`
-                : isGroup
-                  ? `${activeBranchCount} active branch${activeBranchCount === 1 ? '' : 'es'}`
-                  : `${clinic.state || ''} ${clinic.pincode || ''}`.trim() || 'Registered address'
-            }
-            accent="linear-gradient(135deg, #087DE5, #12BFD0)"
-            icon={isGroup && !isBranchSession ? <Network className="h-4.5 w-4.5" /> : <MapPin className="h-4.5 w-4.5" />}
-            testId="stat-branches-or-location"
-          />
-          <StatCard
-            label={isBranchSession ? 'Clinic Login ID' : 'Clinic Slug'}
-            value={isBranchSession && scopedBranch?.loginId ? scopedBranch.loginId : `/${clinic.slug}`}
-            hint={isBranchSession ? 'Individual clinic credential' : 'Unique patient QR link'}
-            accent="linear-gradient(135deg, #315CEB, #087DE5)"
-            icon={isBranchSession ? <KeyRound className="h-4.5 w-4.5" /> : <Globe className="h-4.5 w-4.5" />}
-            testId="stat-clinic-slug"
-          />
-          <StatCard
-            label="QR Status"
-            value="Ready"
-            hint="PNG poster & vector SVG"
-            accent="linear-gradient(135deg, #0B8E9B, #12BFD0)"
-            icon={<QrCode className="h-4.5 w-4.5" />}
-            testId="stat-qr-status"
-          />
-        </section>
-
         {/* Main Workspace Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
           <TabsList className="h-auto w-full flex-wrap justify-start gap-1.5 rounded-2xl border border-[#DCE6F7] bg-white p-1.5 sm:w-auto">
+            <TabsTrigger
+              value="dashboard"
+              className="rounded-xl px-4 py-2 text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
+              data-testid="tab-dashboard"
+            >
+              <LayoutDashboard className="mr-1.5 h-3.5 w-3.5" />
+              Dashboard
+            </TabsTrigger>
             <TabsTrigger
               value="queue"
               className="rounded-xl px-4 py-2 text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
@@ -2211,9 +2214,25 @@ export default function ClinicPortalPage() {
             )}
           </TabsList>
 
-          {/* TAB 0: QUEUE MANAGEMENT */}
+          {/* TAB 0: CLINIC ADMIN DASHBOARD */}
+          <TabsContent value="dashboard">
+            <ClinicDashboardView
+              me={me}
+              branches={branches}
+              onOpenQueueSlot={handleOpenQueueSlot}
+              onOpenQueueTab={() => setActiveTab('queue')}
+              onJumpToDoctors={handleJumpToDoctors}
+            />
+          </TabsContent>
+
+          {/* TAB 1: QUEUE MANAGEMENT */}
           <TabsContent value="queue">
-            <ClinicQueueWorkspace me={me} doctors={doctors} branches={branches} />
+            <ClinicQueueWorkspace
+              me={me}
+              doctors={doctors}
+              branches={branches}
+              initialSelection={queueSelection}
+            />
           </TabsContent>
 
           {/* TAB 1: BRANDED QR CODE */}

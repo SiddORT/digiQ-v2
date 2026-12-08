@@ -62,10 +62,19 @@ import {
 import { formatIsoDateShort, formatSlotRange } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
 
+export interface QueueWorkspaceInitialSelection {
+  branchId?: string | null;
+  doctorId?: string | null;
+  date?: string | null;
+  slotId?: string | null;
+  selectionKey: number;
+}
+
 interface ClinicQueueWorkspaceProps {
   me: ClinicMeResponse;
   doctors: ClinicDoctor[];
   branches: ClinicBranch[];
+  initialSelection?: QueueWorkspaceInitialSelection | null;
 }
 
 function getTodayIsoLocal(): string {
@@ -167,6 +176,7 @@ export function ClinicQueueWorkspace({
   me,
   doctors,
   branches,
+  initialSelection,
 }: ClinicQueueWorkspaceProps) {
   const { toast } = useToast();
   const isGroup = me.clinic.clinicType === 'group';
@@ -176,6 +186,7 @@ export function ClinicQueueWorkspace({
   // Filter selections
   const [selectedBranchId, setSelectedBranchId] = useState<string>(() => {
     if (lockedBranchId) return lockedBranchId;
+    if (initialSelection?.branchId) return initialSelection.branchId;
     if (isGroup && branches.length > 0) {
       return branches.find((b) => b.isPrimary)?.id ?? branches[0].id;
     }
@@ -204,9 +215,32 @@ export function ClinicQueueWorkspace({
     });
   }, [doctors, isGroup, selectedBranchId]);
 
-  const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
-  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIsoLocal());
-  const [selectedSlotId, setSelectedSlotId] = useState<string>('');
+  const [selectedDoctorId, setSelectedDoctorId] = useState<string>(
+    () => initialSelection?.doctorId || '',
+  );
+  const [selectedDate, setSelectedDate] = useState<string>(
+    () => initialSelection?.date || getTodayIsoLocal(),
+  );
+  const [selectedSlotId, setSelectedSlotId] = useState<string>(
+    () => initialSelection?.slotId || '',
+  );
+
+  // Sync external deep-link selection (e.g. from Dashboard Direct Queue Access)
+  useEffect(() => {
+    if (!initialSelection) return;
+    if (!lockedBranchId && initialSelection.branchId) {
+      setSelectedBranchId(initialSelection.branchId);
+    }
+    if (initialSelection.doctorId) {
+      setSelectedDoctorId(initialSelection.doctorId);
+    }
+    if (initialSelection.date) {
+      setSelectedDate(initialSelection.date);
+    }
+    if (initialSelection.slotId !== undefined) {
+      setSelectedSlotId(initialSelection.slotId || '');
+    }
+  }, [initialSelection, lockedBranchId]);
 
   // Auto-select first doctor in scope
   useEffect(() => {

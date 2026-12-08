@@ -39,6 +39,7 @@ from app.services.clinic_auth_service import (
     ClinicAuthError,
     authenticate_clinic,
 )
+from app.services.clinic_dashboard_service import get_clinic_dashboard
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import send_template_email
 
@@ -1150,6 +1151,20 @@ def clinic_logout(
     db.commit()
     _clear_clinic_cookies(response, request)
     return {"message": "Signed out from Clinic Portal."}
+
+
+@router.get("/dashboard")
+def get_clinic_portal_dashboard(
+    branchId: str | None = Query(default=None, max_length=64),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_clinic_dashboard(
+        db,
+        clinic=ctx.clinic,
+        scoped_branch=ctx.branch,
+        branch_id_raw=branchId,
+    )
 
 
 # ---------------------------------------------------------------------------

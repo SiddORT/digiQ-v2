@@ -473,6 +473,113 @@ export interface QueueSessionActionPayload {
   reason?: string | null;
 }
 
+export interface ClinicDashboardKpis {
+  totalDoctors: number;
+  activeDoctors: number;
+  totalWeeklySlots: number;
+  todaySlots: number;
+  totalPatientsCapacity: number;
+  todayPatientsCapacity: number;
+  totalTokensGenerated: number;
+  todayTokensGenerated: number;
+  todayCompletedTokens: number;
+  todayWaitingTokens: number;
+  todayInConsultationTokens: number;
+  totalClinics: number;
+  activeClinics: number;
+}
+
+export interface ClinicDashboardLiveQueueSlot {
+  id: string;
+  dayOfWeek: DayOfWeek;
+  startTime: string;
+  endTime: string;
+  timeRangeDisplay: string;
+  label: string | null;
+  totalSpots: number;
+  isUnavailable: boolean;
+  unavailabilityReason: string | null;
+  windowState: 'live' | 'upcoming' | 'ended';
+}
+
+export interface ClinicDashboardLiveQueue {
+  key: string;
+  doctorId: string;
+  doctorName: string;
+  specialization: string;
+  avgConsultationMinutes: number;
+  branchId: string | null;
+  branchName: string | null;
+  bookingDate: string;
+  todaySlotsCount: number;
+  slot: ClinicDashboardLiveQueueSlot;
+  session: ClinicQueueSession;
+  currentToken: ClinicQueueToken | null;
+  nextToken: ClinicQueueToken | null;
+  waitingCount: number;
+  arrivedCount: number;
+  completedCount: number;
+  bookedCount: number;
+  remainingSpots: number;
+}
+
+export interface ClinicDashboardTokenTrendPoint {
+  date: string;
+  label: string;
+  shortDay: DayOfWeek;
+  total: number;
+  qrOnline: number;
+  phoneWalkIn: number;
+  completed: number;
+}
+
+export interface ClinicDashboardWeeklyCapacityPoint {
+  day: DayOfWeek;
+  slots: number;
+  capacity: number;
+  isToday: boolean;
+}
+
+export interface ClinicDashboardGroupClinicRow {
+  branchId: string;
+  branchName: string;
+  branchCode: string | null;
+  city: string;
+  status: 'active' | 'inactive';
+  isPrimary: boolean;
+  doctorCount: number;
+  activeDoctorCount: number;
+  weeklySlots: number;
+  weeklyCapacity: number;
+  todaySlots: number;
+  todayCapacity: number;
+  totalTokens: number;
+  todayTokens: number;
+  waitingCount: number;
+  inConsultationCount: number;
+  completedTodayCount: number;
+  liveStatus: 'in_consultation' | 'waiting' | 'paused' | 'stopped' | 'idle';
+  liveStatusLabel: string;
+}
+
+export interface ClinicDashboardResponse {
+  scope: {
+    clinicType: ClinicType;
+    sessionScope: 'clinic' | 'branch';
+    selectedBranchId: string | null;
+    selectedBranchName: string | null;
+    todayDate: string;
+    todayDayOfWeek: DayOfWeek;
+    currentTimeIst: string;
+    currentTimeDisplay: string;
+  };
+  kpis: ClinicDashboardKpis;
+  liveQueues: ClinicDashboardLiveQueue[];
+  tokenTrends: ClinicDashboardTokenTrendPoint[];
+  weeklyCapacity: ClinicDashboardWeeklyCapacityPoint[];
+  groupClinics: ClinicDashboardGroupClinicRow[];
+}
+
 function readCookie(name: string): string | null {
   if (typeof document === 'undefined') return null;
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -531,6 +638,11 @@ export const clinicApi = {
     }),
 
   me: () => clinicFetch<ClinicMeResponse>('/auth/me'),
+
+  getDashboard: (branchId?: string | null) => {
+    const qs = branchId && branchId !== 'all' ? `?branchId=${encodeURIComponent(branchId)}` : '';
+    return clinicFetch<ClinicDashboardResponse>(`/dashboard${qs}`);
+  },
 
   logout: () => clinicFetch<{ message: string }>('/auth/logout', { method: 'POST' }),
 
