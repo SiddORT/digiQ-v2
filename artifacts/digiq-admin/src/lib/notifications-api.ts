@@ -235,3 +235,49 @@ export function getEventTone(
       return 'navy';
   }
 }
+
+export type NotificationDateBucket = 'Today' | 'Yesterday' | 'Earlier';
+
+export interface NotificationDateGroup {
+  label: NotificationDateBucket;
+  items: InAppNotificationItem[];
+}
+
+export function getNotificationDateBucket(
+  iso: string | null | undefined,
+  now: Date = new Date(),
+): NotificationDateBucket {
+  if (!iso) return 'Earlier';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'Earlier';
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+  const targetDay = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+  if (targetDay >= startOfToday) return 'Today';
+  if (targetDay >= startOfYesterday) return 'Yesterday';
+  return 'Earlier';
+}
+
+export function groupNotificationsByDate(
+  items: InAppNotificationItem[],
+  now: Date = new Date(),
+): NotificationDateGroup[] {
+  const buckets: Record<NotificationDateBucket, InAppNotificationItem[]> = {
+    Today: [],
+    Yesterday: [],
+    Earlier: [],
+  };
+
+  for (const item of items) {
+    const bucket = getNotificationDateBucket(item.createdAt, now);
+    buckets[bucket].push(item);
+  }
+
+  const order: NotificationDateBucket[] = ['Today', 'Yesterday', 'Earlier'];
+  return order
+    .filter((label) => buckets[label].length > 0)
+    .map((label) => ({ label, items: buckets[label] }));
+}
+

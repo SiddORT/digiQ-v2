@@ -2416,6 +2416,14 @@ export default function ClinicPortalPage() {
             setActiveTab('queue');
             setLocation('/clinic-portal/queue');
           }}
+          onNavigate={(href) => {
+            if (href === '/clinic-portal/queue') {
+              setActiveTab('queue');
+              setLocation('/clinic-portal/queue');
+            } else {
+              setLocation(href);
+            }
+          }}
         />
       ) : isSupportRoute ? (
         <ClinicSupportView
