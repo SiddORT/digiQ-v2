@@ -112,7 +112,7 @@ export function PortalSplitLayout({
       {/* Sign-in form panel — overlaps curved hero on mobile, open 50% canvas on desktop */}
       <main
         className={cn(
-          'relative z-20 -mt-10 flex flex-1 flex-col items-center px-4 pb-10 sm:px-6 lg:mt-0 lg:justify-center lg:px-12 lg:py-12 xl:px-16',
+          'relative z-20 -mt-10 flex flex-1 flex-col items-center px-4 pb-10 sm:px-6 lg:mt-0 lg:justify-center lg:px-12 lg:pb-12 lg:pt-16 xl:px-16',
           isFormLeft ? 'lg:order-1 lg:bg-white' : 'lg:order-2 lg:bg-gradient-to-b lg:from-[#F6FCFD] lg:to-white',
         )}
       >
@@ -124,10 +124,10 @@ export function PortalSplitLayout({
         >
           {/* Brand + Portal Header */}
           <div className="mb-6 flex flex-col items-center text-center lg:items-start lg:text-left">
-            <DigiQLogo imgClassName="h-14 sm:h-16" />
+            <DigiQLogo imgClassName="h-28 sm:h-32" />
             <span
               className={cn(
-                'mt-4 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10.5px] font-bold uppercase tracking-[0.13em]',
+                'mt-5 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10.5px] font-bold uppercase tracking-[0.13em]',
                 isRoyal
                   ? 'border-[#D4E2FA] bg-[#EDF4FF] text-[#172C83]'
                   : 'border-[#BCEBF0] bg-[#E6F8FA] text-[#0A6C7A]',
