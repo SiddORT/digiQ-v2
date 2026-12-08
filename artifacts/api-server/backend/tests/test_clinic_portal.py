@@ -222,10 +222,33 @@ def test_individual_clinic_doctor_crud_and_branch_guard():
     assert pub_res.json()["clinic"]["clinicName"] == "Solo Care Clinic"
     assert len(pub_res.json()["doctors"]) == 1
 
-    # Delete doctor
+    # Hard delete doctor is blocked to preserve historical schedules and bookings
     del_res = client.delete(f"/api/clinic-portal/doctors/{doc_id}", headers=headers)
-    assert del_res.status_code == 200
-    assert client.get("/api/clinic-portal/doctors").json()["totalCount"] == 0
+    assert del_res.status_code == 405
+    assert del_res.json()["code"] == "DOCTOR_DELETE_DISABLED"
+    assert client.get("/api/clinic-portal/doctors").json()["totalCount"] == 1
+
+    # Mark doctor inactive via dedicated status endpoint
+    deactivate_res = client.patch(
+        f"/api/clinic-portal/doctors/{doc_id}/status",
+        headers=headers,
+        json={"status": "inactive"},
+    )
+    assert deactivate_res.status_code == 200, deactivate_res.text
+    assert deactivate_res.json()["doctor"]["status"] == "inactive"
+    assert client.get("/api/clinic-portal/doctors").json()["totalCount"] == 1
+    assert client.get("/api/clinic-portal/qr").json()["activeDoctorCount"] == 0
+    assert len(client.get("/api/clinic-portal/public/solo-care-clinic-test").json()["doctors"]) == 0
+
+    # Reactivate doctor
+    reactivate_res = client.patch(
+        f"/api/clinic-portal/doctors/{doc_id}/status",
+        headers=headers,
+        json={"status": "active"},
+    )
+    assert reactivate_res.status_code == 200, reactivate_res.text
+    assert reactivate_res.json()["doctor"]["status"] == "active"
+    assert client.get("/api/clinic-portal/qr").json()["activeDoctorCount"] == 1
 
 
 def test_group_clinic_branches_doctors_and_isolation():

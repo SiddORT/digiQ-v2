@@ -33,6 +33,9 @@ import {
   Stethoscope,
   Trash2,
   ListOrdered,
+  UserCheck,
+  UserX,
+  X,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
@@ -73,6 +76,8 @@ import {
   type ClinicMeResponse,
   type DoctorBranchMappingPayload,
   type DoctorPayload,
+  DAYS_OF_WEEK,
+  type DayOfWeek,
 } from '@/lib/clinic-api';
 import {
   formatIsoDateShort,
@@ -89,6 +94,17 @@ import {
   ClinicQueueWorkspace,
   type QueueWorkspaceInitialSelection,
 } from '@/components/clinic-queue-workspace';
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 
 const SPECIALIZATIONS = [
   'General Medicine',
@@ -257,6 +273,9 @@ export default function ClinicPortalPage() {
   const [loadingDoctors, setLoadingDoctors] = useState(false);
   const [doctorSearch, setDoctorSearch] = useState('');
   const [doctorStatusFilter, setDoctorStatusFilter] = useState<string>('all');
+  const [doctorSpecializationFilter, setDoctorSpecializationFilter] = useState<string>('all');
+  const [doctorAvailabilityFilter, setDoctorAvailabilityFilter] = useState<string>('all');
+  const [doctorDayFilter, setDoctorDayFilter] = useState<string>('all');
   const [doctorBranchFilter, setDoctorBranchFilter] = useState<string>('all');
 
   // Branches state
@@ -269,7 +288,8 @@ export default function ClinicPortalPage() {
   const [activeMappingBranchId, setActiveMappingBranchId] = useState<string>('');
   const [doctorFormError, setDoctorFormError] = useState<string | null>(null);
   const [savingDoctor, setSavingDoctor] = useState(false);
-  const [deletingDoctorId, setDeletingDoctorId] = useState<string | null>(null);
+  const [updatingDoctorStatusId, setUpdatingDoctorStatusId] = useState<string | null>(null);
+  const [doctorPendingDeactivate, setDoctorPendingDeactivate] = useState<ClinicDoctor | null>(null);
   const initializedFormKeyRef = useRef<string | null>(null);
 
   // Doctor Unavailability & Quick QR modal state
@@ -420,10 +440,48 @@ export default function ClinicPortalPage() {
     };
   }, [branchForm.pincode, branchDialogOpen, editingBranch]);
 
+  const availableSpecializations = useMemo(() => {
+    const unique = new Set<string>();
+    for (const doc of doctors) {
+      const spec = (doc.specialization || '').trim();
+      if (spec) unique.add(spec);
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b));
+  }, [doctors]);
+
+  const hasActiveDoctorFilters =
+    doctorSearch.trim().length > 0 ||
+    doctorStatusFilter !== 'all' ||
+    doctorSpecializationFilter !== 'all' ||
+    doctorAvailabilityFilter !== 'all' ||
+    doctorDayFilter !== 'all' ||
+    doctorBranchFilter !== 'all';
+
+  function clearDoctorFilters() {
+    setDoctorSearch('');
+    setDoctorStatusFilter('all');
+    setDoctorSpecializationFilter('all');
+    setDoctorAvailabilityFilter('all');
+    setDoctorDayFilter('all');
+    setDoctorBranchFilter('all');
+  }
+
   const filteredDoctors = useMemo(() => {
     const q = doctorSearch.trim().toLowerCase();
     return doctors.filter((doc) => {
       if (doctorStatusFilter !== 'all' && doc.status !== doctorStatusFilter) return false;
+      if (
+        doctorSpecializationFilter !== 'all' &&
+        (doc.specialization || '').trim() !== doctorSpecializationFilter
+      ) {
+        return false;
+      }
+
+      const selectedBranchMapping =
+        doctorBranchFilter !== 'all' && doctorBranchFilter !== 'unassigned'
+          ? (doc.branchMappings || []).find((m) => m.branchId === doctorBranchFilter)
+          : undefined;
+
       if (doctorBranchFilter !== 'all') {
         const mappedIds = (doc.branchMappings || []).map((m) => m.branchId);
         if (doctorBranchFilter === 'unassigned') {
@@ -434,6 +492,28 @@ export default function ClinicPortalPage() {
           if (!matchesMapping && !matchesPrimary) return false;
         }
       }
+
+      if (doctorAvailabilityFilter !== 'all') {
+        const availabilityStatus =
+          selectedBranchMapping?.todayAvailability?.status ?? doc.todayAvailability?.status;
+        if (availabilityStatus !== doctorAvailabilityFilter) return false;
+      }
+
+      if (doctorDayFilter !== 'all') {
+        const day = doctorDayFilter as DayOfWeek;
+        const worksOnDay = selectedBranchMapping
+          ? (selectedBranchMapping.clinicDays || []).includes(day) ||
+            (selectedBranchMapping.slots || []).some((s) => s.dayOfWeek === day)
+          : (doc.clinicDays || []).includes(day) ||
+            (doc.slots || []).some((s) => s.dayOfWeek === day) ||
+            (doc.branchMappings || []).some(
+              (m) =>
+                (m.clinicDays || []).includes(day) ||
+                (m.slots || []).some((s) => s.dayOfWeek === day),
+            );
+        if (!worksOnDay) return false;
+      }
+
       if (!q) return true;
       const mappedNames = (doc.branchMappings || [])
         .map((m) => m.branchName.toLowerCase())
@@ -447,7 +527,15 @@ export default function ClinicPortalPage() {
         mappedNames.includes(q)
       );
     });
-  }, [doctors, doctorSearch, doctorStatusFilter, doctorBranchFilter]);
+  }, [
+    doctors,
+    doctorSearch,
+    doctorStatusFilter,
+    doctorSpecializationFilter,
+    doctorAvailabilityFilter,
+    doctorDayFilter,
+    doctorBranchFilter,
+  ]);
 
   const activeDoctorCount = useMemo(
     () => doctors.filter((d) => d.status === 'active').length,
@@ -799,23 +887,47 @@ export default function ClinicPortalPage() {
     }
   }
 
-  async function handleDeleteDoctor(doc: ClinicDoctor) {
-    setDeletingDoctorId(doc.id);
+  async function handleUpdateDoctorStatus(
+    doc: ClinicDoctor,
+    nextStatus: 'active' | 'inactive',
+  ) {
+    setUpdatingDoctorStatusId(doc.id);
     try {
-      await clinicApi.deleteDoctor(doc.id);
-      toast({
-        title: 'Doctor removed',
-        description: `${doc.fullName} has been removed from your clinic.`,
+      const res = await clinicApi.updateDoctorStatus(doc.id, nextStatus);
+      setDoctors((prev) =>
+        prev.map((item) => (item.id === res.doctor.id ? res.doctor : item)),
+      );
+      setMe((prev) => {
+        if (!prev) return prev;
+        const delta =
+          doc.status === nextStatus ? 0 : nextStatus === 'active' ? 1 : -1;
+        return {
+          ...prev,
+          stats: {
+            ...prev.stats,
+            activeDoctorCount: Math.max(0, prev.stats.activeDoctorCount + delta),
+          },
+        };
       });
-      await Promise.all([loadDoctors(), loadBranches()]);
+      toast({
+        title: nextStatus === 'inactive' ? 'Doctor marked inactive' : 'Doctor marked active',
+        description:
+          nextStatus === 'inactive'
+            ? `${doc.fullName} is now inactive. Their historical schedules and booking records remain preserved.`
+            : `${doc.fullName} is now active and available for scheduling.`,
+      });
     } catch (err) {
       toast({
         variant: 'destructive',
-        title: 'Could not remove doctor',
+        title:
+          nextStatus === 'inactive'
+            ? 'Could not mark doctor inactive'
+            : 'Could not mark doctor active',
         description: err instanceof Error ? err.message : 'Please try again.',
       });
     } finally {
-      setDeletingDoctorId(null);
+      setUpdatingDoctorStatusId(null);
+      setDoctorPendingDeactivate((prev) => (prev?.id === doc.id ? null : prev));
     }
   }
 
@@ -1817,30 +1929,111 @@ export default function ClinicPortalPage() {
             }
           >
             {/* Filter Bar */}
-            <div className="flex flex-col gap-3 border-b border-[#E6ECF7] bg-[#F8FAFE] px-5 py-3.5 sm:flex-row sm:items-center">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
-                <Input
-                  value={doctorSearch}
-                  onChange={(e) => setDoctorSearch(e.target.value)}
-                  placeholder="Search by doctor name, specialization, qualification..."
-                  className="h-9 rounded-xl border-[#D8E2F2] bg-white pl-9 text-xs"
-                  data-testid="input-search-doctors"
-                />
+            <div className="space-y-3 border-b border-[#E6ECF7] bg-[#F8FAFE] px-5 py-3.5">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+                  <Input
+                    value={doctorSearch}
+                    onChange={(e) => setDoctorSearch(e.target.value)}
+                    placeholder="Search by doctor name, specialization, qualification..."
+                    className="h-9 rounded-xl border-[#D8E2F2] bg-white pl-9 text-xs"
+                    data-testid="input-search-doctors"
+                  />
+                </div>
+
+                {hasActiveDoctorFilters && (
+                  <div className="flex items-center justify-between gap-2 sm:justify-end">
+                    <span
+                      className="text-xs font-medium text-[#4A5975]"
+                      data-testid="text-doctors-filter-count"
+                    >
+                      Showing {filteredDoctors.length} of {doctors.length} doctor
+                      {doctors.length === 1 ? '' : 's'}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={clearDoctorFilters}
+                      className="h-8 rounded-lg px-2.5 text-xs font-semibold text-[#315CEB] hover:bg-[#EAF3FF] hover:text-[#172C83]"
+                      data-testid="button-clear-doctor-filters"
+                    >
+                      <X className="mr-1 h-3.5 w-3.5" />
+                      Clear Filters
+                    </Button>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <Select value={doctorStatusFilter} onValueChange={setDoctorStatusFilter}>
                   <SelectTrigger
-                    className="h-9 w-[135px] rounded-xl border-[#D8E2F2] bg-white text-xs"
+                    className="h-9 w-[140px] rounded-xl border-[#D8E2F2] bg-white text-xs"
                     data-testid="select-filter-doctor-status"
                   >
-                    <SelectValue placeholder="Status" />
+                    <SelectValue placeholder="All Statuses" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Statuses</SelectItem>
                     <SelectItem value="active">Active</SelectItem>
                     <SelectItem value="inactive">Inactive</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Select
+                  value={doctorSpecializationFilter}
+                  onValueChange={setDoctorSpecializationFilter}
+                >
+                  <SelectTrigger
+                    className="h-9 w-[175px] rounded-xl border-[#D8E2F2] bg-white text-xs"
+                    data-testid="select-filter-doctor-specialization"
+                  >
+                    <SelectValue placeholder="All Specializations" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Specializations</SelectItem>
+                    {availableSpecializations.map((spec) => (
+                      <SelectItem key={spec} value={spec}>
+                        {spec}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select
+                  value={doctorAvailabilityFilter}
+                  onValueChange={setDoctorAvailabilityFilter}
+                >
+                  <SelectTrigger
+                    className="h-9 w-[180px] rounded-xl border-[#D8E2F2] bg-white text-xs"
+                    data-testid="select-filter-doctor-availability"
+                  >
+                    <SelectValue placeholder="All Availability" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Availability</SelectItem>
+                    <SelectItem value="available">Available Today</SelectItem>
+                    <SelectItem value="partial_unavailable">Partially Unavailable</SelectItem>
+                    <SelectItem value="off_today">Off Today</SelectItem>
+                    <SelectItem value="unavailable_today">Unavailable Today</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Select value={doctorDayFilter} onValueChange={setDoctorDayFilter}>
+                  <SelectTrigger
+                    className="h-9 w-[130px] rounded-xl border-[#D8E2F2] bg-white text-xs"
+                    data-testid="select-filter-doctor-day"
+                  >
+                    <SelectValue placeholder="All Days" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Days</SelectItem>
+                    {DAYS_OF_WEEK.map((day) => (
+                      <SelectItem key={day} value={day}>
+                        {day}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
 
@@ -1878,15 +2071,15 @@ export default function ClinicPortalPage() {
                   title={
                     doctors.length === 0
                       ? 'No doctors added yet'
-                      : 'No doctors match your filters'
+                      : 'No doctors match your active filters'
                   }
                   description={
                     doctors.length === 0
                       ? 'Add your first doctor so patients can see your care team when they scan your clinic QR code.'
-                      : 'Try clearing your search or changing the status/branch filter.'
+                      : 'No doctors match the current search or filter criteria. Adjust your filters or clear them to view your full roster.'
                   }
                 />
-                {doctors.length === 0 && !isBranchSession && (
+                {doctors.length === 0 && !isBranchSession ? (
                   <div className="pb-6 text-center">
                     <Button
                       type="button"
@@ -1897,7 +2090,20 @@ export default function ClinicPortalPage() {
                       Add Your First Doctor
                     </Button>
                   </div>
-                )}
+                ) : hasActiveDoctorFilters ? (
+                  <div className="pb-6 text-center">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={clearDoctorFilters}
+                      className="rounded-xl border-[#D8E2F2] text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+                      data-testid="button-empty-clear-doctor-filters"
+                    >
+                      <X className="mr-1.5 h-3.5 w-3.5" />
+                      Clear Filters
+                    </Button>
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="divide-y divide-[#E6ECF7]" data-testid="list-doctors">
@@ -2066,23 +2272,42 @@ export default function ClinicPortalPage() {
                           <Edit3 className="mr-1.5 h-3.5 w-3.5" />
                           {isBranchSession ? 'Slots' : 'Edit'}
                         </Button>
-                        {!isBranchSession && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={deletingDoctorId === doc.id}
-                            onClick={() => handleDeleteDoctor(doc)}
-                            className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                            data-testid={`button-delete-doctor-${doc.id}`}
-                          >
-                            {deletingDoctorId === doc.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Trash2 className="h-3.5 w-3.5" />
-                            )}
-                          </Button>
-                        )}
+                        {!isBranchSession &&
+                          (doc.status === 'active' ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={updatingDoctorStatusId === doc.id}
+                              onClick={() => setDoctorPendingDeactivate(doc)}
+                              className="h-8 rounded-lg border-amber-200 bg-amber-50/40 text-xs font-semibold text-amber-800 hover:bg-amber-50 hover:text-amber-900"
+                              data-testid={`button-mark-inactive-doctor-${doc.id}`}
+                            >
+                              {updatingDoctorStatusId === doc.id ? (
+                                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <UserX className="mr-1.5 h-3.5 w-3.5" />
+                              )}
+                              Mark Inactive
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={updatingDoctorStatusId === doc.id}
+                              onClick={() => handleUpdateDoctorStatus(doc, 'active')}
+                              className="h-8 rounded-lg border-emerald-200 bg-emerald-50/40 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                              data-testid={`button-mark-active-doctor-${doc.id}`}
+                            >
+                              {updatingDoctorStatusId === doc.id ? (
+                                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <UserCheck className="mr-1.5 h-3.5 w-3.5" />
+                              )}
+                              Mark Active
+                            </Button>
+                          ))}
                       </div>
                     </div>
                   );
@@ -3035,6 +3260,56 @@ export default function ClinicPortalPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(doctorPendingDeactivate)}
+        onOpenChange={(open) => {
+          if (!open && !updatingDoctorStatusId) {
+            setDoctorPendingDeactivate(null);
+          }
+        }}
+      >
+        <AlertDialogContent className="rounded-2xl border-[#DCE6F7]">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[#172B4D]">
+              Mark {doctorPendingDeactivate?.fullName} as inactive?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs leading-relaxed text-[#4A5975]">
+              This doctor will be hidden from active patient booking and public QR pages.
+              Their historical schedules, queues, and booking records will remain preserved,
+              and you can mark them active again at any time.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              disabled={Boolean(updatingDoctorStatusId)}
+              className="rounded-xl text-xs"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={!doctorPendingDeactivate || Boolean(updatingDoctorStatusId)}
+              onClick={(e) => {
+                e.preventDefault();
+                if (doctorPendingDeactivate) {
+                  handleUpdateDoctorStatus(doctorPendingDeactivate, 'inactive');
+                }
+              }}
+              className="rounded-xl bg-amber-600 text-xs font-semibold text-white hover:bg-amber-700"
+              data-testid="button-confirm-mark-inactive"
+            >
+              {updatingDoctorStatusId ? (
+                <>
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  Updating...
+                </>
+              ) : (
+                'Mark Inactive'
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

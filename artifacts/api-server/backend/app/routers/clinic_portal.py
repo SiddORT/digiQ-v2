@@ -120,7 +120,13 @@ class DoctorInput(BaseModel):
     branchMappings: list[DoctorBranchMappingInput] | None = None
 
 
+class DoctorStatusInput(BaseModel):
+    status: Literal["active", "inactive"]
+
+
 MAX_UNAVAILABILITY_RANGE_DAYS = 90
+
+
 
 
 class DoctorUnavailabilityInput(BaseModel):
@@ -1648,9 +1654,11 @@ def remove_doctor_branch_mapping(
     }
 
 
-@router.delete("/doctors/{doctor_id}")
-def delete_clinic_doctor(
+@router.patch("/doctors/{doctor_id}/status")
+def update_clinic_doctor_status(
+    request: Request,
     doctor_id: str,
+    payload: DoctorStatusInput,
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -1658,22 +1666,49 @@ def delete_clinic_doctor(
         raise HTTPException(
             status_code=403,
             detail={
-                "error": "Only the Group Clinic administrator can remove doctors from the group.",
+                "error": "Only the clinic administrator can change a doctor's active status.",
                 "code": "GROUP_ADMIN_REQUIRED",
             },
         )
     d_uuid = _parse_uuid(doctor_id, "doctor")
     doctor = db.scalar(
-        select(ClinicDoctor).where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == ctx.clinic.id)
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == ctx.clinic.id)
     )
     if doctor is None:
         raise HTTPException(
             status_code=404,
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
         )
-    db.delete(doctor)
+
+    doctor.status = payload.status
+    doctor.updated_at = utcnow()
     db.commit()
-    return {"deleted": True, "id": doctor_id}
+
+    refreshed = db.scalar(
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(ClinicDoctor.id == doctor.id)
+        .execution_options(populate_existing=True)
+    )
+    return {
+        "doctor": _serialize_doctor(refreshed or doctor, clinic_slug=ctx.clinic.slug, request=request),
+    }
+
+
+@router.delete("/doctors/{doctor_id}")
+def delete_clinic_doctor(
+    doctor_id: str,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+) -> dict:
+    raise HTTPException(
+        status_code=405,
+        detail={
+            "error": "Doctors cannot be permanently deleted. Mark the doctor as inactive instead to preserve historical schedules and booking records.",
+            "code": "DOCTOR_DELETE_DISABLED",
+        },
+    )
 
 
 @router.get("/doctors/{doctor_id}/unavailabilities")

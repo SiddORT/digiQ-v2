@@ -671,9 +671,10 @@ export const clinicApi = {
       body: JSON.stringify(payload),
     }),
 
-  deleteDoctor: (id: string) =>
-    clinicFetch<{ deleted: boolean; id: string }>(`/doctors/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
+  updateDoctorStatus: (id: string, status: 'active' | 'inactive') =>
+    clinicFetch<{ doctor: ClinicDoctor }>(`/doctors/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
     }),
 
   listDoctorUnavailabilities: (doctorId: string, includePast = false) => {
