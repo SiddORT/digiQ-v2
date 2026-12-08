@@ -1,0 +1,784 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: DigiQ Super Admin Authentication & Session Management API
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+    description: Health operations
+  - name: auth
+    description: Super Admin authentication operations
+  - name: dashboard
+    description: Super Admin dashboard security overview
+  - name: sessions
+    description: Server-side session management
+  - name: audit
+    description: Append-only security audit logs and login attempts
+  - name: admin
+    description: Admin users and role configuration
+paths:
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      description: Returns server health status
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  /auth/login:
+    post:
+      operationId: loginAdmin
+      tags: [auth]
+      summary: Authenticate Super Admin with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginInput"
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Account inactive or unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "423":
+          description: Account temporarily locked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Too many login attempts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/me:
+    get:
+      operationId: getCurrentAdmin
+      tags: [auth]
+      summary: Get currently authenticated Super Admin and active session metadata
+      responses:
+        "200":
+          description: Authenticated Super Admin profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentAdminResponse"
+        "401":
+          description: Unauthenticated or session expired/revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/logout:
+    post:
+      operationId: logoutCurrentDevice
+      tags: [auth]
+      summary: Revoke current device session and clear cookie
+      responses:
+        "200":
+          description: Logged out from current device
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionMessageResponse"
+        "401":
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/logout-all:
+    post:
+      operationId: logoutAllDevices
+      tags: [auth]
+      summary: Revoke all active sessions for the Super Admin across every device
+      responses:
+        "200":
+          description: Logged out from all devices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionMessageResponse"
+        "401":
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /auth/forgot-password:
+    post:
+      operationId: requestPasswordReset
+      tags: [auth]
+      summary: Request a Super Admin password reset audit notification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForgotPasswordInput"
+      responses:
+        "200":
+          description: Reset instructions acknowledged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionMessageResponse"
+
+  /auth/change-password:
+    post:
+      operationId: changeAdminPassword
+      tags: [auth]
+      summary: Update the authenticated Super Admin password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordInput"
+      responses:
+        "200":
+          description: Password updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionMessageResponse"
+        "400":
+          description: Invalid password input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Invalid current password or unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /dashboard/summary:
+    get:
+      operationId: getDashboardSummary
+      tags: [dashboard]
+      summary: Get Super Admin security and session overview metrics
+      responses:
+        "200":
+          description: Security dashboard summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardSummary"
+        "401":
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /sessions:
+    get:
+      operationId: listSessions
+      tags: [sessions]
+      summary: List sessions for the authenticated Super Admin
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, active, revoked, expired]
+      responses:
+        "200":
+          description: List of admin sessions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionListResponse"
+        "401":
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /sessions/{sessionId}:
+    delete:
+      operationId: revokeSession
+      tags: [sessions]
+      summary: Revoke a specific device session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Session revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionMessageResponse"
+        "401":
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /login-attempts:
+    get:
+      operationId: listLoginAttempts
+      tags: [audit]
+      summary: List tracked login attempts with filtering
+      parameters:
+        - name: email
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: ipAddress
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: success
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, "true", "false"]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Login attempts list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginAttemptListResponse"
+        "401":
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /audit-logs:
+    get:
+      operationId: listAuditLogs
+      tags: [audit]
+      summary: List append-only security audit logs with filters
+      parameters:
+        - name: dateFrom
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: dateTo
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: adminUser
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: ipAddress
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, success, failure, warning]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Filtered audit logs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditLogListResponse"
+        "401":
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /admin-users:
+    get:
+      operationId: listAdminUsers
+      tags: [admin]
+      summary: List admin accounts and reserved system roles
+      responses:
+        "200":
+          description: Admin accounts and roles
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserListResponse"
+        "401":
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  schemas:
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+        service:
+          type: string
+        database:
+          type: string
+      required:
+        - status
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+        lockedUntil:
+          type: ["string", "null"]
+        retryAfterSeconds:
+          type: ["integer", "null"]
+      required:
+        - error
+
+    ActionMessageResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        revokedCount:
+          type: ["integer", "null"]
+        revokedSessionId:
+          type: ["string", "null"]
+      required:
+        - message
+
+    LoginInput:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+        rememberMe:
+          type: boolean
+      required:
+        - email
+        - password
+
+    ForgotPasswordInput:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+        - email
+
+    ChangePasswordInput:
+      type: object
+      properties:
+        currentPassword:
+          type: string
+          minLength: 1
+        newPassword:
+          type: string
+          minLength: 12
+      required:
+        - currentPassword
+        - newPassword
+
+    AdminRole:
+      type: object
+      properties:
+        id:
+          type: integer
+        roleName:
+          type: string
+        description:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+      required:
+        - id
+        - roleName
+        - createdAt
+
+    AdminUser:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+        roleId:
+          type: integer
+        roleName:
+          type: string
+        status:
+          type: string
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+        lastLoginAt:
+          type: ["string", "null"]
+      required:
+        - id
+        - name
+        - email
+        - roleId
+        - roleName
+        - status
+        - createdAt
+        - updatedAt
+
+    AuthResponse:
+      type: object
+      properties:
+        user:
+          $ref: "#/components/schemas/AdminUser"
+        sessionId:
+          type: string
+        csrfToken:
+          type: string
+        message:
+          type: string
+      required:
+        - user
+        - sessionId
+        - csrfToken
+        - message
+
+    CurrentAdminResponse:
+      type: object
+      properties:
+        user:
+          $ref: "#/components/schemas/AdminUser"
+        currentSessionId:
+          type: string
+        csrfToken:
+          type: string
+        sessionExpiresAt:
+          type: string
+      required:
+        - user
+        - currentSessionId
+        - csrfToken
+        - sessionExpiresAt
+
+    AdminSessionItem:
+      type: object
+      properties:
+        id:
+          type: string
+        deviceName:
+          type: string
+        browser:
+          type: string
+        operatingSystem:
+          type: string
+        ipAddress:
+          type: string
+        createdAt:
+          type: string
+        lastActivityAt:
+          type: string
+        expiresAt:
+          type: string
+        revokedAt:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [active, revoked, expired]
+        isCurrent:
+          type: boolean
+      required:
+        - id
+        - deviceName
+        - browser
+        - operatingSystem
+        - ipAddress
+        - createdAt
+        - lastActivityAt
+        - expiresAt
+        - status
+        - isCurrent
+
+    SessionListResponse:
+      type: object
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminSessionItem"
+        activeCount:
+          type: integer
+        totalCount:
+          type: integer
+      required:
+        - sessions
+        - activeCount
+        - totalCount
+
+    LoginAttemptItem:
+      type: object
+      properties:
+        id:
+          type: string
+        adminUserId:
+          type: ["string", "null"]
+        email:
+          type: string
+        ipAddress:
+          type: string
+        browser:
+          type: ["string", "null"]
+        operatingSystem:
+          type: ["string", "null"]
+        success:
+          type: boolean
+        failureReason:
+          type: ["string", "null"]
+        isSuspicious:
+          type: boolean
+        createdAt:
+          type: string
+      required:
+        - id
+        - email
+        - ipAddress
+        - success
+        - isSuspicious
+        - createdAt
+
+    LoginAttemptListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LoginAttemptItem"
+        total:
+          type: integer
+        failedCount:
+          type: integer
+        suspiciousCount:
+          type: integer
+      required:
+        - items
+        - total
+        - failedCount
+        - suspiciousCount
+
+    AuditLogItem:
+      type: object
+      properties:
+        id:
+          type: string
+        adminUserId:
+          type: ["string", "null"]
+        adminEmail:
+          type: ["string", "null"]
+        adminName:
+          type: ["string", "null"]
+        action:
+          type: string
+        status:
+          type: string
+          enum: [success, failure, warning]
+        description:
+          type: string
+        ipAddress:
+          type: ["string", "null"]
+        userAgent:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+      required:
+        - id
+        - action
+        - status
+        - description
+        - createdAt
+
+    AuditLogListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditLogItem"
+        total:
+          type: integer
+        availableActions:
+          type: array
+          items:
+            type: string
+      required:
+        - items
+        - total
+        - availableActions
+
+    SecurityPolicy:
+      type: object
+      properties:
+        maxFailedAttempts:
+          type: integer
+        lockoutDurationMinutes:
+          type: integer
+        sessionIdleTimeoutMinutes:
+          type: integer
+        sessionAbsoluteTimeoutHours:
+          type: integer
+        rateLimitPerMinute:
+          type: integer
+      required:
+        - maxFailedAttempts
+        - lockoutDurationMinutes
+        - sessionIdleTimeoutMinutes
+        - sessionAbsoluteTimeoutHours
+        - rateLimitPerMinute
+
+    DashboardSummary:
+      type: object
+      properties:
+        activeSessionsCount:
+          type: integer
+        totalLoginsToday:
+          type: integer
+        failedAttempts24h:
+          type: integer
+        suspiciousEventsCount:
+          type: integer
+        auditEventsTotal:
+          type: integer
+        accountStatus:
+          type: string
+        roleName:
+          type: string
+        roleId:
+          type: integer
+        lastLoginAt:
+          type: ["string", "null"]
+        securityPolicy:
+          $ref: "#/components/schemas/SecurityPolicy"
+        recentAuditLogs:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditLogItem"
+        recentLoginAttempts:
+          type: array
+          items:
+            $ref: "#/components/schemas/LoginAttemptItem"
+      required:
+        - activeSessionsCount
+        - totalLoginsToday
+        - failedAttempts24h
+        - suspiciousEventsCount
+        - auditEventsTotal
+        - accountStatus
+        - roleName
+        - roleId
+        - securityPolicy
+        - recentAuditLogs
+        - recentLoginAttempts
+
+    AdminUserListResponse:
+      type: object
+      properties:
+        users:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminUser"
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminRole"
+      required:
+        - users
+        - roles

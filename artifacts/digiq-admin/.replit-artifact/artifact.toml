@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "DigiQ Super Admin"
+description = "DigiQ Super Admin Authentication, Session Management, and Audit Logging portal with Corporate Enterprise UI, Argon2id password hashing, server-side session revocation, and PostgreSQL persistence."
+version = "1.0.0"
+id = "artifacts/digiq-admin"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 25817
+
+[services.development]
+run = "pnpm --filter @workspace/digiq-admin run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/digiq-admin", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/digiq-admin/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "25817"
+BASE_PATH = "/"

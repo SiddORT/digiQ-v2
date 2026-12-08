@@ -1,0 +1,373 @@
+# DIGIQ — SUPER ADMIN AUTHENTICATION & SESSION MANAGEMENT
+
+Build a complete and functional Super Admin authentication system for DigiQ.
+
+## 1. TECHNOLOGY STACK
+
+Frontend:
+- React
+- TypeScript
+- Vite
+- Tailwind CSS
+- shadcn/ui
+- Lucide Icons
+
+Backend:
+- Python FastAPI
+- Pydantic
+- SQLAlchemy 2.0
+- Alembic
+
+Database:
+- PostgreSQL
+
+Password hashing:
+- Argon2id
+
+## 2. SUPER ADMIN ACCOUNT
+
+Create the initial Super Admin account through a secure backend-only provisioning process.
+
+Initial account details:
+
+- Email: admin@digi-q.in
+- Role name: superadmin
+- Role ID: 1
+- Account status: Active
+
+IMPORTANT ROLE CONFIGURATION:
+
+- Reserve role ID 1 exclusively for Super Admin.
+- Store role_id = 1 in the admin_users database table.
+- Use superadmin as the role name.
+- Never assign role ID 1 to another user.
+- Enforce role ID 1 authorization on the backend.
+- Protect all Super Admin APIs and routes.
+- Do not allow users to modify their own role.
+- Do not create public Super Admin registration.
+- Never hardcode the administrator password.
+
+Provision the initial administrator securely using a one-time backend setup process.
+
+## 3. ADMIN LOGIN PAGE
+
+Create a professional DigiQ Super Admin login page.
+
+Login fields:
+- Email address
+- Password
+- Show/hide password
+- Remember me
+- Forgot password
+- Login button
+
+Requirements:
+- Authenticate using email and password.
+- Validate credentials through FastAPI.
+- Hash passwords using Argon2id.
+- Display appropriate authentication errors.
+- Redirect successful Super Admin login to the admin dashboard.
+- Reject inactive or unauthorized accounts.
+- Protect dashboard routes from unauthenticated users.
+
+## 4. LOGIN ATTEMPT TRACKING
+
+Track all login attempts.
+
+Store:
+- Admin user ID, when known
+- Attempted email
+- IP address
+- Browser information
+- Operating system
+- Login success/failure
+- Failure reason category
+- Timestamp
+
+Implement:
+- Login rate limiting.
+- Configurable failed-attempt thresholds.
+- Temporary account lockout.
+- Suspicious login detection.
+
+Never log passwords or submitted credentials.
+
+## 5. SESSION MANAGEMENT
+
+Create a dedicated Session Management page.
+
+Display:
+- Device name
+- Browser
+- Operating system
+- IP address
+- Login date and time
+- Last active time
+- Session expiration
+- Current device indicator
+- Session status
+
+Available actions:
+- View active sessions.
+- Logout from selected device.
+- Logout from current device.
+- Logout from all devices.
+
+Security requirements:
+- Use cryptographically random session identifiers.
+- Store only hashed session identifiers in the database.
+- Use HttpOnly, Secure and SameSite cookies.
+- Implement session expiration.
+- Implement idle timeout.
+- Support server-side session revocation.
+- Ensure revoked sessions cannot be reused.
+
+## 6. LOGOUT MANAGEMENT
+
+A. Logout from current device:
+- Revoke current session.
+- Clear authentication cookie.
+- Redirect to login page.
+
+B. Logout from selected device:
+- Revoke the selected device session.
+- Ensure that device can no longer access protected APIs.
+
+C. Logout from all devices:
+- Revoke every active session belonging to the Super Admin.
+- Invalidate all existing sessions immediately.
+- Clear the current authentication cookie.
+- Redirect to login page.
+
+## 7. DATABASE TABLES
+
+Create the following PostgreSQL tables.
+
+### admin_users
+
+- id (UUID)
+- name
+- email (unique)
+- password_hash
+- role_id (INTEGER)
+- status
+- created_at
+- updated_at
+- last_login_at
+
+For the initial Super Admin:
+- email = admin@digi-q.in
+- role_id = 1
+
+### admin_roles
+
+- id
+- role_name
+- description
+- created_at
+
+Initial role:
+- id = 1
+- role_name = superadmin
+
+### admin_sessions
+
+- id
+- admin_user_id
+- session_token_hash
+- device_name
+- browser
+- operating_system
+- ip_address
+- created_at
+- last_activity_at
+- expires_at
+- revoked_at
+- status
+
+### admin_login_attempts
+
+- id
+- admin_user_id (nullable)
+- email
+- ip_address
+- success
+- failure_reason
+- created_at
+
+### admin_audit_logs
+
+- id
+- admin_user_id
+- action
+- description
+- ip_address
+- user_agent
+- created_at
+
+Use UUID identifiers, foreign keys, database indexes and appropriate constraints.
+
+Ensure role ID 1 is seeded and protected against unauthorized modification.
+
+## 8. AUDIT LOGGING
+
+Maintain audit logs for:
+
+- Successful login
+- Failed login
+- Logout
+- Logout from all devices
+- Session creation
+- Session revocation
+- Password reset
+- Account lockout
+- Authentication failures
+- Unauthorized access attempts
+
+Audit records must be append-only for normal application users.
+
+Never log:
+- Passwords
+- Password hashes
+- Raw session tokens
+- Encryption keys
+- Authentication secrets
+
+Create an Audit Logs page with filters for:
+- Date
+- Admin user
+- Action
+- IP address
+- Event status
+
+## 9. ADMIN DASHBOARD
+
+After successful Super Admin login, redirect to the DigiQ dashboard.
+
+Create the following sidebar navigation:
+
+1. Dashboard
+2. Clinics
+3. Doctors
+4. Patients
+5. Appointments
+6. QR Management
+7. Queue Management
+8. Notifications
+9. Email Templates
+10. SMS Templates
+11. Communication Settings
+12. Reports & Analytics
+13. Audit Logs
+14. Admin Users
+15. Settings
+
+For this development phase, implement the dashboard shell and navigation only. Other modules will be developed separately.
+
+## 10. DIGIQ CORPORATE ENTERPRISE THEME
+
+Follow a Corporate Enterprise design with subtle Glassmorphism.
+
+Brand colours:
+
+- Primary Navy: #172C83
+- Deep Navy: #10235D
+- Primary Blue: #315CEB
+- Electric Blue: #087DE5
+- Turquoise: #12BFD0
+- Background: #F4F7FC
+- Card Background: #FFFFFF
+- Primary Text: #172B4D
+- Secondary Text: #718096
+
+Design requirements:
+- Dark navy vertical sidebar.
+- White main workspace.
+- Subtle glassmorphism cards.
+- Soft blue gradients.
+- Professional typography.
+- Rounded dashboard cards.
+- Minimal shadows.
+- Clean tables and forms.
+- Collapsible sidebar.
+- Responsive desktop and mobile layouts.
+- Use the provided DigiQ logo.
+
+Avoid excessive blur and transparency. Maintain accessibility and readability.
+
+## 11. SECURITY REQUIREMENTS
+
+Follow secure development practices aligned with OWASP ASVS and OWASP Top 10.
+
+Implement:
+- SQL injection protection.
+- XSS protection.
+- CSRF protection where applicable.
+- Secure cookie configuration.
+- Rate limiting.
+- Server-side role authorization.
+- Secure password hashing.
+- Session expiration and revocation.
+- Input validation.
+- CORS restrictions.
+- Secure error handling.
+- Security event logging.
+- No credentials or secrets in frontend code.
+- No sensitive authentication information in logs.
+
+Use environment variables for secrets.
+
+Do not claim VAPT certification without independent security testing.
+
+## 12. TESTING
+
+Test the complete authentication workflow:
+
+1. Initial Super Admin provisioning.
+2. Verify admin email.
+3. Verify role_id = 1.
+4. Successful login.
+5. Invalid email.
+6. Invalid password.
+7. Login attempt tracking.
+8. Account lockout.
+9. Protected dashboard access.
+10. Session creation.
+11. Session expiration.
+12. Logout from current device.
+13. Logout from selected device.
+14. Logout from all devices.
+15. Revoked session access prevention.
+16. Audit log generation.
+17. Unauthorized role modification prevention.
+
+Fix all identified errors before completion.
+
+## 13. FINAL DEVELOPMENT INSTRUCTIONS
+
+Build a fully functional application, not a static UI prototype.
+
+Connect:
+- React frontend
+- FastAPI backend
+- PostgreSQL database
+
+Create:
+- Database models
+- Database migrations
+- API endpoints
+- Authentication middleware
+- Session management services
+- Audit logging services
+- Frontend login pages
+- Protected dashboard
+- Session management page
+- Audit log page
+
+Create a README with setup, deployment, environment variables, database migrations and secure Super Admin provisioning instructions.
+
+Do not use mock authentication or hardcoded passwords.
+
+Do not implement clinic registration, doctor management, patient management or appointment booking in this phase.
+
+Complete, test and verify the entire Super Admin authentication module before moving to the next development stage.
