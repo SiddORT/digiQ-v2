@@ -179,3 +179,35 @@ class CommunicationChannelSetting(Base):
         onupdate=utcnow,
         server_default=text("now()"),
     )
+
+
+class CommunicationTemplate(Base):
+    __tablename__ = "communication_templates"
+    __table_args__ = (
+        CheckConstraint("channel IN ('email', 'sms')", name="ck_comm_templates_channel"),
+        Index("uq_comm_templates_channel_key", "channel", "template_key", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    template_key: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    dlt_template_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    variables_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    updated_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )

@@ -22,6 +22,8 @@ import AuditLogsPage from '@/pages/audit-logs';
 import AdminUsersPage from '@/pages/admin-users';
 import SettingsPage from '@/pages/settings';
 import CommunicationSettingsPage from '@/pages/communication-settings';
+import EmailTemplatesPage from '@/pages/email-templates';
+import SmsTemplatesPage from '@/pages/sms-templates';
 import ModuleShellPage from '@/pages/module-shell';
 
 const PUBLIC_PATHS = new Set([
@@ -46,7 +48,7 @@ const queryClient = new QueryClient({
   },
 });
 
-const MODULES = ['/clinics', '/doctors', '/patients', '/appointments', '/qr-management', '/queue-management', '/notifications', '/email-templates', '/sms-templates', '/reports-analytics'];
+const MODULES = ['/clinics', '/doctors', '/patients', '/appointments', '/qr-management', '/queue-management', '/notifications', '/reports-analytics'];
 
 function UnauthorizedWatcher() {
   const [location, setLocation] = useLocation();
@@ -82,6 +84,8 @@ function Router() {
               <Route path="/admin-users" component={AdminUsersPage} />
               <Route path="/settings" component={SettingsPage} />
               <Route path="/communication-settings" component={CommunicationSettingsPage} />
+              <Route path="/email-templates" component={EmailTemplatesPage} />
+              <Route path="/sms-templates" component={SmsTemplatesPage} />
               {MODULES.map((m) => <Route key={m} path={m} component={ModuleShellPage} />)}
               <Route component={NotFound} />
             </Switch>
