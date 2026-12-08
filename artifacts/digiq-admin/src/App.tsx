@@ -86,6 +86,7 @@ function Router() {
               <Route path="/settings" component={SettingsPage} />
               <Route path="/communication-settings" component={CommunicationSettingsPage} />
               <Route path="/email-templates" component={EmailTemplatesPage} />
+              <Route path="/email-templates/:id" component={EmailTemplatesPage} />
               <Route path="/sms-templates" component={SmsTemplatesPage} />
               <Route path="/communication-logs" component={CommunicationLogsPage} />
               {MODULES.map((m) => <Route key={m} path={m} component={ModuleShellPage} />)}

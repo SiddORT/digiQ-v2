@@ -355,12 +355,12 @@ def send_test_sms(
         )
 
     request_body = {
-        "clientId": client_key,
-        "apiKey": api_key,
-        "senderId": sender_id,
         "countryCode": country_code,
         "mobile": mobile,
+        "senderId": sender_id,
         "message": rendered_message,
+        "apiKey": api_key,
+        "clientId": client_key,
         "templateId": dlt_id,
     }
 
@@ -376,7 +376,7 @@ def send_test_sms(
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=45) as resp:
             raw_resp = resp.read().decode("utf-8", errors="replace").strip()
             status_code = resp.status
     except urllib.error.HTTPError as exc:
@@ -436,6 +436,50 @@ def send_test_sms(
         raise HTTPException(
             status_code=502,
             detail={"error": detail_msg, "code": "SMS_SEND_FAILED"},
+        )
+
+    # KIT API returns HTTP 200 even when the carrier/gateway rejects the SMS,
+    # e.g. {"Success": false, "Message": "REJECTD"}. Check the JSON body.
+    kit_rejected_msg: str | None = None
+    try:
+        parsed_resp = json.loads(raw_resp) if raw_resp else {}
+        if isinstance(parsed_resp, dict):
+            success_flag = parsed_resp.get("Success")
+            if success_flag is None:
+                success_flag = parsed_resp.get("success")
+            if success_flag is False:
+                kit_msg = parsed_resp.get("Message") or parsed_resp.get("message") or raw_resp
+                kit_rejected_msg = f"KIT API rejected SMS: {kit_msg}"
+    except Exception:
+        pass
+
+    if kit_rejected_msg:
+        record_communication_log(
+            db,
+            channel="sms",
+            recipient=phone,
+            owner_name=ctx.user.name,
+            owner_type="admin",
+            template_key=template.template_key,
+            message_preview=rendered_message,
+            provider=cfg.get("provider") or "kit_api",
+            status="failed",
+            error_message=kit_rejected_msg,
+            gateway_response=raw_resp[:1000] if raw_resp else None,
+        )
+        record_audit_log(
+            db,
+            action="COMMUNICATION_TEMPLATE_TEST_SENT",
+            status="failure",
+            description=f"Test SMS rejected for '{template.name}' to {phone}: {kit_rejected_msg}",
+            admin_user_id=ctx.user.id,
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=502,
+            detail={"error": kit_rejected_msg, "code": "SMS_GATEWAY_REJECTED"},
         )
 
     record_communication_log(

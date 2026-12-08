@@ -347,39 +347,54 @@ def send_template_sms(
     cfg = _load_json(sms_row.config_json)
     sec = _load_json(sms_row.secret_json)
 
-    api_base_url = (cfg.get("apiBaseUrl") or "").strip()
+    api_base_url = (cfg.get("apiBaseUrl") or "https://api.keepintouch.life/kitversion01/api/DripMaster/SendSMS").strip()
     sender_id = (cfg.get("senderId") or "").strip()
-    dlt_entity_id = (cfg.get("dltEntityId") or "").strip()
     bearer_token = (sec.get("bearerToken") or "").strip()
     client_key = (sec.get("clientKey") or "").strip()
     api_key = (sec.get("apiKey") or "").strip()
 
-    if not api_base_url:
-        return DeliveryResult(attempted=False, sent=False, reason="SMS API URL is not configured.")
+    if not api_base_url or not bearer_token or not client_key or not api_key or not sender_id:
+        return DeliveryResult(attempted=False, sent=False, reason="KIT API SMS settings are incomplete.")
+
+    digits = re.sub(r"\D+", "", to_phone.strip())
+    if len(digits) == 10:
+        country_code, mobile = "91", digits
+    elif len(digits) > 10:
+        country_code, mobile = digits[:-10], digits[-10:]
+    else:
+        country_code, mobile = "91", digits
 
     rendered_body = render_template_text(template.body or "", variables)
     dlt_template_id = (template.dlt_template_id or "").strip()
 
-    headers: dict[str, str] = {"Content-Type": "application/json"}
-    if bearer_token:
-        headers["Authorization"] = f"Bearer {bearer_token}"
-    if client_key:
-        headers["ClientKey"] = client_key
-    if api_key:
-        headers["ApiKey"] = api_key
+    headers: dict[str, str] = {
+        "Authorization": f"Bearer {bearer_token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
 
     payload = {
-        "MobileNumber": to_phone,
-        "Message": rendered_body,
-        "SenderId": sender_id,
-        "DltEntityId": dlt_entity_id,
-        "DltTemplateId": dlt_template_id,
+        "countryCode": country_code,
+        "mobile": mobile,
+        "senderId": sender_id,
+        "message": rendered_body,
+        "apiKey": api_key,
+        "clientId": client_key,
+        "templateId": dlt_template_id,
     }
 
     try:
-        with httpx.Client(timeout=15.0) as client:
+        with httpx.Client(timeout=45.0) as client:
             resp = client.post(api_base_url, json=payload, headers=headers)
         if 200 <= resp.status_code < 300:
+            try:
+                body_json = resp.json()
+                if isinstance(body_json, dict) and (body_json.get("Success") is False or body_json.get("success") is False):
+                    msg = body_json.get("Message") or body_json.get("message") or resp.text[:200]
+                    logger.warning("KIT API rejected SMS to %s: %s", to_phone, msg)
+                    return DeliveryResult(attempted=True, sent=False, reason=f"KIT API rejected SMS: {msg}")
+            except Exception:
+                pass
             return DeliveryResult(attempted=True, sent=True)
         logger.warning("SMS gateway returned status %s for %s", resp.status_code, to_phone)
         return DeliveryResult(

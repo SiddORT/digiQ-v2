@@ -1,9 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLocation, useRoute } from 'wouter';
 import {
   Mail, Save, Monitor, Smartphone, ShieldCheck, Code2, Sparkles, Type, Send, CheckCircle2,
+  ArrowLeft, Search, Building2, User, Pencil, LayoutGrid, List,
 } from 'lucide-react';
-import { PageHeader, Panel, StatusPill, ErrorState } from '@/components/kit';
+import { PageHeader, Panel, StatusPill, ErrorState, EmptyState } from '@/components/kit';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -29,16 +31,43 @@ export interface EmailTemplateItem {
   updatedAt: string | null;
 }
 
+type AudienceFilter = 'all' | 'clinic' | 'patient' | 'admin';
+type AudienceRole = 'clinic' | 'patient' | 'admin';
+
 const API_BASE = `${import.meta.env.BASE_URL}api/communication-templates`;
 const QUERY_KEY = ['communication-templates', 'email'] as const;
 
 const SAMPLE_VALUES: Record<string, string> = {
   clinic_name: 'Apex Care Clinic',
-  clinic_slug: 'apex-care-clinic',
+  clinic_code: 'DIGIQ-0042',
+  owner_name: 'Dr. Ananya Sharma',
   login_url: 'https://app.digi-q.in/clinic-login',
   otp: '482916',
   expiry_minutes: '10',
 };
+
+function inferAudience(t: Pick<EmailTemplateItem, 'templateKey' | 'name' | 'description'>): AudienceRole {
+  const hay = `${t.templateKey} ${t.name} ${t.description}`.toLowerCase();
+  if (hay.includes('patient') || hay.includes('appointment') || hay.includes('booking') || hay.includes('token') || hay.includes('queue')) {
+    return 'patient';
+  }
+  if (hay.includes('admin') || hay.includes('superadmin') || hay.includes('security') || hay.includes('session')) {
+    return 'admin';
+  }
+  return 'clinic';
+}
+
+function audienceTone(role: AudienceRole): 'info' | 'teal' | 'navy' {
+  if (role === 'clinic') return 'info';
+  if (role === 'patient') return 'teal';
+  return 'navy';
+}
+
+function AudienceIcon({ role, className = 'h-3 w-3' }: { role: AudienceRole; className?: string }) {
+  if (role === 'clinic') return <Building2 className={className} />;
+  if (role === 'patient') return <User className={className} />;
+  return <ShieldCheck className={className} />;
+}
 
 function renderWithSample(text: string): string {
   return text.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => SAMPLE_VALUES[key] ?? `{{${key}}}`);
@@ -79,10 +108,7 @@ function htmlToPlainText(html: string): string {
 }
 
 function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function plainTextToBrandedHtml(text: string, title = 'DigiQ Doctors'): string {
@@ -122,7 +148,7 @@ function plainTextToBrandedHtml(text: string, title = 'DigiQ Doctors'): string {
           <tr>
             <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
               <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Doctors</div>
-              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Clinic Onboarding Verification</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Healthcare Operations Platform</div>
             </td>
           </tr>
           <tr>
@@ -195,50 +221,41 @@ async function sendTestEmailRequest(id: string, payload: { toEmail: string; subj
   return body;
 }
 
-export default function EmailTemplatesPage() {
+function EmailTemplateEditorView({
+  template,
+  onBack,
+  onOpenTest,
+}: {
+  template: EmailTemplateItem;
+  onBack: () => void;
+  onOpenTest: (draft: { id: string; name: string; subject: string; body: string }) => void;
+}) {
   const qc = useQueryClient();
   const { toast } = useToast();
-
-  const { data: templates = [], isLoading, isError, error, refetch } = useQuery({
-    queryKey: QUERY_KEY,
-    queryFn: fetchEmailTemplates,
-  });
-
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<'textual' | 'html'>('textual');
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
-  const [testModalOpen, setTestModalOpen] = useState(false);
-  const [testEmail, setTestEmail] = useState('');
-
   const [form, setForm] = useState({
-    name: '',
-    description: '',
-    subject: '',
-    htmlBody: '',
-    textBody: '',
-    isActive: true,
+    name: template.name,
+    description: template.description,
+    subject: template.subject,
+    htmlBody: template.body,
+    textBody: htmlToPlainText(template.body),
+    isActive: template.isActive,
   });
 
-  const activeTemplate = templates.find((t) => t.id === selectedId) || templates[0] || null;
-
   useEffect(() => {
-    if (!activeTemplate) return;
-    if (selectedId !== activeTemplate.id) {
-      setSelectedId(activeTemplate.id);
-    }
     setForm({
-      name: activeTemplate.name,
-      description: activeTemplate.description,
-      subject: activeTemplate.subject,
-      htmlBody: activeTemplate.body,
-      textBody: htmlToPlainText(activeTemplate.body),
-      isActive: activeTemplate.isActive,
+      name: template.name,
+      description: template.description,
+      subject: template.subject,
+      htmlBody: template.body,
+      textBody: htmlToPlainText(template.body),
+      isActive: template.isActive,
     });
-  }, [activeTemplate?.id, activeTemplate?.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [template.id, template.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveMutation = useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: Record<string, unknown> }) =>
-      updateEmailTemplate(id, payload),
+    mutationFn: (payload: Record<string, unknown>) => updateEmailTemplate(template.id, payload),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: QUERY_KEY });
       toast({
@@ -251,25 +268,6 @@ export default function EmailTemplatesPage() {
     },
   });
 
-  const testMutation = useMutation({
-    mutationFn: ({ id, toEmail }: { id: string; toEmail: string }) =>
-      sendTestEmailRequest(id, {
-        toEmail,
-        subject: form.subject,
-        body: form.htmlBody,
-      }),
-    onSuccess: (res) => {
-      toast({
-        title: 'Test email sent',
-        description: res.message || `Delivered to ${testEmail}.`,
-      });
-      setTestModalOpen(false);
-    },
-    onError: (e: Error) => {
-      toast({ title: 'Test email failed', description: e.message, variant: 'destructive' });
-    },
-  });
-
   const handleTextChange = (nextText: string) => {
     setForm((prev) => ({
       ...prev,
@@ -279,18 +277,12 @@ export default function EmailTemplatesPage() {
   };
 
   const handleHtmlChange = (nextHtml: string) => {
-    setForm((prev) => ({
-      ...prev,
-      htmlBody: nextHtml,
-    }));
+    setForm((prev) => ({ ...prev, htmlBody: nextHtml }));
   };
 
   const switchMode = (nextMode: 'textual' | 'html') => {
     if (nextMode === 'textual' && editorMode === 'html') {
-      setForm((prev) => ({
-        ...prev,
-        textBody: htmlToPlainText(prev.htmlBody),
-      }));
+      setForm((prev) => ({ ...prev, textBody: htmlToPlainText(prev.htmlBody) }));
     }
     setEditorMode(nextMode);
   };
@@ -298,8 +290,7 @@ export default function EmailTemplatesPage() {
   const insertVariable = (variable: string) => {
     const token = `{{${variable}}}`;
     if (editorMode === 'textual') {
-      const nextText = form.textBody ? `${form.textBody} ${token}` : token;
-      handleTextChange(nextText);
+      handleTextChange(form.textBody ? `${form.textBody} ${token}` : token);
     } else {
       handleHtmlChange(form.htmlBody + token);
     }
@@ -307,25 +298,16 @@ export default function EmailTemplatesPage() {
 
   const handleSave = (e: FormEvent) => {
     e.preventDefault();
-    if (!activeTemplate) return;
     saveMutation.mutate({
-      id: activeTemplate.id,
-      payload: {
-        name: form.name,
-        description: form.description,
-        subject: form.subject,
-        body: form.htmlBody,
-        isActive: form.isActive,
-      },
+      name: form.name,
+      description: form.description,
+      subject: form.subject,
+      body: form.htmlBody,
+      isActive: form.isActive,
     });
   };
 
-  const handleSendTest = (e: FormEvent) => {
-    e.preventDefault();
-    if (!activeTemplate || !testEmail.trim()) return;
-    testMutation.mutate({ id: activeTemplate.id, toEmail: testEmail.trim() });
-  };
-
+  const role = inferAudience(template);
   const renderedSubject = renderWithSample(form.subject);
   const renderedHtml = renderWithSample(form.htmlBody);
   const safePreviewHtml = sanitizeEmailPreviewHtml(renderedHtml);
@@ -333,299 +315,636 @@ export default function EmailTemplatesPage() {
   return (
     <div>
       <PageHeader
-        eyebrow="Communications"
-        title="Email Templates"
-        description="Edit email copy in Textual or HTML mode with real-time preview side by side, and send live test emails via your configured SMTP relay."
+        eyebrow="Communications · Email Templates"
+        title={form.name || template.name}
+        description={`Template key: ${template.templateKey} · Audience: ${role.charAt(0).toUpperCase() + role.slice(1)}`}
         actions={
-          activeTemplate ? (
+          <div className="flex items-center gap-2">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setTestModalOpen(true)}
+              onClick={onBack}
+              className="rounded-xl"
+              data-testid="button-back-email-templates"
+            >
+              <ArrowLeft className="mr-1.5 h-4 w-4" />
+              All Templates
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                onOpenTest({
+                  id: template.id,
+                  name: form.name || template.name,
+                  subject: form.subject,
+                  body: form.htmlBody,
+                })
+              }
               className="rounded-xl border-[#C8DDF8] bg-white text-[#172C83] hover:bg-[#EAF3FF]"
               data-testid="button-open-test-email"
             >
               <Send className="mr-1.5 h-4 w-4" />
               Test Email
             </Button>
-          ) : undefined
+          </div>
         }
       />
 
-      {isLoading ? (
-        <Panel bodyClass="p-6 space-y-4">
-          <Skeleton className="h-12 w-full rounded-xl" />
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Skeleton className="h-[460px] w-full rounded-xl" />
-            <Skeleton className="h-[460px] w-full rounded-xl" />
-          </div>
-        </Panel>
-      ) : isError ? (
-        <Panel>
-          <ErrorState message={(error as Error)?.message || 'Failed to load email templates.'} onRetry={() => refetch()} />
-        </Panel>
+      <div className="grid items-start gap-5 xl:grid-cols-12">
+        {/* LEFT: Editor (Textual + HTML) */}
+        <div className="xl:col-span-6">
+          <Panel
+            title="Edit Email Template"
+            subtitle={template.updatedAt ? `Last updated ${fmtDateTime(template.updatedAt)}` : undefined}
+            actions={
+              <div className="flex items-center gap-3">
+                <div className="inline-flex rounded-xl border border-[#DCE6F7] bg-[#F4F7FC] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('textual')}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                      editorMode === 'textual' ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#5A6B89] hover:text-[#172B4D]',
+                    )}
+                    data-testid="tab-email-mode-textual"
+                  >
+                    <Type className="h-3.5 w-3.5" />
+                    Textual
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('html')}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                      editorMode === 'html' ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#5A6B89] hover:text-[#172B4D]',
+                    )}
+                    data-testid="tab-email-mode-html"
+                  >
+                    <Code2 className="h-3.5 w-3.5" />
+                    HTML
+                  </button>
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-[12.5px] font-semibold text-[#172B4D]">
+                  <span className="hidden sm:inline">{form.isActive ? 'Active' : 'Inactive'}</span>
+                  <Switch
+                    checked={form.isActive}
+                    onCheckedChange={(v) => setForm((p) => ({ ...p, isActive: v }))}
+                    data-testid="switch-email-template-active"
+                  />
+                </label>
+              </div>
+            }
+            bodyClass="p-5"
+          >
+            <form onSubmit={handleSave} className="space-y-4">
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="email-tpl-name">Template Name</Label>
+                  <Input
+                    id="email-tpl-name"
+                    required
+                    value={form.name}
+                    onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+                    className="h-10 rounded-xl"
+                    data-testid="input-email-tpl-name"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="email-tpl-subject">Email Subject</Label>
+                  <Input
+                    id="email-tpl-subject"
+                    required
+                    value={form.subject}
+                    onChange={(e) => setForm((p) => ({ ...p, subject: e.target.value }))}
+                    placeholder="Verify your DigiQ Clinic Registration — OTP {{otp}}"
+                    className="h-10 rounded-xl"
+                    data-testid="input-email-tpl-subject"
+                  />
+                </div>
+              </div>
+
+              {template.variables.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#DCE6F7] bg-[#F7FAFF] px-3 py-2">
+                  <span className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-[#455E87]">
+                    <Sparkles className="h-3.5 w-3.5 text-[#315CEB]" />
+                    Insert variable:
+                  </span>
+                  {template.variables.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => insertVariable(v)}
+                      title={`Append {{${v}}}`}
+                      className="rounded-lg border border-[#C8DDF8] bg-white px-2 py-0.5 font-mono text-[11.5px] font-medium text-[#172C83] transition-colors hover:bg-[#EAF3FF]"
+                    >
+                      {`{{${v}}}`}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {editorMode === 'textual' ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="email-tpl-text">Email Message (Textual)</Label>
+                    <span className="text-[11px] text-[#718096]">
+                      Put <code className="font-mono text-[#172C83]">{'{{otp}}'}</code> on its own line for the highlight box
+                    </span>
+                  </div>
+                  <Textarea
+                    id="email-tpl-text"
+                    rows={14}
+                    value={form.textBody}
+                    onChange={(e) => handleTextChange(e.target.value)}
+                    placeholder="Write your email copy in plain text…"
+                    className="rounded-xl text-[13.5px] leading-relaxed"
+                    data-testid="textarea-email-tpl-text"
+                  />
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <Label htmlFor="email-tpl-body">HTML Email Source</Label>
+                  <Textarea
+                    id="email-tpl-body"
+                    rows={16}
+                    value={form.htmlBody}
+                    onChange={(e) => handleHtmlChange(e.target.value)}
+                    className="rounded-xl font-mono text-[12px] leading-relaxed"
+                    data-testid="textarea-email-tpl-body"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EEF2FA] pt-4">
+                <span className="flex items-center gap-1.5 text-[12px] text-[#718096]">
+                  <ShieldCheck className="h-4 w-4 text-[#12BFD0]" />
+                  Logged to audit trail on save.
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() =>
+                      onOpenTest({
+                        id: template.id,
+                        name: form.name || template.name,
+                        subject: form.subject,
+                        body: form.htmlBody,
+                      })
+                    }
+                    className="rounded-xl"
+                    data-testid="button-test-email-inline"
+                  >
+                    <Send className="mr-1.5 h-4 w-4" />
+                    Send Test
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={saveMutation.isPending}
+                    className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
+                    data-testid="button-save-email-template"
+                  >
+                    <Save className="mr-1.5 h-4 w-4" />
+                    {saveMutation.isPending ? 'Saving…' : 'Save Template'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </Panel>
+        </div>
+
+        {/* RIGHT: Live Preview */}
+        <div className="xl:col-span-6">
+          <Panel
+            title="Live Email Preview"
+            subtitle="Sample values: Apex Care Clinic · OTP 482916 · 10 min"
+            actions={
+              <div className="inline-flex rounded-lg border border-[#DCE6F7] bg-[#F4F7FC] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewViewport('desktop')}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium',
+                    previewViewport === 'desktop' ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#64748B]',
+                  )}
+                  data-testid="button-preview-desktop"
+                >
+                  <Monitor className="h-3.5 w-3.5" /> Desktop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewViewport('mobile')}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium',
+                    previewViewport === 'mobile' ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#64748B]',
+                  )}
+                  data-testid="button-preview-mobile"
+                >
+                  <Smartphone className="h-3.5 w-3.5" /> Mobile
+                </button>
+              </div>
+            }
+            bodyClass="p-4 space-y-3"
+          >
+            <div className="rounded-xl border border-[#E2EAF6] bg-[#F8FAFE] px-3.5 py-2.5">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#718096]">Subject</div>
+              <div className="truncate text-[13.5px] font-semibold text-[#172B4D]" data-testid="text-preview-subject">
+                {renderedSubject || <span className="italic text-[#94A3B8]">No subject</span>}
+              </div>
+            </div>
+            <div className="flex justify-center rounded-xl border border-[#E2EAF6] bg-[#EEF3FB] p-3">
+              <div
+                data-testid="email-live-preview-canvas"
+                className={cn(
+                  'min-h-[520px] max-h-[600px] overflow-auto rounded-xl border border-[#DCE6F7] bg-[#F4F7FC] shadow-sm transition-all',
+                  previewViewport === 'mobile' ? 'w-[375px]' : 'w-full',
+                )}
+                dangerouslySetInnerHTML={{
+                  __html:
+                    safePreviewHtml ||
+                    '<div style="padding:40px;text-align:center;color:#94A3B8;font-size:13px;">Email preview will appear here…</div>',
+                }}
+              />
+            </div>
+          </Panel>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function EmailTemplatesPage() {
+  const [, setLocation] = useLocation();
+  const [matchedEdit, params] = useRoute('/email-templates/:id');
+  const editingId = matchedEdit ? params?.id : null;
+
+  const { toast } = useToast();
+  const [audienceFilter, setAudienceFilter] = useState<AudienceFilter>('all');
+  const [search, setSearch] = useState('');
+  const [viewMode, setViewMode] = useState<'cards' | 'list'>('cards');
+  const [testDraft, setTestDraft] = useState<{ id: string; name: string; subject: string; body: string } | null>(null);
+  const [testEmail, setTestEmail] = useState('');
+
+  const { data: templates = [], isLoading, isError, error, refetch } = useQuery({
+    queryKey: QUERY_KEY,
+    queryFn: fetchEmailTemplates,
+  });
+
+  const testMutation = useMutation({
+    mutationFn: ({ id, toEmail, subject, body }: { id: string; toEmail: string; subject: string; body: string }) =>
+      sendTestEmailRequest(id, { toEmail, subject, body }),
+    onSuccess: (res) => {
+      toast({
+        title: 'Test email sent',
+        description: res.message || `Delivered to ${testEmail}.`,
+      });
+      setTestDraft(null);
+    },
+    onError: (e: Error) => {
+      toast({ title: 'Test email failed', description: e.message, variant: 'destructive' });
+    },
+  });
+
+  const handleSendTest = (e: FormEvent) => {
+    e.preventDefault();
+    if (!testDraft || !testEmail.trim()) return;
+    testMutation.mutate({
+      id: testDraft.id,
+      toEmail: testEmail.trim(),
+      subject: testDraft.subject,
+      body: testDraft.body,
+    });
+  };
+
+  const counts = useMemo(() => {
+    const c = { all: templates.length, clinic: 0, patient: 0, admin: 0 };
+    for (const t of templates) {
+      c[inferAudience(t)] += 1;
+    }
+    return c;
+  }, [templates]);
+
+  const filteredTemplates = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return templates.filter((t) => {
+      if (audienceFilter !== 'all' && inferAudience(t) !== audienceFilter) return false;
+      if (!q) return true;
+      return (
+        t.name.toLowerCase().includes(q) ||
+        t.templateKey.toLowerCase().includes(q) ||
+        t.subject.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q)
+      );
+    });
+  }, [templates, audienceFilter, search]);
+
+  const editingTemplate = editingId ? templates.find((t) => t.id === editingId) ?? null : null;
+
+  return (
+    <>
+      {editingId ? (
+        isLoading ? (
+          <Panel bodyClass="p-6 space-y-4">
+            <Skeleton className="h-10 w-64 rounded-xl" />
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Skeleton className="h-[460px] w-full rounded-xl" />
+              <Skeleton className="h-[460px] w-full rounded-xl" />
+            </div>
+          </Panel>
+        ) : editingTemplate ? (
+          <EmailTemplateEditorView
+            template={editingTemplate}
+            onBack={() => setLocation('/email-templates')}
+            onOpenTest={(draft) => setTestDraft(draft)}
+          />
+        ) : (
+          <Panel>
+            <EmptyState
+              title="Email template not found"
+              description="The requested email template could not be found."
+            />
+            <div className="flex justify-center pb-6">
+              <Button variant="outline" onClick={() => setLocation('/email-templates')} className="rounded-xl">
+                <ArrowLeft className="mr-1.5 h-4 w-4" />
+                Back to Email Templates
+              </Button>
+            </div>
+          </Panel>
+        )
       ) : (
-        <>
-          {/* Template selector pills */}
-          {templates.length > 0 && (
-            <div className="mb-5 flex flex-wrap items-center gap-2.5">
-              {templates.map((t) => {
-                const selected = activeTemplate?.id === t.id;
+        <div>
+          <PageHeader
+            eyebrow="Communications"
+            title="Email Templates"
+            description="Browse transactional email templates by audience (Clinic, Patient, or Admin), then open any template to edit and preview side by side."
+          />
+
+          {/* Filter & View Bar */}
+          <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-[#E2EAF6] bg-white/85 p-3.5 shadow-[0_8px_24px_-16px_rgba(16,35,93,0.14)] backdrop-blur-sm lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { key: 'all', label: 'All', count: counts.all },
+                  { key: 'clinic', label: 'Clinic', count: counts.clinic },
+                  { key: 'patient', label: 'Patient', count: counts.patient },
+                  { key: 'admin', label: 'Admin', count: counts.admin },
+                ] as { key: AudienceFilter; label: string; count: number }[]
+              ).map((tab) => {
+                const active = audienceFilter === tab.key;
                 return (
                   <button
-                    key={t.id}
+                    key={tab.key}
                     type="button"
-                    onClick={() => setSelectedId(t.id)}
-                    data-testid={`select-email-tpl-${t.templateKey}`}
+                    onClick={() => setAudienceFilter(tab.key)}
+                    data-testid={`filter-email-audience-${tab.key}`}
                     className={cn(
-                      'flex items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-left transition-all',
-                      selected
-                        ? 'border-[#315CEB]/40 bg-white shadow-[0_8px_22px_-12px_rgba(49,92,235,0.35)] ring-1 ring-[#315CEB]/20'
-                        : 'border-[#E2EAF6] bg-white/75 hover:bg-white',
+                      'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[12.5px] font-semibold transition-all',
+                      active
+                        ? 'bg-[#172C83] text-white shadow-sm'
+                        : 'bg-[#F4F7FC] text-[#455E87] hover:bg-[#EAF3FF] hover:text-[#172C83]',
                     )}
                   >
+                    {tab.key !== 'all' && <AudienceIcon role={tab.key} className="h-3.5 w-3.5" />}
+                    <span>{tab.label}</span>
                     <span
                       className={cn(
-                        'grid h-8 w-8 place-items-center rounded-xl',
-                        selected ? 'bg-[#EAF3FF] text-[#315CEB]' : 'bg-[#F4F7FC] text-[#718096]',
+                        'rounded-full px-1.5 py-0.2 font-mono text-[10.5px]',
+                        active ? 'bg-white/20 text-white' : 'bg-white text-[#5A6B89]',
                       )}
                     >
-                      <Mail className="h-4 w-4" />
+                      {tab.count}
                     </span>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-bold text-[#172B4D]">{t.name}</span>
-                        <StatusPill tone={t.isActive ? 'success' : 'expired'}>
-                          {t.isActive ? 'Active' : 'Inactive'}
-                        </StatusPill>
-                      </div>
-                      <div className="font-mono text-[11px] text-[#718096]">{t.templateKey}</div>
-                    </div>
                   </button>
                 );
               })}
             </div>
-          )}
 
-          {activeTemplate && (
-            <div className="grid items-start gap-5 xl:grid-cols-12">
-              {/* LEFT: Editor (Textual + HTML) */}
-              <div className="xl:col-span-6">
-                <Panel
-                  title="Edit Email Template"
-                  subtitle={activeTemplate.updatedAt ? `Last updated ${fmtDateTime(activeTemplate.updatedAt)}` : undefined}
-                  actions={
-                    <div className="flex items-center gap-3">
-                      <div className="inline-flex rounded-xl border border-[#DCE6F7] bg-[#F4F7FC] p-0.5">
-                        <button
-                          type="button"
-                          onClick={() => switchMode('textual')}
-                          className={cn(
-                            'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
-                            editorMode === 'textual' ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#5A6B89] hover:text-[#172B4D]',
-                          )}
-                          data-testid="tab-email-mode-textual"
-                        >
-                          <Type className="h-3.5 w-3.5" />
-                          Textual
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => switchMode('html')}
-                          className={cn(
-                            'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
-                            editorMode === 'html' ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#5A6B89] hover:text-[#172B4D]',
-                          )}
-                          data-testid="tab-email-mode-html"
-                        >
-                          <Code2 className="h-3.5 w-3.5" />
-                          HTML
-                        </button>
-                      </div>
-                      <label className="flex cursor-pointer items-center gap-2 text-[12.5px] font-semibold text-[#172B4D]">
-                        <span className="hidden sm:inline">{form.isActive ? 'Active' : 'Inactive'}</span>
-                        <Switch
-                          checked={form.isActive}
-                          onCheckedChange={(v) => setForm((p) => ({ ...p, isActive: v }))}
-                          data-testid="switch-email-template-active"
-                        />
-                      </label>
-                    </div>
-                  }
-                  bodyClass="p-5"
-                >
-                  <form onSubmit={handleSave} className="space-y-4">
-                    <div className="grid gap-3.5 sm:grid-cols-2">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="email-tpl-name">Template Name</Label>
-                        <Input
-                          id="email-tpl-name"
-                          required
-                          value={form.name}
-                          onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                          className="h-10 rounded-xl"
-                          data-testid="input-email-tpl-name"
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="email-tpl-subject">Email Subject</Label>
-                        <Input
-                          id="email-tpl-subject"
-                          required
-                          value={form.subject}
-                          onChange={(e) => setForm((p) => ({ ...p, subject: e.target.value }))}
-                          placeholder="Verify your DigiQ Clinic Registration — OTP {{otp}}"
-                          className="h-10 rounded-xl"
-                          data-testid="input-email-tpl-subject"
-                        />
-                      </div>
-                    </div>
-
-                    {activeTemplate.variables.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#DCE6F7] bg-[#F7FAFF] px-3 py-2">
-                        <span className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-[#455E87]">
-                          <Sparkles className="h-3.5 w-3.5 text-[#315CEB]" />
-                          Insert variable:
-                        </span>
-                        {activeTemplate.variables.map((v) => (
-                          <button
-                            key={v}
-                            type="button"
-                            onClick={() => insertVariable(v)}
-                            title={`Append {{${v}}}`}
-                            className="rounded-lg border border-[#C8DDF8] bg-white px-2 py-0.5 font-mono text-[11.5px] font-medium text-[#172C83] transition-colors hover:bg-[#EAF3FF]"
-                          >
-                            {`{{${v}}}`}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {editorMode === 'textual' ? (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <Label htmlFor="email-tpl-text">Email Message (Textual)</Label>
-                          <span className="text-[11px] text-[#718096]">
-                            Put <code className="font-mono text-[#172C83]">{'{{otp}}'}</code> on its own line for the highlight box
-                          </span>
-                        </div>
-                        <Textarea
-                          id="email-tpl-text"
-                          rows={14}
-                          value={form.textBody}
-                          onChange={(e) => handleTextChange(e.target.value)}
-                          placeholder="Write your email copy in plain text…"
-                          className="rounded-xl text-[13.5px] leading-relaxed"
-                          data-testid="textarea-email-tpl-text"
-                        />
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        <Label htmlFor="email-tpl-body">HTML Email Source</Label>
-                        <Textarea
-                          id="email-tpl-body"
-                          rows={16}
-                          value={form.htmlBody}
-                          onChange={(e) => handleHtmlChange(e.target.value)}
-                          className="rounded-xl font-mono text-[12px] leading-relaxed"
-                          data-testid="textarea-email-tpl-body"
-                        />
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EEF2FA] pt-4">
-                      <span className="flex items-center gap-1.5 text-[12px] text-[#718096]">
-                        <ShieldCheck className="h-4 w-4 text-[#12BFD0]" />
-                        Logged to audit trail on save.
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => setTestModalOpen(true)}
-                          className="rounded-xl"
-                          data-testid="button-test-email-inline"
-                        >
-                          <Send className="mr-1.5 h-4 w-4" />
-                          Send Test
-                        </Button>
-                        <Button
-                          type="submit"
-                          disabled={saveMutation.isPending}
-                          className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
-                          data-testid="button-save-email-template"
-                        >
-                          <Save className="mr-1.5 h-4 w-4" />
-                          {saveMutation.isPending ? 'Saving…' : 'Save Template'}
-                        </Button>
-                      </div>
-                    </div>
-                  </form>
-                </Panel>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative min-w-[220px] flex-1 sm:w-64 sm:flex-none">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search templates or subjects…"
+                  className="h-9 rounded-xl pl-9 text-[13px]"
+                  data-testid="input-search-email-templates"
+                />
               </div>
 
-              {/* RIGHT: Live Preview */}
-              <div className="xl:col-span-6">
-                <Panel
-                  title="Live Email Preview"
-                  subtitle="Sample values: Apex Care Clinic · OTP 482916 · 10 min"
-                  actions={
-                    <div className="inline-flex rounded-lg border border-[#DCE6F7] bg-[#F4F7FC] p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewViewport('desktop')}
-                        className={cn(
-                          'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium',
-                          previewViewport === 'desktop' ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#64748B]',
-                        )}
-                        data-testid="button-preview-desktop"
-                      >
-                        <Monitor className="h-3.5 w-3.5" /> Desktop
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewViewport('mobile')}
-                        className={cn(
-                          'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium',
-                          previewViewport === 'mobile' ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#64748B]',
-                        )}
-                        data-testid="button-preview-mobile"
-                      >
-                        <Smartphone className="h-3.5 w-3.5" /> Mobile
-                      </button>
-                    </div>
-                  }
-                  bodyClass="p-4 space-y-3"
+              <div className="inline-flex rounded-xl border border-[#DCE6F7] bg-[#F4F7FC] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('cards')}
+                  aria-label="Cards view"
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all',
+                    viewMode === 'cards' ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#64748B]',
+                  )}
+                  data-testid="button-view-email-cards"
                 >
-                  <div className="rounded-xl border border-[#E2EAF6] bg-[#F8FAFE] px-3.5 py-2.5">
-                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#718096]">Subject</div>
-                    <div className="truncate text-[13.5px] font-semibold text-[#172B4D]" data-testid="text-preview-subject">
-                      {renderedSubject || <span className="italic text-[#94A3B8]">No subject</span>}
-                    </div>
-                  </div>
-                  <div className="flex justify-center rounded-xl border border-[#E2EAF6] bg-[#EEF3FB] p-3">
-                    <div
-                      data-testid="email-live-preview-canvas"
-                      className={cn(
-                        'min-h-[520px] max-h-[600px] overflow-auto rounded-xl border border-[#DCE6F7] bg-[#F4F7FC] shadow-sm transition-all',
-                        previewViewport === 'mobile' ? 'w-[375px]' : 'w-full',
-                      )}
-                      dangerouslySetInnerHTML={{
-                        __html:
-                          safePreviewHtml ||
-                          '<div style="padding:40px;text-align:center;color:#94A3B8;font-size:13px;">Email preview will appear here…</div>',
-                      }}
-                    />
-                  </div>
-                </Panel>
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  Cards
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  aria-label="List view"
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all',
+                    viewMode === 'list' ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#64748B]',
+                  )}
+                  data-testid="button-view-email-list"
+                >
+                  <List className="h-3.5 w-3.5" />
+                  List
+                </button>
               </div>
             </div>
+          </div>
+
+          {isLoading ? (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <Skeleton className="h-60 w-full rounded-2xl" />
+              <Skeleton className="h-60 w-full rounded-2xl" />
+            </div>
+          ) : isError ? (
+            <Panel>
+              <ErrorState message={(error as Error)?.message || 'Failed to load email templates.'} onRetry={() => refetch()} />
+            </Panel>
+          ) : filteredTemplates.length === 0 ? (
+            <Panel>
+              <EmptyState
+                title="No email templates match"
+                description={
+                  audienceFilter !== 'all'
+                    ? `No ${audienceFilter} email templates have been added yet.`
+                    : 'Try clearing your search filter.'
+                }
+              />
+            </Panel>
+          ) : viewMode === 'cards' ? (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" data-testid="grid-email-template-cards">
+              {filteredTemplates.map((t) => {
+                const role = inferAudience(t);
+                return (
+                  <div
+                    key={t.id}
+                    className="glass-card rise group flex flex-col justify-between overflow-hidden rounded-2xl border border-[#E2EAF6] bg-white p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-[#315CEB]/35 hover:shadow-[0_14px_32px_-16px_rgba(23,44,131,0.28)]"
+                    data-testid={`card-email-tpl-${t.templateKey}`}
+                  >
+                    <div>
+                      <div className="mb-3 flex items-start justify-between gap-2">
+                        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#EAF3FF] text-[#315CEB]">
+                          <Mail className="h-5 w-5" />
+                        </span>
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <StatusPill tone={audienceTone(role)} dot={false}>
+                            <AudienceIcon role={role} />
+                            {role}
+                          </StatusPill>
+                          <StatusPill tone={t.isActive ? 'success' : 'expired'}>
+                            {t.isActive ? 'Active' : 'Inactive'}
+                          </StatusPill>
+                        </div>
+                      </div>
+
+                      <h3 className="text-[15.5px] font-bold text-[#172B4D]">{t.name}</h3>
+                      <div className="mt-0.5 font-mono text-[11px] text-[#718096]">{t.templateKey}</div>
+
+                      {t.description && (
+                        <p className="mt-2 line-clamp-2 text-[12.5px] leading-relaxed text-[#5A6B89]">
+                          {t.description}
+                        </p>
+                      )}
+
+                      <div className="mt-3 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3 py-2">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#718096]">Subject</div>
+                        <div className="mt-0.5 truncate text-[12.5px] font-medium text-[#172B4D]">{t.subject}</div>
+                      </div>
+
+                      {t.variables.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-1">
+                          {t.variables.slice(0, 4).map((v) => (
+                            <span
+                              key={v}
+                              className="rounded-md bg-[#F0F6FF] px-1.5 py-0.5 font-mono text-[10.5px] text-[#315CEB]"
+                            >
+                              {`{{${v}}}`}
+                            </span>
+                          ))}
+                          {t.variables.length > 4 && (
+                            <span className="rounded-md bg-[#F4F7FC] px-1.5 py-0.5 text-[10.5px] text-[#718096]">
+                              +{t.variables.length - 4}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#EEF2FA] pt-3.5">
+                      <span className="text-[11px] text-[#718096]">
+                        {t.updatedAt ? `Updated ${fmtDateTime(t.updatedAt)}` : 'Default template'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setTestDraft({
+                              id: t.id,
+                              name: t.name,
+                              subject: t.subject,
+                              body: t.body,
+                            })
+                          }
+                          className="h-8 rounded-lg px-2.5 text-xs"
+                          data-testid={`button-test-email-${t.templateKey}`}
+                        >
+                          <Send className="mr-1 h-3.5 w-3.5" />
+                          Test
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => setLocation(`/email-templates/${t.id}`)}
+                          className="h-8 rounded-lg bg-[#172C83] px-3 text-xs hover:bg-[#10235D]"
+                          data-testid={`button-edit-email-${t.templateKey}`}
+                        >
+                          <Pencil className="mr-1 h-3.5 w-3.5" />
+                          Edit & Preview
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid gap-3" data-testid="list-email-templates">
+              {filteredTemplates.map((t) => {
+                const role = inferAudience(t);
+                return (
+                  <Panel key={t.id} bodyClass="p-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#EAF3FF] text-[#315CEB]">
+                          <Mail className="h-5 w-5" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-[14.5px] font-bold text-[#172B4D]">{t.name}</h3>
+                            <StatusPill tone={audienceTone(role)} dot={false}>
+                              <AudienceIcon role={role} />
+                              {role}
+                            </StatusPill>
+                            <StatusPill tone={t.isActive ? 'success' : 'expired'}>
+                              {t.isActive ? 'Active' : 'Inactive'}
+                            </StatusPill>
+                            <span className="rounded-md bg-[#F4F7FC] px-2 py-0.5 font-mono text-[11px] text-[#5A6B89]">
+                              {t.templateKey}
+                            </span>
+                          </div>
+                          <div className="mt-1 truncate text-[12.5px] text-[#5A6B89]">
+                            <strong className="font-semibold text-[#172B4D]">Subject:</strong> {t.subject}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setTestDraft({ id: t.id, name: t.name, subject: t.subject, body: t.body })
+                          }
+                          className="h-8 rounded-lg text-xs"
+                        >
+                          <Send className="mr-1 h-3.5 w-3.5" />
+                          Test
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => setLocation(`/email-templates/${t.id}`)}
+                          className="h-8 rounded-lg bg-[#172C83] text-xs hover:bg-[#10235D]"
+                        >
+                          <Pencil className="mr-1 h-3.5 w-3.5" />
+                          Edit & Preview
+                        </Button>
+                      </div>
+                    </div>
+                  </Panel>
+                );
+              })}
+            </div>
           )}
-        </>
+        </div>
       )}
 
       {/* Send Test Email Dialog */}
-      <Dialog open={testModalOpen} onOpenChange={setTestModalOpen}>
+      <Dialog open={Boolean(testDraft)} onOpenChange={(o) => !o && setTestDraft(null)}>
         <DialogContent className="rounded-2xl sm:max-w-md">
           <DialogHeader>
             <div className="mb-2 grid h-11 w-11 place-items-center rounded-2xl bg-[#EAF3FF] text-[#315CEB]">
@@ -633,7 +952,7 @@ export default function EmailTemplatesPage() {
             </div>
             <DialogTitle className="text-[#172B4D]">Send Test Email</DialogTitle>
             <DialogDescription>
-              Sends the current template draft with sample OTP data (482916) using your configured SMTP settings.
+              Sends {testDraft?.name || 'this template'} with sample data (OTP 482916) using your configured SMTP settings.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSendTest} className="space-y-4">
@@ -652,10 +971,10 @@ export default function EmailTemplatesPage() {
             </div>
             <div className="flex items-start gap-2 rounded-xl bg-[#F4F7FC] px-3 py-2.5 text-[12px] text-[#5A6B89]">
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#12BFD0]" />
-              <span>Uses your saved SMTP relay from Communication Settings.</span>
+              <span>Uses your saved SMTP relay from Communication Settings and records the attempt in Communication Logs.</span>
             </div>
             <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="outline" onClick={() => setTestModalOpen(false)} className="rounded-xl">
+              <Button type="button" variant="outline" onClick={() => setTestDraft(null)} className="rounded-xl">
                 Cancel
               </Button>
               <Button
@@ -671,6 +990,6 @@ export default function EmailTemplatesPage() {
           </form>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }
