@@ -4,7 +4,7 @@ import {
   Mail, MessageSquareText, Search, RotateCw, X, Eye, CheckCircle2, XCircle, Clock,
   Building2, User, ShieldCheck, ChevronLeft, ChevronRight,
 } from 'lucide-react';
-import { PageHeader, Panel, StatCard, StatusPill, ErrorState, EmptyState, TableRowsSkeleton } from '@/components/kit';
+import { PageHeader, Panel, StatCard, StatusPill, ErrorState, EmptyState, TableSkeleton } from '@/components/kit';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -304,13 +304,13 @@ export default function CommunicationLogsPage() {
         subtitle={`Showing ${data?.items.length ?? 0} of ${total} matching records`}
       >
         {isLoading ? (
-          <TableRowsSkeleton rows={6} />
+          <TableSkeleton rows={6} cols={8} />
         ) : isError ? (
           <ErrorState message={(error as Error)?.message || 'Failed to load logs.'} onRetry={() => refetch()} />
         ) : !data || data.items.length === 0 ? (
           <EmptyState
             title="No communication logs found"
-            body={hasFilters ? 'Try clearing or widening your filters to see more results.' : 'SMS and Email messages sent from DigiQ will appear here automatically.'}
+            description={hasFilters ? 'Try clearing or widening your filters to see more results.' : 'SMS and Email messages sent from DigiQ will appear here automatically.'}
           />
         ) : (
           <>
