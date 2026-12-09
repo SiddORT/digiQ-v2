@@ -770,6 +770,203 @@ def test_doctor_opd_summary_analytics_and_csv_export():
     assert "Pending Invite Clinic" not in csv_text
 
 
+def test_doctor_opd_summary_slot_breakdown_morning_vs_evening():
+    from datetime import datetime, timezone
+
+    c1 = _seed_clinic("+919999600021", "Sunrise Heart Clinic", "sunrise-slot-analytics-test")
+    c2 = _seed_clinic("+919999600022", "Metro Care Hospital", "metro-slot-analytics-test")
+    c3 = _seed_clinic("+919999600023", "Unaccepted Clinic", "unaccepted-slot-analytics-test")
+
+    today = today_ist()
+    doc_phone = "+919888600021"
+
+    db = SessionLocal()
+    try:
+        acct = DoctorAccount(
+            phone=doc_phone,
+            full_name="Dr. Arjun Nair",
+            email="arjun@test.digiq.in",
+            password_hash=hash_password(STRONG_PW),
+            status="active",
+        )
+        db.add(acct)
+        db.flush()
+
+        cd1 = ClinicDoctor(
+            clinic_id=c1.id,
+            doctor_account_id=acct.id,
+            portal_link_status="accepted",
+            full_name="Dr. Arjun Nair",
+            specialization="Cardiology",
+            phone=doc_phone,
+            avg_consultation_minutes=15,
+            status="active",
+        )
+        cd2 = ClinicDoctor(
+            clinic_id=c2.id,
+            doctor_account_id=acct.id,
+            portal_link_status="accepted",
+            full_name="Dr. Arjun Nair",
+            specialization="Cardiology",
+            phone=doc_phone,
+            avg_consultation_minutes=20,
+            status="active",
+        )
+        cd3_pending = ClinicDoctor(
+            clinic_id=c3.id,
+            doctor_account_id=acct.id,
+            portal_link_status="pending_acceptance",
+            full_name="Dr. Arjun Nair",
+            specialization="Cardiology",
+            phone=doc_phone,
+            avg_consultation_minutes=15,
+            status="active",
+        )
+        other_doc = ClinicDoctor(
+            clinic_id=c1.id,
+            portal_link_status="not_invited",
+            full_name="Dr. Unrelated",
+            specialization="ENT",
+            phone="+919888600088",
+            avg_consultation_minutes=10,
+            status="active",
+        )
+        db.add_all([cd1, cd2, cd3_pending, other_doc])
+        db.flush()
+
+        t0 = datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc)
+
+        def make_slot_booking(
+            doc: ClinicDoctor,
+            b_date: date,
+            token_no: int,
+            phone: str,
+            status: str,
+            start_time: str,
+            end_time: str,
+            slot_label: str | None,
+            dur_mins: int | None = None,
+        ) -> QueueBooking:
+            started = t0 if dur_mins is not None else None
+            completed = (t0 + timedelta(minutes=dur_mins)) if dur_mins is not None else None
+            return QueueBooking(
+                clinic_id=doc.clinic_id,
+                doctor_id=doc.id,
+                booking_date=b_date,
+                slot_start_time=start_time,
+                slot_end_time=end_time,
+                slot_label=slot_label,
+                token_number=token_no,
+                token_code=f"S-{token_no:03d}",
+                queue_position=token_no,
+                booking_source="qr_guest",
+                patient_name=f"Patient {token_no}",
+                patient_phone=phone,
+                avg_consultation_minutes=doc.avg_consultation_minutes or 15,
+                tentative_time=start_time,
+                recommended_arrival_time=start_time,
+                status=status,
+                consultation_started_at=started,
+                completed_at=completed,
+            )
+
+        bookings = [
+            # Clinic 1 Morning OPD (09:00 - 12:00): 2 completed (12m, 14m -> avg 13.0m vs 15.0m config -> -2.0m), 1 no_show
+            make_slot_booking(cd1, today - timedelta(days=1), 1, "+919111111101", "completed", "09:00", "12:00", "Morning OPD", 12),
+            make_slot_booking(cd1, today - timedelta(days=1), 2, "+919111111102", "completed", "09:00", "12:00", "Morning OPD", 14),
+            make_slot_booking(cd1, today, 1, "+919111111103", "no_show", "09:00", "12:00", "Morning OPD"),
+            # Clinic 1 Evening OPD (17:00 - 20:00): 1 completed (21m vs 15m config -> +6.0m), 1 cancelled, 1 missed -> 33.3% completion, 66.7% dropoff
+            make_slot_booking(cd1, today, 1, "+919111111104", "completed", "17:00", "20:00", "Evening OPD", 21),
+            make_slot_booking(cd1, today, 2, "+919111111105", "cancelled", "17:00", "20:00", "Evening OPD"),
+            make_slot_booking(cd1, today, 3, "+919111111106", "missed", "17:00", "20:00", "Evening OPD"),
+            # Clinic 2 Evening slot with None label -> inferred "Evening OPD"
+            make_slot_booking(cd2, today, 1, "+919111111107", "completed", "18:00", "21:00", None, 20),
+            # Out-of-range historical booking -> excluded from last_7_days slotBreakdown
+            make_slot_booking(cd1, today - timedelta(days=20), 1, "+919111111108", "completed", "09:00", "12:00", "Morning OPD", 30),
+            # Unaccepted clinic & unrelated doctor -> MUST be excluded
+            make_slot_booking(cd3_pending, today, 1, "+919111111109", "completed", "09:00", "12:00", "Pending Slot", 10),
+            make_slot_booking(other_doc, today, 1, "+919111111110", "completed", "09:00", "12:00", "Other Doc Slot", 10),
+        ]
+        db.add_all(bookings)
+        db.commit()
+
+        cd1_id = str(cd1.id)
+        cd2_id = str(cd2.id)
+    finally:
+        db.close()
+
+    client = TestClient(app)
+    login_res = client.post(
+        "/api/doctor-auth/login",
+        json={"phone": doc_phone, "password": STRONG_PW, "rememberMe": False},
+    )
+    assert login_res.status_code == 200, login_res.text
+
+    # All accepted clinics (last_7_days)
+    res = client.get("/api/doctor-portal/analytics/opd-summary?preset=last_7_days")
+    assert res.status_code == 200, res.text
+    slots = res.json()["slotBreakdown"]
+    assert len(slots) == 3
+
+    # Sorted by clinicName, slotStartTime -> Metro Care Hospital (18:00), Sunrise Heart Clinic (09:00), Sunrise Heart Clinic (17:00)
+    metro_eve, sunrise_morn, sunrise_eve = slots
+
+    assert metro_eve["clinicDoctorId"] == cd2_id
+    assert metro_eve["clinicName"] == "Metro Care Hospital"
+    assert metro_eve["slotLabel"] == "Evening OPD"
+    assert metro_eve["sessionPeriod"] == "evening"
+    assert metro_eve["timeWindow"] == "18:00 - 21:00"
+    assert metro_eve["totalBookings"] == 1
+    assert metro_eve["completionRatePct"] == 100.0
+    assert metro_eve["dropoffRatePct"] == 0.0
+    assert metro_eve["configuredSlotMinutes"] == 20.0
+    assert metro_eve["avgActualConsultationMinutes"] == 20.0
+    assert metro_eve["paceDeltaMinutes"] == 0.0
+
+    assert sunrise_morn["clinicDoctorId"] == cd1_id
+    assert sunrise_morn["slotLabel"] == "Morning OPD"
+    assert sunrise_morn["sessionPeriod"] == "morning"
+    assert sunrise_morn["totalBookings"] == 3
+    assert sunrise_morn["completed"] == 2
+    assert sunrise_morn["noShow"] == 1
+    assert sunrise_morn["dropoffCount"] == 1
+    assert sunrise_morn["completionRatePct"] == 66.7
+    assert sunrise_morn["dropoffRatePct"] == 33.3
+    assert sunrise_morn["configuredSlotMinutes"] == 15.0
+    assert sunrise_morn["avgActualConsultationMinutes"] == 13.0
+    assert sunrise_morn["measuredConsultations"] == 2
+    assert sunrise_morn["paceDeltaMinutes"] == -2.0
+
+    assert sunrise_eve["clinicDoctorId"] == cd1_id
+    assert sunrise_eve["slotLabel"] == "Evening OPD"
+    assert sunrise_eve["sessionPeriod"] == "evening"
+    assert sunrise_eve["totalBookings"] == 3
+    assert sunrise_eve["completed"] == 1
+    assert sunrise_eve["cancelled"] == 1
+    assert sunrise_eve["missed"] == 1
+    assert sunrise_eve["dropoffCount"] == 2
+    assert sunrise_eve["completionRatePct"] == 33.3
+    assert sunrise_eve["dropoffRatePct"] == 66.7
+    assert sunrise_eve["configuredSlotMinutes"] == 15.0
+    assert sunrise_eve["avgActualConsultationMinutes"] == 21.0
+    assert sunrise_eve["paceDeltaMinutes"] == 6.0
+
+    # Ensure unaccepted clinic & other doctor slots are absent
+    slot_labels = {s["slotLabel"] for s in slots}
+    assert "Pending Slot" not in slot_labels
+    assert "Other Doc Slot" not in slot_labels
+
+    # Single clinic filter narrows slotBreakdown strictly to cd1
+    res_c1 = client.get(
+        f"/api/doctor-portal/analytics/opd-summary?preset=last_7_days&clinicDoctorId={cd1_id}"
+    )
+    assert res_c1.status_code == 200, res_c1.text
+    c1_slots = res_c1.json()["slotBreakdown"]
+    assert len(c1_slots) == 2
+    assert all(s["clinicDoctorId"] == cd1_id for s in c1_slots)
+    assert [s["slotLabel"] for s in c1_slots] == ["Morning OPD", "Evening OPD"]
+
+
 def test_doctor_password_reset_sends_same_otp_via_sms_and_email(monkeypatch):
     from sqlalchemy import select
     from app.models import CommunicationTemplate
@@ -997,4 +1194,5 @@ def test_doctor_password_reset_falls_back_to_clinic_doctor_email_and_sms_only(mo
                 email_tpl.is_active = orig_email_active
             db.execute(delete(CommunicationLog).where(CommunicationLog.recipient == linked_email))
             db.commit()
+
 

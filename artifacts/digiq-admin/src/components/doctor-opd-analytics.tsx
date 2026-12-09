@@ -9,7 +9,10 @@ import {
   Download,
   Filter,
   Loader2,
+  Moon,
   Repeat,
+  Sun,
+  Sunset,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -115,6 +118,49 @@ function isoDateDaysAgo(daysAgo: number): string {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
+
+function formatSlotTime(hhmm: string): string {
+  const match = /^(\d{1,2}):(\d{2})/.exec((hhmm || '').trim());
+  if (!match) return hhmm || '';
+  const hour24 = Number(match[1]);
+  const mins = match[2];
+  if (Number.isNaN(hour24) || hour24 < 0 || hour24 > 23) return hhmm;
+  const period = hour24 >= 12 ? 'PM' : 'AM';
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${hour12}:${mins} ${period}`;
+}
+
+function formatSlotWindow(start: string, end: string, fallback: string): string {
+  if (start && end) {
+    return `${formatSlotTime(start)} – ${formatSlotTime(end)}`;
+  }
+  return fallback || '—';
+}
+
+const SESSION_PERIOD_META: Record<
+  'morning' | 'afternoon' | 'evening',
+  {
+    label: string;
+    badgeClass: string;
+    Icon: typeof Sun;
+  }
+> = {
+  morning: {
+    label: 'Morning',
+    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+    Icon: Sun,
+  },
+  afternoon: {
+    label: 'Afternoon',
+    badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
+    Icon: Sunset,
+  },
+  evening: {
+    label: 'Evening',
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    Icon: Moon,
+  },
+};
 
 export function DoctorOpdAnalytics({
   clinics,
@@ -233,6 +279,76 @@ export function DoctorOpdAnalytics({
   );
   const outcomes = data?.outcomes ?? [];
   const breakdown = data?.clinicBreakdown ?? [];
+  const slotBreakdown = data?.slotBreakdown ?? [];
+
+  const periodComparison = useMemo(() => {
+    const groups: Record<
+      'morning' | 'afternoon' | 'evening',
+      {
+        period: 'morning' | 'afternoon' | 'evening';
+        bookings: number;
+        completed: number;
+        dropoff: number;
+        weightedActualSum: number;
+        measuredCount: number;
+        weightedConfigSum: number;
+      }
+    > = {
+      morning: {
+        period: 'morning',
+        bookings: 0,
+        completed: 0,
+        dropoff: 0,
+        weightedActualSum: 0,
+        measuredCount: 0,
+        weightedConfigSum: 0,
+      },
+      afternoon: {
+        period: 'afternoon',
+        bookings: 0,
+        completed: 0,
+        dropoff: 0,
+        weightedActualSum: 0,
+        measuredCount: 0,
+        weightedConfigSum: 0,
+      },
+      evening: {
+        period: 'evening',
+        bookings: 0,
+        completed: 0,
+        dropoff: 0,
+        weightedActualSum: 0,
+        measuredCount: 0,
+        weightedConfigSum: 0,
+      },
+    };
+    for (const row of slotBreakdown) {
+      const g = groups[row.sessionPeriod];
+      if (!g) continue;
+      g.bookings += row.totalBookings;
+      g.completed += row.completed;
+      g.dropoff += row.dropoffCount;
+      g.weightedConfigSum += row.configuredSlotMinutes * row.totalBookings;
+      if (row.avgActualConsultationMinutes != null && row.measuredConsultations > 0) {
+        g.weightedActualSum += row.avgActualConsultationMinutes * row.measuredConsultations;
+        g.measuredCount += row.measuredConsultations;
+      }
+    }
+    return (['morning', 'afternoon', 'evening'] as const)
+      .map((p) => groups[p])
+      .filter((g) => g.bookings > 0)
+      .map((g) => ({
+        period: g.period,
+        bookings: g.bookings,
+        completionRatePct: Math.round((g.completed / g.bookings) * 1000) / 10,
+        dropoffRatePct: Math.round((g.dropoff / g.bookings) * 1000) / 10,
+        configuredAvg: Math.round((g.weightedConfigSum / g.bookings) * 10) / 10,
+        actualAvg:
+          g.measuredCount > 0
+            ? Math.round((g.weightedActualSum / g.measuredCount) * 10) / 10
+            : null,
+      }));
+  }, [slotBreakdown]);
 
   const clinicOptions = data?.clinics?.length
     ? data.clinics
@@ -671,6 +787,183 @@ export function DoctorOpdAnalytics({
               </div>
             </Panel>
           </div>
+
+          {/* Slot Performance (Morning vs. Evening OPD) */}
+          <Panel
+            title="Slot Performance"
+            subtitle="Compare morning vs. evening OPD sessions across bookings, completion, drop-offs, and actual vs. configured consultation pace."
+            actions={
+              !loading && (
+                <span className="text-xs font-semibold text-[#64748B]">
+                  {slotBreakdown.length} slot{slotBreakdown.length === 1 ? '' : 's'}
+                </span>
+              )
+            }
+          >
+            {loading ? (
+              <div className="space-y-3 p-5">
+                <Skeleton className="h-10 w-full rounded-lg" />
+                <Skeleton className="h-10 w-full rounded-lg" />
+              </div>
+            ) : slotBreakdown.length === 0 ? (
+              <EmptyState
+                icon={<Clock className="h-5 w-5" />}
+                title="No slot activity in this date range"
+                description="Session-level metrics will appear here once OPD tokens are booked in the selected window."
+              />
+            ) : (
+              <div className="space-y-4">
+                {periodComparison.length > 1 && (
+                  <div
+                    className="grid gap-3 border-b border-[#EEF2FA] bg-[#F8FAFE]/60 p-4 sm:grid-cols-2 lg:grid-cols-3"
+                    data-testid="slot-period-comparison"
+                  >
+                    {periodComparison.map((item) => {
+                      const meta = SESSION_PERIOD_META[item.period];
+                      const PeriodIcon = meta.Icon;
+                      return (
+                        <div
+                          key={item.period}
+                          className="rounded-xl border border-[#E6ECF7] bg-white px-3.5 py-3 shadow-2xs"
+                          data-testid={`card-period-${item.period}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
+                            >
+                              <PeriodIcon className="h-3.5 w-3.5" />
+                              {meta.label} OPD
+                            </span>
+                            <span className="font-mono text-xs font-bold text-[#172B4D]">
+                              {item.bookings} token{item.bookings === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                          <div className="mt-2.5 grid grid-cols-3 gap-2 text-[11px]">
+                            <div>
+                              <div className="text-[#64748B]">Completed</div>
+                              <div className="font-mono font-bold text-emerald-700">
+                                {item.completionRatePct}%
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[#64748B]">Drop-off</div>
+                              <div className="font-mono font-bold text-rose-600">
+                                {item.dropoffRatePct}%
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[#64748B]">Pace</div>
+                              <div className="font-mono font-bold text-[#172B4D]">
+                                {item.actualAvg != null ? `${item.actualAvg}m` : '—'}
+                                <span className="font-normal text-[#64748B]">
+                                  /{item.configuredAvg}m
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="overflow-x-auto" data-testid="table-opd-slot-breakdown">
+                  <table className="w-full min-w-[760px] border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#E6ECF7] bg-[#F8FAFE]">
+                        <th className={th}>Clinic &amp; OPD Slot</th>
+                        <th className={th}>Bookings</th>
+                        <th className={th}>Completion Rate</th>
+                        <th className={th}>Drop-off Rate</th>
+                        <th className={th}>Pace (Actual / Configured)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EEF2FA]">
+                      {slotBreakdown.map((row) => {
+                        const meta = SESSION_PERIOD_META[row.sessionPeriod];
+                        const PeriodIcon = meta.Icon;
+                        return (
+                          <tr
+                            key={row.slotKey}
+                            className="transition-colors hover:bg-[#F8FAFE]/70"
+                            data-testid={`row-analytics-slot-${row.slotKey}`}
+                          >
+                            <td className={td}>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-[#172B4D]">{row.slotLabel}</span>
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${meta.badgeClass}`}
+                                >
+                                  <PeriodIcon className="h-3 w-3" />
+                                  {formatSlotWindow(row.slotStartTime, row.slotEndTime, row.timeWindow)}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[#64748B]">
+                                {row.clinicName}
+                                {row.clinicCity ? ` · ${row.clinicCity}` : ''}
+                              </div>
+                            </td>
+                            <td className={`${td} font-mono font-semibold text-[#172B4D]`}>
+                              {row.totalBookings}
+                            </td>
+                            <td className={td}>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-semibold text-emerald-700">
+                                  {row.completed}
+                                </span>
+                                <StatusPill tone="active" dot={false}>
+                                  {row.completionRatePct}%
+                                </StatusPill>
+                              </div>
+                            </td>
+                            <td className={td}>
+                              <div className="font-mono text-xs font-semibold text-[#172B4D]">
+                                {row.dropoffCount}{' '}
+                                <span className="text-[#64748B]">({row.dropoffRatePct}%)</span>
+                              </div>
+                              <div className="text-[11px] text-[#64748B]">
+                                {row.cancelled} cancel · {row.noShow} no-show · {row.missed} missed
+                              </div>
+                            </td>
+                            <td className={td}>
+                              <div className="font-mono text-xs font-semibold text-[#172B4D]">
+                                {row.avgActualConsultationMinutes != null
+                                  ? `${row.avgActualConsultationMinutes} min`
+                                  : '—'}{' '}
+                                <span className="font-normal text-[#64748B]">
+                                  / {row.configuredSlotMinutes} min
+                                </span>
+                              </div>
+                              {row.paceDeltaMinutes != null ? (
+                                <div
+                                  className={`text-[11px] font-medium ${
+                                    row.paceDeltaMinutes > 0
+                                      ? 'text-rose-600'
+                                      : row.paceDeltaMinutes < 0
+                                        ? 'text-emerald-700'
+                                        : 'text-[#64748B]'
+                                  }`}
+                                >
+                                  {row.paceDeltaMinutes === 0
+                                    ? 'On target'
+                                    : row.paceDeltaMinutes > 0
+                                      ? `+${row.paceDeltaMinutes}m slower`
+                                      : `${Math.abs(row.paceDeltaMinutes)}m faster`}{' '}
+                                  · {row.measuredConsultations} timed
+                                </div>
+                              ) : (
+                                <div className="text-[11px] text-[#64748B]">No timed consultations</div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </Panel>
 
           {/* Clinic Breakdown Table */}
           <Panel

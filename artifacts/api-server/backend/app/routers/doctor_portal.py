@@ -1189,6 +1189,37 @@ def _pct(numerator: int, denominator: int) -> float:
     return round((numerator / denominator) * 100.0, 1)
 
 
+def _classify_session_period(slot_start_time: str, slot_label: str | None) -> Literal["morning", "afternoon", "evening"]:
+    m = re.match(r"^(\d{1,2}):(\d{2})", (slot_start_time or "").strip())
+    if m:
+        hour = int(m.group(1))
+        if hour < 12:
+            return "morning"
+        if hour < 17:
+            return "afternoon"
+        return "evening"
+    lbl = (slot_label or "").strip().lower()
+    if "morning" in lbl:
+        return "morning"
+    if "afternoon" in lbl:
+        return "afternoon"
+    if "evening" in lbl or "night" in lbl:
+        return "evening"
+    return "morning"
+
+
+def _resolve_slot_label(slot_label: str | None, slot_start_time: str) -> str:
+    cleaned = (slot_label or "").strip()
+    if cleaned:
+        return cleaned
+    period = _classify_session_period(slot_start_time, None)
+    if period == "morning":
+        return "Morning OPD"
+    if period == "afternoon":
+        return "Afternoon OPD"
+    return "Evening OPD"
+
+
 def _iter_trend_buckets(
     start_d: date,
     end_d: date,
@@ -1292,6 +1323,9 @@ def _compute_doctor_opd_summary(
                 QueueBooking.avg_consultation_minutes,
                 QueueBooking.consultation_started_at,
                 QueueBooking.completed_at,
+                QueueBooking.slot_start_time,
+                QueueBooking.slot_end_time,
+                QueueBooking.slot_label,
             )
             .where(
                 QueueBooking.doctor_id.in_(doc_ids),
@@ -1362,6 +1396,9 @@ def _compute_doctor_opd_summary(
             "configuredSlotSum": 0,
         }
 
+    # Per-clinic, per-slot accumulators keyed by (doctor_id, slot_label, slot_start, slot_end)
+    slot_acc: dict[tuple[uuid.UUID, str, str, str], dict] = {}
+
     # Overall accumulators
     total_bookings = 0
     completed_count = 0
@@ -1373,7 +1410,20 @@ def _compute_doctor_opd_summary(
     configured_slot_sum = 0
 
     for row in history_rows:
-        b_id, b_doc_id, b_patient_id, b_phone, b_date, b_status, b_avg_mins, b_started, b_completed = row
+        (
+            b_id,
+            b_doc_id,
+            b_patient_id,
+            b_phone,
+            b_date,
+            b_status,
+            b_avg_mins,
+            b_started,
+            b_completed,
+            b_slot_start,
+            b_slot_end,
+            b_slot_label,
+        ) = row
         pkey = resolve_patient_key(b_id, b_patient_id, b_phone)
 
         if b_date < start_d:
@@ -1403,6 +1453,31 @@ def _compute_doctor_opd_summary(
                     in_range_non_cancelled_by_doc[b_doc_id].get(pkey, 0) + 1
                 )
 
+        norm_start = (b_slot_start or "").strip()
+        norm_end = (b_slot_end or "").strip()
+        resolved_label = _resolve_slot_label(b_slot_label, norm_start)
+        s_key = (b_doc_id, resolved_label, norm_start, norm_end)
+        s_acc = slot_acc.get(s_key)
+        if s_acc is None:
+            s_acc = {
+                "doctorId": b_doc_id,
+                "slotLabel": resolved_label,
+                "slotStartTime": norm_start,
+                "slotEndTime": norm_end,
+                "sessionPeriod": _classify_session_period(norm_start, resolved_label),
+                "totalBookings": 0,
+                "completed": 0,
+                "cancelled": 0,
+                "noShow": 0,
+                "missed": 0,
+                "pending": 0,
+                "durations": [],
+                "configuredSlotSum": 0,
+            }
+            slot_acc[s_key] = s_acc
+        s_acc["totalBookings"] += 1
+        s_acc["configuredSlotSum"] += slot_mins
+
         b_key = _bucket_key_for_date(b_date, granularity)
         t_bucket = bucket_map.get(b_key)
         if t_bucket is not None:
@@ -1413,6 +1488,7 @@ def _compute_doctor_opd_summary(
             completed_count += 1
             if c_acc is not None:
                 c_acc["completed"] += 1
+            s_acc["completed"] += 1
             if t_bucket is not None:
                 t_bucket["completed"] += 1
             dur = _consultation_duration_minutes(b_started, b_completed)
@@ -1420,30 +1496,35 @@ def _compute_doctor_opd_summary(
                 all_durations.append(dur)
                 if c_acc is not None:
                     c_acc["durations"].append(dur)
+                s_acc["durations"].append(dur)
                 if t_bucket is not None:
                     t_bucket["_durations"].append(dur)
         elif b_status == "cancelled":
             cancelled_count += 1
             if c_acc is not None:
                 c_acc["cancelled"] += 1
+            s_acc["cancelled"] += 1
             if t_bucket is not None:
                 t_bucket["cancelled"] += 1
         elif b_status == "no_show":
             no_show_count += 1
             if c_acc is not None:
                 c_acc["noShow"] += 1
+            s_acc["noShow"] += 1
             if t_bucket is not None:
                 t_bucket["noShow"] += 1
         elif b_status == "missed":
             missed_count += 1
             if c_acc is not None:
                 c_acc["missed"] += 1
+            s_acc["missed"] += 1
             if t_bucket is not None:
                 t_bucket["missed"] += 1
         else:
             pending_count += 1
             if c_acc is not None:
                 c_acc["pending"] += 1
+            s_acc["pending"] += 1
             if t_bucket is not None:
                 t_bucket["pending"] += 1
 
@@ -1537,6 +1618,63 @@ def _compute_doctor_opd_summary(
 
     clinic_breakdown.sort(key=lambda r: (-r["totalBookings"], r["clinicName"].lower()))
 
+    slot_breakdown = []
+    for s_acc in slot_acc.values():
+        d = doc_by_id.get(s_acc["doctorId"])
+        if d is None:
+            continue
+        s_total = s_acc["totalBookings"]
+        s_dropoff = s_acc["cancelled"] + s_acc["noShow"] + s_acc["missed"]
+        s_durs = s_acc["durations"]
+        s_configured = (
+            round(s_acc["configuredSlotSum"] / s_total, 1)
+            if s_total > 0
+            else float(int(d.avg_consultation_minutes or 15))
+        )
+        s_avg_actual = round(sum(s_durs) / len(s_durs), 1) if s_durs else None
+        s_pace_delta = (
+            round(s_avg_actual - s_configured, 1) if s_avg_actual is not None else None
+        )
+        s_start = s_acc["slotStartTime"]
+        s_end = s_acc["slotEndTime"]
+        time_window = f"{s_start} - {s_end}" if s_start and s_end else (s_start or s_end or "—")
+        slot_breakdown.append(
+            {
+                "slotKey": f"{d.id}:{s_start}-{s_end}:{s_acc['slotLabel'].lower()}",
+                "clinicDoctorId": str(d.id),
+                "clinicId": str(d.clinic_id),
+                "clinicName": d.clinic.clinic_name if d.clinic else "",
+                "clinicCity": d.clinic.city if d.clinic else None,
+                "slotLabel": s_acc["slotLabel"],
+                "slotStartTime": s_start,
+                "slotEndTime": s_end,
+                "timeWindow": time_window,
+                "sessionPeriod": s_acc["sessionPeriod"],
+                "totalBookings": s_total,
+                "completed": s_acc["completed"],
+                "cancelled": s_acc["cancelled"],
+                "noShow": s_acc["noShow"],
+                "missed": s_acc["missed"],
+                "pending": s_acc["pending"],
+                "dropoffCount": s_dropoff,
+                "completionRatePct": _pct(s_acc["completed"], s_total),
+                "dropoffRatePct": _pct(s_dropoff, s_total),
+                "configuredSlotMinutes": s_configured,
+                "avgActualConsultationMinutes": s_avg_actual,
+                "measuredConsultations": len(s_durs),
+                "paceDeltaMinutes": s_pace_delta,
+            }
+        )
+
+    slot_breakdown.sort(
+        key=lambda r: (
+            r["clinicName"].lower(),
+            r["slotStartTime"],
+            r["slotEndTime"],
+            r["slotLabel"].lower(),
+        )
+    )
+
     outcomes = [
         {
             "key": "completed",
@@ -1605,6 +1743,7 @@ def _compute_doctor_opd_summary(
         "outcomes": outcomes,
         "trend": trend_out,
         "clinicBreakdown": clinic_breakdown,
+        "slotBreakdown": slot_breakdown,
     }
 
 

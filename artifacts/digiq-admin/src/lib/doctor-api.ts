@@ -299,6 +299,32 @@ export interface DoctorOpdClinicBreakdownRow {
   repeatRatePct: number;
 }
 
+export interface DoctorOpdSlotBreakdownRow {
+  slotKey: string;
+  clinicDoctorId: string;
+  clinicId: string;
+  clinicName: string;
+  clinicCity: string | null;
+  slotLabel: string;
+  slotStartTime: string;
+  slotEndTime: string;
+  timeWindow: string;
+  sessionPeriod: 'morning' | 'afternoon' | 'evening';
+  totalBookings: number;
+  completed: number;
+  cancelled: number;
+  noShow: number;
+  missed: number;
+  pending: number;
+  dropoffCount: number;
+  completionRatePct: number;
+  dropoffRatePct: number;
+  configuredSlotMinutes: number;
+  avgActualConsultationMinutes: number | null;
+  measuredConsultations: number;
+  paceDeltaMinutes: number | null;
+}
+
 export interface DoctorOpdSummaryResponse {
   filters: {
     preset: DoctorAnalyticsPreset;
@@ -334,6 +360,7 @@ export interface DoctorOpdSummaryResponse {
   outcomes: DoctorOpdOutcomeItem[];
   trend: DoctorOpdTrendPoint[];
   clinicBreakdown: DoctorOpdClinicBreakdownRow[];
+  slotBreakdown: DoctorOpdSlotBreakdownRow[];
 }
 
 export interface DoctorApiErrorPayload {
