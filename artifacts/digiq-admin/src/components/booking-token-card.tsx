@@ -106,6 +106,14 @@ export function BookingTokenCard({
               {formatSlotRange(booking.slotStartTime, booking.slotEndTime)}
               {booking.slotLabel ? ` (${booking.slotLabel})` : ''}
             </div>
+            {booking.roomName && (
+              <div
+                className="mt-1.5 inline-flex items-center rounded-md bg-[#EAF3FF] px-2 py-0.5 text-[10.5px] font-bold text-[#172C83]"
+                data-testid="confirmed-token-room"
+              >
+                OPD Room: {booking.roomName}
+              </div>
+            )}
           </div>
 
           <div className="rounded-xl border border-[#CBE0FA]/90 bg-[#EFF6FF]/75 p-3.5 backdrop-blur-sm">

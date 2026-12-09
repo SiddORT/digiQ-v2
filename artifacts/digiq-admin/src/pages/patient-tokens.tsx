@@ -883,11 +883,11 @@ export default function PatientTokensPage() {
                 <div className="p-5">
                   <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
                     <div className="flex items-start gap-3.5">
-                      <div className="flex h-16 w-20 shrink-0 flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-[#172C83] via-[#315CEB] to-[#087DE5] text-white shadow-sm">
+                      <div className="flex min-h-16 min-w-24 shrink-0 flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-[#172C83] via-[#315CEB] to-[#087DE5] px-3 py-2 text-white shadow-sm">
                         <span className="text-[9px] font-bold uppercase tracking-widest text-white/80">
                           Token
                         </span>
-                        <span className="font-mono text-xl font-black tracking-tight">
+                        <span className="mt-0.5 whitespace-nowrap font-mono text-base font-black tracking-tight sm:text-lg">
                           {spotlightBooking.tokenCode}
                         </span>
                       </div>
@@ -1235,7 +1235,7 @@ export default function PatientTokensPage() {
                         <div className="flex items-start gap-3.5">
                           <div
                             className={cn(
-                              'flex h-14 w-16 shrink-0 flex-col items-center justify-center rounded-xl text-white shadow-xs',
+                              'flex min-h-14 min-w-20 shrink-0 flex-col items-center justify-center rounded-xl px-2.5 py-2 text-white shadow-xs',
                               isActive
                                 ? 'bg-gradient-to-br from-[#172C83] to-[#087DE5]'
                                 : b.status === 'completed'
@@ -1246,7 +1246,9 @@ export default function PatientTokensPage() {
                             <span className="text-[9px] font-bold uppercase tracking-wider text-white/80">
                               Token
                             </span>
-                            <span className="font-mono text-lg font-black">{b.tokenCode}</span>
+                            <span className="mt-0.5 whitespace-nowrap font-mono text-sm font-black tracking-tight sm:text-base">
+                              {b.tokenCode}
+                            </span>
                           </div>
 
                           <div className="min-w-0">

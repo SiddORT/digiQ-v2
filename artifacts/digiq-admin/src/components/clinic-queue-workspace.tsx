@@ -451,7 +451,7 @@ export function ClinicQueueWorkspace({
         description: `${res.token.patientName} · Tentative ${res.token.tentativeTimeDisplay} (${res.token.arrivalNotice})`,
       });
       setManualModalOpen(false);
-      await loadQueue({ silent: true });
+      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
     } catch (err) {
       if (err instanceof ClinicApiError && err.code === 'SLOT_CAPACITY_REACHED') {
         setManualNeedsOverride(true);
@@ -474,7 +474,7 @@ export function ClinicQueueWorkspace({
       toast({
         title: res.message,
       });
-      await loadQueue({ silent: true });
+      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
     } catch (err) {
       toast({
         variant: 'destructive',
@@ -621,7 +621,7 @@ export function ClinicQueueWorkspace({
         description: res.message,
       });
       setRescheduleToken(null);
-      await loadQueue({ silent: true });
+      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
     } catch (err) {
       if (err instanceof ClinicApiError && err.code === 'SLOT_CAPACITY_REACHED') {
         setRescheduleNeedsOverride(true);
@@ -655,7 +655,7 @@ export function ClinicQueueWorkspace({
         title: res.message,
       });
       setLateToken(null);
-      await loadQueue({ silent: true });
+      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
     } catch (err) {
       setLateError(err instanceof Error ? err.message : 'Could not insert late patient.');
     } finally {
@@ -681,7 +681,7 @@ export function ClinicQueueWorkspace({
         action: 'resume',
       });
       toast({ title: res.message });
-      await loadQueue({ silent: true });
+      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
     } catch (err) {
       toast({
         variant: 'destructive',
@@ -713,7 +713,7 @@ export function ClinicQueueWorkspace({
       });
       toast({ title: res.message });
       setSessionAction(null);
-      await loadQueue({ silent: true });
+      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
     } catch (err) {
       setSessionError(err instanceof Error ? err.message : 'Could not update queue status.');
     } finally {
