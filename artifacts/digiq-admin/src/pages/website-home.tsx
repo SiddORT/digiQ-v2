@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link } from 'wouter';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
-  Activity,
   ArrowRight,
   BellRing,
   Building2,
@@ -23,13 +22,13 @@ import {
   ShieldCheck,
   Sparkles,
   Stethoscope,
-  Ticket,
   Users,
   X,
   BarChart3,
   RefreshCw,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
+import { HeroClinicTransformation } from '@/components/hero-clinic-transformation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -135,57 +134,6 @@ const WORKFLOW_STEPS = [
   },
 ];
 
-const DEMO_QUEUES = [
-  {
-    doctor: 'Dr. Ananya Sharma',
-    specialty: 'General Medicine · Morning OPD',
-    cabin: 'Cabin 2',
-    avgMins: 12,
-    tokens: [
-      { code: 'T-014', patient: 'Rohan Kulkarni', eta: 'In Cabin 2', status: 'serving' as const },
-      { code: 'T-015', patient: 'Meera Deshmukh', eta: 'Next · ~4 min', status: 'checked_in' as const },
-      { code: 'T-016', patient: 'Vikram Nair', eta: 'Arriving · ~16 min', status: 'booked' as const },
-      { code: 'T-017', patient: 'Priya Joshi', eta: 'Online QR · ~28 min', status: 'booked' as const },
-    ],
-  },
-  {
-    doctor: 'Dr. Rajeshwar Iyer',
-    specialty: 'Pediatrics · Branch B',
-    cabin: 'Cabin 1',
-    avgMins: 10,
-    tokens: [
-      { code: 'P-008', patient: 'Aarav Mehta', eta: 'In Cabin 1', status: 'serving' as const },
-      { code: 'P-009', patient: 'Diya Kapoor', eta: 'Next · ~3 min', status: 'checked_in' as const },
-      { code: 'P-010', patient: 'Kabir Verma', eta: 'Arriving · ~13 min', status: 'booked' as const },
-      { code: 'P-011', patient: 'Saanvi Rao', eta: 'Online QR · ~23 min', status: 'booked' as const },
-    ],
-  },
-];
-
-const HERO_BRANCH_STATUS = [
-  {
-    branch: 'Koramangala Main',
-    lead: 'Dr. Ananya Sharma',
-    doctorsOnline: 4,
-    badge: 'OPD 1 Live',
-    opdIdx: 0 as number | null,
-  },
-  {
-    branch: 'Indiranagar Branch',
-    lead: 'Dr. Rajeshwar Iyer',
-    doctorsOnline: 3,
-    badge: 'OPD 2 Live',
-    opdIdx: 1 as number | null,
-  },
-  {
-    branch: 'Whitefield Branch',
-    lead: 'Dr. Kavita Rao',
-    doctorsOnline: 2,
-    badge: 'Slots Open',
-    opdIdx: null as number | null,
-  },
-];
-
 function formatLimit(limit: number | null, singular: string, plural: string): string {
   if (limit === null) return `Unlimited ${plural}`;
   return `Up to ${limit} ${limit === 1 ? singular : plural}`;
@@ -194,10 +142,6 @@ function formatLimit(limit: number | null, singular: string, plural: string): st
 export default function WebsiteHomePage() {
   const prefersReducedMotion = useReducedMotion();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  // Interactive hero queue preview state
-  const [activeDoctorIdx, setActiveDoctorIdx] = useState(0);
-  const [tokenOffset, setTokenOffset] = useState(0);
 
   // Live plans filters
   const [targetFilter, setTargetFilter] = useState<'all' | PlanTargetType>('all');
@@ -242,26 +186,6 @@ export default function WebsiteHomePage() {
 
   const activePlans = plansData?.items ?? [];
   const allActivePlans = allPlansData?.items ?? activePlans;
-
-  // Auto-cycle hero queue preview subtly every 6s unless reduced motion is preferred
-  useEffect(() => {
-    if (prefersReducedMotion) return;
-    const timer = window.setInterval(() => {
-      setTokenOffset((prev) => (prev + 1) % 4);
-    }, 6000);
-    return () => window.clearInterval(timer);
-  }, [prefersReducedMotion]);
-
-  const activeDemo = DEMO_QUEUES[activeDoctorIdx];
-  const rotatedTokens = useMemo(() => {
-    const base = activeDemo.tokens;
-    return base.map((_, idx) => {
-      const item = base[(idx + tokenOffset) % base.length];
-      if (idx === 0) return { ...item, status: 'serving' as const, eta: 'Now Consulting' };
-      if (idx === 1) return { ...item, status: 'checked_in' as const, eta: `Next · ~${Math.max(3, Math.round(activeDemo.avgMins / 3))} min` };
-      return { ...item, status: 'booked' as const, eta: `Est. ~${idx * activeDemo.avgMins} min` };
-    });
-  }, [activeDemo, tokenOffset]);
 
   const submitMutation = useMutation({
     mutationFn: submitPublicEnquiry,
@@ -454,387 +378,103 @@ export default function WebsiteHomePage() {
       </header>
 
       <main id="top">
-        {/* Hero Section — Clinical Bento Grid */}
-        <section className="relative mx-auto max-w-7xl px-4 pb-16 pt-8 sm:px-6 lg:px-8 lg:pb-24 lg:pt-10">
+        {/* Hero Section — Daylight Clinic Sky & Animated Before/After Transformation */}
+        <section
+          className="hero-daylight-sky relative overflow-hidden pb-14 pt-8 sm:pt-10 lg:pb-20 lg:pt-12"
+          data-testid="hero-section"
+        >
+          {/* Soft atmospheric daylight cloud wisps */}
           <div
-            className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-5"
-            data-testid="hero-bento-grid"
-          >
-            {/* Left 7-Column Bento Stack: Primary Anchor + 2 Modular Workflow Tiles */}
-            <div className="flex flex-col gap-4 lg:col-span-7 lg:gap-5">
-              {/* Primary Value Proposition & CTA Bento Card */}
+            aria-hidden="true"
+            className="pointer-events-none absolute -left-24 top-6 h-72 w-[420px] rounded-full bg-white/55 blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute right-[-6%] top-12 h-80 w-[460px] rounded-full bg-[#BCEEF6]/45 blur-3xl"
+          />
+
+          <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-10 xl:gap-12">
+              {/* Left Column: Open Airy Value Proposition & Primary Actions */}
               <motion.div
-                data-testid="hero-bento-primary"
-                className="clinical-bento-card relative overflow-hidden rounded-[28px] p-6 sm:p-8"
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+                className="lg:col-span-5"
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
               >
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-gradient-to-br from-[#315CEB]/12 via-[#12BFD0]/14 to-transparent blur-2xl"
-                />
-                <div className="relative">
-                  <div className="portal-glass-pill inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#172C83]">
-                    <span className="live-dot h-2 w-2 rounded-full bg-[#12BFD0]" />
-                    Smart OPD Queue & Clinic OS
-                  </div>
+                <div className="portal-glass-pill inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#172C83]">
+                  <span className="live-dot h-2 w-2 rounded-full bg-[#12BFD0]" />
+                  Smart OPD Queue &amp; Clinic OS
+                </div>
 
-                  <h1
-                    className="mt-4 text-3xl font-extrabold leading-[1.09] tracking-tight text-[#10235D] sm:text-4xl lg:text-[46px] xl:text-[50px]"
-                    data-testid="hero-headline"
+                <h1
+                  className="mt-5 text-[34px] font-extrabold leading-[1.08] tracking-tight text-[#10235D] sm:text-[44px] lg:text-[48px] xl:text-[52px]"
+                  data-testid="hero-headline"
+                >
+                  From Crowded Lobbies to{' '}
+                  <span className="bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#0FA9BC] bg-clip-text text-transparent">
+                    Calm, <span className="whitespace-nowrap">On-Time</span> Clinics
+                  </span>
+                </h1>
+
+                <p className="mt-5 max-w-xl text-[15.5px] leading-relaxed text-[#3F5170] sm:text-[16.5px]">
+                  Replace stressful waiting rooms with effortless QR booking, live digital tokens, and timely WhatsApp &amp; SMS alerts — so patients arrive right on time and doctors consult without chaos.
+                </p>
+
+                <div className="mt-7 flex flex-wrap items-center gap-3">
+                  <Link
+                    href="/register-clinic"
+                    data-testid="hero-cta-register-clinic"
+                    className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-5 py-3.5 text-[14px] font-bold text-white shadow-[0_14px_28px_-10px_rgba(49,92,235,0.65)] transition-all hover:-translate-y-0.5 hover:brightness-105 sm:px-6"
                   >
-                    Zero-Chaos OPD Queues for{' '}
-                    <span className="bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#12BFD0] bg-clip-text text-transparent">
-                      Modern Clinics
-                    </span>
-                  </h1>
+                    Register Your Clinic
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                  <Link
+                    href="/guest-booking"
+                    data-testid="hero-cta-guest-booking"
+                    className="portal-glass-panel inline-flex items-center gap-2 rounded-2xl px-4 py-3.5 text-[14px] font-bold text-[#172C83] transition-all hover:-translate-y-0.5 hover:bg-white sm:px-5"
+                  >
+                    <QrCode className="h-4 w-4 text-[#087DE5]" />
+                    Book as Patient
+                  </Link>
+                  <Link
+                    href="/portals"
+                    data-testid="hero-cta-portals"
+                    className="inline-flex items-center gap-1 rounded-2xl px-3.5 py-3 text-[13.5px] font-bold text-[#315CEB] transition-colors hover:bg-white/70 hover:text-[#172C83]"
+                  >
+                    All Portals
+                    <ChevronRight className="h-4 w-4" />
+                  </Link>
+                </div>
 
-                  <p className="mt-4 max-w-2xl text-[15px] leading-relaxed text-[#4A5975] sm:text-[15.5px]">
-                    Turn crowded waiting rooms into calm, live-tracked OPD flows. Patients scan a QR poster, receive a digital token, and arrive right on time while doctors and multi-branch teams stay in sync.
-                  </p>
-
-                  <div className="mt-6 flex flex-wrap items-center gap-2.5 sm:gap-3">
-                    <Link
-                      href="/register-clinic"
-                      data-testid="hero-cta-register-clinic"
-                      className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-5 py-3 text-[13.5px] font-bold text-white shadow-[0_14px_28px_-10px_rgba(49,92,235,0.65)] transition-all hover:-translate-y-0.5 hover:brightness-105 sm:px-6 sm:py-3.5 sm:text-[14px]"
-                    >
-                      Register Your Clinic
-                      <ArrowRight className="h-4 w-4" />
-                    </Link>
-                    <Link
-                      href="/guest-booking"
-                      data-testid="hero-cta-guest-booking"
-                      className="portal-glass-panel inline-flex items-center gap-2 rounded-2xl px-4 py-3 text-[13.5px] font-bold text-[#172C83] transition-all hover:-translate-y-0.5 hover:bg-white sm:px-5 sm:py-3.5 sm:text-[14px]"
-                    >
-                      <QrCode className="h-4 w-4 text-[#087DE5]" />
-                      Book as Patient
-                    </Link>
-                    <Link
-                      href="/portals"
-                      data-testid="hero-cta-portals"
-                      className="inline-flex items-center gap-1 rounded-2xl px-3.5 py-3 text-[13.5px] font-bold text-[#315CEB] transition-colors hover:bg-white/60 hover:text-[#172C83]"
-                    >
-                      All Portals
-                      <ChevronRight className="h-4 w-4" />
-                    </Link>
-                  </div>
+                {/* Lightweight Daylight Transformation Highlights */}
+                <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2.5 border-t border-[#C5DDF8]/70 pt-5 text-[12.5px] font-semibold text-[#3F5170]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <QrCode className="h-4 w-4 text-[#315CEB]" />
+                    QR booking in &lt;30s
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <BellRing className="h-4 w-4 text-[#0B8E9B]" />
+                    SMS &amp; WhatsApp alerts
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Stethoscope className="h-4 w-4 text-[#172C83]" />
+                    Live cabin flow
+                  </span>
                 </div>
               </motion.div>
 
-              {/* Supporting Bento Row: QR Slot Pass + Automated Arrival Alert */}
-              <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2 lg:gap-5">
-                {/* Bento Tile: QR Slot Booking Pass Preview */}
-                <motion.div
-                  data-testid="hero-bento-qr-pass"
-                  className="clinical-bento-card portal-glass-hover flex flex-col justify-between rounded-[24px] p-5"
-                  initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.45, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#315CEB] to-[#087DE5] text-white shadow-sm">
-                        <QrCode className="h-4 w-4" />
-                      </div>
-                      <div>
-                        <div className="text-[13px] font-extrabold text-[#10235D]">QR Slot Booking</div>
-                        <div className="text-[11px] font-medium text-[#5F6F86]">Scan &amp; confirm via OTP</div>
-                      </div>
-                    </div>
-                    <span className="inline-flex items-center rounded-full bg-[#E3F8FA] px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#0A7D8C] ring-1 ring-[#12BFD0]/30">
-                      &lt; 30 sec
-                    </span>
-                  </div>
-
-                  {/* Mini Token Pass Preview */}
-                  <div className="mt-4 rounded-2xl border border-[#D4E6FA] bg-white/90 p-3.5 shadow-xs">
-                    <div className="flex items-center justify-between gap-2 border-b border-dashed border-[#D4E6FA] pb-2.5">
-                      <div>
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
-                          Digital Token Pass
-                        </div>
-                        <div className="mt-0.5 flex items-baseline gap-2">
-                          <span className="font-mono text-lg font-extrabold text-[#10235D]">T-018</span>
-                          <span className="text-[11px] font-semibold text-[#315CEB]">10:40 AM Slot</span>
-                        </div>
-                      </div>
-                      <div className="grid h-10 w-10 place-items-center rounded-xl border border-[#DCE8FA] bg-[#F5FAFF] text-[#172C83]">
-                        <QrCode className="h-5 w-5" />
-                      </div>
-                    </div>
-                    <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
-                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                        Mobile OTP verified
-                      </span>
-                      <span className="font-semibold text-[#5F6F86]">No app needed</span>
-                    </div>
-                  </div>
-                </motion.div>
-
-                {/* Bento Tile: Automated SMS / WhatsApp Arrival Alert */}
-                <motion.div
-                  data-testid="hero-bento-arrival-alert"
-                  className="clinical-bento-card portal-glass-hover flex flex-col justify-between rounded-[24px] p-5"
-                  initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.45, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#0B8E9B] to-[#12BFD0] text-white shadow-sm">
-                        <BellRing className="h-4 w-4" />
-                      </div>
-                      <div>
-                        <div className="text-[13px] font-extrabold text-[#10235D]">Auto Arrival Alerts</div>
-                        <div className="text-[11px] font-medium text-[#5F6F86]">SMS &amp; WhatsApp synced</div>
-                      </div>
-                    </div>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-600/15">
-                      <Check className="h-3 w-3" />
-                      Sent
-                    </span>
-                  </div>
-
-                  {/* Live Alert Preview Bubble */}
-                  <div className="mt-4 rounded-2xl border border-[#D4E6FA] bg-gradient-to-br from-[#F7FBFF] to-white p-3.5 shadow-xs">
-                    <div className="flex items-center justify-between gap-2 text-[10.5px] font-bold text-[#0B8E9B]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <MessageSquare className="h-3.5 w-3.5" />
-                        WhatsApp · SMS
-                      </span>
-                      <span className="text-[#64748B]">Just now</span>
-                    </div>
-                    <p className="mt-2 text-[12px] leading-snug text-[#172B4D]">
-                      Hi <span className="font-bold">{rotatedTokens[1].patient.split(' ')[0]}</span>, token{' '}
-                      <span className="rounded bg-[#E3F8FA] px-1 py-0.5 font-mono text-[11px] font-extrabold text-[#0A7D8C]">
-                        {rotatedTokens[1].code}
-                      </span>{' '}
-                      is up next ({rotatedTokens[1].eta.replace('Next · ', '')}). Please head to{' '}
-                      <span className="font-semibold text-[#172C83]">{activeDemo.cabin}</span>.
-                    </p>
-                  </div>
-                </motion.div>
-              </div>
-            </div>
-
-            {/* Right 5-Column Tall Bento Card: Interactive Live OPD Queue Board */}
-            <motion.div
-              className="lg:col-span-5"
-              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.98, y: 16 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ duration: 0.5, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-            >
-              <div
-                className="clinical-bento-card relative flex h-full flex-col justify-between rounded-[28px] p-5 sm:p-6"
-                data-testid="hero-live-queue-preview"
+              {/* Right Column: Interactive Before-and-After Clinic Transformation Stage */}
+              <motion.div
+                className="lg:col-span-7"
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 18, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.55, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
               >
-                <div>
-                  {/* Header bar */}
-                  <div className="flex items-start justify-between gap-2.5 border-b border-[#DCE9FA] pb-4">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-[#172C83] via-[#315CEB] to-[#12BFD0] text-white shadow-md">
-                        <Activity className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-extrabold text-[#10235D]">Live OPD Queue</span>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-600/15">
-                            <span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                            LIVE
-                          </span>
-                        </div>
-                        <p className="truncate text-xs text-[#5F6F86]">
-                          {activeDemo.doctor} · {activeDemo.specialty}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                      {DEMO_QUEUES.map((q, idx) => (
-                        <button
-                          key={q.doctor}
-                          type="button"
-                          onClick={() => {
-                            setActiveDoctorIdx(idx);
-                            setTokenOffset(0);
-                          }}
-                          className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all ${
-                            activeDoctorIdx === idx
-                              ? 'bg-[#172C83] text-white shadow-xs'
-                              : 'bg-white/85 text-[#4A5975] ring-1 ring-[#DCE8FA] hover:bg-white'
-                          }`}
-                        >
-                          OPD {idx + 1}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Now Serving Highlight */}
-                  <div className="mt-4 rounded-2xl bg-gradient-to-r from-[#10235D] via-[#172C83] to-[#087DE5] p-4 text-white shadow-lg">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-[#7BE8F4]">
-                          Now Serving · {activeDemo.cabin}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                          <span className="font-mono text-3xl font-extrabold tracking-tight">
-                            {rotatedTokens[0].code}
-                          </span>
-                          <span className="truncate text-sm font-semibold text-white/90">
-                            {rotatedTokens[0].patient}
-                          </span>
-                        </div>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => setTokenOffset((prev) => (prev + 1) % 4)}
-                        data-testid="button-demo-call-next"
-                        className="shrink-0 rounded-xl bg-white/18 text-xs font-bold text-white backdrop-blur-md hover:bg-white/28"
-                      >
-                        Call Next
-                        <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Queue List */}
-                  <div className="mt-4 space-y-3">
-                    {rotatedTokens.slice(1).map((item, idx) => (
-                      <motion.div
-                        key={`${activeDoctorIdx}-${item.code}`}
-                        layout={!prefersReducedMotion}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-[#DCE8FA] bg-white/90 px-4 py-3 shadow-xs"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span
-                            className={`grid h-9 w-14 shrink-0 place-items-center rounded-xl font-mono text-xs font-extrabold ${
-                              idx === 0
-                                ? 'bg-[#E3F8FA] text-[#0A7D8C] ring-1 ring-[#12BFD0]/35'
-                                : 'bg-[#EEF4FF] text-[#172C83]'
-                            }`}
-                          >
-                            {item.code}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="truncate text-[13.5px] font-bold text-[#172B4D]">{item.patient}</div>
-                            <div className="text-[11.5px] text-[#64748B]">{item.eta}</div>
-                          </div>
-                        </div>
-                        <span
-                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
-                            item.status === 'checked_in'
-                              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/15'
-                              : 'bg-[#EAF0FE] text-[#315CEB] ring-1 ring-[#315CEB]/15'
-                          }`}
-                        >
-                          {item.status === 'checked_in' ? 'Checked In' : 'Booked'}
-                        </span>
-                      </motion.div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Bottom live telemetry strip */}
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#D4E6FA] bg-[#F5FAFF]/90 px-4 py-2.5 text-[11.5px] font-semibold text-[#4A5975]">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Ticket className="h-3.5 w-3.5 text-[#315CEB]" />
-                    Avg. consult: {activeDemo.avgMins} min
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <BellRing className="h-3.5 w-3.5 text-[#0B8E9B]" />
-                    Auto arrival alerts active
-                  </span>
-                </div>
-              </div>
-            </motion.div>
-
-            {/* Bottom Full-Width 12-Column Bento Tile: Multi-Branch Doctor Availability */}
-            <motion.div
-              data-testid="hero-bento-multi-branch"
-              className="clinical-bento-card rounded-[24px] p-4 sm:px-6 sm:py-4 lg:col-span-12"
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            >
-              <div className="flex flex-col gap-3.5 lg:flex-row lg:items-center lg:justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#10235D] to-[#315CEB] text-white shadow-sm">
-                    <Building2 className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[13.5px] font-extrabold text-[#10235D]">
-                        Multi-Branch Doctor Coverage
-                      </span>
-                      <span className="rounded-full bg-[#EEF4FF] px-2 py-0.5 text-[10.5px] font-bold text-[#315CEB]">
-                        9 Doctors Online · 3 Branches
-                      </span>
-                    </div>
-                    <p className="text-[11.5px] text-[#5F6F86]">
-                      Unified schedules across single clinics and multi-branch hospital groups
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 lg:w-[68%]">
-                  {HERO_BRANCH_STATUS.map((item) => {
-                    const isSelected = item.opdIdx !== null && activeDoctorIdx === item.opdIdx;
-                    const InteractiveTag = item.opdIdx !== null ? 'button' : 'div';
-                    return (
-                      <InteractiveTag
-                        key={item.branch}
-                        {...(item.opdIdx !== null
-                          ? {
-                              type: 'button' as const,
-                              onClick: () => {
-                                setActiveDoctorIdx(item.opdIdx as number);
-                                setTokenOffset(0);
-                              },
-                            }
-                          : {})}
-                        className={`flex items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left transition-all ${
-                          isSelected
-                            ? 'border-[#315CEB]/45 bg-white shadow-sm ring-1 ring-[#315CEB]/15'
-                            : 'border-[#DCE8FA] bg-white/75 hover:bg-white'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-[12px] font-extrabold text-[#10235D]">{item.branch}</div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#5F6F86]">
-                            <Stethoscope className="h-3 w-3 shrink-0 text-[#315CEB]" />
-                            <span className="truncate">{item.lead}</span>
-                          </div>
-                        </div>
-                        <div className="shrink-0 text-right">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              item.opdIdx !== null
-                                ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/15'
-                                : 'bg-[#EAF0FE] text-[#315CEB] ring-1 ring-[#315CEB]/15'
-                            }`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                item.opdIdx !== null ? 'bg-emerald-500' : 'bg-[#315CEB]'
-                              }`}
-                            />
-                            {item.badge}
-                          </span>
-                          <div className="mt-0.5 text-[10px] font-semibold text-[#64748B]">
-                            {item.doctorsOnline} doctors
-                          </div>
-                        </div>
-                      </InteractiveTag>
-                    );
-                  })}
-                </div>
-              </div>
-            </motion.div>
+                <HeroClinicTransformation />
+              </motion.div>
+            </div>
           </div>
         </section>
 

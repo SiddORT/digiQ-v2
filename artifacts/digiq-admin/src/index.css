@@ -532,20 +532,79 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90);
 }
 
-.clinical-bento-card {
-  background: linear-gradient(
-    165deg,
-    rgba(255, 255, 255, 0.90) 0%,
-    rgba(250, 253, 255, 0.80) 58%,
-    rgba(237, 247, 253, 0.84) 100%
-  );
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.92);
+.hero-daylight-sky {
+  background:
+    radial-gradient(960px 460px at 16% -6%, rgba(186, 226, 255, 0.72), transparent 62%),
+    radial-gradient(880px 520px at 88% 8%, rgba(164, 236, 245, 0.52), transparent 60%),
+    radial-gradient(720px 380px at 52% 22%, rgba(255, 255, 255, 0.88), transparent 68%),
+    linear-gradient(180deg, #CFE8FF 0%, #E4F3FF 36%, #F2F9FF 76%, rgba(238, 245, 255, 0) 100%);
+}
+
+.skeuo-stage-frame {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(235, 245, 255, 0.90) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.98);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    0 1px 2px rgba(16, 35, 93, 0.04),
-    0 20px 48px -24px rgba(16, 35, 93, 0.22);
+    inset 0 2px 1px rgba(255, 255, 255, 0.98),
+    inset 0 -2px 6px rgba(23, 44, 131, 0.06),
+    0 2px 4px rgba(16, 35, 93, 0.06),
+    0 28px 64px -24px rgba(16, 35, 93, 0.28);
+}
+
+.skeuo-segmented-track {
+  background: linear-gradient(180deg, rgba(215, 231, 249, 0.85) 0%, rgba(236, 245, 255, 0.92) 100%);
+  border: 1px solid rgba(190, 214, 242, 0.85);
+  box-shadow:
+    inset 0 2px 5px rgba(16, 35, 93, 0.10),
+    0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.skeuo-segmented-thumb {
+  background: linear-gradient(180deg, #FFFFFF 0%, #F3F8FF 100%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 3px 10px -2px rgba(16, 35, 93, 0.18),
+    0 1px 2px rgba(16, 35, 93, 0.10);
+}
+
+.skeuo-ticket {
+  background: linear-gradient(175deg, #FFFFFF 0%, #F7FBFF 62%, #ECF5FE 100%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
+    inset 0 -2px 4px rgba(23, 44, 131, 0.05),
+    0 16px 34px -12px rgba(16, 35, 93, 0.30),
+    0 3px 8px -2px rgba(16, 35, 93, 0.12);
+}
+
+.skeuo-bubble {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(244, 251, 255, 0.94) 100%);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 14px 30px -12px rgba(16, 35, 93, 0.26),
+    0 2px 6px -1px rgba(16, 35, 93, 0.08);
+}
+
+.skeuo-cabin-plaque {
+  background: linear-gradient(155deg, #10235D 0%, #172C83 56%, #0D64C6 100%);
+  border: 1px solid rgba(153, 214, 255, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -2px 6px rgba(6, 17, 56, 0.45),
+    0 18px 34px -12px rgba(16, 35, 93, 0.48);
+}
+
+.skeuo-stress-chip {
+  background: linear-gradient(180deg, rgba(255, 250, 247, 0.95) 0%, rgba(254, 241, 236, 0.93) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(245, 198, 184, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 14px 28px -12px rgba(124, 45, 18, 0.28);
 }
 
 .portal-glass-pill {
