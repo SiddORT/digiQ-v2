@@ -1254,17 +1254,6 @@ DEFAULT_TEMPLATES = [
         "is_active": True,
     },
     {
-        "channel": "sms",
-        "template_key": "admin_password_changed",
-        "name": "Admin Password Changed Alert",
-        "description": "Security SMS alert sent to an Admin user after their password is changed.",
-        "subject": None,
-        "body": DEFAULT_ADMIN_PASSWORD_CHANGED_SMS_BODY,
-        "dlt_template_id": "",
-        "variables": ["admin_name", "changed_at"],
-        "is_active": False,
-    },
-    {
         "channel": "email",
         "template_key": "clinic_password_changed",
         "name": "Clinic Password Changed Alert",

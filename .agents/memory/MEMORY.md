@@ -1,3 +1,4 @@
 - [Messaging test isolation](messaging-test-isolation.md) — lifecycle tests can reach configured external gateways unless transports are isolated.
 - [Future notification events](future-notification-events.md) — templates for nonexistent workflows stay configurable but cannot be newly activated.
 - [Merged database migrations](merged-database-migrations.md) — merged features may leave the preview database behind; check migration status for missing-column errors.
+- [Admin password alerts](admin-password-alerts.md) — keep Admin password-change alerts email-only, without an SMS template.
