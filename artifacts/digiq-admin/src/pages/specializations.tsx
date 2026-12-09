@@ -44,7 +44,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { errorMessage, fmtDateTime, isUnauthorized, triggerUnauthorized } from '@/lib/auth';
+import {
+  adminFetchJson,
+  errorMessage,
+  fmtDateTime,
+  isUnauthorized,
+  triggerUnauthorized,
+} from '@/lib/auth';
 
 export type SpecializationStatus = 'active' | 'inactive';
 
@@ -72,68 +78,6 @@ interface SpecializationListResponse {
 
 const API_BASE = `${import.meta.env.BASE_URL}api/specializations`;
 
-function readCsrfCookie(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)digiq_csrf_token=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
-interface SpecializationApiError extends Error {
-  status?: number;
-  data?: { error?: string; code?: string } | null;
-}
-
-function buildApiError(
-  status: number,
-  body: Record<string, unknown> | null,
-  fallback: string,
-): SpecializationApiError {
-  const detail =
-    body && typeof body.detail === 'object' && body.detail !== null
-      ? (body.detail as Record<string, unknown>)
-      : null;
-  const parsedError =
-    (typeof body?.error === 'string' && body.error) ||
-    (typeof detail?.error === 'string' && detail.error) ||
-    (typeof body?.detail === 'string' && body.detail) ||
-    fallback;
-  const parsedCode =
-    (typeof body?.code === 'string' && body.code) ||
-    (typeof detail?.code === 'string' && detail.code) ||
-    undefined;
-
-  const err = new Error(parsedError) as SpecializationApiError;
-  err.status = status;
-  err.data = { error: parsedError, ...(parsedCode ? { code: parsedCode } : {}) };
-  return err;
-}
-
-async function requestJson<T>(
-  url: string,
-  init: RequestInit,
-  fallbackError: string,
-): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(url, init);
-  } catch {
-    throw new Error(
-      'Unable to reach the server. Please check your connection and try again.',
-    );
-  }
-
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    throw buildApiError(res.status, body, fallbackError);
-  }
-
-  try {
-    return (await res.json()) as T;
-  } catch {
-    throw new Error(fallbackError);
-  }
-}
-
 async function fetchSpecializations(params: {
   status: string;
   search: string;
@@ -146,9 +90,9 @@ async function fetchSpecializations(params: {
   qs.set('pageSize', String(params.pageSize));
   if (params.search.trim()) qs.set('search', params.search.trim());
 
-  return requestJson<SpecializationListResponse>(
+  return adminFetchJson<SpecializationListResponse>(
     `${API_BASE}?${qs.toString()}`,
-    { credentials: 'include' },
+    {},
     'Failed to load specializations.',
   );
 }
@@ -157,17 +101,11 @@ async function saveSpecialization(
   id: string | null,
   payload: { name: string; description: string; status: SpecializationStatus },
 ): Promise<{ specialization: SpecializationItem; message: string }> {
-  const csrf = readCsrfCookie();
   const url = id ? `${API_BASE}/${id}` : API_BASE;
-  return requestJson<{ specialization: SpecializationItem; message: string }>(
+  return adminFetchJson<{ specialization: SpecializationItem; message: string }>(
     url,
     {
       method: id ? 'PUT' : 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-      },
       body: JSON.stringify({
         name: payload.name.trim(),
         description: payload.description.trim() || null,
@@ -182,16 +120,10 @@ async function patchSpecializationStatus(
   id: string,
   status: SpecializationStatus,
 ): Promise<{ specialization: SpecializationItem; message: string }> {
-  const csrf = readCsrfCookie();
-  return requestJson<{ specialization: SpecializationItem; message: string }>(
+  return adminFetchJson<{ specialization: SpecializationItem; message: string }>(
     `${API_BASE}/${id}/status`,
     {
       method: 'PATCH',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-      },
       body: JSON.stringify({ status }),
     },
     'Failed to update specialization status.',

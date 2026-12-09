@@ -51,7 +51,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { fmtDateTime } from '@/lib/auth';
+import {
+  adminFetchJson,
+  errorMessage,
+  fmtDateTime,
+  isUnauthorized,
+  triggerUnauthorized,
+} from '@/lib/auth';
 
 export type ClinicStatus = 'active' | 'pending' | 'suspended';
 export type ClinicType = 'individual' | 'group';
@@ -93,12 +99,6 @@ interface ClinicListResponse {
 
 const API_BASE = `${import.meta.env.BASE_URL}api/clinics`;
 
-function readCsrfCookie(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)digiq_csrf_token=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
 async function fetchClinics(params: {
   clinicType: string;
   status: string;
@@ -113,33 +113,25 @@ async function fetchClinics(params: {
   qs.set('pageSize', String(params.pageSize));
   if (params.search.trim()) qs.set('search', params.search.trim());
 
-  const res = await fetch(`${API_BASE}?${qs.toString()}`, { credentials: 'include' });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || 'Failed to load registered clinics.');
-  }
-  return res.json();
+  return adminFetchJson<ClinicListResponse>(
+    `${API_BASE}?${qs.toString()}`,
+    {},
+    'Failed to load registered clinics.',
+  );
 }
 
 async function patchClinicStatus(
   clinicId: string,
   payload: { status: ClinicStatus; reason?: string },
 ): Promise<{ clinic: ClinicRegistrationItem; message: string }> {
-  const csrf = readCsrfCookie();
-  const res = await fetch(`${API_BASE}/${clinicId}/status`, {
-    method: 'PATCH',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+  return adminFetchJson<{ clinic: ClinicRegistrationItem; message: string }>(
+    `${API_BASE}/${clinicId}/status`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     },
-    body: JSON.stringify(payload),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.error || 'Failed to update clinic status.');
-  }
-  return body;
+    'Failed to update clinic status.',
+  );
 }
 
 function statusTone(status: ClinicStatus): Tone {
@@ -228,10 +220,14 @@ export default function ClinicsPage() {
         description: res.message,
       });
     },
-    onError: (e: Error) => {
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
       toast({
         title: 'Could not update clinic status',
-        description: e.message,
+        description: errorMessage(e, 'Failed to update clinic status.'),
         variant: 'destructive',
       });
     },
@@ -425,7 +421,7 @@ export default function ClinicsPage() {
           <TableSkeleton rows={6} cols={6} />
         ) : isError ? (
           <ErrorState
-            message={(error as Error)?.message || 'Failed to load registered clinics.'}
+            message={errorMessage(error, 'Failed to load registered clinics.')}
             onRetry={() => refetch()}
           />
         ) : !data || data.items.length === 0 ? (

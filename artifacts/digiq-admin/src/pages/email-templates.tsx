@@ -14,7 +14,13 @@ import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { fmtDateTime } from '@/lib/auth';
+import {
+  adminFetchJson,
+  errorMessage,
+  fmtDateTime,
+  isUnauthorized,
+  triggerUnauthorized,
+} from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
 export interface EmailTemplateItem {
@@ -175,59 +181,41 @@ function plainTextToBrandedHtml(text: string, title = 'DigiQ Doctors'): string {
 </html>`;
 }
 
-function readCsrfCookie(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)digiq_csrf_token=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
 async function fetchEmailTemplates(): Promise<EmailTemplateItem[]> {
-  const res = await fetch(`${API_BASE}?channel=email`, { credentials: 'include' });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw Object.assign(new Error(body.error || 'Failed to load email templates.'), {
-      status: res.status,
-      data: body,
-    });
-  }
-  const data = await res.json();
+  const data = await adminFetchJson<{ items?: EmailTemplateItem[] }>(
+    `${API_BASE}?channel=email`,
+    {},
+    'Failed to load email templates.',
+  );
   return data.items || [];
 }
 
-async function updateEmailTemplate(id: string, payload: Record<string, unknown>) {
-  const csrf = readCsrfCookie();
-  const res = await fetch(`${API_BASE}/${id}`, {
-    method: 'PUT',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+async function updateEmailTemplate(
+  id: string,
+  payload: Record<string, unknown>,
+): Promise<{ message?: string; template?: EmailTemplateItem }> {
+  return adminFetchJson<{ message?: string; template?: EmailTemplateItem }>(
+    `${API_BASE}/${id}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     },
-    body: JSON.stringify(payload),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.error || 'Failed to save email template.');
-  }
-  return body;
+    'Failed to save email template.',
+  );
 }
 
-async function sendTestEmailRequest(id: string, payload: { toEmail: string; subject: string; body: string }) {
-  const csrf = readCsrfCookie();
-  const res = await fetch(`${API_BASE}/${id}/test-email`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+async function sendTestEmailRequest(
+  id: string,
+  payload: { toEmail: string; subject: string; body: string },
+): Promise<{ message?: string }> {
+  return adminFetchJson<{ message?: string }>(
+    `${API_BASE}/${id}/test-email`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
     },
-    body: JSON.stringify(payload),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.error || 'Failed to send test email.');
-  }
-  return body;
+    'Failed to send test email.',
+  );
 }
 
 function EmailTemplateEditorView({
@@ -272,8 +260,16 @@ function EmailTemplateEditorView({
         description: res.message || 'Changes recorded in the Super Admin audit trail.',
       });
     },
-    onError: (e: Error) => {
-      toast({ title: 'Could not save template', description: e.message, variant: 'destructive' });
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      toast({
+        title: 'Could not save template',
+        description: errorMessage(e, 'Failed to save email template.'),
+        variant: 'destructive',
+      });
     },
   });
 
@@ -610,8 +606,16 @@ export default function EmailTemplatesPage() {
       });
       setTestDraft(null);
     },
-    onError: (e: Error) => {
-      toast({ title: 'Test email failed', description: e.message, variant: 'destructive' });
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      toast({
+        title: 'Test email failed',
+        description: errorMessage(e, 'Failed to send test email.'),
+        variant: 'destructive',
+      });
     },
   });
 
@@ -660,6 +664,13 @@ export default function EmailTemplatesPage() {
               <Skeleton className="h-[460px] w-full rounded-xl" />
               <Skeleton className="h-[460px] w-full rounded-xl" />
             </div>
+          </Panel>
+        ) : isError ? (
+          <Panel>
+            <ErrorState
+              message={errorMessage(error, 'Failed to load email templates.')}
+              onRetry={() => refetch()}
+            />
           </Panel>
         ) : editingTemplate ? (
           <EmailTemplateEditorView
@@ -779,7 +790,10 @@ export default function EmailTemplatesPage() {
             </div>
           ) : isError ? (
             <Panel>
-              <ErrorState message={(error as Error)?.message || 'Failed to load email templates.'} onRetry={() => refetch()} />
+              <ErrorState
+                message={errorMessage(error, 'Failed to load email templates.')}
+                onRetry={() => refetch()}
+              />
             </Panel>
           ) : filteredTemplates.length === 0 ? (
             <Panel>

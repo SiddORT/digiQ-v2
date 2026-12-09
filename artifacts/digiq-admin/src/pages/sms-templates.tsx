@@ -12,7 +12,13 @@ import { Switch } from '@/components/ui/switch';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { fmtDateTime } from '@/lib/auth';
+import {
+  adminFetchJson,
+  errorMessage,
+  fmtDateTime,
+  isUnauthorized,
+  triggerUnauthorized,
+} from '@/lib/auth';
 
 export interface SmsTemplateItem {
   id: string;
@@ -48,62 +54,41 @@ function smsSegments(text: string): { chars: number; segments: number } {
   return { chars, segments };
 }
 
-function readCsrfCookie(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)digiq_csrf_token=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
 async function fetchSmsTemplates(): Promise<SmsTemplateItem[]> {
-  const res = await fetch(`${API_BASE}?channel=sms`, { credentials: 'include' });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw Object.assign(new Error(body.error || 'Failed to load SMS templates.'), {
-      status: res.status,
-      data: body,
-    });
-  }
-  const data = await res.json();
+  const data = await adminFetchJson<{ items?: SmsTemplateItem[] }>(
+    `${API_BASE}?channel=sms`,
+    {},
+    'Failed to load SMS templates.',
+  );
   return data.items || [];
 }
 
-async function updateSmsTemplate(id: string, payload: Record<string, unknown>) {
-  const csrf = readCsrfCookie();
-  const res = await fetch(`${API_BASE}/${id}`, {
-    method: 'PUT',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+async function updateSmsTemplate(
+  id: string,
+  payload: Record<string, unknown>,
+): Promise<{ message?: string; template?: SmsTemplateItem }> {
+  return adminFetchJson<{ message?: string; template?: SmsTemplateItem }>(
+    `${API_BASE}/${id}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
     },
-    body: JSON.stringify(payload),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.error || 'Failed to save SMS template.');
-  }
-  return body;
+    'Failed to save SMS template.',
+  );
 }
 
 async function sendTestSmsRequest(
   id: string,
   payload: { toPhone: string; body: string; dltTemplateId: string },
-) {
-  const csrf = readCsrfCookie();
-  const res = await fetch(`${API_BASE}/${id}/test-sms`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+): Promise<{ message?: string }> {
+  return adminFetchJson<{ message?: string }>(
+    `${API_BASE}/${id}/test-sms`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
     },
-    body: JSON.stringify(payload),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.error || 'Failed to send test SMS.');
-  }
-  return body;
+    'Failed to send test SMS.',
+  );
 }
 
 function SmsPhonePreview({ body, dltTemplateId }: { body: string; dltTemplateId: string }) {
@@ -171,8 +156,16 @@ export default function SmsTemplatesPage() {
       });
       setTestTarget(null);
     },
-    onError: (e: Error) => {
-      toast({ title: 'Test SMS failed', description: e.message, variant: 'destructive' });
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      toast({
+        title: 'Test SMS failed',
+        description: errorMessage(e, 'Failed to send test SMS.'),
+        variant: 'destructive',
+      });
     },
   });
 
@@ -211,8 +204,16 @@ export default function SmsTemplatesPage() {
         setEditing(res.template);
       }
     },
-    onError: (e: Error) => {
-      toast({ title: 'Could not save template', description: e.message, variant: 'destructive' });
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      toast({
+        title: 'Could not save template',
+        description: errorMessage(e, 'Failed to save SMS template.'),
+        variant: 'destructive',
+      });
     },
   });
 
@@ -456,7 +457,10 @@ export default function SmsTemplatesPage() {
         </Panel>
       ) : isError ? (
         <Panel>
-          <ErrorState message={(error as Error)?.message || 'Failed to load SMS templates.'} onRetry={() => refetch()} />
+          <ErrorState
+            message={errorMessage(error, 'Failed to load SMS templates.')}
+            onRetry={() => refetch()}
+          />
         </Panel>
       ) : (
         <div className="grid gap-4">

@@ -47,6 +47,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import {
+  adminFetchJson,
+  errorMessage,
+  isUnauthorized,
+  triggerUnauthorized,
+} from '@/lib/auth';
 import type { SpecializationItem } from '@/pages/specializations';
 import type { ClinicRegistrationItem } from '@/pages/clinics';
 
@@ -107,12 +113,6 @@ const DOCTORS_API = `${import.meta.env.BASE_URL}api/doctors`;
 const SPECIALIZATIONS_API = `${import.meta.env.BASE_URL}api/specializations`;
 const CLINICS_API = `${import.meta.env.BASE_URL}api/clinics`;
 
-function readCsrfCookie(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)digiq_csrf_token=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
 async function fetchDoctors(params: {
   status: string;
   specializationId: string;
@@ -133,29 +133,28 @@ async function fetchDoctors(params: {
   }
   if (params.search.trim()) qs.set('search', params.search.trim());
 
-  const res = await fetch(`${DOCTORS_API}?${qs.toString()}`, { credentials: 'include' });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || 'Failed to load doctors.');
-  }
-  return res.json();
+  return adminFetchJson<DoctorListResponse>(
+    `${DOCTORS_API}?${qs.toString()}`,
+    {},
+    'Failed to load doctors.',
+  );
 }
 
 async function fetchSpecializationOptions(status: 'all' | 'active'): Promise<SpecializationItem[]> {
-  const res = await fetch(`${SPECIALIZATIONS_API}?status=${status}&pageSize=200`, {
-    credentials: 'include',
-  });
-  if (!res.ok) return [];
-  const data = await res.json();
+  const data = await adminFetchJson<{ items?: SpecializationItem[] }>(
+    `${SPECIALIZATIONS_API}?status=${status}&pageSize=200`,
+    {},
+    'Failed to load specialization options.',
+  );
   return data.items ?? [];
 }
 
 async function fetchClinicOptions(): Promise<ClinicRegistrationItem[]> {
-  const res = await fetch(`${CLINICS_API}?status=all&pageSize=100`, {
-    credentials: 'include',
-  });
-  if (!res.ok) return [];
-  const data = await res.json();
+  const data = await adminFetchJson<{ items?: ClinicRegistrationItem[] }>(
+    `${CLINICS_API}?status=all&pageSize=100`,
+    {},
+    'Failed to load clinic options.',
+  );
   return data.items ?? [];
 }
 
@@ -176,43 +175,29 @@ async function saveDoctor(
   id: string | null,
   payload: DoctorFormPayload,
 ): Promise<{ doctor: AdminDoctorItem; message: string }> {
-  const csrf = readCsrfCookie();
   const url = id ? `${DOCTORS_API}/${id}` : DOCTORS_API;
-  const res = await fetch(url, {
-    method: id ? 'PUT' : 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+  return adminFetchJson<{ doctor: AdminDoctorItem; message: string }>(
+    url,
+    {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
     },
-    body: JSON.stringify(payload),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.error || 'Failed to save doctor.');
-  }
-  return body;
+    'Failed to save doctor.',
+  );
 }
 
 async function patchDoctorStatus(
   id: string,
   status: DoctorStatus,
 ): Promise<{ doctor: AdminDoctorItem; message: string }> {
-  const csrf = readCsrfCookie();
-  const res = await fetch(`${DOCTORS_API}/${id}/status`, {
-    method: 'PATCH',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+  return adminFetchJson<{ doctor: AdminDoctorItem; message: string }>(
+    `${DOCTORS_API}/${id}/status`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
     },
-    body: JSON.stringify({ status }),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.error || 'Failed to update doctor status.');
-  }
-  return body;
+    'Failed to update doctor status.',
+  );
 }
 
 function statusTone(status: DoctorStatus): Tone {
@@ -318,8 +303,12 @@ export default function DoctorsPage() {
         description: res.message,
       });
     },
-    onError: (e: Error) => {
-      setFormError(e.message);
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      setFormError(errorMessage(e, 'Failed to save doctor.'));
     },
   });
 
@@ -333,10 +322,14 @@ export default function DoctorsPage() {
         description: res.message,
       });
     },
-    onError: (e: Error) => {
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
       toast({
         title: 'Could not update doctor status',
-        description: e.message,
+        description: errorMessage(e, 'Failed to update doctor status.'),
         variant: 'destructive',
       });
     },
@@ -657,7 +650,7 @@ export default function DoctorsPage() {
           <TableSkeleton rows={6} cols={6} />
         ) : isError ? (
           <ErrorState
-            message={(error as Error)?.message || 'Failed to load doctors.'}
+            message={errorMessage(error, 'Failed to load doctors.')}
             onRetry={() => refetch()}
           />
         ) : !data || data.items.length === 0 ? (
