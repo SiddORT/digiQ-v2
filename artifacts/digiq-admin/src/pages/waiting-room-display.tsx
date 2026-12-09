@@ -376,11 +376,11 @@ export default function WaitingRoomDisplayPage() {
   }, [count]);
 
   const tokenSizeClass = useMemo(() => {
-    if (count === 1) return 'text-[clamp(3.25rem,6.5vw,6rem)]';
-    if (count === 2) return 'text-[clamp(2.6rem,4.4vw,4.4rem)]';
-    if (count === 3) return 'text-[clamp(2.1rem,3.1vw,3.25rem)]';
-    if (count === 4) return 'text-[clamp(2.5rem,4.2vw,4.1rem)]';
-    return 'text-[clamp(1.85rem,2.6vw,2.75rem)]';
+    if (count === 1) return 'text-[clamp(2rem,7vw,5.5rem)]';
+    if (count === 2) return 'text-[clamp(1.85rem,4.5vw,4.2rem)]';
+    if (count === 3) return 'text-[clamp(1.75rem,3.2vw,3.2rem)]';
+    if (count === 4) return 'text-[clamp(1.85rem,4.2vw,4rem)]';
+    return 'text-[clamp(1.65rem,2.6vw,2.75rem)]';
   }, [count]);
 
   const clock = formatLiveClock(now);
@@ -851,7 +851,7 @@ function OpdDisplayCard({
           {isServing && opd.nowServing ? (
             <div
               className={cn(
-                'mt-2.5 whitespace-nowrap font-mono font-black leading-none tracking-tight tabular-nums text-white drop-shadow-[0_4px_14px_rgba(4,12,38,0.35)]',
+                'mt-2.5 break-all font-mono font-black leading-none tracking-tight tabular-nums text-white drop-shadow-[0_4px_14px_rgba(4,12,38,0.35)] sm:break-normal sm:whitespace-nowrap',
                 tokenSizeClass,
               )}
               data-testid={`tv-now-serving-code-${opd.slotId}`}

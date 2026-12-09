@@ -129,7 +129,7 @@ export function HeroClinicTransformation() {
             aria-selected={!isAfter}
             onClick={() => handleSelectScene('before')}
             data-testid="toggle-scene-before"
-            className={`relative flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-all sm:px-4 sm:text-[12.5px] ${
+            className={`relative flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-extrabold transition-all sm:px-4 sm:text-[12.5px] ${
               !isAfter ? 'text-[#9A3412]' : 'text-[#4A5975] hover:text-[#172C83]'
             }`}
           >
@@ -156,7 +156,7 @@ export function HeroClinicTransformation() {
             aria-selected={isAfter}
             onClick={() => handleSelectScene('after')}
             data-testid="toggle-scene-after"
-            className={`relative flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-all sm:px-4 sm:text-[12.5px] ${
+            className={`relative flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-extrabold transition-all sm:px-4 sm:text-[12.5px] ${
               isAfter ? 'text-[#172C83]' : 'text-[#4A5975] hover:text-[#172C83]'
             }`}
           >
@@ -268,8 +268,8 @@ export function HeroClinicTransformation() {
             />
           )}
 
-          {/* Scene Caption Pill (Top-Left on Mobile, subtle state badge) */}
-          <div className="pointer-events-none absolute left-3 top-3 z-20 sm:hidden">
+          {/* Scene Caption Pill (Top-Left on Mobile & Small Tablet, subtle state badge) */}
+          <div className="pointer-events-none absolute left-3 top-3 z-20 md:hidden">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-extrabold shadow-sm backdrop-blur-md ${
                 isAfter
@@ -295,7 +295,7 @@ export function HeroClinicTransformation() {
                 animate={{ opacity: 1 }}
                 exit={prefersReducedMotion ? undefined : { opacity: 0 }}
                 transition={{ duration: 0.3 }}
-                className="pointer-events-none absolute inset-0 z-20 hidden sm:block"
+                className="pointer-events-none absolute inset-0 z-20 hidden md:block"
               >
                 {/* 1. Glowing Doctor Cabin "Now Serving" Plaque (Top-Right over cabin door) */}
                 <motion.div
@@ -303,7 +303,7 @@ export function HeroClinicTransformation() {
                   initial={prefersReducedMotion ? false : { opacity: 0, y: -12, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   transition={{ duration: 0.45, delay: 0.15, ease: [0.22, 1, 0.36, 1] }}
-                  className="skeuo-cabin-plaque pointer-events-auto absolute right-3.5 top-3.5 w-[216px] rounded-2xl px-3.5 py-2.5 text-white"
+                  className="skeuo-cabin-plaque pointer-events-auto absolute right-3 top-3 w-[196px] rounded-2xl px-3 py-2 text-white xl:right-3.5 xl:top-3.5 xl:w-[216px] xl:px-3.5 xl:py-2.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#7BE8F4]">
@@ -355,7 +355,7 @@ export function HeroClinicTransformation() {
                           y: { duration: 4.8, repeat: Infinity, ease: 'easeInOut', delay: 0.7 },
                         }
                   }
-                  className="skeuo-bubble pointer-events-auto absolute left-3.5 top-3.5 max-w-[238px] rounded-2xl p-3"
+                  className="skeuo-bubble pointer-events-auto absolute left-3 top-3 max-w-[208px] rounded-2xl p-2.5 xl:left-3.5 xl:top-3.5 xl:max-w-[238px] xl:p-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold text-[#0B8E9B]">
@@ -382,7 +382,7 @@ export function HeroClinicTransformation() {
                   initial={prefersReducedMotion ? false : { opacity: 0, y: 16, rotate: -1 }}
                   animate={{ opacity: 1, y: 0, rotate: -0.6 }}
                   transition={{ duration: 0.5, delay: 0.32, ease: [0.22, 1, 0.36, 1] }}
-                  className="skeuo-ticket pointer-events-auto absolute bottom-3 left-3 w-[206px] rounded-2xl p-2.5"
+                  className="skeuo-ticket pointer-events-auto absolute bottom-3 left-3 w-[192px] rounded-2xl p-2.5 xl:w-[206px]"
                 >
                   {/* Ticket side cutouts */}
                   <span
@@ -428,7 +428,7 @@ export function HeroClinicTransformation() {
                 animate={{ opacity: 1 }}
                 exit={prefersReducedMotion ? undefined : { opacity: 0 }}
                 transition={{ duration: 0.3 }}
-                className="pointer-events-none absolute inset-0 z-20 hidden sm:block"
+                className="pointer-events-none absolute inset-0 z-20 hidden md:block"
               >
                 {/* Before Stress Indicator 1: Long unpredictable wait */}
                 <motion.div
@@ -436,7 +436,7 @@ export function HeroClinicTransformation() {
                   initial={prefersReducedMotion ? false : { opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.4, delay: 0.12 }}
-                  className="skeuo-stress-chip absolute left-3.5 top-3.5 rounded-2xl px-3.5 py-2.5"
+                  className="skeuo-stress-chip absolute left-3 top-3 max-w-[46%] rounded-2xl px-3 py-2 xl:left-3.5 xl:top-3.5 xl:px-3.5 xl:py-2.5"
                 >
                   <div className="flex items-center gap-2">
                     <span className="grid h-7 w-7 place-items-center rounded-xl bg-amber-100 text-amber-700">
@@ -458,7 +458,7 @@ export function HeroClinicTransformation() {
                   initial={prefersReducedMotion ? false : { opacity: 0, y: -10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.4, delay: 0.2 }}
-                  className="absolute right-3.5 top-3.5 rounded-2xl border border-amber-200/70 bg-[#2A2624]/85 px-3.5 py-2.5 text-white shadow-lg backdrop-blur-md"
+                  className="absolute right-3 top-3 max-w-[46%] rounded-2xl border border-amber-200/70 bg-[#2A2624]/85 px-3 py-2 text-white shadow-lg backdrop-blur-md xl:right-3.5 xl:top-3.5 xl:px-3.5 xl:py-2.5"
                 >
                   <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-amber-300">
                     <AlertTriangle className="h-3.5 w-3.5" />

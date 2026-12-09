@@ -35,7 +35,7 @@ function AuditTab() {
   return (
     <>
       <Panel className="mb-4" bodyClass="p-5">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-6">
           <Field label="From"><Input type="date" value={f.dateFrom} onChange={(e) => set('dateFrom', e.target.value)} className="rounded-xl" data-testid="input-date-from" /></Field>
           <Field label="To"><Input type="date" value={f.dateTo} onChange={(e) => set('dateTo', e.target.value)} className="rounded-xl" data-testid="input-date-to" /></Field>
           <Field label="Admin user"><Input placeholder="Name or email" value={f.adminUser} onChange={(e) => set('adminUser', e.target.value)} className="rounded-xl" data-testid="input-admin-user" /></Field>

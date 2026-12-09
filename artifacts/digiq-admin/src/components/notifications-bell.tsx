@@ -218,7 +218,7 @@ export function NotificationsBell({
         align="end"
         sideOffset={8}
         className={cn(
-          'w-[380px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl p-0',
+          'w-[min(380px,calc(100vw-1.5rem))] overflow-hidden rounded-2xl p-0',
           glass
             ? 'portal-glass-popover'
             : 'border border-[#DCE6F7] bg-white shadow-xl shadow-[#172C83]/12',
@@ -228,7 +228,7 @@ export function NotificationsBell({
         {/* Header */}
         <div
           className={cn(
-            'flex items-center justify-between gap-2 border-b px-4 py-3',
+            'flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3',
             glass ? 'border-white/70 bg-white/55' : 'border-[#E6ECF7] bg-[#F8FAFE]',
           )}
         >

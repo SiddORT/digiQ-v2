@@ -21,8 +21,8 @@ export function Panel({ title, subtitle, actions, children, className, bodyClass
   return (
     <section className={cn('glass-card rise overflow-hidden', className)}>
       {title && (
-        <header className="flex items-center justify-between gap-3 border-b border-[#E6ECF7] px-5 py-4">
-          <div>
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6ECF7] px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="min-w-0">
             <h2 className="text-[15px] font-bold text-[#172B4D]">{title}</h2>
             {subtitle && <p className="text-xs text-[#718096]">{subtitle}</p>}
           </div>

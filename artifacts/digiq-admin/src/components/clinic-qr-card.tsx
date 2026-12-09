@@ -1052,7 +1052,7 @@ export function ClinicQrCard({
                     <Input
                       readOnly
                       value={tvUrls.fullUrl}
-                      className="h-9 flex-1 min-w-[180px] rounded-xl border-[#DCE6F7] bg-white font-mono text-xs text-[#172B4D]"
+                      className="h-9 w-full min-w-0 rounded-xl border-[#DCE6F7] bg-white font-mono text-xs text-[#172B4D] sm:min-w-[180px] sm:flex-1"
                       data-testid="input-qr-tv-display-url"
                     />
                     <Button

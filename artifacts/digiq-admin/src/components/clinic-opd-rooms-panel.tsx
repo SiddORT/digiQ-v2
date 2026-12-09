@@ -239,8 +239,8 @@ export function ClinicOpdRoomsPanel({
           </span>
         }
       >
-        <form onSubmit={handleSavePrefix} className="flex flex-col gap-3 p-5 sm:flex-row sm:items-end">
-          <div className="max-w-xs flex-1 space-y-1.5">
+        <form onSubmit={handleSavePrefix} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-end sm:p-5">
+          <div className="w-full flex-1 space-y-1.5 sm:max-w-xs">
             <Label htmlFor="clinic-token-prefix" className="text-xs font-bold text-[#172B4D]">
               {isBranchSession ? 'Branch Short Code (2–6 letters/digits)' : 'Clinic Short Code (2–6 letters/digits)'}
             </Label>
@@ -280,10 +280,10 @@ export function ClinicOpdRoomsPanel({
         title="OPD Consultation Rooms"
         subtitle="Create rooms or cabins (e.g., Room 101, Cabin B) and assign them to doctor weekly slots to prevent double-booking."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             {isGroup && !isBranchSession && branches.length > 0 && (
               <Select value={branchFilter} onValueChange={setBranchFilter}>
-                <SelectTrigger className="h-9 w-[180px] rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold">
+                <SelectTrigger className="h-9 w-full rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold sm:w-[180px]">
                   <SelectValue placeholder="All branches" />
                 </SelectTrigger>
                 <SelectContent>
@@ -370,7 +370,7 @@ export function ClinicOpdRoomsPanel({
                     </div>
                   </div>
 
-                  <div className="mt-4 flex items-center gap-2 border-t border-[#EEF3FB] pt-3">
+                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#EEF3FB] pt-3">
                     <Button
                       type="button"
                       variant="outline"

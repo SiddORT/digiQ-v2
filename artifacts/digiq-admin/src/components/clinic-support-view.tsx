@@ -253,27 +253,28 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
             setActiveSubTab(v as 'patient' | 'system');
             setSelectedTicketId(null);
           }}
+          className="w-full sm:w-auto"
         >
-          <TabsList className="portal-glass-pill rounded-xl p-1">
+          <TabsList className="portal-glass-pill grid h-auto w-full grid-cols-2 rounded-xl p-1 sm:inline-flex sm:w-auto">
             <TabsTrigger
               value="patient"
               data-testid="tab-clinic-patient-queries"
-              className="rounded-lg text-xs font-bold data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#172C83] data-[state=active]:to-[#087DE5] data-[state=active]:text-white"
+              className="rounded-lg px-2 py-1.5 text-xs font-bold data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#172C83] data-[state=active]:to-[#087DE5] data-[state=active]:text-white sm:px-3"
             >
-              <Users className="mr-1.5 h-3.5 w-3.5" />
-              Patient Queries
-              <span className="ml-1.5 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">
+              <Users className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Patient Queries</span>
+              <span className="ml-1.5 shrink-0 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">
                 {patientSummary.total}
               </span>
             </TabsTrigger>
             <TabsTrigger
               value="system"
               data-testid="tab-clinic-system-support"
-              className="rounded-lg text-xs font-bold data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#172C83] data-[state=active]:to-[#087DE5] data-[state=active]:text-white"
+              className="rounded-lg px-2 py-1.5 text-xs font-bold data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#172C83] data-[state=active]:to-[#087DE5] data-[state=active]:text-white sm:px-3"
             >
-              <Headphones className="mr-1.5 h-3.5 w-3.5" />
-              System Support
-              <span className="ml-1.5 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">
+              <Headphones className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">System Support</span>
+              <span className="ml-1.5 shrink-0 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">
                 {systemSummary.total}
               </span>
             </TabsTrigger>
@@ -281,21 +282,21 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
         </Tabs>
 
         {/* Status filter + Search */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+          <div className="relative w-full sm:w-56">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#8A9BB5]" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search tickets..."
-              className="portal-glass-input h-9 w-48 rounded-xl pl-8 text-xs sm:w-56"
+              className="portal-glass-input h-9 w-full rounded-xl pl-8 text-xs"
             />
           </div>
           <Select
             value={statusFilter}
             onValueChange={(v) => setStatusFilter(v as 'all' | TicketStatus)}
           >
-            <SelectTrigger className="portal-glass-input h-9 w-36 rounded-xl text-xs font-semibold">
+            <SelectTrigger className="portal-glass-input h-9 w-full rounded-xl text-xs font-semibold sm:w-36">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -397,9 +398,9 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
           )}
         </div>
 
-        <div className="portal-glass-panel min-h-[500px] overflow-hidden rounded-2xl lg:col-span-7">
+        <div className="portal-glass-panel min-h-[280px] overflow-hidden rounded-2xl lg:col-span-7 lg:min-h-[500px]">
           {loadingDetail ? (
-            <div className="flex h-full min-h-[360px] items-center justify-center gap-2 text-xs text-[#718096]">
+            <div className="flex h-full min-h-[220px] items-center justify-center gap-2 text-xs text-[#718096] lg:min-h-[360px]">
               <Loader2 className="h-4 w-4 animate-spin text-[#315CEB]" />
               Loading conversation...
             </div>

@@ -2202,10 +2202,10 @@ export default function ClinicPortalPage() {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
                 <Select value={doctorStatusFilter} onValueChange={setDoctorStatusFilter}>
                   <SelectTrigger
-                    className="h-9 w-[140px] rounded-xl border-[#D8E2F2] bg-white text-xs"
+                    className="h-9 w-full rounded-xl border-[#D8E2F2] bg-white text-xs sm:w-[140px]"
                     data-testid="select-filter-doctor-status"
                   >
                     <SelectValue placeholder="All Statuses" />
@@ -2222,7 +2222,7 @@ export default function ClinicPortalPage() {
                   onValueChange={setDoctorSpecializationFilter}
                 >
                   <SelectTrigger
-                    className="h-9 w-[175px] rounded-xl border-[#D8E2F2] bg-white text-xs"
+                    className="h-9 w-full rounded-xl border-[#D8E2F2] bg-white text-xs sm:w-[175px]"
                     data-testid="select-filter-doctor-specialization"
                   >
                     <SelectValue placeholder="All Specializations" />
@@ -2242,7 +2242,7 @@ export default function ClinicPortalPage() {
                   onValueChange={setDoctorAvailabilityFilter}
                 >
                   <SelectTrigger
-                    className="h-9 w-[180px] rounded-xl border-[#D8E2F2] bg-white text-xs"
+                    className="h-9 w-full rounded-xl border-[#D8E2F2] bg-white text-xs sm:w-[180px]"
                     data-testid="select-filter-doctor-availability"
                   >
                     <SelectValue placeholder="All Availability" />
@@ -2258,7 +2258,7 @@ export default function ClinicPortalPage() {
 
                 <Select value={doctorDayFilter} onValueChange={setDoctorDayFilter}>
                   <SelectTrigger
-                    className="h-9 w-[130px] rounded-xl border-[#D8E2F2] bg-white text-xs"
+                    className="h-9 w-full rounded-xl border-[#D8E2F2] bg-white text-xs sm:w-[130px]"
                     data-testid="select-filter-doctor-day"
                   >
                     <SelectValue placeholder="All Days" />
@@ -2276,7 +2276,7 @@ export default function ClinicPortalPage() {
                 {isGroup && !isBranchSession && branches.length > 0 && (
                   <Select value={doctorBranchFilter} onValueChange={setDoctorBranchFilter}>
                     <SelectTrigger
-                      className="h-9 w-[175px] rounded-xl border-[#D8E2F2] bg-white text-xs"
+                      className="h-9 w-full rounded-xl border-[#D8E2F2] bg-white text-xs sm:w-[175px]"
                       data-testid="select-filter-doctor-branch"
                     >
                       <SelectValue placeholder="All Branches" />

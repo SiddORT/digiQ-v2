@@ -783,13 +783,13 @@ export default function PatientTokensPage() {
                   type="button"
                   onClick={() => handleStatCardClick(card.tab)}
                   className={cn(
-                    'portal-glass-panel portal-glass-hover group flex flex-col justify-between rounded-2xl p-4 text-left',
+                    'portal-glass-panel portal-glass-hover group flex min-w-0 flex-col justify-between rounded-2xl p-3.5 text-left sm:p-4',
                     card.accentClass,
                   )}
                   data-testid={`summary-card-${card.tab}`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#5F6F86]">{card.label}</span>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="min-w-0 text-xs font-bold leading-snug text-[#5F6F86]">{card.label}</span>
                     <span
                       className={cn(
                         'grid h-8 w-8 shrink-0 place-items-center rounded-xl',
@@ -800,18 +800,18 @@ export default function PatientTokensPage() {
                     </span>
                   </div>
                   <div className="mt-3 flex items-end justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <div
                         className="text-2xl font-black tracking-tight text-[#172B4D] sm:text-3xl"
                         data-testid={`summary-count-${card.tab}`}
                       >
                         {card.value}
                       </div>
-                      <div className="mt-0.5 text-[11px] font-medium text-[#718096]">
+                      <div className="mt-0.5 truncate text-[11px] font-medium text-[#718096]">
                         {card.hint}
                       </div>
                     </div>
-                    <ArrowRight className="h-4 w-4 text-[#9AA8BE] transition-transform group-hover:translate-x-0.5 group-hover:text-[#087DE5]" />
+                    <ArrowRight className="h-4 w-4 shrink-0 text-[#9AA8BE] transition-transform group-hover:translate-x-0.5 group-hover:text-[#087DE5]" />
                   </div>
                 </button>
               );
@@ -882,16 +882,16 @@ export default function PatientTokensPage() {
 
                 <div className="p-5">
                   <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-                    <div className="flex items-start gap-3.5">
-                      <div className="flex min-h-16 min-w-24 shrink-0 flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-[#172C83] via-[#315CEB] to-[#087DE5] px-3 py-2 text-white shadow-sm">
+                    <div className="flex min-w-0 items-start gap-3 sm:gap-3.5">
+                      <div className="flex min-h-16 min-w-[76px] max-w-[116px] shrink-0 flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-[#172C83] via-[#315CEB] to-[#087DE5] px-2.5 py-2 text-center text-white shadow-sm sm:min-w-24 sm:max-w-none sm:px-3">
                         <span className="text-[9px] font-bold uppercase tracking-widest text-white/80">
                           Token
                         </span>
-                        <span className="mt-0.5 whitespace-nowrap font-mono text-base font-black tracking-tight sm:text-lg">
+                        <span className="mt-0.5 break-all font-mono text-sm font-black tracking-tight sm:whitespace-nowrap sm:text-lg">
                           {spotlightBooking.tokenCode}
                         </span>
                       </div>
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <h2 className="text-base font-extrabold text-[#172B4D] sm:text-lg">
                           {spotlightBooking.doctor?.fullName || 'Doctor'}
                         </h2>
@@ -935,29 +935,29 @@ export default function PatientTokensPage() {
                     className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4"
                     data-testid="spotlight-live-tracker"
                   >
-                    <div className="rounded-xl border border-[#D4E6FA] bg-[#F4F8FF] px-3 py-2.5">
+                    <div className="min-w-0 rounded-xl border border-[#D4E6FA] bg-[#F4F8FF] px-3 py-2.5">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-[#4A5975]">
                         Your Token
                       </div>
-                      <div className="mt-0.5 font-mono text-base font-black text-[#172C83]">
+                      <div className="mt-0.5 break-all font-mono text-sm font-black text-[#172C83] sm:text-base">
                         {spotlightBooking.tokenCode}
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3 py-2.5">
+                    <div className="min-w-0 rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3 py-2.5">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-[#0A7D8C]">
                         Current Token
                       </div>
-                      <div className="mt-0.5 font-mono text-base font-black text-[#103948]">
+                      <div className="mt-0.5 break-all font-mono text-sm font-black text-[#103948] sm:text-base">
                         {spotlightBooking.currentlyServingToken || 'Not started'}
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3 py-2.5">
+                    <div className="min-w-0 rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3 py-2.5">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-[#0A7D8C]">
                         Patients Ahead
                       </div>
-                      <div className="mt-0.5 text-sm font-extrabold text-[#103948]">
+                      <div className="mt-0.5 break-words text-sm font-extrabold text-[#103948]">
                         {formatPatientsAheadLabel(spotlightBooking)}
                       </div>
                       {spotlightBooking.isToday &&
@@ -970,11 +970,11 @@ export default function PatientTokensPage() {
                         )}
                     </div>
 
-                    <div className="rounded-xl border border-[#DCE7FB] bg-[#F7FAFF] px-3 py-2.5">
+                    <div className="min-w-0 rounded-xl border border-[#DCE7FB] bg-[#F7FAFF] px-3 py-2.5">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-[#4A5975]">
                         OPD Cabin / Room
                       </div>
-                      <div className="mt-0.5 text-sm font-extrabold text-[#172C83]">
+                      <div className="mt-0.5 break-words text-sm font-extrabold text-[#172C83]">
                         {spotlightBooking.roomName || 'Assigned at desk'}
                       </div>
                       {spotlightBooking.roomCode && (
@@ -1232,10 +1232,10 @@ export default function PatientTokensPage() {
                       data-testid={`patient-token-card-${b.id}`}
                     >
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="flex items-start gap-3.5">
+                        <div className="flex min-w-0 items-start gap-3 sm:gap-3.5">
                           <div
                             className={cn(
-                              'flex min-h-14 min-w-20 shrink-0 flex-col items-center justify-center rounded-xl px-2.5 py-2 text-white shadow-xs',
+                              'flex min-h-14 min-w-[72px] max-w-[112px] shrink-0 flex-col items-center justify-center rounded-xl px-2 py-2 text-center text-white shadow-xs sm:min-w-20 sm:max-w-none sm:px-2.5',
                               isActive
                                 ? 'bg-gradient-to-br from-[#172C83] to-[#087DE5]'
                                 : b.status === 'completed'
@@ -1246,12 +1246,12 @@ export default function PatientTokensPage() {
                             <span className="text-[9px] font-bold uppercase tracking-wider text-white/80">
                               Token
                             </span>
-                            <span className="mt-0.5 whitespace-nowrap font-mono text-sm font-black tracking-tight sm:text-base">
+                            <span className="mt-0.5 break-all font-mono text-xs font-black tracking-tight sm:whitespace-nowrap sm:text-base">
                               {b.tokenCode}
                             </span>
                           </div>
 
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="text-base font-extrabold text-[#172B4D]">
                                 {b.doctor?.fullName || 'Doctor'}

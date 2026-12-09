@@ -315,8 +315,8 @@ export default function PlansPage() {
           </div>
         }
       >
-        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="space-y-1.5 lg:col-span-4">
+        <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-12">
+          <div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
             <Label htmlFor="plans-search" className="text-xs font-semibold text-[#455E87]">
               Search Plans
             </Label>
@@ -333,7 +333,7 @@ export default function PlansPage() {
             </div>
           </div>
 
-          <div className="space-y-1.5 lg:col-span-2">
+          <div className="space-y-1.5 xl:col-span-2">
             <Label htmlFor="plans-status" className="text-xs font-semibold text-[#455E87]">
               Status
             </Label>
@@ -352,7 +352,7 @@ export default function PlansPage() {
             </Select>
           </div>
 
-          <div className="space-y-1.5 lg:col-span-3">
+          <div className="space-y-1.5 xl:col-span-3">
             <Label htmlFor="plans-target" className="text-xs font-semibold text-[#455E87]">
               Target Clinic Type
             </Label>
@@ -372,7 +372,7 @@ export default function PlansPage() {
             </Select>
           </div>
 
-          <div className="space-y-1.5 lg:col-span-2">
+          <div className="space-y-1.5 xl:col-span-2">
             <Label htmlFor="plans-cycle" className="text-xs font-semibold text-[#455E87]">
               Billing Cycle
             </Label>
@@ -392,7 +392,7 @@ export default function PlansPage() {
             </Select>
           </div>
 
-          <div className="flex items-end lg:col-span-1">
+          <div className="flex items-end xl:col-span-1">
             {hasFilters && (
               <Button
                 type="button"

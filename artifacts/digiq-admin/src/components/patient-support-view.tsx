@@ -406,9 +406,9 @@ export function PatientSupportView({
         </div>
 
         {/* Thread Detail Panel */}
-        <div className="portal-glass-panel min-h-[480px] overflow-hidden rounded-2xl lg:col-span-7">
+        <div className="portal-glass-panel min-h-[280px] overflow-hidden rounded-2xl lg:col-span-7 lg:min-h-[480px]">
           {loadingDetail ? (
-            <div className="flex h-full min-h-[360px] items-center justify-center gap-2 text-xs text-[#718096]">
+            <div className="flex h-full min-h-[220px] items-center justify-center gap-2 text-xs text-[#718096] lg:min-h-[360px]">
               <Loader2 className="h-4 w-4 animate-spin text-[#087DE5]" />
               Loading conversation...
             </div>

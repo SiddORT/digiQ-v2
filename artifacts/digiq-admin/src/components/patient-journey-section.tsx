@@ -94,7 +94,7 @@ function PatientAvatarSvg({ activeStep, reducedMotion }: { activeStep: number; r
       {/* Step-relevant floating cue pill above avatar */}
       <div
         data-testid="patient-avatar-cue"
-        className="mb-1.5 flex items-center gap-1 whitespace-nowrap rounded-full border border-[#7BE8F4]/55 bg-[#0C215C]/95 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-[#7BE8F4] shadow-[0_6px_16px_-4px_rgba(6,17,56,0.7)] backdrop-blur-md transition-all duration-300"
+        className="mb-1.5 flex items-center gap-1 whitespace-nowrap rounded-full border border-[#7BE8F4]/55 bg-[#0C215C]/95 px-2 py-0.5 text-[9.5px] font-bold tracking-wide text-[#7BE8F4] shadow-[0_6px_16px_-4px_rgba(6,17,56,0.7)] backdrop-blur-md transition-all duration-300 sm:px-2.5 sm:text-[10px]"
       >
         {activeStep === 0 && <QrCode className="h-2.5 w-2.5 shrink-0 text-[#6EE7F5]" />}
         {activeStep === 1 && <Ticket className="h-2.5 w-2.5 shrink-0 text-[#6EE7F5]" />}
@@ -589,7 +589,7 @@ export function PatientJourneySection() {
 
           {/* 4-Stop Animated Patient Journey Track */}
           <div className="relative z-10 mt-5 rounded-2xl border border-white/14 bg-white/[0.06] px-3 pb-3 pt-[94px] backdrop-blur-md sm:px-6 sm:pb-3.5 sm:pt-[98px] lg:mt-4 lg:pt-[96px]">
-            <div ref={avatarTrackRef} className="relative mx-7 sm:mx-12 lg:mx-14">
+            <div ref={avatarTrackRef} className="relative mx-9 sm:mx-14 lg:mx-16">
               {/* Base Track Rail */}
               <div className="h-2 w-full overflow-hidden rounded-full bg-white/15">
                 <div
@@ -648,7 +648,7 @@ export function PatientJourneySection() {
                         {item.step}
                       </span>
                       <span
-                        className={`whitespace-nowrap text-[11px] font-bold transition-colors sm:text-xs ${
+                        className={`max-w-[64px] truncate whitespace-nowrap text-[10px] font-bold transition-colors sm:max-w-none sm:text-xs ${
                           isActive ? 'text-white' : 'text-white/65 group-hover:text-white'
                         }`}
                       >

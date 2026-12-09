@@ -335,8 +335,8 @@ export default function ClinicsPage() {
         bodyClass="p-5"
         className="mb-5"
       >
-        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-6">
-          <div className="space-y-1.5 lg:col-span-3">
+        <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-6">
+          <div className="space-y-1.5 sm:col-span-2 xl:col-span-3">
             <Label htmlFor="clinics-search" className="text-xs font-semibold text-[#455E87]">
               Search Clinics
             </Label>

@@ -247,7 +247,8 @@ function SidebarContent({
         onClick={onNavigate}
         data-testid={testId}
         className={cn(
-          'group relative flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] transition-all duration-150',
+          'group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] transition-all duration-150 lg:py-2',
+          onNavigate && 'min-h-[44px]',
           active
             ? 'bg-white/85 font-semibold text-[#172C83] shadow-[0_4px_14px_-6px_rgba(23,44,131,0.22),inset_0_0_0_1px_rgba(255,255,255,0.9)]'
             : 'font-medium text-[#2E4268] hover:bg-white/55 hover:text-[#172C83]',
@@ -283,7 +284,7 @@ function SidebarContent({
                   type="button"
                   onClick={() => toggleGroup(group.id)}
                   data-testid={`button-group-${group.id}`}
-                  className="mb-1.5 flex w-full items-center justify-between rounded-lg px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#718096] transition-colors hover:bg-[#EEF4FC]/60 hover:text-[#172B4D]"
+                  className="mb-1.5 flex w-full items-center justify-between rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#718096] transition-colors hover:bg-[#EEF4FC]/60 hover:text-[#172B4D] lg:py-1"
                 >
                   <span>{group.label}</span>
                   <ChevronRight
@@ -363,7 +364,7 @@ function HeaderUserMenu({ admin }: { admin: EnrichedAdminResponse }) {
             <ChevronDown className="h-4 w-4 text-[#718096]" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-[336px] rounded-2xl border-[#DCE6F7] p-0 shadow-xl sm:w-[368px]">
+        <DropdownMenuContent align="end" className="w-[min(336px,calc(100vw-1.5rem))] rounded-2xl border-[#DCE6F7] p-0 shadow-xl sm:w-[368px]">
           <DropdownMenuLabel className="px-4 py-3">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -409,7 +410,7 @@ function HeaderUserMenu({ admin }: { admin: EnrichedAdminResponse }) {
                         Current
                       </span>
                     </div>
-                    <div className="mt-1 flex items-center justify-between text-[11px] text-[#718096]">
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-[#718096]">
                       <span className="font-mono">{currentSession.ipAddress || '—'}</span>
                       <span>
                         Active {fmtRelative(currentSession.lastActivityAt)}
@@ -666,7 +667,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
   return (
     <AdminCtx.Provider value={admin}>
       <div className="app-bg flex min-h-[100dvh]">
-        <aside className={cn('sidebar-bg sticky top-0 hidden h-[100dvh] shrink-0 flex-col transition-[width] duration-300 md:flex', collapsed ? 'w-[72px]' : 'w-[264px]')}>
+        <aside className={cn('sidebar-bg sticky top-0 hidden h-[100dvh] shrink-0 flex-col transition-[width] duration-300 lg:flex', collapsed ? 'w-[72px]' : 'w-[264px]')}>
           <div className={cn('flex h-[76px] items-center justify-center border-b border-[#C5DCF8]/75', collapsed ? 'px-2' : 'px-5')}>
             <DigiQWordmark collapsed={collapsed} />
           </div>
@@ -687,12 +688,20 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
         </aside>
 
         {mobileOpen && (
-          <div className="fixed inset-0 z-50 md:hidden">
+          <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Admin navigation menu">
             <div className="absolute inset-0 bg-[#10235D]/35 backdrop-blur-[2px]" onClick={() => setMobileOpen(false)} />
-            <aside className="sidebar-bg relative flex h-full w-[274px] flex-col">
+            <aside className="sidebar-bg relative flex h-full w-[274px] max-w-[85vw] flex-col">
               <div className="relative flex h-[76px] items-center justify-center border-b border-[#C5DCF8]/75 px-5">
                 <DigiQWordmark />
-                <button onClick={() => setMobileOpen(false)} className="absolute right-4 rounded-lg p-1 text-[#455E87] hover:bg-white/60 hover:text-[#172C83]" data-testid="button-close-mobile-nav"><X className="h-5 w-5" /></button>
+                <button
+                  type="button"
+                  onClick={() => setMobileOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="absolute right-3 grid h-10 w-10 place-items-center rounded-xl text-[#455E87] hover:bg-white/60 hover:text-[#172C83]"
+                  data-testid="button-close-mobile-nav"
+                >
+                  <X className="h-5 w-5" />
+                </button>
               </div>
               <SidebarContent collapsed={false} admin={admin} onNavigate={() => setMobileOpen(false)} />
             </aside>
@@ -700,25 +709,33 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
         )}
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[#E6ECF7] bg-[#F4F7FC]/80 px-4 backdrop-blur-md md:px-8">
-            <div className="flex items-center gap-2.5">
-              <button className="rounded-lg p-2 text-[#172B4D] md:hidden" onClick={() => setMobileOpen(true)} data-testid="button-open-mobile-nav"><Menu className="h-5 w-5" /></button>
+          <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2.5 border-b border-[#E6ECF7] bg-[#F4F7FC]/80 px-3 backdrop-blur-md sm:gap-3 sm:px-6 lg:px-8">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+              <button
+                type="button"
+                aria-label="Open navigation menu"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-[#172B4D] hover:bg-white/70 lg:hidden"
+                onClick={() => setMobileOpen(true)}
+                data-testid="button-open-mobile-nav"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
               <button
                 type="button"
                 onClick={toggleCollapsed}
                 aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar to icons'}
                 title={collapsed ? 'Expand sidebar' : 'Collapse to icons'}
-                className="hidden h-9 w-9 items-center justify-center rounded-xl border border-[#DCE6F7] bg-white/80 text-[#455E87] transition-colors hover:bg-white hover:text-[#172C83] md:inline-flex"
+                className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#DCE6F7] bg-white/80 text-[#455E87] transition-colors hover:bg-white hover:text-[#172C83] lg:inline-flex"
                 data-testid="button-header-toggle-sidebar"
               >
                 {collapsed ? <ChevronsRight className="h-4 w-4" /> : <ChevronsLeft className="h-4 w-4" />}
               </button>
-              <div className="text-[13px] text-[#718096]">
+              <div className="min-w-0 truncate text-[13px] text-[#718096]">
                 <span className="hidden sm:inline">{isAdminSuperAdmin(admin) ? 'Super Admin' : 'Admin'} / </span>
                 <span className="font-semibold text-[#172B4D]">{current?.label ?? 'Console'}</span>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               {canViewNotifications && (
                 <NotificationsBell
                   scope="super_admin"

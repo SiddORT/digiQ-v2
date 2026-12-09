@@ -568,21 +568,21 @@ export default function DoctorPortalPage() {
       {/* Top Header */}
       <header className="sticky top-0 z-30 border-b border-[#DCE6F7] bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Link href="/doctor-portal" className="flex items-center gap-2.5">
-              <DigiQLogo imgClassName="h-9" />
+          <div className="flex min-w-0 items-center gap-3">
+            <Link href="/doctor-portal" className="flex shrink-0 items-center gap-2.5">
+              <DigiQLogo imgClassName="h-8 sm:h-9" />
             </Link>
             <span className="hidden h-5 w-px bg-[#DCE6F7] sm:inline-block" />
-            <div className="hidden sm:block">
+            <div className="hidden min-w-0 sm:block">
               <div className="flex items-center gap-1.5 text-sm font-bold text-[#172B4D]">
-                <Stethoscope className="h-4 w-4 text-[#315CEB]" />
-                <span data-testid="text-doctor-portal-name">{overview.doctor.fullName}</span>
+                <Stethoscope className="h-4 w-4 shrink-0 text-[#315CEB]" />
+                <span className="truncate" data-testid="text-doctor-portal-name">{overview.doctor.fullName}</span>
               </div>
               <div className="font-mono text-[11px] text-[#718096]">{overview.doctor.phone}</div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Button
               type="button"
               variant="outline"
@@ -594,11 +594,11 @@ export default function DoctorPortalPage() {
                 if (activeSection === 'patients') loadPatients();
                 if (activeSection === 'analytics') setAnalyticsRefreshSignal((n) => n + 1);
               }}
-              className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172B4D]"
+              className="h-9 rounded-xl border-[#DCE6F7] px-2.5 text-xs font-semibold text-[#172B4D] sm:px-3"
               data-testid="button-doctor-refresh"
             >
-              <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              Refresh
+              <RefreshCw className={`h-3.5 w-3.5 sm:mr-1.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
             </Button>
             <Button
               type="button"
@@ -606,7 +606,7 @@ export default function DoctorPortalPage() {
               size="sm"
               disabled={signingOut}
               onClick={handleSignOut}
-              className="h-9 rounded-xl border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+              className="h-9 rounded-xl border-rose-200 px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 sm:px-3"
               data-testid="button-doctor-logout"
             >
               {signingOut ? (
@@ -798,9 +798,9 @@ export default function DoctorPortalPage() {
                       className="flex flex-col justify-between gap-4 rounded-2xl border border-[#DCE6F7] bg-white p-5 shadow-xs transition-all hover:border-[#315CEB]/40"
                     >
                       <div className="space-y-3">
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2.5 sm:gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
                               <h3 className="text-base font-bold text-[#172B4D]">{c.clinicName}</h3>
                               <StatusPill tone={opdStatusTone(c.liveOpd.opdStatus)}>
                                 OPD {c.liveOpd.opdStatus}
@@ -823,12 +823,12 @@ export default function DoctorPortalPage() {
                         </div>
 
                         {/* Live OPD Metrics */}
-                        <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] p-3 text-center">
-                          <div>
-                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
+                        <div className="grid grid-cols-3 gap-2 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] p-2.5 text-center sm:gap-2.5 sm:p-3">
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096] sm:text-[10.5px]">
                               Current Token
                             </div>
-                            <div className="mt-0.5 font-mono text-base font-extrabold text-[#172C83]">
+                            <div className="mt-0.5 break-all font-mono text-sm font-extrabold text-[#172C83] sm:text-base">
                               {c.liveOpd.currentTokenCode || '—'}
                             </div>
                           </div>

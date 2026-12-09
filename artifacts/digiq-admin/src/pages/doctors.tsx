@@ -613,8 +613,8 @@ export default function DoctorsPage() {
         bodyClass="p-5"
         className="mb-5"
       >
-        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-12">
-          <div className="space-y-1.5 lg:col-span-4">
+        <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-12">
+          <div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
             <Label htmlFor="doctors-search" className="text-xs font-semibold text-[#455E87]">
               Search Doctors
             </Label>
@@ -634,7 +634,7 @@ export default function DoctorsPage() {
             </div>
           </div>
 
-          <div className="space-y-1.5 lg:col-span-2">
+          <div className="space-y-1.5 xl:col-span-2">
             <Label htmlFor="doctors-status" className="text-xs font-semibold text-[#455E87]">
               Status
             </Label>
@@ -656,7 +656,7 @@ export default function DoctorsPage() {
             </Select>
           </div>
 
-          <div className="space-y-1.5 lg:col-span-3">
+          <div className="space-y-1.5 xl:col-span-3">
             <Label htmlFor="doctors-spec" className="text-xs font-semibold text-[#455E87]">
               Specialization
             </Label>
@@ -682,7 +682,7 @@ export default function DoctorsPage() {
             </Select>
           </div>
 
-          <div className="space-y-1.5 lg:col-span-2">
+          <div className="space-y-1.5 xl:col-span-2">
             <Label htmlFor="doctors-clinic" className="text-xs font-semibold text-[#455E87]">
               Clinic
             </Label>
@@ -708,7 +708,7 @@ export default function DoctorsPage() {
             </Select>
           </div>
 
-          <div className="flex items-end lg:col-span-1">
+          <div className="flex items-end xl:col-span-1">
             {hasFilters && (
               <Button
                 type="button"
@@ -1024,10 +1024,10 @@ export default function DoctorsPage() {
               <Label htmlFor="doctor-phone" className="text-xs font-semibold text-[#455E87]">
                 Phone Number <span className="text-rose-500">*</span>
               </Label>
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <Select value={formCountryCode} onValueChange={setFormCountryCode}>
                   <SelectTrigger
-                    className="h-10 w-[160px] shrink-0 rounded-xl"
+                    className="h-10 w-full shrink-0 rounded-xl sm:w-[160px]"
                     data-testid="select-doctor-country-code"
                   >
                     <SelectValue />
@@ -1136,7 +1136,7 @@ export default function DoctorsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-7 gap-1.5">
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
                 {ALL_DAYS.map((day) => {
                   const selected = formClinicDays.includes(day);
                   return (
@@ -1145,7 +1145,7 @@ export default function DoctorsPage() {
                       type="button"
                       onClick={() => toggleDay(day)}
                       data-testid={`toggle-day-${day.toLowerCase()}`}
-                      className={`h-9 rounded-lg text-xs font-semibold transition-all ${
+                      className={`h-9 rounded-lg text-[11px] font-semibold transition-all sm:text-xs ${
                         selected
                           ? 'bg-[#172C83] text-white shadow-sm'
                           : 'bg-white text-[#526B94] ring-1 ring-[#DCE6F7] hover:bg-[#EAF0FE] hover:text-[#172C83]'

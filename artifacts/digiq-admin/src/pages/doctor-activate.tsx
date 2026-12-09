@@ -187,7 +187,7 @@ export default function DoctorActivatePage() {
         </div>
       }
       footer={
-        <div className="flex items-center justify-between text-xs text-[#718096]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#718096]">
           <span>Already activated?</span>
           <Link href="/doctor-login" className="font-semibold text-[#315CEB] hover:underline">
             Sign In to Doctor Portal
@@ -223,30 +223,30 @@ export default function DoctorActivatePage() {
         <div className="space-y-4">
           {/* Invite summary card */}
           <div className="rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-3.5">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="text-sm font-bold text-[#172B4D]" data-testid="text-activate-doctor-name">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-bold text-[#172B4D]" data-testid="text-activate-doctor-name">
                   {inviteInfo.doctorName}
                 </div>
                 {inviteInfo.specialization && (
-                  <div className="text-xs text-[#526B94]">{inviteInfo.specialization}</div>
+                  <div className="truncate text-xs text-[#526B94]">{inviteInfo.specialization}</div>
                 )}
               </div>
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#EAF3FF] px-2.5 py-0.5 text-[10.5px] font-bold text-[#172C83]">
-                <Building2 className="h-3 w-3" />
-                {inviteInfo.clinicName}
+              <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-[#EAF3FF] px-2.5 py-0.5 text-[10.5px] font-bold text-[#172C83]">
+                <Building2 className="h-3 w-3 shrink-0" />
+                <span className="truncate">{inviteInfo.clinicName}</span>
               </span>
             </div>
             <div className="mt-2 flex items-center gap-1.5 font-mono text-xs text-[#4A5975]">
-              <Phone className="h-3.5 w-3.5 text-[#315CEB]" />
+              <Phone className="h-3.5 w-3.5 shrink-0 text-[#315CEB]" />
               {inviteInfo.maskedPhone}
             </div>
           </div>
 
           {/* Step progress indicator */}
-          <div className="grid grid-cols-3 gap-2 text-center text-[11px] font-semibold">
+          <div className="grid grid-cols-3 gap-1.5 text-center text-[10.5px] font-semibold leading-tight sm:gap-2 sm:text-[11px]">
             <div
-              className={`rounded-lg py-1.5 ${
+              className={`flex items-center justify-center rounded-lg px-1.5 py-1.5 ${
                 step === 'send-otp'
                   ? 'bg-[#172C83] text-white'
                   : 'bg-emerald-50 text-emerald-700'
@@ -255,7 +255,7 @@ export default function DoctorActivatePage() {
               1. Send OTP
             </div>
             <div
-              className={`rounded-lg py-1.5 ${
+              className={`flex items-center justify-center rounded-lg px-1.5 py-1.5 ${
                 step === 'verify-otp'
                   ? 'bg-[#172C83] text-white'
                   : step === 'set-password'
@@ -266,7 +266,7 @@ export default function DoctorActivatePage() {
               2. Verify Mobile
             </div>
             <div
-              className={`rounded-lg py-1.5 ${
+              className={`flex items-center justify-center rounded-lg px-1.5 py-1.5 ${
                 step === 'set-password'
                   ? 'bg-[#172C83] text-white'
                   : 'bg-[#F1F5F9] text-[#64748B]'

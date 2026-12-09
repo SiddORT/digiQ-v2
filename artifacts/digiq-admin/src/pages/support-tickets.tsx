@@ -247,13 +247,13 @@ export default function SupportTicketsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+            <div className="relative w-full sm:w-56">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#8A9BB5]" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search ticket #, subject, sender..."
-                className="h-9 w-56 rounded-xl border-[#DCE6F7] pl-8 text-xs"
+                className="h-9 w-full rounded-xl border-[#DCE6F7] pl-8 text-xs"
                 data-testid="input-admin-support-search"
               />
             </div>
@@ -263,7 +263,7 @@ export default function SupportTicketsPage() {
               onValueChange={(v) => setStatusFilter(v as 'all' | TicketStatus)}
             >
               <SelectTrigger
-                className="h-9 w-36 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                className="h-9 w-full rounded-xl border-[#DCE6F7] text-xs font-semibold sm:w-36"
                 data-testid="select-admin-support-status"
               >
                 <SelectValue placeholder="Status" />
@@ -278,7 +278,7 @@ export default function SupportTicketsPage() {
 
             <Select value={categoryFilter} onValueChange={setCategoryFilter}>
               <SelectTrigger
-                className="h-9 w-48 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                className="h-9 w-full rounded-xl border-[#DCE6F7] text-xs font-semibold sm:w-48"
                 data-testid="select-admin-support-category"
               >
                 <SelectValue placeholder="All Categories" />
@@ -386,9 +386,9 @@ export default function SupportTicketsPage() {
           )}
         </Panel>
 
-        <Panel className="min-h-[520px] overflow-hidden p-0 lg:col-span-7">
+        <Panel className="min-h-[280px] overflow-hidden p-0 lg:col-span-7 lg:min-h-[520px]">
           {loadingDetail ? (
-            <div className="flex h-full min-h-[360px] items-center justify-center gap-2 text-xs text-[#718096]">
+            <div className="flex h-full min-h-[220px] items-center justify-center gap-2 text-xs text-[#718096] lg:min-h-[360px]">
               <Loader2 className="h-4 w-4 animate-spin text-[#315CEB]" />
               Loading conversation...
             </div>

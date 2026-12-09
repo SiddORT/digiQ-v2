@@ -494,8 +494,8 @@ export default function WebsiteHomePage() {
               </div>
 
               {/* Filter Controls */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="portal-glass-pill flex items-center gap-1 rounded-2xl p-1">
+              <div className="flex max-w-full flex-wrap items-center gap-2.5">
+                <div className="portal-glass-pill flex max-w-full flex-wrap items-center gap-1 rounded-2xl p-1">
                   {(
                     [
                       { value: 'all', label: 'All Clinics' },
@@ -519,7 +519,7 @@ export default function WebsiteHomePage() {
                   ))}
                 </div>
 
-                <div className="portal-glass-pill flex items-center gap-1 rounded-2xl p-1">
+                <div className="portal-glass-pill flex max-w-full flex-wrap items-center gap-1 rounded-2xl p-1">
                   {(
                     [
                       { value: 'all', label: 'All Cycles' },

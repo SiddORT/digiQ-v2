@@ -106,7 +106,7 @@ export function SupportTicketThread({
   return (
     <div className="flex h-full flex-col" data-testid={`ticket-thread-${ticket.id}`}>
       {/* Ticket Header Metadata */}
-      <div className="border-b border-[#E6ECF7] bg-[#F8FAFE] px-5 py-4">
+      <div className="border-b border-[#E6ECF7] bg-[#F8FAFE] px-4 py-3.5 sm:px-5 sm:py-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -182,12 +182,12 @@ export function SupportTicketThread({
       </div>
 
       {/* Conversation Messages */}
-      <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3.5 sm:px-5 sm:py-4">
         {/* Initial Ticket Message */}
-        <div className="rounded-2xl border border-[#DCE6F7] bg-[#F8FAFE] p-4">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#172C83] text-white">
+        <div className="rounded-2xl border border-[#DCE6F7] bg-[#F8FAFE] p-3.5 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#172C83] text-white">
                 {ticket.requester.type === 'patient' ? (
                   <UserRound className="h-3.5 w-3.5" />
                 ) : (
@@ -227,17 +227,17 @@ export function SupportTicketThread({
                   key={reply.id}
                   data-testid={`ticket-reply-${reply.id}`}
                   className={cn(
-                    'rounded-2xl border p-4',
+                    'rounded-2xl border p-3.5 sm:p-4',
                     isSelf
-                      ? 'ml-4 border-[#B8D4FA] bg-[#EFF6FF]/75 sm:ml-8'
-                      : 'mr-4 border-[#E6ECF7] bg-white sm:mr-8',
+                      ? 'ml-2 border-[#B8D4FA] bg-[#EFF6FF]/75 sm:ml-8'
+                      : 'mr-2 border-[#E6ECF7] bg-white sm:mr-8',
                   )}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <span
                         className={cn(
-                          'inline-flex h-6 w-6 items-center justify-center rounded-lg text-white',
+                          'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white',
                           reply.senderType === 'super_admin'
                             ? 'bg-indigo-600'
                             : reply.senderType === 'clinic'
@@ -291,7 +291,7 @@ export function SupportTicketThread({
       {!isResolved && canReply && (
         <form
           onSubmit={handleSubmit}
-          className="border-t border-[#E6ECF7] bg-[#F8FAFE] px-5 py-3.5"
+          className="border-t border-[#E6ECF7] bg-[#F8FAFE] px-4 py-3.5 sm:px-5"
         >
           {replyError && (
             <div className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700">
@@ -330,7 +330,7 @@ export function SupportTicketThread({
 
 export function SupportEmptySelection({ label }: { label?: string }) {
   return (
-    <div className="flex h-full min-h-[360px] flex-col items-center justify-center p-8 text-center">
+    <div className="flex h-full min-h-[220px] flex-col items-center justify-center p-6 text-center sm:p-8 lg:min-h-[360px]">
       <div className="grid h-12 w-12 place-items-center rounded-2xl bg-[#EAF3FF] text-[#172C83]">
         <LifeBuoy className="h-6 w-6" />
       </div>

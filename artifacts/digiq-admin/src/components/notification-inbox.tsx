@@ -369,7 +369,7 @@ export function CompactNotificationRow({
               {seg.icon}
               <span
                 className={cn(
-                  'truncate max-w-[260px] sm:max-w-[340px]',
+                  'truncate max-w-[180px] sm:max-w-[340px]',
                   seg.mono && 'font-mono text-[11px]',
                   seg.emphasis && 'font-medium text-[#334155]',
                 )}
@@ -481,7 +481,7 @@ export function NotificationInboxToolbar({
   return (
     <div className="flex flex-col gap-2.5 border-b border-[#E6ECF7] bg-[#FAFBFD] px-3 py-2.5 sm:px-4 lg:flex-row lg:items-center lg:justify-between">
       {/* Status Tabs with inline counts */}
-      <div className="inline-flex w-fit items-center gap-0.5 rounded-xl border border-[#DCE6F7] bg-white p-0.5">
+      <div className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl border border-[#DCE6F7] bg-white p-0.5">
         {(['all', 'unread', 'read'] as NotificationStatusFilter[]).map((tab) => {
           const active = statusFilter === tab;
           const count = tabCounts[tab];
@@ -672,7 +672,7 @@ export function NotificationInboxList({
       </div>
 
       {totalPages > 1 && (
-        <div className="flex items-center justify-between border-t border-[#E6ECF7] bg-[#FAFBFD] px-3 py-2.5 text-xs text-[#64748B] sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6ECF7] bg-[#FAFBFD] px-3 py-2.5 text-xs text-[#64748B] sm:px-4">
           <span>
             Page <strong className="text-[#172B4D]">{page}</strong> of{' '}
             <strong className="text-[#172B4D]">{totalPages}</strong>{' '}

@@ -290,7 +290,7 @@ function EmailTemplateEditorView({
         title={form.name || template.name}
         description={`Template key: ${template.templateKey} · Audience: ${role.charAt(0).toUpperCase() + role.slice(1)}`}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="outline"
@@ -329,7 +329,7 @@ function EmailTemplateEditorView({
             title="Edit Email Template"
             subtitle={template.updatedAt ? `Last updated ${fmtDateTime(template.updatedAt)}` : undefined}
             actions={
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <div className="inline-flex rounded-xl border border-[#DCE6F7] bg-[#F4F7FC] p-0.5">
                   <button
                     type="button"
@@ -418,7 +418,7 @@ function EmailTemplateEditorView({
 
               {editorMode === 'textual' ? (
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
                     <Label htmlFor="email-tpl-text">Email Message (Textual)</Label>
                     <span className="text-[11px] text-[#718096]">
                       Put <code className="font-mono text-[#172C83]">{'{{otp}}'}</code> on its own line for the highlight box
@@ -534,7 +534,7 @@ function EmailTemplateEditorView({
                 data-testid="email-live-preview-canvas"
                 className={cn(
                   'min-h-[520px] max-h-[600px] overflow-auto rounded-xl border border-[#DCE6F7] bg-[#F4F7FC] shadow-sm transition-all',
-                  previewViewport === 'mobile' ? 'w-[375px]' : 'w-full',
+                  previewViewport === 'mobile' ? 'w-full max-w-[375px]' : 'w-full',
                 )}
                 dangerouslySetInnerHTML={{
                   __html:
