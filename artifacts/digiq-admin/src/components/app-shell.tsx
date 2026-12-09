@@ -7,7 +7,7 @@ import {
   type CurrentAdminResponse,
 } from '@workspace/api-client-react';
 import {
-  LayoutDashboard, Building2, CreditCard, Stethoscope, Award, Users, CalendarClock, QrCode, ListOrdered, LifeBuoy, Mail,
+  LayoutDashboard, Building2, CreditCard, Stethoscope, Award, LifeBuoy, Mail,
   MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Shield, Settings, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
   CheckCircle2, XCircle, Clock, ShieldOff,
@@ -59,10 +59,6 @@ export const NAV_GROUPS: Array<{ id: string; label: string; items: NavItemDef[] 
       { href: '/plans', label: 'Plans', icon: CreditCard, superAdminOnly: true },
       { href: '/doctors', label: 'Doctors', icon: Stethoscope, moduleKey: 'doctors' },
       { href: '/specializations', label: 'Specializations', icon: Award, moduleKey: 'specializations' },
-      { href: '/patients', label: 'Patients', icon: Users, superAdminOnly: true },
-      { href: '/appointments', label: 'Appointments', icon: CalendarClock, superAdminOnly: true },
-      { href: '/qr-management', label: 'QR Management', icon: QrCode, superAdminOnly: true },
-      { href: '/queue-management', label: 'Queue Management', icon: ListOrdered, superAdminOnly: true },
       { href: '/support-tickets', label: 'Support Tickets', icon: LifeBuoy, moduleKey: 'support_tickets' },
     ],
   },
