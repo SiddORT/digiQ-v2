@@ -35,67 +35,67 @@ const UPCOMING_FEATURES: RoadmapFeature[] = [
     title: 'Patient Visit History & Clinical Notes',
     status: 'Up Next',
     description:
-      'Longitudinal visit timelines that bring vitals, diagnoses, and consultation notes together so doctors have full clinical context before every appointment.',
+      'Longitudinal visit timelines that bring vitals, diagnoses, and consultation notes together for full clinical context before every appointment.',
     highlights: ['Vitals & chief complaints', 'Diagnosis timeline', 'Structured OPD notes'],
     icon: ClipboardList,
-    iconBg: 'bg-[#315CEB]/20 border-[#7DA6FF]/30',
-    iconColor: 'text-[#9CC0FF]',
+    iconBg: 'bg-[#EEF4FF] border-[#CFE0FD]',
+    iconColor: 'text-[#315CEB]',
   },
   {
     id: 'followup-reminders',
     title: 'Automated Follow-Up Reminders',
     status: 'Up Next',
     description:
-      'Schedule next-visit reminders right from the consultation screen and let DigiQ automatically nudge patients via SMS or WhatsApp so care plans stay on track.',
+      'Schedule next-visit reminders from the consultation screen and nudge patients via SMS or WhatsApp so care plans stay on track.',
     highlights: ['SMS & WhatsApp nudges', 'Custom review intervals', 'One-tap rebooking link'],
     icon: BellRing,
-    iconBg: 'bg-[#12BFD0]/18 border-[#38E1F0]/30',
-    iconColor: 'text-[#67E8F9]',
+    iconBg: 'bg-[#E6FAFC] border-[#B6EAF1]',
+    iconColor: 'text-[#0B8E9B]',
   },
   {
     id: 'opd-billing',
     title: 'OPD Billing & Instant Receipts',
     status: 'Planned',
     description:
-      'Generate consultation invoices at checkout, track cash, UPI, and card payment modes, and share clean digital receipts with patients immediately.',
+      'Generate consultation invoices at checkout, track cash, UPI, and card payments, and share clean digital receipts immediately.',
     highlights: ['Consultation invoicing', 'UPI, card & cash tracking', 'Shareable PDF receipts'],
     icon: Receipt,
-    iconBg: 'bg-[#087DE5]/20 border-[#60A5FA]/30',
-    iconColor: 'text-[#93C5FD]',
+    iconBg: 'bg-[#EBF5FF] border-[#C4E1FD]',
+    iconColor: 'text-[#087DE5]',
   },
   {
     id: 'lab-reports',
     title: 'Lab Reports & Visit Attachments',
     status: 'Planned',
     description:
-      'Attach diagnostic reports, imaging scans, and test orders directly to each patient record so doctors can compare results across visits without paper folders.',
+      'Attach diagnostic reports, imaging scans, and test orders to each patient record to compare results across visits without paper folders.',
     highlights: ['Diagnostic report uploads', 'Test order tracking', 'Linked to patient visits'],
     icon: FlaskConical,
-    iconBg: 'bg-[#4F46E5]/20 border-[#818CF8]/30',
-    iconColor: 'text-[#A5B4FC]',
+    iconBg: 'bg-[#EFF1FF] border-[#D3D8FD]',
+    iconColor: 'text-[#4F46E5]',
   },
 ];
 
 const FLAGSHIP_CAPABILITIES = [
-  'Create structured digital prescriptions in seconds during OPD consultations',
-  'Store every prescription securely inside the patient record for instant recall',
-  'Print branded clinic Rx sheets or share digitally via WhatsApp, SMS, or PDF',
-  'Review a patient’s complete prescription history across past clinic visits',
+  'Create structured digital prescriptions in seconds during OPD visits',
+  'Store every prescription inside the patient record for instant recall',
+  'Print branded clinic Rx sheets or share via WhatsApp, SMS, or PDF',
+  'Review a patient’s full prescription history across past clinic visits',
 ];
 
 function StatusBadge({ status }: { status: 'Up Next' | 'Planned' }) {
   const isUpNext = status === 'Up Next';
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold tracking-wide ${
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-bold tracking-wide ${
         isUpNext
-          ? 'border-[#38E1F0]/35 bg-[#12BFD0]/15 text-[#7CEAF4]'
-          : 'border-[#93B8FF]/30 bg-[#315CEB]/20 text-[#C2D8FF]'
+          ? 'border-[#9BE4EE] bg-[#E6FAFC]/90 text-[#0B7C88]'
+          : 'border-[#C5D9FA] bg-[#EDF4FF]/90 text-[#1D42A6]'
       }`}
     >
       <span
         aria-hidden="true"
-        className={`h-1.5 w-1.5 rounded-full ${isUpNext ? 'bg-[#38E1F0]' : 'bg-[#7DA6FF]'}`}
+        className={`h-1.5 w-1.5 rounded-full ${isUpNext ? 'bg-[#12BFD0]' : 'bg-[#315CEB]'}`}
       />
       {status}
     </span>
@@ -185,308 +185,292 @@ export function RoadmapShowcase() {
   const fadeUp = prefersReducedMotion
     ? {}
     : {
-        initial: { opacity: 0.98, y: 16 },
+        initial: { opacity: 0.98, y: 12 },
         whileInView: { opacity: 1, y: 0 },
         viewport: { once: true, amount: 0.08 },
-        transition: { duration: 0.45, ease: [0.22, 1, 0.36, 1] as const },
+        transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] as const },
       };
 
   return (
     <section
       id="roadmap"
       data-testid="section-roadmap"
-      className="scroll-mt-20 py-10 lg:py-16"
+      className="roadmap-daylight-band relative scroll-mt-20 overflow-hidden border-y border-[#C5DDF8]/80 py-8 sm:py-9 lg:py-11"
     >
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        {/* Deep DigiQ Navy Contrast Band */}
-        <div className="relative overflow-hidden rounded-[32px] border border-[#2C4694]/50 bg-gradient-to-br from-[#0A1638] via-[#10235D] to-[#153184] p-6 text-white shadow-[0_32px_72px_-26px_rgba(10,22,56,0.58)] ring-1 ring-inset ring-white/10 sm:p-8 lg:p-10">
-          {/* Subtle atmospheric glows & faint grid lines */}
-          <div
-            aria-hidden="true"
-            className="grid-lines pointer-events-none absolute inset-0 opacity-30"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-[#12BFD0]/20 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-28 -left-16 h-80 w-80 rounded-full bg-[#315CEB]/25 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute left-1/2 top-0 h-56 w-96 -translate-x-1/2 rounded-full bg-[#087DE5]/15 blur-3xl"
-          />
+      {/* Soft atmospheric daylight cloud wisps matching the hero */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -left-24 top-4 h-64 w-[380px] rounded-full bg-white/60 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute right-[-6%] top-10 h-64 w-[420px] rounded-full bg-[#BCEEF6]/45 blur-3xl"
+      />
 
-          <div className="relative">
-            {/* Section Header */}
-            <motion.div {...fadeUp} className="mx-auto max-w-2xl text-center">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#67E8F9]/25 bg-white/[0.08] px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em] text-[#7CEAF4] backdrop-blur-md">
-                <Sparkles className="h-3.5 w-3.5 text-[#38E1F0]" />
-                Coming Soon · What&apos;s Next
-              </div>
-              <h2 className="mt-3.5 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-                Expanding Beyond Queue Management
-              </h2>
-              <p className="mt-2.5 text-[15px] leading-relaxed text-[#C7D7F2]">
-                See where DigiQ is headed next. We are building connected clinical and front-desk tools so doctors and clinics can manage consultations, records, and follow-ups in one place.
-              </p>
-            </motion.div>
+      <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        {/* Compact Header Row with Inline Early Access CTA */}
+        <motion.div
+          {...fadeUp}
+          className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-end"
+        >
+          <div className="max-w-2xl">
+            <div className="portal-glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10.5px] font-bold uppercase tracking-[0.15em] text-[#172C83]">
+              <Sparkles className="h-3 w-3 text-[#0FA9BC]" />
+              Coming Soon · What&apos;s Next
+            </div>
+            <h2 className="mt-2 text-2xl font-extrabold tracking-tight text-[#10235D] sm:text-[28px] lg:text-[30px]">
+              Expanding Beyond{' '}
+              <span className="bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#0FA9BC] bg-clip-text text-transparent">
+                Queue Management
+              </span>
+            </h2>
+            <p className="mt-1 text-[13.5px] leading-relaxed text-[#3F5170] sm:text-[14px]">
+              Connected clinical and front-desk tools so doctors and clinics can manage consultations, records, and follow-ups in one place.
+            </p>
+          </div>
 
-            {/* Flagship Upcoming Feature: Digital Prescriptions & Patient Records */}
-            <motion.div
-              {...fadeUp}
-              data-testid="roadmap-flagship-card"
-              className="relative mt-8 overflow-hidden rounded-[24px] border border-white/12 bg-white/[0.05] p-5 backdrop-blur-md sm:p-7 lg:mt-9 lg:p-8"
+          <div
+            data-testid="roadmap-cta-banner"
+            className="flex shrink-0 flex-wrap items-center gap-3"
+          >
+            <span className="hidden text-[12px] font-semibold text-[#4A5D7A] lg:inline">
+              Want early access or have a feature request?
+            </span>
+            <a
+              href="#enquire"
+              data-testid="roadmap-early-access-cta"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-4 py-2.5 text-xs font-bold text-white shadow-[0_10px_22px_-8px_rgba(49,92,235,0.58)] transition-all hover:-translate-y-0.5 hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087DE5] focus-visible:ring-offset-2 focus-visible:ring-offset-[#E4F3FF] sm:text-[13px]"
             >
-              <div className="grid grid-cols-1 items-center gap-7 lg:grid-cols-12 lg:gap-9">
-                {/* Left: Narrative & Capabilities */}
-                <div className="lg:col-span-7">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <StatusBadge status="Up Next" />
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-[#E6F0FF]">
-                      <Stethoscope className="h-3.5 w-3.5 text-[#67E8F9]" />
-                      Flagship for Doctors
+              Request Early Access
+              <ArrowRight className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        </motion.div>
+
+        {/* Condensed Flagship Upcoming Feature: Digital Prescriptions & Patient Records */}
+        <motion.div
+          {...fadeUp}
+          data-testid="roadmap-flagship-card"
+          className="portal-glass-panel relative mt-5 overflow-hidden rounded-2xl p-4 sm:p-5 lg:mt-6"
+        >
+          <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-12 lg:gap-6">
+            {/* Left: Narrative & Capabilities */}
+            <div className="lg:col-span-7">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge status="Up Next" />
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#CFE0FD] bg-[#F3F8FF] px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#172C83]">
+                  <Stethoscope className="h-3 w-3 text-[#0B8E9B]" />
+                  Flagship for Doctors
+                </span>
+              </div>
+
+              <h3 className="mt-2 text-lg font-extrabold tracking-tight text-[#10235D] sm:text-[21px]">
+                Digital Prescriptions &amp; Patient Records
+              </h3>
+
+              <p className="mt-1 text-[13px] leading-relaxed text-[#3F5170]">
+                Move seamlessly from calling the next token to writing a clean digital prescription. Create, store, print, and share prescriptions directly from DigiQ while keeping every patient&apos;s Rx history organized across visits.
+              </p>
+
+              <ul className="mt-3 grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
+                {FLAGSHIP_CAPABILITIES.map((point) => (
+                  <li
+                    key={point}
+                    className="flex items-start gap-2 text-[12px] leading-snug text-[#24375B]"
+                  >
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0FA9BC]" />
+                    <span>{point}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Right: Compact Digital Rx Preview Card */}
+            <div className="lg:col-span-5">
+              <div className="rounded-xl border border-[#D4E5FA] bg-gradient-to-b from-white via-[#F9FCFF] to-[#F2F8FE] p-3 text-[#10235D] shadow-[0_14px_30px_-16px_rgba(16,35,93,0.22)] sm:p-3.5">
+                <div className="flex items-center justify-between gap-2 border-b border-[#DCE8FA] pb-2">
+                  <div className="flex items-center gap-2">
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-[#172C83] via-[#315CEB] to-[#087DE5] text-white shadow-xs">
+                      <FileText className="h-3.5 w-3.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-[11.5px] font-extrabold leading-tight text-[#10235D]">
+                        Digital Rx Preview
+                      </div>
+                      <div className="truncate text-[10.5px] font-medium text-[#5F6F86]">
+                        Dr. Meera Kulkarni · General Medicine
+                      </div>
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-md border border-[#D4E3FA] bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#172C83]">
+                    Preview
+                  </span>
+                </div>
+
+                {/* Patient & Visit Context */}
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E2EEFC] bg-white px-2.5 py-1.5 text-[11px]">
+                  <span className="font-bold text-[#172B4D]">Rohan Deshmukh · 34M</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-[#0B8E9B]">
+                    <History className="h-3 w-3" />
+                    3 past Rx on file
+                  </span>
+                </div>
+
+                {/* Compact Sample Prescription Lines */}
+                <div className="mt-2 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#E5EFFB] bg-white px-2.5 py-1.5">
+                    <div className="min-w-0">
+                      <div className="truncate text-[11.5px] font-bold text-[#10235D]">
+                        Tab. Paracetamol 650mg
+                      </div>
+                      <div className="text-[10.5px] text-[#5F6F86]">
+                        1-0-1 · After meals · 5 days
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded bg-[#EEF5FF] px-1.5 py-0.5 text-[10px] font-bold text-[#172C83]">
+                      Rx #1
                     </span>
                   </div>
 
-                  <h3 className="mt-3.5 text-2xl font-extrabold tracking-tight text-white sm:text-[28px]">
-                    Digital Prescriptions &amp; Patient Records
-                  </h3>
-
-                  <p className="mt-2.5 text-[14.5px] leading-relaxed text-[#C9D8F2]">
-                    Move seamlessly from calling the next token to writing a clean digital prescription. Doctors will create, store, print, and share prescriptions directly from DigiQ—while keeping every patient&apos;s prescription history organized across visits.
-                  </p>
-
-                  <ul className="mt-5 grid gap-2.5 sm:grid-cols-2">
-                    {FLAGSHIP_CAPABILITIES.map((point) => (
-                      <li
-                        key={point}
-                        className="flex items-start gap-2.5 text-[13px] leading-snug text-[#E4EEFD]"
-                      >
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#38E1F0]" />
-                        <span>{point}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#E5EFFB] bg-white px-2.5 py-1.5">
+                    <div className="min-w-0">
+                      <div className="truncate text-[11.5px] font-bold text-[#10235D]">
+                        Tab. Cetirizine 10mg
+                      </div>
+                      <div className="text-[10.5px] text-[#5F6F86]">
+                        0-0-1 · At bedtime · 5 days
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded bg-[#EEF5FF] px-1.5 py-0.5 text-[10px] font-bold text-[#172C83]">
+                      Rx #2
+                    </span>
+                  </div>
                 </div>
 
-                {/* Right: Crisp Light Digital Rx Preview Card */}
-                <div className="lg:col-span-5">
-                  <div className="rounded-2xl border border-white/95 bg-gradient-to-b from-white via-[#F9FCFF] to-[#F0F7FE] p-4 text-[#10235D] shadow-[0_24px_50px_-16px_rgba(4,12,38,0.68),0_0_0_1px_rgba(255,255,255,0.22)] sm:p-5">
-                    <div className="flex items-center justify-between gap-2 border-b border-[#DCE8FA] pb-3">
-                      <div className="flex items-center gap-2.5">
-                        <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-[#172C83] via-[#315CEB] to-[#087DE5] text-white shadow-xs">
-                          <FileText className="h-4 w-4" />
-                        </span>
-                        <div>
-                          <div className="text-xs font-extrabold text-[#10235D]">
-                            Digital Rx Preview
-                          </div>
-                          <div className="text-[11px] font-medium text-[#5F6F86]">
-                            Dr. Meera Kulkarni · General Medicine
-                          </div>
-                        </div>
-                      </div>
-                      <span className="rounded-lg border border-[#D4E3FA] bg-white px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#172C83]">
-                        Preview
-                      </span>
-                    </div>
-
-                    {/* Patient & Visit Context */}
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2EEFC] bg-white px-3 py-2 text-[11.5px]">
-                      <span className="font-bold text-[#172B4D]">Rohan Deshmukh · 34M</span>
-                      <span className="inline-flex items-center gap-1 font-semibold text-[#0B8E9B]">
-                        <History className="h-3.5 w-3.5" />
-                        3 past Rx on file
-                      </span>
-                    </div>
-
-                    {/* Sample Prescription Lines */}
-                    <div className="mt-3 space-y-2">
-                      <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E5EFFB] bg-white px-3 py-2">
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-bold text-[#10235D]">
-                            Tab. Paracetamol 650mg
-                          </div>
-                          <div className="text-[11px] text-[#5F6F86]">
-                            1-0-1 · After meals · 5 days
-                          </div>
-                        </div>
-                        <span className="shrink-0 rounded-md bg-[#EEF5FF] px-2 py-0.5 text-[10.5px] font-bold text-[#172C83]">
-                          Rx #1
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E5EFFB] bg-white px-3 py-2">
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-bold text-[#10235D]">
-                            Tab. Cetirizine 10mg
-                          </div>
-                          <div className="text-[11px] text-[#5F6F86]">
-                            0-0-1 · At bedtime · 5 days
-                          </div>
-                        </div>
-                        <span className="shrink-0 rounded-md bg-[#EEF5FF] px-2 py-0.5 text-[10.5px] font-bold text-[#172C83]">
-                          Rx #2
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Print / Share Footer Preview */}
-                    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE8FA] pt-3">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#5F6F86]">
-                        <FileSpreadsheet className="h-3.5 w-3.5 text-[#315CEB]" />
-                        Saved to Patient Record
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-[#D4E3FA] bg-white px-2.5 py-1 text-[11px] font-bold text-[#172C83]">
-                          <Printer className="h-3 w-3" />
-                          Print
-                        </span>
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-[#172C83] px-2.5 py-1 text-[11px] font-bold text-white">
-                          <Share2 className="h-3 w-3" />
-                          Share Rx
-                        </span>
-                      </div>
-                    </div>
+                {/* Print / Share Footer Preview */}
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#DCE8FA] pt-2">
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#5F6F86]">
+                    <FileSpreadsheet className="h-3 w-3 text-[#315CEB]" />
+                    Saved to Patient Record
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[#D4E3FA] bg-white px-2 py-0.5 text-[10.5px] font-bold text-[#172C83]">
+                      <Printer className="h-2.5 w-2.5" />
+                      Print
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md bg-[#172C83] px-2 py-0.5 text-[10.5px] font-bold text-white">
+                      <Share2 className="h-2.5 w-2.5" />
+                      Share Rx
+                    </span>
                   </div>
                 </div>
               </div>
-            </motion.div>
+            </div>
+          </div>
+        </motion.div>
 
-            {/* Four Complementary Upcoming Features: 4-col row on xl, horizontal peek-carousel below xl */}
-            <div className="mt-6 lg:mt-7" role="region" aria-label="Upcoming roadmap features">
-              {/* Carousel Navigation Controls (tablet & mobile only) */}
-              <div className="mb-3 flex items-center justify-between gap-3 xl:hidden">
-                <div className="flex items-center gap-2" role="tablist" aria-label="Roadmap feature slides">
-                  {UPCOMING_FEATURES.map((feature, idx) => {
-                    const isActive = activeIndex === idx;
-                    return (
-                      <button
-                        key={feature.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isActive}
-                        aria-label={`Show ${feature.title}`}
-                        data-testid={`roadmap-carousel-dot-${idx}`}
-                        onClick={() => scrollToIndex(idx)}
-                        className={`h-2 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38E1F0] focus-visible:ring-offset-2 focus-visible:ring-offset-[#10235D] ${
-                          isActive
-                            ? 'w-6 bg-[#38E1F0]'
-                            : 'w-2 bg-white/30 hover:bg-white/55'
-                        }`}
-                      />
-                    );
-                  })}
-                </div>
-
-                <div className="flex items-center gap-1.5">
+        {/* Four Complementary Upcoming Features: 4-col row on xl, horizontal peek-carousel below xl */}
+        <div className="mt-4 lg:mt-5" role="region" aria-label="Upcoming roadmap features">
+          {/* Carousel Navigation Controls (tablet & mobile only) */}
+          <div className="mb-2.5 flex items-center justify-between gap-3 xl:hidden">
+            <div className="flex items-center gap-2" role="tablist" aria-label="Roadmap feature slides">
+              {UPCOMING_FEATURES.map((feature, idx) => {
+                const isActive = activeIndex === idx;
+                return (
                   <button
+                    key={feature.id}
                     type="button"
-                    aria-label="Previous upcoming feature"
-                    data-testid="roadmap-carousel-prev"
-                    disabled={!canScrollPrev}
-                    onClick={() => handleStep(-1)}
-                    className="grid h-8 w-8 place-items-center rounded-full border border-white/15 bg-white/[0.08] text-white transition-colors hover:bg-white/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38E1F0] disabled:cursor-not-allowed disabled:opacity-35"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Next upcoming feature"
-                    data-testid="roadmap-carousel-next"
-                    disabled={!canScrollNext}
-                    onClick={() => handleStep(1)}
-                    className="grid h-8 w-8 place-items-center rounded-full border border-white/15 bg-white/[0.08] text-white transition-colors hover:bg-white/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38E1F0] disabled:cursor-not-allowed disabled:opacity-35"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Cards Track */}
-              <div
-                ref={carouselRef}
-                data-testid="roadmap-carousel-track"
-                className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden xl:grid xl:grid-cols-4 xl:overflow-visible xl:pb-0"
-              >
-                {UPCOMING_FEATURES.map((feature, idx) => {
-                  const Icon = feature.icon;
-                  return (
-                    <motion.article
-                      key={feature.id}
-                      ref={(node) => {
-                        cardRefs.current[idx] = node;
-                      }}
-                      data-testid={`roadmap-card-${feature.id}`}
-                      initial={prefersReducedMotion ? false : { opacity: 0.98, y: 12 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ once: true, amount: 0.08 }}
-                      transition={{ duration: 0.38, delay: idx * 0.05 }}
-                      className="flex w-[84%] shrink-0 snap-start flex-col justify-between rounded-2xl border border-white/12 bg-white/[0.06] p-5 backdrop-blur-md transition-colors duration-200 hover:border-[#67E8F9]/35 hover:bg-white/[0.09] sm:w-[62%] md:w-[46%] lg:w-[38%] xl:w-auto xl:shrink"
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2.5">
-                          <span
-                            className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border ${feature.iconBg} ${feature.iconColor}`}
-                          >
-                            <Icon className="h-5 w-5" />
-                          </span>
-                          <StatusBadge status={feature.status} />
-                        </div>
-
-                        <h3 className="mt-3.5 text-[15.5px] font-extrabold leading-snug tracking-tight text-white">
-                          {feature.title}
-                        </h3>
-                        <p className="mt-2 text-[13px] leading-relaxed text-[#C2D4F0]">
-                          {feature.description}
-                        </p>
-                      </div>
-
-                      <div className="mt-4 flex flex-wrap gap-1.5 border-t border-white/10 pt-3.5">
-                        {feature.highlights.map((chip) => (
-                          <span
-                            key={chip}
-                            className="rounded-lg border border-white/12 bg-white/[0.07] px-2 py-0.5 text-[11px] font-semibold text-[#DCE9FC]"
-                          >
-                            {chip}
-                          </span>
-                        ))}
-                      </div>
-                    </motion.article>
-                  );
-                })}
-              </div>
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-label={`Show ${feature.title}`}
+                    data-testid={`roadmap-carousel-dot-${idx}`}
+                    onClick={() => scrollToIndex(idx)}
+                    className={`h-2 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087DE5] focus-visible:ring-offset-2 focus-visible:ring-offset-[#E4F3FF] ${
+                      isActive
+                        ? 'w-6 bg-[#172C83]'
+                        : 'w-2 bg-[#172C83]/25 hover:bg-[#172C83]/45'
+                    }`}
+                  />
+                );
+              })}
             </div>
 
-            {/* Compact Inline Early Access Footer Strip */}
-            <motion.div
-              {...fadeUp}
-              data-testid="roadmap-cta-banner"
-              className="mt-6 flex flex-col items-start justify-between gap-4 rounded-2xl border border-white/12 bg-white/[0.05] px-5 py-4 backdrop-blur-md sm:flex-row sm:items-center sm:px-6 lg:mt-7"
-            >
-              <div className="max-w-2xl">
-                <div className="text-[10.5px] font-bold uppercase tracking-[0.16em] text-[#7CEAF4]">
-                  Shape What Ships Next
-                </div>
-                <h3 className="mt-0.5 text-base font-extrabold text-white sm:text-[17px]">
-                  Want early access to Digital Prescriptions or have a feature request?
-                </h3>
-                <p className="mt-0.5 text-[13px] leading-relaxed text-[#C2D4F0]">
-                  Tell us about your clinic workflow to join our early-access list or suggest capabilities your doctors need most.
-                </p>
-              </div>
-
-              <a
-                href="#enquire"
-                data-testid="roadmap-early-access-cta"
-                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs font-extrabold text-[#10235D] shadow-[0_12px_28px_-10px_rgba(4,12,38,0.55)] transition-colors hover:bg-[#EAF6FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38E1F0] focus-visible:ring-offset-2 focus-visible:ring-offset-[#10235D] sm:text-[13px]"
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Previous upcoming feature"
+                data-testid="roadmap-carousel-prev"
+                disabled={!canScrollPrev}
+                onClick={() => handleStep(-1)}
+                className="grid h-7 w-7 place-items-center rounded-full border border-[#C5DDF8] bg-white/85 text-[#172C83] shadow-xs transition-colors hover:border-[#94BFEF] hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087DE5] disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Request Early Access
-                <ArrowRight className="h-4 w-4 text-[#087DE5]" />
-              </a>
-            </motion.div>
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next upcoming feature"
+                data-testid="roadmap-carousel-next"
+                disabled={!canScrollNext}
+                onClick={() => handleStep(1)}
+                className="grid h-7 w-7 place-items-center rounded-full border border-[#C5DDF8] bg-white/85 text-[#172C83] shadow-xs transition-colors hover:border-[#94BFEF] hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#087DE5] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Cards Track */}
+          <div
+            ref={carouselRef}
+            data-testid="roadmap-carousel-track"
+            className="flex snap-x snap-mandatory gap-3.5 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden xl:grid xl:grid-cols-4 xl:overflow-visible xl:pb-0"
+          >
+            {UPCOMING_FEATURES.map((feature, idx) => {
+              const Icon = feature.icon;
+              return (
+                <motion.article
+                  key={feature.id}
+                  ref={(node) => {
+                    cardRefs.current[idx] = node;
+                  }}
+                  data-testid={`roadmap-card-${feature.id}`}
+                  initial={prefersReducedMotion ? false : { opacity: 0.98, y: 10 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.08 }}
+                  transition={{ duration: 0.35, delay: idx * 0.04 }}
+                  className="portal-glass-tile portal-glass-hover flex w-[82%] shrink-0 snap-start flex-col justify-between rounded-2xl p-3.5 sm:w-[58%] sm:p-4 md:w-[45%] lg:w-[36%] xl:w-auto xl:shrink"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <span
+                        className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg border ${feature.iconBg} ${feature.iconColor}`}
+                      >
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <StatusBadge status={feature.status} />
+                    </div>
+
+                    <h3 className="mt-2.5 text-[14px] font-extrabold leading-snug tracking-tight text-[#10235D]">
+                      {feature.title}
+                    </h3>
+                    <p className="mt-1 text-[12px] leading-relaxed text-[#4A5D7A]">
+                      {feature.description}
+                    </p>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap gap-1 border-t border-[#D8E7FA]/80 pt-2.5">
+                    {feature.highlights.map((chip) => (
+                      <span
+                        key={chip}
+                        className="rounded-md border border-[#D7E6FA] bg-[#F3F8FF]/90 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#1E3A7A]"
+                      >
+                        {chip}
+                      </span>
+                    ))}
+                  </div>
+                </motion.article>
+              );
+            })}
           </div>
         </div>
       </div>
