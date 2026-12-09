@@ -1,10 +1,17 @@
+import asyncio
+import contextlib
 import logging
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import settings
+from app.services.appointment_reminder_service import (
+    appointment_reminder_scheduler_loop,
+    should_run_reminder_scheduler,
+)
 from app.routers import (
     admin_users,
     audit,
@@ -38,12 +45,29 @@ logging.basicConfig(
 )
 logger = logging.getLogger("digiq.api")
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    stop_event = asyncio.Event()
+    scheduler_task: asyncio.Task | None = None
+    if should_run_reminder_scheduler():
+        scheduler_task = asyncio.create_task(appointment_reminder_scheduler_loop(stop_event))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await scheduler_task
+
+
 app = FastAPI(
     title="DigiQ Super Admin API",
     version="1.0.0",
     docs_url="/api/docs" if settings.environment != "production" else None,
     redoc_url=None,
     openapi_url="/api/openapi.json" if settings.environment != "production" else None,
+    lifespan=lifespan,
 )
 
 app.add_middleware(

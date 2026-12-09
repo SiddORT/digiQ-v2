@@ -1045,6 +1045,12 @@ class QueueBooking(Base):
         Index("ix_queue_bookings_patient_date", "patient_id", "booking_date"),
         Index("ix_queue_bookings_phone_date", "patient_phone", "booking_date"),
         Index(
+            "ix_queue_bookings_due_reminder",
+            "booking_date",
+            "status",
+            postgresql_where=text("reminder_sent_at IS NULL"),
+        ),
+        Index(
             "uq_queue_bookings_token_no_branch",
             "doctor_id",
             "booking_date",
@@ -1120,6 +1126,7 @@ class QueueBooking(Base):
     reschedule_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     previous_schedule_summary: Mapped[str | None] = mapped_column(String(255), nullable=True)
     reschedule_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
     )

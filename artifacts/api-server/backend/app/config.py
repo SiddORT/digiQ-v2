@@ -85,6 +85,18 @@ class Settings:
     rate_limit_per_minute: int = field(
         default_factory=lambda: _get_int_env("DIGIQ_RATE_LIMIT_PER_MINUTE", 10)
     )
+    appointment_reminder_enabled: bool = field(
+        default_factory=lambda: _get_bool_env("DIGIQ_APPOINTMENT_REMINDER_ENABLED", True)
+    )
+    appointment_reminder_lead_minutes: int = field(
+        default_factory=lambda: max(5, _get_int_env("DIGIQ_APPOINTMENT_REMINDER_LEAD_MINUTES", 60))
+    )
+    appointment_reminder_poll_seconds: int = field(
+        default_factory=lambda: max(10, _get_int_env("DIGIQ_APPOINTMENT_REMINDER_POLL_SECONDS", 60))
+    )
+    appointment_reminder_batch_size: int = field(
+        default_factory=lambda: max(1, _get_int_env("DIGIQ_APPOINTMENT_REMINDER_BATCH_SIZE", 50))
+    )
     allowed_origins: list[str] = field(default_factory=_build_allowed_origins)
 
 

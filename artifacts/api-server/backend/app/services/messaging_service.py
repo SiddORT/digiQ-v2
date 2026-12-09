@@ -18,7 +18,6 @@ logger = logging.getLogger("digiq.messaging")
 # These catalog entries are configurable in advance, but have no event producer yet.
 FUTURE_TEMPLATE_EVENTS = {
     "clinic_registration_approved": "Clinic registration has no separate approval workflow yet.",
-    "appointment_reminder": "Scheduled appointment reminders are not available yet.",
     "queue_turn_approaching": "Automatic approaching-turn notifications are not available yet.",
 }
 
@@ -1630,7 +1629,7 @@ DEFAULT_TEMPLATES = [
             "arrival_time",
             "portal_url",
         ],
-        "is_active": False,
+        "is_active": True,
     },
     {
         "channel": "sms",
@@ -1649,7 +1648,7 @@ DEFAULT_TEMPLATES = [
             "slot_time",
             "arrival_time",
         ],
-        "is_active": False,
+        "is_active": True,
     },
     {
         "channel": "sms",

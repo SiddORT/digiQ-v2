@@ -1437,6 +1437,7 @@ def reschedule_queue_token(
     booking.last_missed_at = None
     booking.is_late = False
     booking.late_inserted_at = None
+    booking.reminder_sent_at = None
 
     booking.is_overbooked = bool(is_at_capacity and confirm_overbook)
     booking.overbook_reason = (
