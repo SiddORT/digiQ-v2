@@ -8,6 +8,7 @@ import {
   CalendarOff,
   CheckCircle2,
   Clock,
+  DoorOpen,
   Download,
   Filter,
   IndianRupee,
@@ -69,6 +70,7 @@ import {
   type ClinicMeResponse,
   type ClinicOpdReportResponse,
   type ClinicPatientInsightsReportResponse,
+  type ClinicReportCsvType,
   type ClinicReportPreset,
   type ClinicReportQueryParams,
   type ClinicReportType,
@@ -283,10 +285,11 @@ export function ClinicReportsView({ me, branches, doctors }: ClinicReportsViewPr
     setAppliedCustomEnd(customEnd);
   }
 
-  async function handleExportCsv() {
+  async function handleExportCsv(targetType?: ClinicReportCsvType) {
+    const reportType = targetType ?? activeReport;
     setExporting(true);
     try {
-      const url = clinicApi.getReportCsvUrl(activeReport, queryParams);
+      const url = clinicApi.getReportCsvUrl(reportType, queryParams);
       const res = await fetch(url, { credentials: 'include' });
       if (!res.ok) {
         throw new Error('Failed to export CSV.');
@@ -294,7 +297,7 @@ export function ClinicReportsView({ me, branches, doctors }: ClinicReportsViewPr
       const blob = await res.blob();
       const disposition = res.headers.get('Content-Disposition') || '';
       const match = disposition.match(/filename="([^"]+)"/);
-      const filename = match?.[1] || `digiq-clinic-${activeReport}-report.csv`;
+      const filename = match?.[1] || `digiq-clinic-${reportType}-report.csv`;
 
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -554,7 +557,13 @@ export function ClinicReportsView({ me, branches, doctors }: ClinicReportsViewPr
 
         {/* 1. OPD TOKEN & OUTCOME REPORT */}
         <TabsContent value="opd" className="space-y-6">
-          <OpdReportSection data={opdData} loading={loading} />
+          <OpdReportSection
+            data={opdData}
+            loading={loading}
+            exporting={exporting}
+            showBranchColumn={canCompareBranches}
+            onExportRoomsCsv={() => void handleExportCsv('rooms')}
+          />
         </TabsContent>
 
         {/* 2. WAIT-TIME & CONSULTATION PACE */}
@@ -590,13 +599,20 @@ export function ClinicReportsView({ me, branches, doctors }: ClinicReportsViewPr
 function OpdReportSection({
   data,
   loading,
+  exporting,
+  showBranchColumn,
+  onExportRoomsCsv,
 }: {
   data: ClinicOpdReportResponse | null;
   loading: boolean;
+  exporting: boolean;
+  showBranchColumn: boolean;
+  onExportRoomsCsv: () => void;
 }) {
   const s = data?.summary;
   const hasTrendData = (data?.dailyTrend || []).some((d) => d.total > 0);
   const hasSourceData = (data?.bookingSourceMix || []).some((m) => m.count > 0);
+  const roomRows = data?.roomUtilization || [];
 
   return (
     <div className="space-y-6" data-testid="report-section-opd">
@@ -798,6 +814,126 @@ function OpdReportSection({
           </div>
         </Panel>
       </div>
+
+      {/* OPD Room Utilization Breakdown */}
+      <Panel
+        title="OPD Room Utilization Breakdown"
+        subtitle="Patient throughput, effective slot capacity, and utilization per consultation room."
+        actions={
+          <div className="flex items-center gap-2">
+            {roomRows.length > 0 && (
+              <span className="rounded-lg bg-[#EAF0FE] px-2.5 py-1 text-[11px] font-semibold text-[#172C83]">
+                {roomRows.length} {roomRows.length === 1 ? 'room' : 'rooms'}
+              </span>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onExportRoomsCsv}
+              disabled={exporting || loading || roomRows.length === 0}
+              className="h-7 rounded-lg border-[#DCE6F7] bg-white px-2.5 text-[11px] font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+              data-testid="button-export-rooms-csv"
+            >
+              <Download className="mr-1 h-3 w-3" />
+              Export Rooms CSV
+            </Button>
+          </div>
+        }
+      >
+        <div className="p-5" data-testid="opd-room-utilization-panel">
+          {loading && !data ? (
+            <Skeleton className="h-[200px] w-full rounded-xl" />
+          ) : roomRows.length === 0 ? (
+            <EmptyState
+              icon={<DoorOpen className="h-5 w-5" />}
+              title="No OPD room activity in this period"
+              description="Assign OPD rooms to doctor slots under OPD Rooms & Doctors to track per-room patient throughput and utilization."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs" data-testid="table-opd-room-utilization">
+                <thead>
+                  <tr className="border-b border-[#E6ECF7]">
+                    <th className={th}>OPD Room</th>
+                    {showBranchColumn && <th className={th}>Branch</th>}
+                    <th className={cn(th, 'text-right')}>Doctors</th>
+                    <th className={cn(th, 'text-right')}>Effective / Sched. Cap.</th>
+                    <th className={cn(th, 'text-right')}>Booked</th>
+                    <th className={cn(th, 'text-right')}>Completed</th>
+                    <th className={cn(th, 'text-right')}>Completion</th>
+                    <th className={cn(th, 'text-right')}>Utilization</th>
+                    <th className={cn(th, 'text-right')}>Avg Wait</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EEF2FA]">
+                  {roomRows.map((row) => (
+                    <tr key={row.roomKey} data-testid={`room-utilization-row-${row.roomKey}`}>
+                      <td className={td}>
+                        <div className="flex items-center gap-1.5">
+                          <DoorOpen className="h-3.5 w-3.5 shrink-0 text-[#315CEB]" />
+                          <span className="font-semibold text-[#172B4D]">{row.roomName}</span>
+                          {row.roomCode && (
+                            <span className="rounded-md bg-[#EAF0FE] px-1.5 py-0.5 text-[10px] font-bold text-[#172C83]">
+                              {row.roomCode}
+                            </span>
+                          )}
+                          {row.isUnassigned && (
+                            <span className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[10px] font-semibold text-[#64748B]">
+                              No room assigned
+                            </span>
+                          )}
+                        </div>
+                        {row.floorOrWing && (
+                          <div className="mt-0.5 pl-5 text-[11px] text-[#718096]">
+                            {row.floorOrWing}
+                          </div>
+                        )}
+                      </td>
+                      {showBranchColumn && (
+                        <td className={cn(td, 'text-[#5A6C86]')}>{row.branchName || '—'}</td>
+                      )}
+                      <td className={cn(td, 'text-right text-[#5A6C86]')}>{row.doctorCount}</td>
+                      <td className={cn(td, 'text-right')}>
+                        <span className="font-semibold text-[#172B4D]">
+                          {row.effectiveCapacity}
+                        </span>
+                        <span className="text-[#718096]"> / {row.scheduledCapacity}</span>
+                      </td>
+                      <td className={cn(td, 'text-right font-semibold text-[#172B4D]')}>
+                        {row.bookedTokens}
+                      </td>
+                      <td className={cn(td, 'text-right font-semibold text-emerald-700')}>
+                        {row.completedTokens}
+                      </td>
+                      <td className={cn(td, 'text-right text-[#5A6C86]')}>
+                        {row.completionRatePct}%
+                      </td>
+                      <td className={cn(td, 'text-right')}>
+                        <StatusPill
+                          tone={
+                            row.utilizationPct >= 75
+                              ? 'success'
+                              : row.utilizationPct >= 40
+                                ? 'info'
+                                : 'expired'
+                          }
+                          dot={false}
+                        >
+                          {row.utilizationPct}%
+                        </StatusPill>
+                      </td>
+                      <td className={cn(td, 'text-right text-[#5A6C86]')}>
+                        {formatMins(row.avgWaitMinutes)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </Panel>
     </div>
   );
 }
@@ -1239,6 +1375,12 @@ function DoctorPerformanceSection({
                       <td className={td}>
                         <div className="font-semibold text-[#172B4D]">{row.doctorName}</div>
                         <div className="text-[11px] text-[#718096]">{row.specialization}</div>
+                        {row.opdRooms && row.opdRooms.length > 0 && (
+                          <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-[#315CEB]">
+                            <DoorOpen className="h-2.5 w-2.5" />
+                            <span>{row.opdRooms.join(', ')}</span>
+                          </div>
+                        )}
                       </td>
                       <td className={cn(td, 'text-right')}>
                         <span className="font-semibold text-[#172B4D]">{row.effectiveCapacity}</span>

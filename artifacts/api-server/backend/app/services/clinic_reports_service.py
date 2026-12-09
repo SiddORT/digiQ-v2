@@ -14,6 +14,7 @@ from app.models import (
     ClinicDoctor,
     ClinicDoctorBranchMapping,
     ClinicDoctorSlot,
+    ClinicOpdRoom,
     ClinicRegistration,
     QueueBooking,
 )
@@ -292,6 +293,9 @@ class _ReportContext:
         booking_source: str | None,
         scoped_doctors: list[ClinicDoctor],
         doctors_by_id: dict[uuid.UUID, ClinicDoctor],
+        all_rooms: list[ClinicOpdRoom],
+        scoped_rooms: list[ClinicOpdRoom],
+        rooms_by_id: dict[uuid.UUID, ClinicOpdRoom],
         bookings: list[QueueBooking],
     ) -> None:
         self.clinic = clinic
@@ -311,6 +315,9 @@ class _ReportContext:
         self.booking_source = booking_source
         self.scoped_doctors = scoped_doctors
         self.doctors_by_id = doctors_by_id
+        self.all_rooms = all_rooms
+        self.scoped_rooms = scoped_rooms
+        self.rooms_by_id = rooms_by_id
         self.bookings = bookings
 
     def filters_payload(self) -> dict:
@@ -425,6 +432,21 @@ def _load_report_context(
     stmt = stmt.order_by(QueueBooking.booking_date.asc(), QueueBooking.token_number.asc())
     bookings = list(db.scalars(stmt).unique().all())
 
+    all_rooms = list(
+        db.scalars(
+            select(ClinicOpdRoom)
+            .where(ClinicOpdRoom.clinic_id == clinic.id)
+            .order_by(ClinicOpdRoom.room_name.asc())
+        ).all()
+    )
+    rooms_by_id = {r.id: r for r in all_rooms}
+    if filter_branch_id is not None:
+        scoped_rooms = [r for r in all_rooms if r.branch_id == filter_branch_id]
+    elif is_group:
+        scoped_rooms = all_rooms
+    else:
+        scoped_rooms = [r for r in all_rooms if r.branch_id is None]
+
     return _ReportContext(
         clinic=clinic,
         scoped_branch=scoped_branch,
@@ -438,6 +460,9 @@ def _load_report_context(
         booking_source=booking_source,
         scoped_doctors=scoped_doctors,
         doctors_by_id=doctors_by_id,
+        all_rooms=all_rooms,
+        scoped_rooms=scoped_rooms,
+        rooms_by_id=rooms_by_id,
         bookings=bookings,
     )
 
@@ -504,6 +529,184 @@ def _compute_doctor_capacity_in_range(
     }
 
 
+def _resolve_booking_room(
+    booking: QueueBooking,
+    rooms_by_id: dict[uuid.UUID, ClinicOpdRoom],
+) -> tuple[str, ClinicOpdRoom | None, str, bool]:
+    if booking.room_id is not None and booking.room_id in rooms_by_id:
+        room = rooms_by_id[booking.room_id]
+        return f"room:{room.id}", room, room.room_name, False
+    cleaned_name = (booking.room_name or "").strip()
+    if cleaned_name:
+        return f"name:{cleaned_name.lower()}", None, cleaned_name, False
+    return "unassigned", None, "Unassigned", True
+
+
+def _compute_room_utilization_breakdown(ctx: _ReportContext) -> list[dict]:
+    buckets: dict[str, dict] = {}
+
+    def _ensure_bucket(
+        key: str,
+        room: ClinicOpdRoom | None,
+        display_name: str,
+        is_unassigned: bool,
+        branch_id: uuid.UUID | None = None,
+    ) -> dict:
+        existing = buckets.get(key)
+        if existing is not None:
+            return existing
+        resolved_bid = room.branch_id if room is not None else branch_id
+        branch = ctx.branches_by_id.get(resolved_bid) if resolved_bid is not None else None
+        status = room.status if room is not None else ("unassigned" if is_unassigned else "archived")
+        bucket = {
+            "roomKey": key,
+            "roomId": str(room.id) if room is not None else None,
+            "roomName": display_name,
+            "roomCode": room.room_code if room is not None else None,
+            "floorOrWing": room.floor_or_wing if room is not None else None,
+            "branchId": str(branch.id) if branch is not None else None,
+            "branchName": branch.branch_name if branch is not None else None,
+            "status": status,
+            "isUnassigned": is_unassigned,
+            "doctorIds": set(),
+            "scheduledSlots": 0,
+            "scheduledCapacity": 0,
+            "unavailableSlots": 0,
+            "unavailableCapacity": 0,
+            "effectiveCapacity": 0,
+            "bookedTokens": 0,
+            "activeBookedTokens": 0,
+            "completedTokens": 0,
+            "cancelledTokens": 0,
+            "noShowTokens": 0,
+            "missedTokens": 0,
+            "overbookedTokens": 0,
+            "waits": [],
+        }
+        buckets[key] = bucket
+        return bucket
+
+    # Include active configured rooms even when they had zero bookings in the range
+    if ctx.filter_doctor is None:
+        for room in ctx.scoped_rooms:
+            if room.status == "active":
+                _ensure_bucket(f"room:{room.id}", room, room.room_name, False)
+
+    # Aggregate scheduled & effective slot capacity by OPD room
+    for doc in ctx.scoped_doctors:
+        doc_slots = _slots_for_doctor_in_scope(
+            doc,
+            is_group=ctx.is_group,
+            filter_branch_id=ctx.filter_branch_id,
+            valid_branch_ids=ctx.valid_branch_ids,
+        )
+        slots_by_day: dict[str, list[ClinicDoctorSlot]] = defaultdict(list)
+        for slot in doc_slots:
+            slots_by_day[slot.day_of_week].append(slot)
+
+        current = ctx.start_date
+        while current <= ctx.end_date:
+            dow = VALID_DAYS[current.weekday()]
+            for slot in slots_by_day.get(dow, []):
+                cap = compute_slot_capacity(
+                    slot.start_time, slot.end_time, doc.avg_consultation_minutes
+                )
+                if slot.room_id is not None and slot.room_id in ctx.rooms_by_id:
+                    room = ctx.rooms_by_id[slot.room_id]
+                    bkt = _ensure_bucket(f"room:{room.id}", room, room.room_name, False)
+                else:
+                    bkt = _ensure_bucket(
+                        "unassigned",
+                        None,
+                        "Unassigned",
+                        True,
+                        branch_id=slot.branch_id if ctx.filter_branch_id is not None else None,
+                    )
+                bkt["doctorIds"].add(doc.id)
+                bkt["scheduledSlots"] += 1
+                bkt["scheduledCapacity"] += cap
+                scope_bid = slot.branch_id if ctx.is_group else None
+                is_unavail, _ = _slot_is_unavailable_on_date(doc, slot, current, scope_bid)
+                if is_unavail:
+                    bkt["unavailableSlots"] += 1
+                    bkt["unavailableCapacity"] += cap
+                else:
+                    bkt["effectiveCapacity"] += cap
+            current += timedelta(days=1)
+
+    # Aggregate bookings and outcomes by OPD room
+    for booking in ctx.bookings:
+        key, room, display_name, is_unassigned = _resolve_booking_room(booking, ctx.rooms_by_id)
+        bkt = _ensure_bucket(
+            key,
+            room,
+            display_name,
+            is_unassigned,
+            branch_id=booking.branch_id if not is_unassigned else ctx.filter_branch_id,
+        )
+        bkt["doctorIds"].add(booking.doctor_id)
+        bkt["bookedTokens"] += 1
+        if booking.status not in ACTIVE_CAPACITY_EXCLUDED_STATUSES:
+            bkt["activeBookedTokens"] += 1
+        if booking.status == "completed":
+            bkt["completedTokens"] += 1
+        elif booking.status == "cancelled":
+            bkt["cancelledTokens"] += 1
+        elif booking.status == "no_show":
+            bkt["noShowTokens"] += 1
+        elif booking.status == "missed":
+            bkt["missedTokens"] += 1
+        if booking.is_overbooked:
+            bkt["overbookedTokens"] += 1
+        wait_m = _booking_wait_minutes(booking)
+        if wait_m is not None:
+            bkt["waits"].append(wait_m)
+
+    rows: list[dict] = []
+    for bkt in buckets.values():
+        if bkt["isUnassigned"] and bkt["bookedTokens"] == 0 and bkt["scheduledCapacity"] == 0:
+            continue
+        waits = bkt["waits"]
+        rows.append(
+            {
+                "roomKey": bkt["roomKey"],
+                "roomId": bkt["roomId"],
+                "roomName": bkt["roomName"],
+                "roomCode": bkt["roomCode"],
+                "floorOrWing": bkt["floorOrWing"],
+                "branchId": bkt["branchId"],
+                "branchName": bkt["branchName"],
+                "status": bkt["status"],
+                "isUnassigned": bkt["isUnassigned"],
+                "doctorCount": len(bkt["doctorIds"]),
+                "scheduledSlots": bkt["scheduledSlots"],
+                "scheduledCapacity": bkt["scheduledCapacity"],
+                "unavailableCapacity": bkt["unavailableCapacity"],
+                "effectiveCapacity": bkt["effectiveCapacity"],
+                "bookedTokens": bkt["bookedTokens"],
+                "activeBookedTokens": bkt["activeBookedTokens"],
+                "completedTokens": bkt["completedTokens"],
+                "cancelledTokens": bkt["cancelledTokens"],
+                "noShowTokens": bkt["noShowTokens"],
+                "missedTokens": bkt["missedTokens"],
+                "overbookedTokens": bkt["overbookedTokens"],
+                "utilizationPct": _pct(bkt["activeBookedTokens"], bkt["effectiveCapacity"]),
+                "completionRatePct": _pct(bkt["completedTokens"], bkt["bookedTokens"]),
+                "avgWaitMinutes": _round1(statistics.fmean(waits)) if waits else None,
+            }
+        )
+
+    rows.sort(
+        key=lambda r: (
+            1 if r["isUnassigned"] else 0,
+            -r["bookedTokens"],
+            -r["utilizationPct"],
+            r["roomName"].lower(),
+        )
+    )
+    return rows
+
+
 # ---------------------------------------------------------------------------
 # 1. OPD Token & Outcome Report
 # ---------------------------------------------------------------------------
@@ -566,6 +769,7 @@ def get_opd_report(
 
     source_counts = Counter()
     cancel_reasons = Counter()
+    daily_room_counts: dict[date, Counter] = defaultdict(Counter)
 
     for b in ctx.bookings:
         bucket = daily_map.get(b.booking_date)
@@ -584,12 +788,25 @@ def get_opd_report(
             if b.is_overbooked:
                 bucket["overbooked"] += 1
 
+        _, _, room_display, _ = _resolve_booking_room(b, ctx.rooms_by_id)
+        daily_room_counts[b.booking_date][room_display] += 1
+
         source_counts[b.booking_source] += 1
         if b.status == "cancelled":
             reason = (b.cancel_reason or "").strip() or "No reason specified"
             cancel_reasons[reason] += 1
 
+    for d_key, bucket in daily_map.items():
+        rc = daily_room_counts.get(d_key)
+        if rc:
+            bucket["roomBreakdown"] = "; ".join(
+                f"{name} ({cnt})" for name, cnt in rc.most_common()
+            )
+        else:
+            bucket["roomBreakdown"] = ""
+
     daily_trend = [daily_map[d] for d in sorted(daily_map.keys())]
+    room_utilization = _compute_room_utilization_breakdown(ctx)
 
     booking_source_mix = [
         {
@@ -635,6 +852,7 @@ def get_opd_report(
         "dailyTrend": daily_trend,
         "bookingSourceMix": booking_source_mix,
         "topCancellationReasons": top_cancellation_reasons,
+        "roomUtilization": room_utilization,
     }
 
 
@@ -649,6 +867,7 @@ def export_opd_report_csv(report: dict) -> str:
         "No-Show",
         "Missed",
         "Overbooked",
+        "OPD Rooms",
     ]
     rows = [
         [
@@ -661,8 +880,50 @@ def export_opd_report_csv(report: dict) -> str:
             row["noShow"],
             row["missed"],
             row["overbooked"],
+            row.get("roomBreakdown", ""),
         ]
         for row in report["dailyTrend"]
+    ]
+    return _build_csv(headers, rows)
+
+
+def export_room_utilization_csv(report: dict) -> str:
+    headers = [
+        "OPD Room",
+        "Room Code",
+        "Floor / Wing",
+        "Branch",
+        "Doctors",
+        "Scheduled Capacity",
+        "Effective Capacity",
+        "Booked Tokens",
+        "Completed Tokens",
+        "Cancelled Tokens",
+        "No-Show Tokens",
+        "Overbooked Tokens",
+        "Utilization (%)",
+        "Completion Rate (%)",
+        "Avg Wait (min)",
+    ]
+    rows = [
+        [
+            r["roomName"],
+            r["roomCode"] or "",
+            r["floorOrWing"] or "",
+            r["branchName"] or "",
+            r["doctorCount"],
+            r["scheduledCapacity"],
+            r["effectiveCapacity"],
+            r["bookedTokens"],
+            r["completedTokens"],
+            r["cancelledTokens"],
+            r["noShowTokens"],
+            r["overbookedTokens"],
+            r["utilizationPct"],
+            r["completionRatePct"],
+            r["avgWaitMinutes"] if r["avgWaitMinutes"] is not None else "",
+        ]
+        for r in report.get("roomUtilization", [])
     ]
     return _build_csv(headers, rows)
 
@@ -977,6 +1238,20 @@ def get_doctor_performance_report(
         fee = doc.consultation_fee
         est_fee_val = (fee or 0) * completed
 
+        doc_room_names: set[str] = set()
+        for slot in _slots_for_doctor_in_scope(
+            doc,
+            is_group=ctx.is_group,
+            filter_branch_id=ctx.filter_branch_id,
+            valid_branch_ids=ctx.valid_branch_ids,
+        ):
+            if slot.room_id is not None and slot.room_id in ctx.rooms_by_id:
+                doc_room_names.add(ctx.rooms_by_id[slot.room_id].room_name)
+        for b in doc_bookings:
+            _, _, r_name, is_unassigned = _resolve_booking_room(b, ctx.rooms_by_id)
+            if not is_unassigned:
+                doc_room_names.add(r_name)
+
         tot_sched_cap += cap_info["scheduledCapacity"]
         tot_eff_cap += cap_info["effectiveCapacity"]
         tot_unavail_cap += cap_info["unavailableCapacity"]
@@ -992,6 +1267,7 @@ def get_doctor_performance_report(
                 "doctorName": doc.full_name,
                 "specialization": doc.specialization,
                 "status": doc.status,
+                "opdRooms": sorted(doc_room_names),
                 "scheduledSlots": cap_info["scheduledSlots"],
                 "scheduledCapacity": cap_info["scheduledCapacity"],
                 "unavailableSlots": cap_info["unavailableSlots"],
@@ -1037,6 +1313,7 @@ def export_doctor_performance_csv(report: dict) -> str:
         "Doctor",
         "Specialization",
         "Status",
+        "OPD Rooms",
         "Scheduled Capacity",
         "Unavailable Capacity",
         "Effective Capacity",
@@ -1056,6 +1333,7 @@ def export_doctor_performance_csv(report: dict) -> str:
             r["doctorName"],
             r["specialization"],
             r["status"],
+            ", ".join(r.get("opdRooms") or []) or "Unassigned",
             r["scheduledCapacity"],
             r["unavailableCapacity"],
             r["effectiveCapacity"],

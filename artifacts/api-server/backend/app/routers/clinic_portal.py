@@ -52,6 +52,7 @@ from app.services.clinic_reports_service import (
     export_doctor_performance_csv,
     export_opd_report_csv,
     export_patient_insights_csv,
+    export_room_utilization_csv,
     export_wait_time_report_csv,
     get_branch_comparison_report,
     get_doctor_performance_report,
@@ -1814,7 +1815,7 @@ def get_clinic_patient_insights_report(
 
 @router.get("/reports/{report_type}/export.csv")
 def export_clinic_report_csv(
-    report_type: Literal["opd", "wait-time", "doctors", "branches", "patients"],
+    report_type: Literal["opd", "wait-time", "doctors", "branches", "patients", "rooms"],
     preset: str | None = Query(default=None, max_length=32),
     startDate: str | None = Query(default=None, max_length=16),
     endDate: str | None = Query(default=None, max_length=16),
@@ -1837,6 +1838,9 @@ def export_clinic_report_csv(
     if report_type == "opd":
         report = get_opd_report(db, **common_kwargs)
         csv_body = export_opd_report_csv(report)
+    elif report_type == "rooms":
+        report = get_opd_report(db, **common_kwargs)
+        csv_body = export_room_utilization_csv(report)
     elif report_type == "wait-time":
         report = get_wait_time_report(db, **common_kwargs)
         csv_body = export_wait_time_report_csv(report)

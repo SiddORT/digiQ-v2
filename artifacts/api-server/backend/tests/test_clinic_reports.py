@@ -28,6 +28,7 @@ from app.models import (  # noqa: E402
     ClinicDoctorBranchMapping,
     ClinicDoctorSlot,
     ClinicDoctorUnavailability,
+    ClinicOpdRoom,
     ClinicRegistration,
     QueueBooking,
 )
@@ -149,9 +150,29 @@ def _seed_group_clinic_with_data():
             ClinicDoctorBranchMapping(doctor_id=d2.id, branch_id=b2.id, status="active"),
         ])
 
+        room_b1 = ClinicOpdRoom(
+            clinic_id=clinic.id,
+            branch_id=b1.id,
+            room_name="Cardiology OPD 1",
+            room_code="R-101",
+            floor_or_wing="1st Floor",
+            status="active",
+        )
+        room_b2 = ClinicOpdRoom(
+            clinic_id=clinic.id,
+            branch_id=b2.id,
+            room_name="Ortho Cabin 2",
+            room_code="R-202",
+            floor_or_wing="2nd Floor",
+            status="active",
+        )
+        db.add_all([room_b1, room_b2])
+        db.flush()
+
         slot_d1_today = ClinicDoctorSlot(
             doctor_id=d1.id,
             branch_id=b1.id,
+            room_id=room_b1.id,
             day_of_week=today_dow,
             start_time="09:00",
             end_time="11:00",
@@ -161,6 +182,7 @@ def _seed_group_clinic_with_data():
         slot_d1_yest = ClinicDoctorSlot(
             doctor_id=d1.id,
             branch_id=b1.id,
+            room_id=room_b1.id,
             day_of_week=yest_dow,
             start_time="09:00",
             end_time="11:00",
@@ -170,6 +192,7 @@ def _seed_group_clinic_with_data():
         slot_d2_today = ClinicDoctorSlot(
             doctor_id=d2.id,
             branch_id=b2.id,
+            room_id=room_b2.id,
             day_of_week=today_dow,
             start_time="14:00",
             end_time="16:00",
@@ -229,6 +252,8 @@ def _seed_group_clinic_with_data():
                 branch_id=b1.id,
                 doctor_id=d1.id,
                 slot_id=slot_d1_today.id,
+                room_id=room_b1.id,
+                room_name=room_b1.room_name,
                 booking_date=today,
                 slot_start_time="09:00",
                 slot_end_time="11:00",
@@ -254,6 +279,8 @@ def _seed_group_clinic_with_data():
                 branch_id=b1.id,
                 doctor_id=d1.id,
                 slot_id=slot_d1_today.id,
+                room_id=room_b1.id,
+                room_name=room_b1.room_name,
                 booking_date=today,
                 slot_start_time="09:00",
                 slot_end_time="11:00",
@@ -281,6 +308,8 @@ def _seed_group_clinic_with_data():
                 branch_id=b1.id,
                 doctor_id=d1.id,
                 slot_id=slot_d1_today.id,
+                room_id=room_b1.id,
+                room_name=room_b1.room_name,
                 booking_date=today,
                 slot_start_time="09:00",
                 slot_end_time="11:00",
@@ -304,6 +333,8 @@ def _seed_group_clinic_with_data():
                 branch_id=b1.id,
                 doctor_id=d1.id,
                 slot_id=slot_d1_today.id,
+                room_id=room_b1.id,
+                room_name=room_b1.room_name,
                 booking_date=today,
                 slot_start_time="09:00",
                 slot_end_time="11:00",
@@ -325,6 +356,8 @@ def _seed_group_clinic_with_data():
                 branch_id=b2.id,
                 doctor_id=d2.id,
                 slot_id=slot_d2_today.id,
+                room_id=room_b2.id,
+                room_name=room_b2.room_name,
                 booking_date=today,
                 slot_start_time="14:00",
                 slot_end_time="16:00",
@@ -354,6 +387,8 @@ def _seed_group_clinic_with_data():
             "b2_id": str(b2.id),
             "d1_id": str(d1.id),
             "d2_id": str(d2.id),
+            "room_b1_id": str(room_b1.id),
+            "room_b2_id": str(room_b2.id),
             "today": today.isoformat(),
             "yesterday": yesterday.isoformat(),
         }
@@ -377,6 +412,29 @@ def test_group_admin_all_five_reports_and_csv_exports():
     assert opd["summary"]["overbooked"] == 1
     assert opd["topCancellationReasons"][0]["reason"] == "Patient rescheduled"
     assert opd["topCancellationReasons"][0]["count"] == 1
+
+    # OPD Room utilization breakdown
+    rooms_by_id = {r["roomId"]: r for r in opd["roomUtilization"]}
+    assert seeded["room_b1_id"] in rooms_by_id
+    assert seeded["room_b2_id"] in rooms_by_id
+    r1 = rooms_by_id[seeded["room_b1_id"]]
+    assert r1["roomName"] == "Cardiology OPD 1"
+    assert r1["roomCode"] == "R-101"
+    assert r1["bookedTokens"] == 4
+    assert r1["completedTokens"] == 2
+    assert r1["cancelledTokens"] == 1
+    assert r1["noShowTokens"] == 1
+    assert r1["effectiveCapacity"] == 8  # yesterday unavailable (8), today available (8)
+    assert r1["utilizationPct"] == 37.5  # 3 non-cancelled tokens / 8 effectiveCapacity
+    assert r1["completionRatePct"] == 50.0
+    assert r1["avgWaitMinutes"] == 15.0  # (10 + 20) / 2
+    r2 = rooms_by_id[seeded["room_b2_id"]]
+    assert r2["roomName"] == "Ortho Cabin 2"
+    assert r2["bookedTokens"] == 1
+    assert r2["completedTokens"] == 1
+    assert r2["effectiveCapacity"] == 6  # 120min / 20min
+    assert r2["utilizationPct"] == 16.7  # 1 / 6
+    assert r2["avgWaitMinutes"] == 5.0
 
     # Filter by bookingSource=walk_in
     walkin_res = client.get("/api/clinic-portal/reports/opd?preset=last_7_days&bookingSource=walk_in")
@@ -407,6 +465,7 @@ def test_group_admin_all_five_reports_and_csv_exports():
     assert d1_row["estimatedFeeValue"] == 1400
     assert d1_row["leaveDays"] == 1
     assert d1_row["unavailableCapacity"] == 8  # 120min / 15min
+    assert d1_row["opdRooms"] == ["Cardiology OPD 1"]
 
     # 4. Branch Comparison (available for group admin)
     br_res = client.get("/api/clinic-portal/reports/branches?preset=last_7_days")
@@ -428,13 +487,24 @@ def test_group_admin_all_five_reports_and_csv_exports():
     assert pat["summary"]["ageCapturedCount"] == 4
     assert pat["summary"]["genderCapturedCount"] == 4
 
-    # CSV exports for all 5 reports
-    for report_type in ("opd", "wait-time", "doctors", "branches", "patients"):
+    # CSV exports for all reports (including rooms)
+    for report_type in ("opd", "rooms", "wait-time", "doctors", "branches", "patients"):
         csv_res = client.get(f"/api/clinic-portal/reports/{report_type}/export.csv?preset=last_7_days")
         assert csv_res.status_code == 200, f"{report_type}: {csv_res.text}"
         assert "text/csv" in csv_res.headers["content-type"]
         assert f"digiq-clinic-{report_type}-" in csv_res.headers["content-disposition"]
-        assert len(csv_res.text.splitlines()) >= 2
+        lines = csv_res.text.splitlines()
+        assert len(lines) >= 2
+        if report_type == "opd":
+            assert "OPD Rooms" in lines[0]
+            assert "Cardiology OPD 1" in csv_res.text
+        elif report_type == "rooms":
+            assert "OPD Room,Room Code" in lines[0]
+            assert "Cardiology OPD 1" in csv_res.text
+            assert "Ortho Cabin 2" in csv_res.text
+        elif report_type == "doctors":
+            assert "OPD Rooms" in lines[0]
+            assert "Cardiology OPD 1" in csv_res.text
 
 
 def test_branch_scoped_login_cannot_see_other_branch_or_branch_comparison():
@@ -451,6 +521,9 @@ def test_branch_scoped_login_cannot_see_other_branch_or_branch_comparison():
     assert opd["filters"]["branchId"] == seeded["b2_id"]
     assert opd["summary"]["totalTokens"] == 1
     assert opd["summary"]["completed"] == 1
+    assert len(opd["roomUtilization"]) == 1
+    assert opd["roomUtilization"][0]["roomId"] == seeded["room_b2_id"]
+    assert opd["roomUtilization"][0]["roomName"] == "Ortho Cabin 2"
 
     # Trying to filter by d1 (which belongs to b1) returns 404
     doc_leak = client.get(f"/api/clinic-portal/reports/doctors?preset=last_7_days&doctorId={seeded['d1_id']}")

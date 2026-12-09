@@ -1067,12 +1067,13 @@ export const clinicApi = {
     ),
 
   getReportCsvUrl: (
-    reportType: ClinicReportType,
+    reportType: ClinicReportCsvType,
     params: ClinicReportQueryParams,
   ): string => `${PORTAL_API}/reports/${reportType}/export.csv${buildReportQueryString(params)}`,
 };
 
 export type ClinicReportType = 'opd' | 'wait-time' | 'doctors' | 'branches' | 'patients';
+export type ClinicReportCsvType = ClinicReportType | 'rooms';
 export type ClinicReportPreset = 'today' | 'last_7_days' | 'last_30_days' | 'this_month' | 'custom';
 
 export interface ClinicReportQueryParams {
@@ -1128,6 +1129,7 @@ export interface ClinicOpdReportResponse {
     missed: number;
     active: number;
     overbooked: number;
+    roomBreakdown?: string;
   }>;
   bookingSourceMix: Array<{
     source: string;
@@ -1140,6 +1142,34 @@ export interface ClinicOpdReportResponse {
     count: number;
     percentage: number;
   }>;
+  roomUtilization: ClinicOpdRoomUtilizationRow[];
+}
+
+export interface ClinicOpdRoomUtilizationRow {
+  roomKey: string;
+  roomId: string | null;
+  roomName: string;
+  roomCode: string | null;
+  floorOrWing: string | null;
+  branchId: string | null;
+  branchName: string | null;
+  status: string;
+  isUnassigned: boolean;
+  doctorCount: number;
+  scheduledSlots: number;
+  scheduledCapacity: number;
+  unavailableCapacity: number;
+  effectiveCapacity: number;
+  bookedTokens: number;
+  activeBookedTokens: number;
+  completedTokens: number;
+  cancelledTokens: number;
+  noShowTokens: number;
+  missedTokens: number;
+  overbookedTokens: number;
+  utilizationPct: number;
+  completionRatePct: number;
+  avgWaitMinutes: number | null;
 }
 
 export interface ClinicWaitTimeReportResponse {
@@ -1218,6 +1248,7 @@ export interface ClinicDoctorPerformanceReportResponse {
     doctorName: string;
     specialization: string;
     status: string;
+    opdRooms?: string[];
     scheduledSlots: number;
     scheduledCapacity: number;
     unavailableSlots: number;
