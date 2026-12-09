@@ -27,6 +27,7 @@ from app.routers import (
     sessions,
     specializations,
     support_tickets,
+    plans,
 )
 
 logging.basicConfig(
@@ -70,6 +71,7 @@ async def security_headers_middleware(request: Request, call_next):
         or request.url.path.startswith("/api/doctors")
         or request.url.path.startswith("/api/doctor-auth")
         or request.url.path.startswith("/api/doctor-portal")
+        or request.url.path.startswith("/api/plans")
         or request.url.path.startswith("/api/admin/support")
         or request.url.path.startswith("/api/patient/support")
         or request.url.path.startswith("/api/patient/notifications")
@@ -130,5 +132,6 @@ app.include_router(specializations.router, prefix=API_PREFIX)
 app.include_router(doctors.router, prefix=API_PREFIX)
 app.include_router(doctor_auth.router, prefix=API_PREFIX)
 app.include_router(doctor_portal.router, prefix=API_PREFIX)
+app.include_router(plans.router, prefix=API_PREFIX)
 app.include_router(patient_booking.router, prefix=API_PREFIX)
 app.include_router(support_tickets.router, prefix=API_PREFIX)

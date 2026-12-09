@@ -10,7 +10,7 @@ import {
   LayoutDashboard, Building2, Stethoscope, Award, LifeBuoy, Mail,
   MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Settings, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
-  CheckCircle2, XCircle, Clock,
+  CheckCircle2, XCircle, Clock, CreditCard,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DigiQWordmark, DigiQMark } from '@/components/brand-logo';
@@ -33,6 +33,7 @@ export const NAV_GROUPS = [
     items: [
       { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { href: '/clinics', label: 'Clinics', icon: Building2 },
+      { href: '/plans', label: 'Plans', icon: CreditCard },
       { href: '/doctors', label: 'Doctors', icon: Stethoscope },
       { href: '/specializations', label: 'Specializations', icon: Award },
       { href: '/support-tickets', label: 'Support Tickets', icon: LifeBuoy },

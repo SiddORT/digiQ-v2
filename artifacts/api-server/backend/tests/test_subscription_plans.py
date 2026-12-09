@@ -1,0 +1,321 @@
+"""
+End-to-end backend tests for Super Admin Subscription Plans (/api/plans).
+
+Covers:
+1. Unauthenticated access rejected with 401
+2. Starter seeded plans listed with summary counts and no-store cache headers
+3. Filtering by status, targetType, billingCycle, and search
+4. Creating a plan (individual vs group/both), tier validation (overlap, open-ended, max < min),
+   clinic limit enforcement for individual plans, and CSRF enforcement
+5. Updating a plan and replacing its patient pricing tiers
+6. Duplicating a plan into an inactive draft with unique name/code
+7. Activating and deactivating a plan with audit log recording
+"""
+
+import secrets
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.cli.provision_superadmin import SUPERADMIN_EMAIL, provision_superadmin  # noqa: E402
+from app.database import SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import AdminAuditLog, AdminUser, SubscriptionPlan  # noqa: E402
+from app.security import login_rate_limiter  # noqa: E402
+
+TEST_PASSWORD = f"DigiQ#Plans!{secrets.token_hex(6)}A9"
+TEST_PLAN_PREFIX = "Test Plan T80"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def setup_superadmin():
+    db = SessionLocal()
+    try:
+        existing = db.scalar(select(AdminUser).where(AdminUser.role_id == 1))
+        original_hash = existing.password_hash if existing else None
+    finally:
+        db.close()
+
+    provision_superadmin(password=TEST_PASSWORD, rotate_password=True)
+    login_rate_limiter.reset()
+
+    yield
+
+    _cleanup_test_plans()
+    db = SessionLocal()
+    try:
+        admin = db.scalar(select(AdminUser).where(AdminUser.role_id == 1))
+        if admin:
+            if original_hash:
+                admin.password_hash = original_hash
+            admin.failed_login_count = 0
+            admin.locked_until = None
+            admin.status = "active"
+        db.commit()
+    finally:
+        db.close()
+    login_rate_limiter.reset()
+
+
+def _cleanup_test_plans() -> None:
+    db = SessionLocal()
+    try:
+        db.execute(
+            delete(SubscriptionPlan).where(
+                SubscriptionPlan.name.like(f"{TEST_PLAN_PREFIX}%")
+            )
+        )
+        db.execute(
+            delete(AdminAuditLog).where(
+                AdminAuditLog.action.in_(
+                    [
+                        "SUBSCRIPTION_PLAN_CREATED",
+                        "SUBSCRIPTION_PLAN_UPDATED",
+                        "SUBSCRIPTION_PLAN_DUPLICATED",
+                        "SUBSCRIPTION_PLAN_STATUS_UPDATED",
+                    ]
+                ),
+                AdminAuditLog.description.like(f"%{TEST_PLAN_PREFIX}%"),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+def _login_client() -> tuple[TestClient, str]:
+    client = TestClient(app)
+    res = client.post(
+        "/api/auth/login",
+        json={"email": SUPERADMIN_EMAIL, "password": TEST_PASSWORD},
+    )
+    assert res.status_code == 200, res.text
+    csrf = res.cookies.get("digiq_csrf_token") or client.cookies.get("digiq_csrf_token")
+    assert csrf
+    return client, csrf
+
+
+def test_unauthenticated_rejected():
+    client = TestClient(app)
+    res = client.get("/api/plans")
+    assert res.status_code == 401
+
+
+def test_list_starter_plans_and_filters():
+    client, _ = _login_client()
+    res = client.get("/api/plans")
+    assert res.status_code == 200
+    assert "no-store" in res.headers.get("cache-control", "")
+    body = res.json()
+    assert body["summary"]["total"] >= 3
+    assert body["summary"]["active"] >= 3
+    assert body["summary"]["groupEligible"] >= 2
+    assert len(body["featureCatalog"]) == 9
+
+    names = [p["name"] for p in body["items"]]
+    assert "Individual Starter" in names
+    assert "Clinic Growth" in names
+    assert "Group Enterprise" in names
+
+    # Filter by targetType=group
+    group_res = client.get("/api/plans?targetType=group")
+    assert group_res.status_code == 200
+    for item in group_res.json()["items"]:
+        assert item["targetType"] == "group"
+
+    # Filter by billingCycle=yearly
+    yearly_res = client.get("/api/plans?billingCycle=yearly")
+    assert yearly_res.status_code == 200
+    for item in yearly_res.json()["items"]:
+        assert item["billingCycle"] == "yearly"
+
+    # Search
+    search_res = client.get("/api/plans?search=Enterprise")
+    assert search_res.status_code == 200
+    assert any(p["name"] == "Group Enterprise" for p in search_res.json()["items"])
+
+
+def test_plan_validation_rules_and_csrf():
+    client, csrf = _login_client()
+    base_payload = {
+        "name": f"{TEST_PLAN_PREFIX} Validation",
+        "planCode": "T80-VAL",
+        "description": "Validation test plan",
+        "targetType": "individual",
+        "billingCycle": "monthly",
+        "baseAmount": 1200,
+        "trialDays": 7,
+        "setupFee": 500,
+        "maxClinics": 1,
+        "maxDoctors": 4,
+        "features": ["queue_token_management", "online_qr_booking"],
+        "customHighlights": ["Priority email onboarding"],
+        "isRecommended": False,
+        "status": "active",
+        "patientTiers": [
+            {"minPatients": 1, "maxPatients": 100, "pricePerPatient": 2.5},
+            {"minPatients": 101, "maxPatients": None, "pricePerPatient": 1.75},
+        ],
+    }
+
+    # Missing CSRF rejected
+    no_csrf = client.post("/api/plans", json=base_payload)
+    assert no_csrf.status_code == 403
+
+    # Individual plan with maxClinics > 1 rejected
+    bad_clinics = {**base_payload, "maxClinics": 3}
+    res = client.post("/api/plans", json=bad_clinics, headers={"X-CSRF-Token": csrf})
+    assert res.status_code == 400
+    assert res.json()["code"] == "INVALID_CLINIC_LIMIT"
+
+    # Overlapping tiers rejected
+    overlapping = {
+        **base_payload,
+        "patientTiers": [
+            {"minPatients": 1, "maxPatients": 100, "pricePerPatient": 3},
+            {"minPatients": 100, "maxPatients": 500, "pricePerPatient": 2},
+        ],
+    }
+    res = client.post("/api/plans", json=overlapping, headers={"X-CSRF-Token": csrf})
+    assert res.status_code == 400
+    assert res.json()["code"] == "OVERLAPPING_TIER_RANGE"
+
+    # Open-ended non-final tier rejected
+    bad_open = {
+        **base_payload,
+        "patientTiers": [
+            {"minPatients": 1, "maxPatients": None, "pricePerPatient": 3},
+            {"minPatients": 101, "maxPatients": 500, "pricePerPatient": 2},
+        ],
+    }
+    res = client.post("/api/plans", json=bad_open, headers={"X-CSRF-Token": csrf})
+    assert res.status_code == 400
+    assert res.json()["code"] == "INVALID_TIER_OPEN_ENDED"
+
+    # maxPatients < minPatients rejected
+    bad_range = {
+        **base_payload,
+        "patientTiers": [
+            {"minPatients": 200, "maxPatients": 100, "pricePerPatient": 3},
+        ],
+    }
+    res = client.post("/api/plans", json=bad_range, headers={"X-CSRF-Token": csrf})
+    assert res.status_code == 400
+    assert res.json()["code"] == "INVALID_TIER_RANGE"
+
+
+def test_plan_crud_duplicate_and_status_lifecycle():
+    _cleanup_test_plans()
+    client, csrf = _login_client()
+    headers = {"X-CSRF-Token": csrf}
+
+    # 1. Create plan
+    create_payload = {
+        "name": f"{TEST_PLAN_PREFIX} Clinic Pro",
+        "planCode": "t80-pro",
+        "description": "Quarterly plan for mid-sized clinics",
+        "targetType": "both",
+        "billingCycle": "quarterly",
+        "baseAmount": 6999,
+        "trialDays": 14,
+        "setupFee": 1000,
+        "maxClinics": 4,
+        "maxDoctors": None,
+        "features": [
+            "queue_token_management",
+            "online_qr_booking",
+            "sms_whatsapp_notifications",
+        ],
+        "customHighlights": ["Dedicated WhatsApp sender", "Quarterly business review"],
+        "isRecommended": True,
+        "status": "active",
+        "patientTiers": [
+            {"minPatients": 1, "maxPatients": 100, "pricePerPatient": 2.5},
+            {"minPatients": 101, "maxPatients": 500, "pricePerPatient": 1.8},
+            {"minPatients": 501, "maxPatients": None, "pricePerPatient": 1.2},
+        ],
+    }
+    res = client.post("/api/plans", json=create_payload, headers=headers)
+    assert res.status_code == 201, res.text
+    plan = res.json()["plan"]
+    plan_id = plan["id"]
+    assert plan["planCode"] == "T80-PRO"
+    assert plan["maxClinics"] == 4
+    assert plan["maxDoctors"] is None
+    assert len(plan["patientTiers"]) == 3
+
+    # 2. Get plan detail
+    get_res = client.get(f"/api/plans/{plan_id}")
+    assert get_res.status_code == 200
+    assert get_res.json()["plan"]["name"] == f"{TEST_PLAN_PREFIX} Clinic Pro"
+
+    # 3. Update plan
+    update_payload = {
+        **create_payload,
+        "name": f"{TEST_PLAN_PREFIX} Clinic Pro Updated",
+        "baseAmount": 7499,
+        "maxClinics": None,
+        "patientTiers": [
+            {"minPatients": 1, "maxPatients": 250, "pricePerPatient": 2.25},
+            {"minPatients": 251, "maxPatients": None, "pricePerPatient": 1.5},
+        ],
+    }
+    upd_res = client.put(f"/api/plans/{plan_id}", json=update_payload, headers=headers)
+    assert upd_res.status_code == 200, upd_res.text
+    updated = upd_res.json()["plan"]
+    assert updated["name"] == f"{TEST_PLAN_PREFIX} Clinic Pro Updated"
+    assert updated["baseAmount"] == 7499.0
+    assert updated["maxClinics"] is None
+    assert len(updated["patientTiers"]) == 2
+
+    # 4. Duplicate plan
+    dup_res = client.post(f"/api/plans/{plan_id}/duplicate", headers=headers)
+    assert dup_res.status_code == 201, dup_res.text
+    duplicated = dup_res.json()["plan"]
+    assert duplicated["id"] != plan_id
+    assert duplicated["name"] == f"{TEST_PLAN_PREFIX} Clinic Pro Updated (Copy)"
+    assert duplicated["planCode"] == "T80-PRO-COPY"
+    assert duplicated["status"] == "inactive"
+    assert duplicated["isRecommended"] is False
+    assert len(duplicated["patientTiers"]) == 2
+
+    # 5. Deactivate original plan and reactivate duplicate
+    deact_res = client.patch(
+        f"/api/plans/{plan_id}/status",
+        json={"status": "inactive"},
+        headers=headers,
+    )
+    assert deact_res.status_code == 200
+    assert deact_res.json()["plan"]["status"] == "inactive"
+
+    act_res = client.patch(
+        f"/api/plans/{duplicated['id']}/status",
+        json={"status": "active"},
+        headers=headers,
+    )
+    assert act_res.status_code == 200
+    assert act_res.json()["plan"]["status"] == "active"
+
+    # Verify audit logs were recorded
+    db = SessionLocal()
+    try:
+        actions = set(
+            db.scalars(
+                select(AdminAuditLog.action).where(
+                    AdminAuditLog.description.like(f"%{TEST_PLAN_PREFIX}%")
+                )
+            ).all()
+        )
+        assert "SUBSCRIPTION_PLAN_CREATED" in actions
+        assert "SUBSCRIPTION_PLAN_UPDATED" in actions
+        assert "SUBSCRIPTION_PLAN_DUPLICATED" in actions
+        assert "SUBSCRIPTION_PLAN_STATUS_UPDATED" in actions
+    finally:
+        db.close()

@@ -1,0 +1,964 @@
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CreditCard,
+  CheckCircle2,
+  PauseCircle,
+  PlayCircle,
+  Building2,
+  Stethoscope,
+  Search,
+  RotateCw,
+  Plus,
+  Pencil,
+  Copy,
+  X,
+  LayoutGrid,
+  Table2,
+  Sparkles,
+  Calculator,
+  Check,
+  Infinity as InfinityIcon,
+  Layers,
+} from 'lucide-react';
+import {
+  PageHeader,
+  Panel,
+  StatCard,
+  StatusPill,
+  ErrorState,
+  EmptyState,
+  TableSkeleton,
+  type Tone,
+} from '@/components/kit';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { useToast } from '@/hooks/use-toast';
+import { errorMessage, isUnauthorized, triggerUnauthorized } from '@/lib/auth';
+import {
+  billingCycleLabel,
+  billingCycleShort,
+  DEFAULT_FEATURE_CATALOG,
+  duplicatePlan,
+  fetchPlans,
+  formatInr,
+  formatTierRange,
+  patchPlanStatus,
+  savePlan,
+  targetTypeLabel,
+  type PlanBillingCycle,
+  type PlanMutationPayload,
+  type PlanStatus,
+  type PlanTargetType,
+  type SubscriptionPlan,
+} from '@/lib/plans-api';
+import { PlanFormDialog } from '@/components/plans/plan-form-dialog';
+import { PlanDetailDialog } from '@/components/plans/plan-detail-dialog';
+
+function statusTone(status: PlanStatus): Tone {
+  return status === 'active' ? 'active' : 'expired';
+}
+
+function targetTone(target: PlanTargetType): Tone {
+  if (target === 'group') return 'navy';
+  if (target === 'both') return 'info';
+  return 'teal';
+}
+
+function formatLimit(limit: number | null, singular: string, plural: string): string {
+  if (limit === null) return 'Unlimited';
+  return `${limit} ${limit === 1 ? singular : plural}`;
+}
+
+export default function PlansPage() {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [statusFilter, setStatusFilter] = useState<'all' | PlanStatus>('all');
+  const [targetFilter, setTargetFilter] = useState<'all' | PlanTargetType>('all');
+  const [cycleFilter, setCycleFilter] = useState<'all' | PlanBillingCycle>('all');
+  const [search, setSearch] = useState('');
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingPlan, setEditingPlan] = useState<SubscriptionPlan | null>(null);
+  const [formServerError, setFormServerError] = useState<string | null>(null);
+
+  const [previewPlan, setPreviewPlan] = useState<SubscriptionPlan | null>(null);
+  const [statusConfirm, setStatusConfirm] = useState<{
+    plan: SubscriptionPlan;
+    nextStatus: PlanStatus;
+  } | null>(null);
+
+  const queryParams = {
+    status: statusFilter,
+    targetType: targetFilter,
+    billingCycle: cycleFilter,
+    search,
+  };
+
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+    queryKey: ['superadmin-plans', queryParams],
+    queryFn: () => fetchPlans(queryParams),
+  });
+
+  const featureCatalog = data?.featureCatalog ?? DEFAULT_FEATURE_CATALOG;
+  const featureLabelMap = useMemo(
+    () => new Map(featureCatalog.map((f) => [f.key, f.label])),
+    [featureCatalog],
+  );
+
+  const saveMutation = useMutation({
+    mutationFn: (payload: PlanMutationPayload) =>
+      savePlan(editingPlan ? editingPlan.id : null, payload),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['superadmin-plans'] });
+      setFormOpen(false);
+      setEditingPlan(null);
+      setFormServerError(null);
+      if (previewPlan && previewPlan.id === res.plan.id) {
+        setPreviewPlan(res.plan);
+      }
+      toast({
+        title: editingPlan ? 'Plan updated' : 'Plan created',
+        description: res.message,
+      });
+    },
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      setFormServerError(errorMessage(e, 'Failed to save subscription plan.'));
+    },
+  });
+
+  const duplicateMutation = useMutation({
+    mutationFn: (planId: string) => duplicatePlan(planId),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['superadmin-plans'] });
+      setPreviewPlan(null);
+      toast({
+        title: 'Plan duplicated',
+        description: `${res.message} Opened as a draft so you can customize and activate it.`,
+      });
+      setEditingPlan(res.plan);
+      setFormServerError(null);
+      setFormOpen(true);
+    },
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      toast({
+        title: 'Could not duplicate plan',
+        description: errorMessage(e, 'Failed to duplicate subscription plan.'),
+        variant: 'destructive',
+      });
+    },
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: ({ id, nextStatus }: { id: string; nextStatus: PlanStatus }) =>
+      patchPlanStatus(id, nextStatus),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['superadmin-plans'] });
+      if (previewPlan && previewPlan.id === res.plan.id) {
+        setPreviewPlan(res.plan);
+      }
+      setStatusConfirm(null);
+      toast({
+        title: 'Plan status updated',
+        description: res.message,
+      });
+    },
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      toast({
+        title: 'Could not update plan status',
+        description: errorMessage(e, 'Failed to update plan status.'),
+        variant: 'destructive',
+      });
+    },
+  });
+
+  const openCreateModal = () => {
+    setEditingPlan(null);
+    setFormServerError(null);
+    setFormOpen(true);
+  };
+
+  const openEditModal = (plan: SubscriptionPlan) => {
+    setEditingPlan(plan);
+    setFormServerError(null);
+    setFormOpen(true);
+  };
+
+  const requestStatusToggle = (plan: SubscriptionPlan) => {
+    const nextStatus: PlanStatus = plan.status === 'active' ? 'inactive' : 'active';
+    setStatusConfirm({ plan, nextStatus });
+  };
+
+  const hasFilters =
+    statusFilter !== 'all' ||
+    targetFilter !== 'all' ||
+    cycleFilter !== 'all' ||
+    search.trim() !== '';
+
+  const resetFilters = () => {
+    setStatusFilter('all');
+    setTargetFilter('all');
+    setCycleFilter('all');
+    setSearch('');
+  };
+
+  const summary = data?.summary;
+  const items = data?.items ?? [];
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow="Commercial SaaS Pricing"
+        title="Subscription Plans"
+        description="Define commercial plans for Individual clinics and Clinic Groups with base INR pricing, clinic and doctor limits, DigiQ module entitlements, and monthly per-patient pricing tiers."
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="rounded-xl"
+              data-testid="button-refresh-plans"
+            >
+              <RotateCw className={`mr-1.5 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
+              Refresh
+            </Button>
+            <Button
+              type="button"
+              onClick={openCreateModal}
+              className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
+              data-testid="button-create-plan"
+            >
+              <Plus className="mr-1.5 h-4 w-4" />
+              Create Plan
+            </Button>
+          </>
+        }
+      />
+
+      {/* Summary metrics */}
+      <div className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Total Plans"
+          value={summary?.total ?? 0}
+          hint="Configured SaaS tiers"
+          icon={<CreditCard className="h-4 w-4" />}
+          accent="linear-gradient(135deg,#172C83,#315CEB)"
+          loading={isLoading}
+          testId="stat-plans-total"
+        />
+        <StatCard
+          label="Active Plans"
+          value={summary?.active ?? 0}
+          hint="Available for enrollment"
+          icon={<CheckCircle2 className="h-4 w-4" />}
+          accent="linear-gradient(135deg,#0D9488,#10B981)"
+          loading={isLoading}
+          testId="stat-plans-active"
+        />
+        <StatCard
+          label="Inactive Plans"
+          value={summary?.inactive ?? 0}
+          hint="Drafts or retired tiers"
+          icon={<PauseCircle className="h-4 w-4" />}
+          accent="linear-gradient(135deg,#64748B,#94A3B8)"
+          loading={isLoading}
+          testId="stat-plans-inactive"
+        />
+        <StatCard
+          label="Group-Eligible"
+          value={summary?.groupEligible ?? 0}
+          hint="Supports multi-branch groups"
+          icon={<Building2 className="h-4 w-4" />}
+          accent="linear-gradient(135deg,#0891B2,#12BFD0)"
+          loading={isLoading}
+          testId="stat-plans-group-eligible"
+        />
+      </div>
+
+      {/* Filters & View Switcher */}
+      <Panel
+        title="Filter & View"
+        subtitle="Search plans by name, code, or description, filter by segment or billing cycle, and switch between Card and Table layouts"
+        bodyClass="p-5"
+        className="mb-5"
+        actions={
+          <div
+            className="inline-flex items-center rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-1"
+            role="group"
+            aria-label="Plans layout switcher"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('cards')}
+              data-testid="button-view-cards"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                viewMode === 'cards'
+                  ? 'bg-[#172C83] text-white shadow-sm'
+                  : 'text-[#455E87] hover:bg-white hover:text-[#172C83]'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Card View
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              data-testid="button-view-table"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                viewMode === 'table'
+                  ? 'bg-[#172C83] text-white shadow-sm'
+                  : 'text-[#455E87] hover:bg-white hover:text-[#172C83]'
+              }`}
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Table View
+            </button>
+          </div>
+        }
+      >
+        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-12">
+          <div className="space-y-1.5 lg:col-span-4">
+            <Label htmlFor="plans-search" className="text-xs font-semibold text-[#455E87]">
+              Search Plans
+            </Label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+              <Input
+                id="plans-search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search Starter, Growth, Enterprise, code…"
+                className="h-10 rounded-xl pl-9"
+                data-testid="input-plans-search"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5 lg:col-span-2">
+            <Label htmlFor="plans-status" className="text-xs font-semibold text-[#455E87]">
+              Status
+            </Label>
+            <Select
+              value={statusFilter}
+              onValueChange={(v) => setStatusFilter(v as typeof statusFilter)}
+            >
+              <SelectTrigger id="plans-status" className="h-10 rounded-xl" data-testid="select-plans-status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Statuses</SelectItem>
+                <SelectItem value="active">Active</SelectItem>
+                <SelectItem value="inactive">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5 lg:col-span-3">
+            <Label htmlFor="plans-target" className="text-xs font-semibold text-[#455E87]">
+              Target Clinic Type
+            </Label>
+            <Select
+              value={targetFilter}
+              onValueChange={(v) => setTargetFilter(v as typeof targetFilter)}
+            >
+              <SelectTrigger id="plans-target" className="h-10 rounded-xl" data-testid="select-plans-target">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Clinic Types</SelectItem>
+                <SelectItem value="individual">Individual Only</SelectItem>
+                <SelectItem value="group">Group Only</SelectItem>
+                <SelectItem value="both">Both (Individual & Group)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5 lg:col-span-2">
+            <Label htmlFor="plans-cycle" className="text-xs font-semibold text-[#455E87]">
+              Billing Cycle
+            </Label>
+            <Select
+              value={cycleFilter}
+              onValueChange={(v) => setCycleFilter(v as typeof cycleFilter)}
+            >
+              <SelectTrigger id="plans-cycle" className="h-10 rounded-xl" data-testid="select-plans-cycle">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Cycles</SelectItem>
+                <SelectItem value="monthly">Monthly</SelectItem>
+                <SelectItem value="quarterly">Quarterly</SelectItem>
+                <SelectItem value="yearly">Yearly</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex items-end lg:col-span-1">
+            {hasFilters && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={resetFilters}
+                className="h-10 w-full rounded-xl px-2.5 text-xs"
+                data-testid="button-clear-plans-filters"
+                title="Clear all filters"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span className="ml-1 lg:hidden">Clear</span>
+              </Button>
+            )}
+          </div>
+        </div>
+      </Panel>
+
+      {/* Content Area */}
+      {isLoading ? (
+        viewMode === 'cards' ? (
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="glass-card p-5 space-y-4">
+                <Skeleton className="h-5 w-40" />
+                <Skeleton className="h-10 w-32" />
+                <Skeleton className="h-24 w-full rounded-xl" />
+                <Skeleton className="h-28 w-full rounded-xl" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Panel title="Subscription Plans">
+            <TableSkeleton rows={5} cols={7} />
+          </Panel>
+        )
+      ) : isError ? (
+        <Panel>
+          <ErrorState
+            message={errorMessage(error, 'Failed to load subscription plans.')}
+            onRetry={() => refetch()}
+          />
+        </Panel>
+      ) : items.length === 0 ? (
+        <Panel>
+          <EmptyState
+            icon={<CreditCard className="h-5 w-5" />}
+            title="No subscription plans match your filters"
+            description={
+              hasFilters
+                ? 'Try clearing or adjusting your search, status, clinic type, or billing cycle filter.'
+                : 'Create your first DigiQ subscription plan to define base fees and per-patient pricing tiers.'
+            }
+          />
+        </Panel>
+      ) : viewMode === 'cards' ? (
+        /* CARD VIEW */
+        <div
+          className="grid gap-5 md:grid-cols-2 xl:grid-cols-3"
+          data-testid="plans-card-grid"
+        >
+          {items.map((plan) => {
+            const isInactive = plan.status === 'inactive';
+            return (
+              <article
+                key={plan.id}
+                data-testid={`card-plan-${plan.id}`}
+                className={`glass-card rise relative flex flex-col overflow-hidden transition-all duration-200 hover:-translate-y-0.5 ${
+                  plan.isRecommended
+                    ? 'ring-2 ring-[#315CEB]/55 shadow-[0_14px_34px_-16px_rgba(49,92,235,0.45)]'
+                    : ''
+                } ${isInactive ? 'opacity-80' : ''}`}
+              >
+                {/* Top accent bar */}
+                <div
+                  className="h-1.5 w-full"
+                  style={{
+                    background: plan.isRecommended
+                      ? 'linear-gradient(90deg,#172C83,#315CEB,#12BFD0)'
+                      : plan.targetType === 'group'
+                        ? 'linear-gradient(90deg,#172C83,#4F46E5)'
+                        : 'linear-gradient(90deg,#0B8E9B,#12BFD0)',
+                  }}
+                />
+
+                <div className="flex flex-1 flex-col p-5">
+                  {/* Top badges */}
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <StatusPill tone={targetTone(plan.targetType)} dot={false}>
+                        {plan.targetType === 'group' ? (
+                          <Building2 className="h-3 w-3" />
+                        ) : (
+                          <Stethoscope className="h-3 w-3" />
+                        )}
+                        {targetTypeLabel(plan.targetType)}
+                      </StatusPill>
+                      {plan.isRecommended && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-300/60">
+                          <Sparkles className="h-2.5 w-2.5" />
+                          Recommended
+                        </span>
+                      )}
+                    </div>
+                    <StatusPill tone={statusTone(plan.status)} testId={`pill-plan-status-${plan.id}`}>
+                      {plan.status}
+                    </StatusPill>
+                  </div>
+
+                  {/* Plan Name & Code */}
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h3 className="text-lg font-extrabold tracking-tight text-[#172B4D]">
+                      {plan.name}
+                    </h3>
+                    {plan.planCode && (
+                      <span className="shrink-0 rounded-md bg-[#F1F5FB] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#315CEB]">
+                        {plan.planCode}
+                      </span>
+                    )}
+                  </div>
+                  {plan.description && (
+                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#718096]">
+                      {plan.description}
+                    </p>
+                  )}
+
+                  {/* Pricing Hero */}
+                  <div className="mt-4 rounded-2xl border border-[#E6ECF7] bg-gradient-to-br from-[#F7FAFF] to-white px-4 py-3.5">
+                    <div className="flex items-baseline gap-1">
+                      <span className="font-mono text-3xl font-extrabold tracking-tight text-[#172C83]">
+                        {formatInr(plan.baseAmount)}
+                      </span>
+                      <span className="text-xs font-semibold text-[#718096]">
+                        {billingCycleShort(plan.billingCycle)}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[#5A6B89]">
+                      <span>{billingCycleLabel(plan.billingCycle)} base fee</span>
+                      {plan.trialDays !== null && plan.trialDays > 0 && (
+                        <span className="font-semibold text-emerald-700">
+                          · {plan.trialDays}-day free trial
+                        </span>
+                      )}
+                      {plan.setupFee !== null && plan.setupFee > 0 && (
+                        <span>· {formatInr(plan.setupFee)} setup</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Capacity limits */}
+                  <div className="mt-3.5 grid grid-cols-2 gap-2">
+                    <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3 py-2">
+                      <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#718096]">
+                        <Building2 className="h-3 w-3 text-[#315CEB]" />
+                        Clinics
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1 font-mono text-xs font-bold text-[#172B4D]">
+                        {plan.maxClinics === null && <InfinityIcon className="h-3.5 w-3.5 text-emerald-600" />}
+                        {formatLimit(plan.maxClinics, 'clinic', 'clinics')}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3 py-2">
+                      <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#718096]">
+                        <Stethoscope className="h-3 w-3 text-[#0B8E9B]" />
+                        Doctors
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1 font-mono text-xs font-bold text-[#172B4D]">
+                        {plan.maxDoctors === null && <InfinityIcon className="h-3.5 w-3.5 text-emerald-600" />}
+                        {formatLimit(plan.maxDoctors, 'doctor', 'doctors')}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Per-patient volume pricing slabs */}
+                  <div className="mt-3.5 rounded-xl border border-[#DCE6F7] bg-white p-3">
+                    <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
+                      <span>Monthly Per-Patient Pricing</span>
+                      <span className="text-[#315CEB]">{plan.patientTiers.length} tiers</span>
+                    </div>
+                    <div className="divide-y divide-[#EEF2FA]">
+                      {plan.patientTiers.map((tier, idx) => (
+                        <div
+                          key={tier.id ?? idx}
+                          className="flex items-center justify-between py-1 text-xs"
+                        >
+                          <span className="font-mono text-[#455E87]">
+                            {formatTierRange(tier)} patients
+                          </span>
+                          <span className="font-mono font-bold text-[#172C83]">
+                            {formatInr(tier.pricePerPatient, 2)}
+                            <span className="font-sans text-[10px] font-normal text-[#718096]">
+                              /pt
+                            </span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Enabled DigiQ Features */}
+                  <div className="mt-4 flex-1">
+                    <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
+                      <Layers className="h-3 w-3 text-[#315CEB]" />
+                      DigiQ Modules ({plan.features.length})
+                    </div>
+                    <ul className="space-y-1.5">
+                      {plan.features.slice(0, 6).map((key) => (
+                        <li key={key} className="flex items-center gap-2 text-xs text-[#2E4268]">
+                          <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-600">
+                            <Check className="h-2.5 w-2.5" />
+                          </span>
+                          <span className="truncate">{featureLabelMap.get(key) ?? key}</span>
+                        </li>
+                      ))}
+                      {plan.features.length > 6 && (
+                        <li className="pl-6 text-[11px] font-semibold text-[#315CEB]">
+                          +{plan.features.length - 6} more DigiQ modules
+                        </li>
+                      )}
+                      {plan.customHighlights.slice(0, 2).map((h, i) => (
+                        <li key={`hl-${i}`} className="flex items-center gap-2 text-xs text-[#455E87]">
+                          <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-[#E3F8FA] text-[#0B8E9B]">
+                            <Sparkles className="h-2.5 w-2.5" />
+                          </span>
+                          <span className="truncate">{h}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                {/* Card Actions Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6ECF7] bg-[#F8FAFE]/80 px-4 py-3">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setPreviewPlan(plan)}
+                    className="h-8 rounded-lg px-2.5 text-xs font-semibold text-[#315CEB] hover:bg-[#EAF0FE]"
+                    data-testid={`button-preview-plan-${plan.id}`}
+                  >
+                    <Calculator className="mr-1 h-3.5 w-3.5" />
+                    Estimate
+                  </Button>
+
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openEditModal(plan)}
+                      className="h-8 rounded-lg bg-white px-2.5 text-xs"
+                      data-testid={`button-edit-plan-${plan.id}`}
+                    >
+                      <Pencil className="mr-1 h-3 w-3" />
+                      Edit
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={duplicateMutation.isPending}
+                      onClick={() => duplicateMutation.mutate(plan.id)}
+                      className="h-8 rounded-lg bg-white px-2 text-xs"
+                      title="Duplicate plan"
+                      data-testid={`button-duplicate-plan-${plan.id}`}
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => requestStatusToggle(plan)}
+                      className={`h-8 rounded-lg bg-white px-2.5 text-xs ${
+                        plan.status === 'active'
+                          ? 'text-amber-700 hover:bg-amber-50 hover:text-amber-800'
+                          : 'text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800'
+                      }`}
+                      data-testid={`button-toggle-plan-status-${plan.id}`}
+                    >
+                      {plan.status === 'active' ? (
+                        <>
+                          <PauseCircle className="mr-1 h-3.5 w-3.5" />
+                          Deactivate
+                        </>
+                      ) : (
+                        <>
+                          <PlayCircle className="mr-1 h-3.5 w-3.5" />
+                          Activate
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        /* TABLE VIEW */
+        <Panel
+          title="Subscription Plans Comparison"
+          subtitle={`Showing ${items.length} matching subscription plan${items.length === 1 ? '' : 's'}`}
+        >
+          <div className="overflow-x-auto" data-testid="plans-table-view">
+            <table className="w-full min-w-[1040px] text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-[#E6ECF7] bg-[#F8FAFE] text-[11px] font-bold uppercase tracking-wider text-[#5A6B89]">
+                  <th className="px-4 py-3">Plan & Code</th>
+                  <th className="px-4 py-3">Target</th>
+                  <th className="px-4 py-3">Base Price</th>
+                  <th className="px-4 py-3">Limits</th>
+                  <th className="px-4 py-3">Per-Patient Tiers</th>
+                  <th className="px-4 py-3">Modules</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#EEF2FA]">
+                {items.map((plan) => (
+                  <tr
+                    key={plan.id}
+                    className="transition-colors hover:bg-[#F7FAFF]"
+                    data-testid={`row-plan-${plan.id}`}
+                  >
+                    <td className="px-4 py-3.5">
+                      <div className="flex items-center gap-1.5 font-semibold text-[#172B4D]">
+                        <span>{plan.name}</span>
+                        {plan.isRecommended && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                            <Sparkles className="h-2.5 w-2.5" />
+                            Top
+                          </span>
+                        )}
+                      </div>
+                      {plan.planCode && (
+                        <div className="mt-0.5 font-mono text-[11px] text-[#315CEB]">
+                          {plan.planCode}
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="whitespace-nowrap px-4 py-3.5">
+                      <StatusPill tone={targetTone(plan.targetType)} dot={false}>
+                        {targetTypeLabel(plan.targetType)}
+                      </StatusPill>
+                    </td>
+
+                    <td className="whitespace-nowrap px-4 py-3.5">
+                      <div className="font-mono font-bold text-[#172C83]">
+                        {formatInr(plan.baseAmount)}
+                        <span className="font-sans text-[11px] font-normal text-[#718096]">
+                          {billingCycleShort(plan.billingCycle)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#718096]">
+                        {billingCycleLabel(plan.billingCycle)}
+                        {plan.trialDays ? ` · ${plan.trialDays}d trial` : ''}
+                      </div>
+                    </td>
+
+                    <td className="whitespace-nowrap px-4 py-3.5 text-xs">
+                      <div className="text-[#172B4D]">
+                        <span className="font-semibold">Clinics:</span>{' '}
+                        <span className="font-mono">{formatLimit(plan.maxClinics, 'clinic', 'clinics')}</span>
+                      </div>
+                      <div className="text-[#5A6B89]">
+                        <span className="font-semibold">Doctors:</span>{' '}
+                        <span className="font-mono">{formatLimit(plan.maxDoctors, 'doctor', 'doctors')}</span>
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-3.5">
+                      <div className="flex flex-wrap gap-1">
+                        {plan.patientTiers.map((tier, idx) => (
+                          <span
+                            key={tier.id ?? idx}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#DCE6F7] bg-[#F8FAFE] px-2 py-0.5 font-mono text-[11px] text-[#172B4D]"
+                          >
+                            <span className="text-[#5A6B89]">{formatTierRange(tier)}:</span>
+                            <span className="font-bold text-[#172C83]">
+                              {formatInr(tier.pricePerPatient, 2)}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+
+                    <td className="whitespace-nowrap px-4 py-3.5">
+                      <span className="rounded-lg bg-[#EAF0FE] px-2 py-1 font-mono text-xs font-semibold text-[#172C83]">
+                        {plan.features.length}/{featureCatalog.length}
+                      </span>
+                    </td>
+
+                    <td className="whitespace-nowrap px-4 py-3.5">
+                      <StatusPill tone={statusTone(plan.status)}>
+                        {plan.status}
+                      </StatusPill>
+                    </td>
+
+                    <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setPreviewPlan(plan)}
+                          className="h-8 rounded-lg px-2 text-xs text-[#315CEB] hover:bg-[#EAF0FE]"
+                          title="Preview & estimate monthly cost"
+                        >
+                          <Calculator className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openEditModal(plan)}
+                          className="h-8 rounded-lg px-2.5 text-xs"
+                        >
+                          <Pencil className="mr-1 h-3 w-3" />
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={duplicateMutation.isPending}
+                          onClick={() => duplicateMutation.mutate(plan.id)}
+                          className="h-8 rounded-lg px-2 text-xs"
+                          title="Duplicate plan"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => requestStatusToggle(plan)}
+                          className={`h-8 rounded-lg px-2.5 text-xs ${
+                            plan.status === 'active'
+                              ? 'text-amber-700 hover:bg-amber-50'
+                              : 'text-emerald-700 hover:bg-emerald-50'
+                          }`}
+                        >
+                          {plan.status === 'active' ? 'Deactivate' : 'Activate'}
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+
+      {/* Create / Edit Modal */}
+      <PlanFormDialog
+        open={formOpen}
+        onOpenChange={(open) => {
+          setFormOpen(open);
+          if (!open) setFormServerError(null);
+        }}
+        editingPlan={editingPlan}
+        featureCatalog={featureCatalog}
+        isSaving={saveMutation.isPending}
+        serverError={formServerError}
+        onSubmit={(payload) => saveMutation.mutate(payload)}
+      />
+
+      {/* Detail & Monthly Cost Estimator Modal */}
+      <PlanDetailDialog
+        plan={previewPlan}
+        open={Boolean(previewPlan)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewPlan(null);
+        }}
+        featureCatalog={featureCatalog}
+        onEdit={(plan) => openEditModal(plan)}
+        onDuplicate={(plan) => duplicateMutation.mutate(plan.id)}
+      />
+
+      {/* Activate / Deactivate Confirmation Dialog */}
+      <AlertDialog
+        open={Boolean(statusConfirm)}
+        onOpenChange={(open) => {
+          if (!open) setStatusConfirm(null);
+        }}
+      >
+        <AlertDialogContent className="rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-[#172B4D]">
+              {statusConfirm?.nextStatus === 'inactive'
+                ? `Deactivate "${statusConfirm.plan.name}"?`
+                : `Activate "${statusConfirm?.plan.name}"?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {statusConfirm?.nextStatus === 'inactive'
+                ? 'Deactivating this plan hides it from new commercial enrollments while preserving its pricing configuration and audit history. You can reactivate it anytime.'
+                : 'Activating this plan marks it as live in the DigiQ subscription catalog and records an audit log entry.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="button-cancel-plan-status">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="button-confirm-plan-status"
+              disabled={statusMutation.isPending}
+              className={
+                statusConfirm?.nextStatus === 'inactive'
+                  ? 'bg-amber-600 text-white hover:bg-amber-700'
+                  : 'bg-emerald-600 text-white hover:bg-emerald-700'
+              }
+              onClick={(e) => {
+                e.preventDefault();
+                if (!statusConfirm) return;
+                statusMutation.mutate({
+                  id: statusConfirm.plan.id,
+                  nextStatus: statusConfirm.nextStatus,
+                });
+              }}
+            >
+              {statusMutation.isPending
+                ? 'Updating…'
+                : statusConfirm?.nextStatus === 'inactive'
+                  ? 'Confirm Deactivate'
+                  : 'Confirm Activate'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

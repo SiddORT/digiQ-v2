@@ -42,6 +42,8 @@ import SpecializationsPage from '@/pages/specializations';
 import NotificationsPage from '@/pages/notifications';
 import SupportTicketsPage from '@/pages/support-tickets';
 
+import PlansPage from '@/pages/plans';
+
 const PUBLIC_PATHS = new Set([
   '/',
   '/admin',
@@ -122,6 +124,7 @@ function Router() {
               <Route path="/dashboard" component={DashboardPage} />
               <Route path="/clinics" component={ClinicsPage} />
               <Route path="/clinics/:clinicId" component={ClinicDetailsPage} />
+              <Route path="/plans" component={PlansPage} />
               <Route path="/doctors" component={DoctorsPage} />
               <Route path="/specializations" component={SpecializationsPage} />
               <Route path="/sessions" component={SessionsPage} />

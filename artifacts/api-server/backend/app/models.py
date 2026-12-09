@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -1289,3 +1290,130 @@ class SupportTicketReply(Base):
     )
 
     ticket: Mapped["SupportTicket"] = relationship("SupportTicket", back_populates="replies")
+
+
+class SubscriptionPlan(Base):
+    __tablename__ = "subscription_plans"
+    __table_args__ = (
+        CheckConstraint(
+            "target_type IN ('individual', 'group', 'both')",
+            name="ck_subscription_plans_target_type",
+        ),
+        CheckConstraint(
+            "billing_cycle IN ('monthly', 'quarterly', 'yearly')",
+            name="ck_subscription_plans_billing_cycle",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'inactive')",
+            name="ck_subscription_plans_status",
+        ),
+        CheckConstraint("base_amount >= 0", name="ck_subscription_plans_base_amount"),
+        CheckConstraint(
+            "trial_days IS NULL OR trial_days >= 0",
+            name="ck_subscription_plans_trial_days",
+        ),
+        CheckConstraint(
+            "setup_fee IS NULL OR setup_fee >= 0",
+            name="ck_subscription_plans_setup_fee",
+        ),
+        CheckConstraint(
+            "max_clinics IS NULL OR max_clinics >= 1",
+            name="ck_subscription_plans_max_clinics",
+        ),
+        CheckConstraint(
+            "max_doctors IS NULL OR max_doctors >= 1",
+            name="ck_subscription_plans_max_doctors",
+        ),
+        Index("ix_subscription_plans_status_order", "status", "display_order"),
+        Index("ix_subscription_plans_target_billing", "target_type", "billing_cycle"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False, index=True)
+    plan_code: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    target_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    billing_cycle: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="monthly", server_default="monthly", index=True
+    )
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="INR", server_default="INR")
+    base_amount: Mapped[float] = mapped_column(
+        Numeric(12, 2), nullable=False, default=0, server_default="0"
+    )
+    trial_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    setup_fee: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    max_clinics: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_doctors: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    features_json: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    custom_highlights_json: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    is_recommended: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    display_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0", index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="active", server_default="active", index=True
+    )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    patient_tiers: Mapped[list["SubscriptionPlanPatientTier"]] = relationship(
+        "SubscriptionPlanPatientTier",
+        back_populates="plan",
+        cascade="all, delete-orphan",
+        order_by="SubscriptionPlanPatientTier.tier_order, SubscriptionPlanPatientTier.min_patients",
+    )
+
+
+class SubscriptionPlanPatientTier(Base):
+    __tablename__ = "subscription_plan_patient_tiers"
+    __table_args__ = (
+        CheckConstraint("min_patients >= 1", name="ck_plan_tiers_min_patients"),
+        CheckConstraint(
+            "max_patients IS NULL OR max_patients >= min_patients",
+            name="ck_plan_tiers_max_patients",
+        ),
+        CheckConstraint("price_per_patient >= 0", name="ck_plan_tiers_price_per_patient"),
+        Index("ix_plan_tiers_plan_order", "plan_id", "tier_order"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    plan_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subscription_plans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tier_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    min_patients: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_patients: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    price_per_patient: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    plan: Mapped["SubscriptionPlan"] = relationship("SubscriptionPlan", back_populates="patient_tiers")
+
