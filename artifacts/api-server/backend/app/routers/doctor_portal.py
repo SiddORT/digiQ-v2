@@ -1,9 +1,12 @@
+import csv
+import io
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -1073,3 +1076,670 @@ def list_doctor_patients(
         "totalPatients": len(patients_out),
         "activeTokenPatients": active_token_patients,
     }
+
+
+AnalyticsPreset = Literal["today", "last_7_days", "last_30_days", "this_month", "custom"]
+AnalyticsGranularity = Literal["day", "week", "month"]
+MAX_ANALYTICS_RANGE_DAYS = 366
+MAX_VALID_CONSULTATION_MINUTES = 240.0
+_CSV_PHONE_OR_NUM_RE = re.compile(r"^[+-]?\d[\d\s().-]*$")
+
+
+def _csv_safe(value: object) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return ""
+    first = text[0]
+    if first in ("=", "@", "\t", "\r"):
+        return f"'{text}"
+    if first in ("+", "-") and not _CSV_PHONE_OR_NUM_RE.match(text):
+        return f"'{text}"
+    return text
+
+
+def _parse_analytics_date(raw: str | None, field_name: str) -> date:
+    if not raw or not DATE_ISO_RE.match(raw.strip()):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": f"Invalid {field_name}. Expected YYYY-MM-DD.",
+                "code": "INVALID_DATE_RANGE",
+            },
+        )
+    try:
+        return date.fromisoformat(raw.strip())
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": f"Invalid {field_name}. Expected YYYY-MM-DD.",
+                "code": "INVALID_DATE_RANGE",
+            },
+        )
+
+
+def _resolve_analytics_window(
+    preset: AnalyticsPreset,
+    start_date_raw: str | None,
+    end_date_raw: str | None,
+    granularity_raw: AnalyticsGranularity | None,
+) -> tuple[date, date, AnalyticsGranularity]:
+    today = today_ist()
+    if preset == "today":
+        start_d, end_d = today, today
+    elif preset == "last_7_days":
+        start_d, end_d = today - timedelta(days=6), today
+    elif preset == "last_30_days":
+        start_d, end_d = today - timedelta(days=29), today
+    elif preset == "this_month":
+        start_d, end_d = today.replace(day=1), today
+    else:
+        start_d = _parse_analytics_date(start_date_raw, "startDate")
+        end_d = _parse_analytics_date(end_date_raw, "endDate")
+
+    if start_d > end_d:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Start date must be on or before end date.",
+                "code": "INVALID_DATE_RANGE",
+            },
+        )
+    span_days = (end_d - start_d).days + 1
+    if span_days > MAX_ANALYTICS_RANGE_DAYS:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": f"Date range cannot exceed {MAX_ANALYTICS_RANGE_DAYS} days.",
+                "code": "DATE_RANGE_TOO_LARGE",
+            },
+        )
+
+    if granularity_raw is not None:
+        granularity: AnalyticsGranularity = granularity_raw
+    elif span_days <= 31:
+        granularity = "day"
+    elif span_days <= 120:
+        granularity = "week"
+    else:
+        granularity = "month"
+
+    return start_d, end_d, granularity
+
+
+def _consultation_duration_minutes(
+    started_at: datetime | None,
+    completed_at: datetime | None,
+) -> float | None:
+    if started_at is None or completed_at is None:
+        return None
+    s = started_at if started_at.tzinfo is not None else started_at.replace(tzinfo=timezone.utc)
+    e = completed_at if completed_at.tzinfo is not None else completed_at.replace(tzinfo=timezone.utc)
+    mins = (e - s).total_seconds() / 60.0
+    if mins <= 0 or mins > MAX_VALID_CONSULTATION_MINUTES:
+        return None
+    return mins
+
+
+def _pct(numerator: int, denominator: int) -> float:
+    if denominator <= 0:
+        return 0.0
+    return round((numerator / denominator) * 100.0, 1)
+
+
+def _iter_trend_buckets(
+    start_d: date,
+    end_d: date,
+    granularity: AnalyticsGranularity,
+) -> list[tuple[str, str]]:
+    buckets: list[tuple[str, str]] = []
+    if granularity == "day":
+        cur = start_d
+        while cur <= end_d:
+            buckets.append((cur.isoformat(), cur.strftime("%d %b")))
+            cur += timedelta(days=1)
+    elif granularity == "week":
+        cur = start_d - timedelta(days=start_d.weekday())
+        while cur <= end_d:
+            buckets.append((cur.isoformat(), f"Wk {cur.strftime('%d %b')}"))
+            cur += timedelta(days=7)
+    else:
+        cur = start_d.replace(day=1)
+        while cur <= end_d:
+            key = cur.strftime("%Y-%m")
+            buckets.append((key, cur.strftime("%b %Y")))
+            if cur.month == 12:
+                cur = date(cur.year + 1, 1, 1)
+            else:
+                cur = date(cur.year, cur.month + 1, 1)
+    return buckets
+
+
+def _bucket_key_for_date(d: date, granularity: AnalyticsGranularity) -> str:
+    if granularity == "day":
+        return d.isoformat()
+    if granularity == "week":
+        week_start = d - timedelta(days=d.weekday())
+        return week_start.isoformat()
+    return d.strftime("%Y-%m")
+
+
+def _compute_doctor_opd_summary(
+    db: Session,
+    *,
+    account_id: uuid.UUID,
+    preset: AnalyticsPreset,
+    start_date_raw: str | None,
+    end_date_raw: str | None,
+    granularity_raw: AnalyticsGranularity | None,
+    clinic_doctor_id_raw: str | None,
+) -> dict:
+    start_d, end_d, granularity = _resolve_analytics_window(
+        preset, start_date_raw, end_date_raw, granularity_raw
+    )
+
+    all_accepted_docs = db.scalars(
+        select(ClinicDoctor)
+        .options(joinedload(ClinicDoctor.clinic))
+        .where(
+            ClinicDoctor.doctor_account_id == account_id,
+            ClinicDoctor.portal_link_status == "accepted",
+        )
+        .order_by(ClinicDoctor.created_at.desc())
+    ).all()
+    all_accepted_docs = [d for d in all_accepted_docs if d.clinic is not None]
+
+    clinics_list = [
+        {
+            "clinicDoctorId": str(d.id),
+            "clinicId": str(d.clinic_id),
+            "clinicName": d.clinic.clinic_name if d.clinic else "",
+            "clinicCity": d.clinic.city if d.clinic else None,
+        }
+        for d in all_accepted_docs
+    ]
+
+    selected_clinic_name: str | None = None
+    scoped_docs = all_accepted_docs
+    selected_cd_id: str | None = None
+    if clinic_doctor_id_raw and clinic_doctor_id_raw.strip() and clinic_doctor_id_raw.strip().lower() != "all":
+        target_id = _parse_uuid(clinic_doctor_id_raw, "clinic doctor")
+        scoped_docs = [d for d in all_accepted_docs if d.id == target_id]
+        if not scoped_docs:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": "Accepted clinic link not found.", "code": "CLINIC_LINK_NOT_FOUND"},
+            )
+        selected_cd_id = str(target_id)
+        selected_clinic_name = scoped_docs[0].clinic.clinic_name if scoped_docs[0].clinic else None
+
+    doc_ids = [d.id for d in scoped_docs]
+    doc_by_id = {d.id: d for d in scoped_docs}
+
+    # Fetch lightweight booking history up to end_d for the scoped accepted doctor links
+    # so we can accurately determine prior visits (new vs. repeat patients).
+    history_rows = (
+        db.execute(
+            select(
+                QueueBooking.id,
+                QueueBooking.doctor_id,
+                QueueBooking.patient_id,
+                QueueBooking.patient_phone,
+                QueueBooking.booking_date,
+                QueueBooking.status,
+                QueueBooking.avg_consultation_minutes,
+                QueueBooking.consultation_started_at,
+                QueueBooking.completed_at,
+            )
+            .where(
+                QueueBooking.doctor_id.in_(doc_ids),
+                QueueBooking.booking_date <= end_d,
+            )
+            .order_by(QueueBooking.booking_date.asc(), QueueBooking.created_at.asc())
+        ).all()
+        if doc_ids
+        else []
+    )
+
+    # Canonical patient key resolver (consistent with /patients)
+    phone_to_key: dict[str, str] = {}
+    patient_id_to_key: dict[str, str] = {}
+
+    def resolve_patient_key(booking_id: uuid.UUID, patient_id: uuid.UUID | None, phone: str | None) -> str:
+        norm_phone = try_normalize_doctor_phone(phone) or (phone or "").strip()
+        pid_str = str(patient_id) if patient_id else None
+        if pid_str and pid_str in patient_id_to_key:
+            key = patient_id_to_key[pid_str]
+        elif norm_phone and norm_phone in phone_to_key:
+            key = phone_to_key[norm_phone]
+        else:
+            key = f"phone:{norm_phone}" if norm_phone else f"patient:{pid_str or booking_id}"
+        if pid_str:
+            patient_id_to_key[pid_str] = key
+        if norm_phone:
+            phone_to_key[norm_phone] = key
+        return key
+
+    # Overall patient history tracking (across scoped clinics) and per-clinic tracking
+    prior_non_cancelled_overall: set[str] = set()
+    in_range_patients_overall: set[str] = set()
+    in_range_non_cancelled_count_overall: dict[str, int] = {}
+
+    prior_non_cancelled_by_doc: dict[uuid.UUID, set[str]] = {d.id: set() for d in scoped_docs}
+    in_range_patients_by_doc: dict[uuid.UUID, set[str]] = {d.id: set() for d in scoped_docs}
+    in_range_non_cancelled_by_doc: dict[uuid.UUID, dict[str, int]] = {d.id: {} for d in scoped_docs}
+
+    # Initialize trend buckets
+    bucket_defs = _iter_trend_buckets(start_d, end_d, granularity)
+    bucket_map: dict[str, dict] = {}
+    for b_key, b_label in bucket_defs:
+        bucket_map[b_key] = {
+            "bucketKey": b_key,
+            "label": b_label,
+            "totalBookings": 0,
+            "completed": 0,
+            "cancelled": 0,
+            "noShow": 0,
+            "missed": 0,
+            "pending": 0,
+            "_patients": set(),
+            "_durations": [],
+        }
+
+    # Per-clinic accumulators
+    clinic_acc: dict[uuid.UUID, dict] = {}
+    for d in scoped_docs:
+        clinic_acc[d.id] = {
+            "totalBookings": 0,
+            "completed": 0,
+            "cancelled": 0,
+            "noShow": 0,
+            "missed": 0,
+            "pending": 0,
+            "durations": [],
+            "configuredSlotSum": 0,
+        }
+
+    # Overall accumulators
+    total_bookings = 0
+    completed_count = 0
+    cancelled_count = 0
+    no_show_count = 0
+    missed_count = 0
+    pending_count = 0
+    all_durations: list[float] = []
+    configured_slot_sum = 0
+
+    for row in history_rows:
+        b_id, b_doc_id, b_patient_id, b_phone, b_date, b_status, b_avg_mins, b_started, b_completed = row
+        pkey = resolve_patient_key(b_id, b_patient_id, b_phone)
+
+        if b_date < start_d:
+            if b_status != "cancelled":
+                prior_non_cancelled_overall.add(pkey)
+                if b_doc_id in prior_non_cancelled_by_doc:
+                    prior_non_cancelled_by_doc[b_doc_id].add(pkey)
+            continue
+
+        # Inside [start_d, end_d]
+        total_bookings += 1
+        in_range_patients_overall.add(pkey)
+        if b_status != "cancelled":
+            in_range_non_cancelled_count_overall[pkey] = in_range_non_cancelled_count_overall.get(pkey, 0) + 1
+
+        doc_obj = doc_by_id.get(b_doc_id)
+        slot_mins = int(b_avg_mins or (doc_obj.avg_consultation_minutes if doc_obj else None) or 15)
+        configured_slot_sum += slot_mins
+
+        c_acc = clinic_acc.get(b_doc_id)
+        if c_acc is not None:
+            c_acc["totalBookings"] += 1
+            c_acc["configuredSlotSum"] += slot_mins
+            in_range_patients_by_doc[b_doc_id].add(pkey)
+            if b_status != "cancelled":
+                in_range_non_cancelled_by_doc[b_doc_id][pkey] = (
+                    in_range_non_cancelled_by_doc[b_doc_id].get(pkey, 0) + 1
+                )
+
+        b_key = _bucket_key_for_date(b_date, granularity)
+        t_bucket = bucket_map.get(b_key)
+        if t_bucket is not None:
+            t_bucket["totalBookings"] += 1
+            t_bucket["_patients"].add(pkey)
+
+        if b_status == "completed":
+            completed_count += 1
+            if c_acc is not None:
+                c_acc["completed"] += 1
+            if t_bucket is not None:
+                t_bucket["completed"] += 1
+            dur = _consultation_duration_minutes(b_started, b_completed)
+            if dur is not None:
+                all_durations.append(dur)
+                if c_acc is not None:
+                    c_acc["durations"].append(dur)
+                if t_bucket is not None:
+                    t_bucket["_durations"].append(dur)
+        elif b_status == "cancelled":
+            cancelled_count += 1
+            if c_acc is not None:
+                c_acc["cancelled"] += 1
+            if t_bucket is not None:
+                t_bucket["cancelled"] += 1
+        elif b_status == "no_show":
+            no_show_count += 1
+            if c_acc is not None:
+                c_acc["noShow"] += 1
+            if t_bucket is not None:
+                t_bucket["noShow"] += 1
+        elif b_status == "missed":
+            missed_count += 1
+            if c_acc is not None:
+                c_acc["missed"] += 1
+            if t_bucket is not None:
+                t_bucket["missed"] += 1
+        else:
+            pending_count += 1
+            if c_acc is not None:
+                c_acc["pending"] += 1
+            if t_bucket is not None:
+                t_bucket["pending"] += 1
+
+    # Compute overall new vs repeat
+    unique_patients = len(in_range_patients_overall)
+    repeat_patients = sum(
+        1
+        for pk in in_range_patients_overall
+        if pk in prior_non_cancelled_overall or in_range_non_cancelled_count_overall.get(pk, 0) >= 2
+    )
+    new_patients = unique_patients - repeat_patients
+
+    # Configured vs actual consultation pace
+    if total_bookings > 0:
+        configured_slot_avg = round(configured_slot_sum / total_bookings, 1)
+    elif scoped_docs:
+        configured_slot_avg = round(
+            sum(int(d.avg_consultation_minutes or 15) for d in scoped_docs) / len(scoped_docs), 1
+        )
+    else:
+        configured_slot_avg = 15.0
+
+    avg_actual_mins = (
+        round(sum(all_durations) / len(all_durations), 1) if all_durations else None
+    )
+    pace_delta = (
+        round(avg_actual_mins - configured_slot_avg, 1) if avg_actual_mins is not None else None
+    )
+
+    dropoff_count = cancelled_count + no_show_count + missed_count
+
+    trend_out = []
+    for b_key, _ in bucket_defs:
+        b = bucket_map[b_key]
+        durs = b["_durations"]
+        trend_out.append(
+            {
+                "bucketKey": b["bucketKey"],
+                "label": b["label"],
+                "totalBookings": b["totalBookings"],
+                "completed": b["completed"],
+                "cancelled": b["cancelled"],
+                "noShow": b["noShow"],
+                "missed": b["missed"],
+                "pending": b["pending"],
+                "uniquePatients": len(b["_patients"]),
+                "avgActualMinutes": round(sum(durs) / len(durs), 1) if durs else None,
+            }
+        )
+
+    clinic_breakdown = []
+    for d in scoped_docs:
+        acc = clinic_acc[d.id]
+        c_total = acc["totalBookings"]
+        c_dropoff = acc["cancelled"] + acc["noShow"] + acc["missed"]
+        c_patients = in_range_patients_by_doc[d.id]
+        c_unique = len(c_patients)
+        c_repeat = sum(
+            1
+            for pk in c_patients
+            if pk in prior_non_cancelled_by_doc[d.id]
+            or in_range_non_cancelled_by_doc[d.id].get(pk, 0) >= 2
+        )
+        c_new = c_unique - c_repeat
+        c_durs = acc["durations"]
+        c_configured = int(d.avg_consultation_minutes or 15)
+        clinic_breakdown.append(
+            {
+                "clinicDoctorId": str(d.id),
+                "clinicId": str(d.clinic_id),
+                "clinicName": d.clinic.clinic_name if d.clinic else "",
+                "clinicCity": d.clinic.city if d.clinic else None,
+                "specialization": d.specialization,
+                "totalBookings": c_total,
+                "completed": acc["completed"],
+                "cancelled": acc["cancelled"],
+                "noShow": acc["noShow"],
+                "missed": acc["missed"],
+                "pending": acc["pending"],
+                "completionRatePct": _pct(acc["completed"], c_total),
+                "dropoffRatePct": _pct(c_dropoff, c_total),
+                "configuredSlotMinutes": c_configured,
+                "avgActualConsultationMinutes": round(sum(c_durs) / len(c_durs), 1) if c_durs else None,
+                "measuredConsultations": len(c_durs),
+                "uniquePatients": c_unique,
+                "newPatients": c_new,
+                "repeatPatients": c_repeat,
+                "repeatRatePct": _pct(c_repeat, c_unique),
+            }
+        )
+
+    clinic_breakdown.sort(key=lambda r: (-r["totalBookings"], r["clinicName"].lower()))
+
+    outcomes = [
+        {
+            "key": "completed",
+            "label": "Completed",
+            "count": completed_count,
+            "ratePct": _pct(completed_count, total_bookings),
+        },
+        {
+            "key": "cancelled",
+            "label": "Cancelled",
+            "count": cancelled_count,
+            "ratePct": _pct(cancelled_count, total_bookings),
+        },
+        {
+            "key": "no_show",
+            "label": "No Show",
+            "count": no_show_count,
+            "ratePct": _pct(no_show_count, total_bookings),
+        },
+        {
+            "key": "missed",
+            "label": "Missed",
+            "count": missed_count,
+            "ratePct": _pct(missed_count, total_bookings),
+        },
+        {
+            "key": "pending",
+            "label": "Active / Pending",
+            "count": pending_count,
+            "ratePct": _pct(pending_count, total_bookings),
+        },
+    ]
+
+    return {
+        "filters": {
+            "preset": preset,
+            "startDate": start_d.isoformat(),
+            "endDate": end_d.isoformat(),
+            "granularity": granularity,
+            "clinicDoctorId": selected_cd_id,
+            "selectedClinicName": selected_clinic_name,
+        },
+        "clinics": clinics_list,
+        "summary": {
+            "totalBookings": total_bookings,
+            "completedCount": completed_count,
+            "cancelledCount": cancelled_count,
+            "noShowCount": no_show_count,
+            "missedCount": missed_count,
+            "pendingCount": pending_count,
+            "dropoffCount": dropoff_count,
+            "completionRatePct": _pct(completed_count, total_bookings),
+            "cancellationRatePct": _pct(cancelled_count, total_bookings),
+            "noShowRatePct": _pct(no_show_count, total_bookings),
+            "missedRatePct": _pct(missed_count, total_bookings),
+            "dropoffRatePct": _pct(dropoff_count, total_bookings),
+            "configuredSlotMinutes": configured_slot_avg,
+            "avgActualConsultationMinutes": avg_actual_mins,
+            "measuredConsultationCount": len(all_durations),
+            "paceDeltaMinutes": pace_delta,
+            "uniquePatients": unique_patients,
+            "newPatients": new_patients,
+            "repeatPatients": repeat_patients,
+            "repeatRatePct": _pct(repeat_patients, unique_patients),
+        },
+        "outcomes": outcomes,
+        "trend": trend_out,
+        "clinicBreakdown": clinic_breakdown,
+    }
+
+
+@router.get("/analytics/opd-summary")
+def get_doctor_opd_summary(
+    preset: AnalyticsPreset = Query(default="last_30_days"),
+    startDate: str | None = Query(default=None, max_length=10),
+    endDate: str | None = Query(default=None, max_length=10),
+    granularity: AnalyticsGranularity | None = Query(default=None),
+    clinicDoctorId: str | None = Query(default=None, max_length=64),
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return _compute_doctor_opd_summary(
+        db,
+        account_id=ctx.account.id,
+        preset=preset,
+        start_date_raw=startDate,
+        end_date_raw=endDate,
+        granularity_raw=granularity,
+        clinic_doctor_id_raw=clinicDoctorId,
+    )
+
+
+@router.get("/analytics/opd-summary/export")
+def export_doctor_opd_summary_csv(
+    preset: AnalyticsPreset = Query(default="last_30_days"),
+    startDate: str | None = Query(default=None, max_length=10),
+    endDate: str | None = Query(default=None, max_length=10),
+    granularity: AnalyticsGranularity | None = Query(default=None),
+    clinicDoctorId: str | None = Query(default=None, max_length=64),
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+) -> Response:
+    data = _compute_doctor_opd_summary(
+        db,
+        account_id=ctx.account.id,
+        preset=preset,
+        start_date_raw=startDate,
+        end_date_raw=endDate,
+        granularity_raw=granularity,
+        clinic_doctor_id_raw=clinicDoctorId,
+    )
+    filters = data["filters"]
+    summary = data["summary"]
+    breakdown = data["clinicBreakdown"]
+
+    headers = [
+        "Clinic Name",
+        "City",
+        "Specialization",
+        "Date Range",
+        "Total Tokens",
+        "Completed",
+        "Completion Rate (%)",
+        "Cancelled",
+        "No Show",
+        "Missed",
+        "Active / Pending",
+        "Drop-off Rate (%)",
+        "Configured Slot (min)",
+        "Avg Actual Consultation (min)",
+        "Measured Consultations",
+        "Unique Patients",
+        "New Patients",
+        "Repeat Patients",
+        "Repeat Rate (%)",
+    ]
+
+    date_range_label = f"{filters['startDate']} to {filters['endDate']}"
+    rows: list[list[object]] = []
+    for row in breakdown:
+        rows.append(
+            [
+                row["clinicName"],
+                row["clinicCity"] or "",
+                row["specialization"],
+                date_range_label,
+                row["totalBookings"],
+                row["completed"],
+                row["completionRatePct"],
+                row["cancelled"],
+                row["noShow"],
+                row["missed"],
+                row["pending"],
+                row["dropoffRatePct"],
+                row["configuredSlotMinutes"],
+                "" if row["avgActualConsultationMinutes"] is None else row["avgActualConsultationMinutes"],
+                row["measuredConsultations"],
+                row["uniquePatients"],
+                row["newPatients"],
+                row["repeatPatients"],
+                row["repeatRatePct"],
+            ]
+        )
+
+    if len(breakdown) > 1:
+        rows.append(
+            [
+                "All Linked Clinics (Overall)",
+                "",
+                "",
+                date_range_label,
+                summary["totalBookings"],
+                summary["completedCount"],
+                summary["completionRatePct"],
+                summary["cancelledCount"],
+                summary["noShowCount"],
+                summary["missedCount"],
+                summary["pendingCount"],
+                summary["dropoffRatePct"],
+                summary["configuredSlotMinutes"],
+                "" if summary["avgActualConsultationMinutes"] is None else summary["avgActualConsultationMinutes"],
+                summary["measuredConsultationCount"],
+                summary["uniquePatients"],
+                summary["newPatients"],
+                summary["repeatPatients"],
+                summary["repeatRatePct"],
+            ]
+        )
+
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf, lineterminator="\r\n")
+    writer.writerow(headers)
+    for r in rows:
+        writer.writerow([_csv_safe(cell) for cell in r])
+
+    filename = f"my-opd-summary-{filters['startDate']}-to-{filters['endDate']}.csv"
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+

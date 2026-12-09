@@ -224,6 +224,110 @@ export interface DoctorPatientsResponse {
   activeTokenPatients: number;
 }
 
+export type DoctorAnalyticsPreset =
+  | 'today'
+  | 'last_7_days'
+  | 'last_30_days'
+  | 'this_month'
+  | 'custom';
+
+export type DoctorAnalyticsGranularity = 'day' | 'week' | 'month';
+
+export interface DoctorOpdSummaryParams {
+  preset: DoctorAnalyticsPreset;
+  startDate?: string;
+  endDate?: string;
+  granularity?: DoctorAnalyticsGranularity;
+  clinicDoctorId?: string;
+}
+
+export interface DoctorOpdSummaryClinicOption {
+  clinicDoctorId: string;
+  clinicId: string;
+  clinicName: string;
+  clinicCity: string | null;
+}
+
+export interface DoctorOpdOutcomeItem {
+  key: 'completed' | 'cancelled' | 'no_show' | 'missed' | 'pending';
+  label: string;
+  count: number;
+  ratePct: number;
+}
+
+export interface DoctorOpdTrendPoint {
+  bucketKey: string;
+  label: string;
+  totalBookings: number;
+  completed: number;
+  cancelled: number;
+  noShow: number;
+  missed: number;
+  pending: number;
+  uniquePatients: number;
+  avgActualMinutes: number | null;
+}
+
+export interface DoctorOpdClinicBreakdownRow {
+  clinicDoctorId: string;
+  clinicId: string;
+  clinicName: string;
+  clinicCity: string | null;
+  specialization: string;
+  totalBookings: number;
+  completed: number;
+  cancelled: number;
+  noShow: number;
+  missed: number;
+  pending: number;
+  completionRatePct: number;
+  dropoffRatePct: number;
+  configuredSlotMinutes: number;
+  avgActualConsultationMinutes: number | null;
+  measuredConsultations: number;
+  uniquePatients: number;
+  newPatients: number;
+  repeatPatients: number;
+  repeatRatePct: number;
+}
+
+export interface DoctorOpdSummaryResponse {
+  filters: {
+    preset: DoctorAnalyticsPreset;
+    startDate: string;
+    endDate: string;
+    granularity: DoctorAnalyticsGranularity;
+    clinicDoctorId: string | null;
+    selectedClinicName: string | null;
+  };
+  clinics: DoctorOpdSummaryClinicOption[];
+  summary: {
+    totalBookings: number;
+    completedCount: number;
+    cancelledCount: number;
+    noShowCount: number;
+    missedCount: number;
+    pendingCount: number;
+    dropoffCount: number;
+    completionRatePct: number;
+    cancellationRatePct: number;
+    noShowRatePct: number;
+    missedRatePct: number;
+    dropoffRatePct: number;
+    configuredSlotMinutes: number;
+    avgActualConsultationMinutes: number | null;
+    measuredConsultationCount: number;
+    paceDeltaMinutes: number | null;
+    uniquePatients: number;
+    newPatients: number;
+    repeatPatients: number;
+    repeatRatePct: number;
+  };
+  outcomes: DoctorOpdOutcomeItem[];
+  trend: DoctorOpdTrendPoint[];
+  clinicBreakdown: DoctorOpdClinicBreakdownRow[];
+}
+
 export interface DoctorApiErrorPayload {
   error?: string;
   code?: string;
@@ -479,6 +583,55 @@ export const doctorPortalApi = {
     if (params?.activeOnly) qs.set('activeOnly', 'true');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return doctorFetch<DoctorPatientsResponse>(`/patients${suffix}`);
+  },
+
+  getOpdSummary: (params: DoctorOpdSummaryParams) => {
+    const qs = new URLSearchParams();
+    qs.set('preset', params.preset);
+    if (params.preset === 'custom') {
+      if (params.startDate) qs.set('startDate', params.startDate);
+      if (params.endDate) qs.set('endDate', params.endDate);
+    }
+    if (params.granularity) qs.set('granularity', params.granularity);
+    if (params.clinicDoctorId && params.clinicDoctorId !== 'all') {
+      qs.set('clinicDoctorId', params.clinicDoctorId);
+    }
+    return doctorFetch<DoctorOpdSummaryResponse>(`/analytics/opd-summary?${qs.toString()}`);
+  },
+
+  downloadOpdSummaryCsv: async (params: DoctorOpdSummaryParams): Promise<{ filename: string }> => {
+    const qs = new URLSearchParams();
+    qs.set('preset', params.preset);
+    if (params.preset === 'custom') {
+      if (params.startDate) qs.set('startDate', params.startDate);
+      if (params.endDate) qs.set('endDate', params.endDate);
+    }
+    if (params.granularity) qs.set('granularity', params.granularity);
+    if (params.clinicDoctorId && params.clinicDoctorId !== 'all') {
+      qs.set('clinicDoctorId', params.clinicDoctorId);
+    }
+    const res = await fetch(`${PORTAL_API}/analytics/opd-summary/export?${qs.toString()}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'text/csv' },
+    });
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as DoctorApiErrorPayload;
+      throw new DoctorApiError(res.status, errBody);
+    }
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="([^"]+)"/);
+    const filename = match?.[1] || 'my-opd-summary.csv';
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return { filename };
   },
 };
 

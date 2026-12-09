@@ -468,3 +468,223 @@ def test_full_doctor_invite_otp_activation_multi_clinic_opd_and_patients():
         ).status_code
         == 200
     )
+
+
+def test_doctor_opd_summary_analytics_and_csv_export():
+    from datetime import datetime, timezone
+
+    # Unauthenticated access is blocked
+    anon = TestClient(app)
+    assert anon.get("/api/doctor-portal/analytics/opd-summary").status_code == 401
+    assert anon.get("/api/doctor-portal/analytics/opd-summary/export").status_code == 401
+
+    c1 = _seed_clinic("+919999600011", "Apex Heart Center", "apex-heart-analytics-test")
+    c2 = _seed_clinic("+919999600012", "City Care Clinic", "city-care-analytics-test")
+    c3 = _seed_clinic("+919999600013", "Pending Invite Clinic", "pending-analytics-test")
+
+    today = today_ist()
+    doc_phone = "+919888600011"
+
+    db = SessionLocal()
+    try:
+        acct = DoctorAccount(
+            phone=doc_phone,
+            full_name="Dr. Meera Iyer",
+            email="meera@test.digiq.in",
+            password_hash=hash_password(STRONG_PW),
+            status="active",
+        )
+        db.add(acct)
+        db.flush()
+
+        # Two accepted clinic links + one pending link + one unrelated doctor at c1
+        cd1 = ClinicDoctor(
+            clinic_id=c1.id,
+            doctor_account_id=acct.id,
+            portal_link_status="accepted",
+            full_name="Dr. Meera Iyer",
+            specialization="Cardiology",
+            phone=doc_phone,
+            avg_consultation_minutes=15,
+            status="active",
+        )
+        cd2 = ClinicDoctor(
+            clinic_id=c2.id,
+            doctor_account_id=acct.id,
+            portal_link_status="accepted",
+            full_name="Dr. Meera Iyer",
+            specialization="Cardiology",
+            phone=doc_phone,
+            avg_consultation_minutes=20,
+            status="active",
+        )
+        cd3_pending = ClinicDoctor(
+            clinic_id=c3.id,
+            doctor_account_id=acct.id,
+            portal_link_status="pending_acceptance",
+            full_name="Dr. Meera Iyer",
+            specialization="Cardiology",
+            phone=doc_phone,
+            avg_consultation_minutes=15,
+            status="active",
+        )
+        other_doc = ClinicDoctor(
+            clinic_id=c1.id,
+            portal_link_status="not_invited",
+            full_name="Dr. Other Doctor",
+            specialization="General Medicine",
+            phone="+919888600099",
+            avg_consultation_minutes=10,
+            status="active",
+        )
+        db.add_all([cd1, cd2, cd3_pending, other_doc])
+        db.flush()
+
+        t0 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+
+        def make_booking(
+            doc: ClinicDoctor,
+            b_date: date,
+            token_no: int,
+            phone: str,
+            name: str,
+            status: str,
+            dur_mins: int | None = None,
+        ) -> QueueBooking:
+            started = t0 if dur_mins is not None else None
+            completed = (t0 + timedelta(minutes=dur_mins)) if dur_mins is not None else None
+            return QueueBooking(
+                clinic_id=doc.clinic_id,
+                doctor_id=doc.id,
+                booking_date=b_date,
+                slot_start_time="09:00",
+                slot_end_time="12:00",
+                token_number=token_no,
+                token_code=f"T-{token_no:03d}",
+                queue_position=token_no,
+                booking_source="qr_guest",
+                patient_name=name,
+                patient_phone=phone,
+                avg_consultation_minutes=doc.avg_consultation_minutes or 15,
+                tentative_time="09:15",
+                recommended_arrival_time="09:05",
+                status=status,
+                consultation_started_at=started,
+                completed_at=completed,
+            )
+
+        bookings = [
+            # Historical visit 40 days ago (before last_30_days) for Repeat Patient A
+            make_booking(cd1, today - timedelta(days=40), 1, "+919000000001", "Patient A", "completed", 14),
+            # In-range visits at Clinic 1 (within last_7_days)
+            make_booking(cd1, today - timedelta(days=2), 1, "+919000000001", "Patient A", "completed", 12),
+            make_booking(cd1, today - timedelta(days=1), 1, "+919000000002", "Patient B", "completed", 18),
+            make_booking(cd1, today, 1, "+919000000002", "Patient B", "cancelled"),
+            make_booking(cd1, today, 2, "+919000000003", "Patient C", "no_show"),
+            # In-range visits at Clinic 2 (within last_7_days)
+            make_booking(cd2, today, 1, "+919000000004", "Patient D", "completed", 24),
+            make_booking(cd2, today, 2, "+919000000005", "Patient E", "missed"),
+            # Bookings that MUST be excluded (pending clinic & other doctor)
+            make_booking(cd3_pending, today, 1, "+919000000006", "Pending Patient", "completed", 10),
+            make_booking(other_doc, today, 1, "+919000000007", "Other Doc Patient", "completed", 10),
+        ]
+        db.add_all(bookings)
+        db.commit()
+
+        cd1_id = str(cd1.id)
+        cd2_id = str(cd2.id)
+        cd3_id = str(cd3_pending.id)
+        other_id = str(other_doc.id)
+    finally:
+        db.close()
+
+    doc_client = TestClient(app)
+    login_res = doc_client.post(
+        "/api/doctor-auth/login",
+        json={"phone": doc_phone, "password": STRONG_PW, "rememberMe": False},
+    )
+    assert login_res.status_code == 200, login_res.text
+
+    # 1. Last 7 days across all accepted clinics (6 in-range bookings across cd1 + cd2)
+    res = doc_client.get("/api/doctor-portal/analytics/opd-summary?preset=last_7_days&granularity=day")
+    assert res.status_code == 200, res.text
+    body = res.json()
+
+    assert len(body["clinics"]) == 2
+    assert {c["clinicDoctorId"] for c in body["clinics"]} == {cd1_id, cd2_id}
+
+    s = body["summary"]
+    assert s["totalBookings"] == 6
+    assert s["completedCount"] == 3
+    assert s["cancelledCount"] == 1
+    assert s["noShowCount"] == 1
+    assert s["missedCount"] == 1
+    assert s["dropoffCount"] == 3
+    assert s["completionRatePct"] == 50.0
+    assert s["dropoffRatePct"] == 50.0
+    # Actual consultation durations: (12 + 18 + 24) / 3 = 18.0
+    assert s["avgActualConsultationMinutes"] == 18.0
+    assert s["measuredConsultationCount"] == 3
+    # Unique patients in range: A, B, C, D, E = 5.
+    # Patient A has a prior visit 40 days ago -> repeat.
+    # Patient B has 1 completed + 1 cancelled in range -> only 1 non-cancelled -> new.
+    # Patients C, D, E have 1 visit each -> new.
+    assert s["uniquePatients"] == 5
+    assert s["repeatPatients"] == 1
+    assert s["newPatients"] == 4
+    assert s["repeatRatePct"] == 20.0
+    assert len(body["trend"]) == 7
+    assert len(body["clinicBreakdown"]) == 2
+
+    # 2. Filter by single accepted clinic (cd1)
+    res_c1 = doc_client.get(
+        f"/api/doctor-portal/analytics/opd-summary?preset=last_7_days&clinicDoctorId={cd1_id}"
+    )
+    assert res_c1.status_code == 200, res_c1.text
+    b1 = res_c1.json()
+    assert b1["filters"]["selectedClinicName"] == "Apex Heart Center"
+    assert b1["summary"]["totalBookings"] == 4
+    assert b1["summary"]["completedCount"] == 2
+    assert b1["summary"]["avgActualConsultationMinutes"] == 15.0  # (12 + 18) / 2
+    assert len(b1["clinicBreakdown"]) == 1
+
+    # 3. Attempting to filter by pending clinic or another doctor's clinicDoctorId -> 404
+    assert (
+        doc_client.get(f"/api/doctor-portal/analytics/opd-summary?clinicDoctorId={cd3_id}").status_code
+        == 404
+    )
+    assert (
+        doc_client.get(f"/api/doctor-portal/analytics/opd-summary?clinicDoctorId={other_id}").status_code
+        == 404
+    )
+
+    # 4. Custom range & granularity (week, month) + invalid range validation
+    custom_start = (today - timedelta(days=45)).isoformat()
+    custom_end = today.isoformat()
+    res_custom = doc_client.get(
+        f"/api/doctor-portal/analytics/opd-summary?preset=custom&startDate={custom_start}&endDate={custom_end}&granularity=month"
+    )
+    assert res_custom.status_code == 200, res_custom.text
+    # Includes the 40-day-old booking too -> 7 total bookings, 4 completed
+    assert res_custom.json()["summary"]["totalBookings"] == 7
+    assert res_custom.json()["summary"]["completedCount"] == 4
+    assert res_custom.json()["filters"]["granularity"] == "month"
+
+    # Invalid custom range (start > end)
+    bad_range = doc_client.get(
+        f"/api/doctor-portal/analytics/opd-summary?preset=custom&startDate={custom_end}&endDate={custom_start}"
+    )
+    assert bad_range.status_code == 400
+
+    # 5. CSV Export
+    csv_res = doc_client.get("/api/doctor-portal/analytics/opd-summary/export?preset=last_7_days")
+    assert csv_res.status_code == 200, csv_res.text
+    assert "text/csv" in csv_res.headers.get("content-type", "")
+    assert 'attachment; filename="my-opd-summary-' in csv_res.headers.get("content-disposition", "")
+    csv_text = csv_res.content.decode("utf-8-sig")
+    assert "Clinic Name,City,Specialization" in csv_text
+    assert "Apex Heart Center" in csv_text
+    assert "City Care Clinic" in csv_text
+    assert "All Linked Clinics (Overall)" in csv_text
+    assert "Pending Invite Clinic" not in csv_text
+

@@ -3,6 +3,7 @@ import { Link, useLocation, useRoute } from 'wouter';
 import {
   Activity,
   AlertCircle,
+  BarChart3,
   Building2,
   Calendar,
   CalendarOff,
@@ -32,6 +33,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
+import { DoctorOpdAnalytics } from '@/components/doctor-opd-analytics';
 import {
   DoctorScheduleEditor,
   type EditableSlot,
@@ -70,7 +72,7 @@ import {
   type DoctorPortalOverviewResponse,
 } from '@/lib/doctor-api';
 
-type SectionKey = 'overview' | 'opd' | 'schedule' | 'patients';
+type SectionKey = 'overview' | 'opd' | 'schedule' | 'patients' | 'analytics';
 
 const VALID_DAYS_JS: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -134,7 +136,13 @@ export default function DoctorPortalPage() {
 
   const activeSection: SectionKey = useMemo(() => {
     const raw = matchSection ? paramsSection?.section : 'overview';
-    if (raw === 'opd' || raw === 'schedule' || raw === 'patients' || raw === 'overview') {
+    if (
+      raw === 'opd' ||
+      raw === 'schedule' ||
+      raw === 'patients' ||
+      raw === 'analytics' ||
+      raw === 'overview'
+    ) {
       return raw;
     }
     return 'overview';
@@ -186,6 +194,7 @@ export default function DoctorPortalPage() {
   const [patientClinicFilter, setPatientClinicFilter] = useState<string>('all');
   const [patientActiveOnly, setPatientActiveOnly] = useState(false);
   const [expandedPatientKey, setExpandedPatientKey] = useState<string | null>(null);
+  const [analyticsRefreshSignal, setAnalyticsRefreshSignal] = useState(0);
 
   const loadOverview = useCallback(
     async (silent = false) => {
@@ -543,6 +552,12 @@ export default function DoctorPortalPage() {
       icon: Users,
       badge: overview.summary.totalUniquePatients || undefined,
     },
+    {
+      key: 'analytics',
+      label: 'Analytics',
+      href: '/doctor-portal/analytics',
+      icon: BarChart3,
+    },
   ];
 
   const realBranches = selectedClinic ? selectedClinic.branches.filter((b) => b.branchId) : [];
@@ -576,6 +591,7 @@ export default function DoctorPortalPage() {
                 loadOverview(true);
                 if (activeSection === 'opd') loadQueue(selectedSlotId || null);
                 if (activeSection === 'patients') loadPatients();
+                if (activeSection === 'analytics') setAnalyticsRefreshSignal((n) => n + 1);
               }}
               className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172B4D]"
               data-testid="button-doctor-refresh"
@@ -1752,6 +1768,15 @@ export default function DoctorPortalPage() {
               )}
             </Panel>
           </div>
+        )}
+
+        {/* ==================== ANALYTICS SECTION ==================== */}
+        {activeSection === 'analytics' && (
+          <DoctorOpdAnalytics
+            clinics={overview.clinics}
+            refreshSignal={analyticsRefreshSignal}
+            onUnauthorized={() => setLocation('/doctor-login')}
+          />
         )}
       </main>
 
