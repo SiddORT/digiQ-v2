@@ -200,6 +200,19 @@ export interface QueueBookingItem {
   isUpcoming: boolean;
   patientsAhead: number | null;
   currentlyServingToken: string | null;
+  liveEstimatedTime?: string | null;
+  liveEstimatedTimeDisplay?: string | null;
+  estimatedWaitMinutes?: number | null;
+  delayMinutes?: number | null;
+  scheduleStatus?:
+    | 'on_time'
+    | 'delayed'
+    | 'early'
+    | 'paused'
+    | 'not_started'
+    | 'in_consultation'
+    | null;
+  scheduleStatusLabel?: string | null;
   remainingSpotsAfterBooking: number | null;
   clinic: {
     id: string;

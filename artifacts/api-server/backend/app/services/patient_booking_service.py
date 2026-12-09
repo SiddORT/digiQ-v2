@@ -60,10 +60,12 @@ MAX_BOOKING_HORIZON_DAYS = 30
 EARLY_ARRIVAL_MINUTES = 10
 
 ACTIVE_CAPACITY_EXCLUDED_STATUSES = ("cancelled",)
+WAITING_QUEUE_STATUSES = ("booked", "checked_in", "missed")
 ACTIVE_QUEUE_AHEAD_STATUSES = ("booked", "checked_in", "in_consultation", "missed")
 BOOKED_ACTIVE_STATUSES = ("booked", "checked_in", "in_consultation")
 VISITED_STATUSES = ("completed",)
 CANCELLED_OR_MISSED_STATUSES = ("cancelled", "missed", "no_show")
+SCHEDULE_TOLERANCE_MINUTES = 4
 
 
 class PatientBookingError(Exception):
@@ -1046,6 +1048,168 @@ def get_doctor_booking_availability(
     }
 
 
+def compute_live_queue_metrics(
+    booking: QueueBooking,
+    *,
+    slot_peers: list[QueueBooking],
+    queue_session: QueueSession | None = None,
+    now_dt: datetime | None = None,
+) -> dict:
+    """Compute consistent waiting-ahead count, live ETA, and schedule delay/early status."""
+    now_ist = (now_dt.astimezone(IST) if now_dt is not None else datetime.now(IST))
+    today = now_ist.date()
+
+    if booking.status not in ACTIVE_QUEUE_AHEAD_STATUSES or booking.booking_date < today:
+        return {
+            "patientsAhead": None,
+            "currentlyServingToken": None,
+            "liveEstimatedTime": None,
+            "liveEstimatedTimeDisplay": None,
+            "estimatedWaitMinutes": None,
+            "delayMinutes": None,
+            "scheduleStatus": None,
+            "scheduleStatusLabel": None,
+        }
+
+    waiting_peers = sorted(
+        [p for p in slot_peers if p.status in WAITING_QUEUE_STATUSES],
+        key=lambda p: (p.queue_position, p.token_number),
+    )
+    serving = next((p for p in slot_peers if p.status == "in_consultation"), None)
+    currently_serving_token = serving.token_code if serving else None
+
+    if booking.status == "in_consultation":
+        patients_ahead = 0
+    else:
+        patients_ahead = sum(
+            1
+            for p in waiting_peers
+            if (p.queue_position, p.token_number) < (booking.queue_position, booking.token_number)
+        )
+
+    avg_mins = (
+        booking.avg_consultation_minutes
+        if (booking.avg_consultation_minutes and booking.avg_consultation_minutes > 0)
+        else 15
+    )
+
+    # Future date (not today): scheduled, not yet live
+    if booking.booking_date > today:
+        return {
+            "patientsAhead": patients_ahead,
+            "currentlyServingToken": currently_serving_token,
+            "liveEstimatedTime": booking.tentative_time,
+            "liveEstimatedTimeDisplay": format_hhmm_12h(booking.tentative_time),
+            "estimatedWaitMinutes": None,
+            "delayMinutes": 0,
+            "scheduleStatus": "not_started",
+            "scheduleStatusLabel": "Scheduled",
+        }
+
+    # Today's active appointment
+    now_mins = now_ist.hour * 60 + now_ist.minute
+    slot_start_mins = parse_hhmm_to_minutes(booking.slot_start_time)
+    tentative_mins = parse_hhmm_to_minutes(booking.tentative_time)
+    session_status = queue_session.status if queue_session else "active"
+
+    if booking.status == "in_consultation":
+        started_at = _ensure_tz(booking.consultation_started_at or booking.called_at)
+        if started_at is not None:
+            started_ist = started_at.astimezone(IST)
+            live_est_mins = started_ist.hour * 60 + started_ist.minute
+        else:
+            live_est_mins = now_mins
+        delta = live_est_mins - tentative_mins
+        live_hhmm = format_minutes_to_hhmm(live_est_mins)
+        return {
+            "patientsAhead": 0,
+            "currentlyServingToken": booking.token_code,
+            "liveEstimatedTime": live_hhmm,
+            "liveEstimatedTimeDisplay": format_hhmm_12h(live_hhmm),
+            "estimatedWaitMinutes": 0,
+            "delayMinutes": delta,
+            "scheduleStatus": "in_consultation",
+            "scheduleStatusLabel": "In Consultation",
+        }
+
+    has_completed = any(p.status == "completed" for p in slot_peers)
+    opd_started = (serving is not None) or has_completed
+
+    if session_status == "paused":
+        remaining_current = 0
+        if serving is not None:
+            started_at = _ensure_tz(serving.consultation_started_at or serving.called_at)
+            if started_at is not None:
+                elapsed = max(0, int((now_ist - started_at.astimezone(IST)).total_seconds() // 60))
+                remaining_current = max(min(2, avg_mins), avg_mins - elapsed)
+            else:
+                remaining_current = avg_mins
+        wait_mins = remaining_current + patients_ahead * avg_mins
+        live_est_mins = max(now_mins, slot_start_mins) + wait_mins
+        delta = live_est_mins - tentative_mins
+        live_hhmm = format_minutes_to_hhmm(live_est_mins)
+        return {
+            "patientsAhead": patients_ahead,
+            "currentlyServingToken": currently_serving_token,
+            "liveEstimatedTime": live_hhmm,
+            "liveEstimatedTimeDisplay": format_hhmm_12h(live_hhmm),
+            "estimatedWaitMinutes": wait_mins,
+            "delayMinutes": delta,
+            "scheduleStatus": "paused",
+            "scheduleStatusLabel": "Queue Paused",
+        }
+
+    if now_mins < slot_start_mins and not opd_started:
+        live_hhmm = booking.tentative_time
+        return {
+            "patientsAhead": patients_ahead,
+            "currentlyServingToken": currently_serving_token,
+            "liveEstimatedTime": live_hhmm,
+            "liveEstimatedTimeDisplay": format_hhmm_12h(live_hhmm),
+            "estimatedWaitMinutes": max(0, tentative_mins - now_mins),
+            "delayMinutes": 0,
+            "scheduleStatus": "not_started",
+            "scheduleStatusLabel": "Not Started",
+        }
+
+    # Live running slot (either past slot start time or doctor already started seeing patients)
+    if serving is not None:
+        started_at = _ensure_tz(serving.consultation_started_at or serving.called_at)
+        if started_at is not None:
+            elapsed = max(0, int((now_ist - started_at.astimezone(IST)).total_seconds() // 60))
+            remaining_current = max(min(2, avg_mins), avg_mins - elapsed)
+        else:
+            remaining_current = avg_mins
+    else:
+        remaining_current = 0
+
+    wait_mins = remaining_current + patients_ahead * avg_mins
+    live_est_mins = now_mins + wait_mins
+    delta = live_est_mins - tentative_mins
+    live_hhmm = format_minutes_to_hhmm(live_est_mins)
+
+    if delta > SCHEDULE_TOLERANCE_MINUTES:
+        schedule_status = "delayed"
+        schedule_status_label = f"Delayed by ~{delta} min"
+    elif delta < -SCHEDULE_TOLERANCE_MINUTES:
+        schedule_status = "early"
+        schedule_status_label = f"Running ~{abs(delta)} min early"
+    else:
+        schedule_status = "on_time"
+        schedule_status_label = "On Time"
+
+    return {
+        "patientsAhead": patients_ahead,
+        "currentlyServingToken": currently_serving_token,
+        "liveEstimatedTime": live_hhmm,
+        "liveEstimatedTimeDisplay": format_hhmm_12h(live_hhmm),
+        "estimatedWaitMinutes": wait_mins,
+        "delayMinutes": delta,
+        "scheduleStatus": schedule_status,
+        "scheduleStatusLabel": schedule_status_label,
+    }
+
+
 def serialize_booking(
     booking: QueueBooking,
     *,
@@ -1053,6 +1217,7 @@ def serialize_booking(
     currently_serving_token: str | None = None,
     remaining_spots_after_booking: int | None = None,
     queue_session: QueueSession | None = None,
+    live_metrics: dict | None = None,
 ) -> dict:
     today = today_ist()
     clinic = booking.clinic
@@ -1114,8 +1279,24 @@ def serialize_booking(
         "queueSessionUpdatedAt": _iso(queue_session.updated_at) if queue_session else None,
         "isToday": booking.booking_date == today,
         "isUpcoming": booking.booking_date >= today and booking.status in BOOKED_ACTIVE_STATUSES,
-        "patientsAhead": patients_ahead,
-        "currentlyServingToken": currently_serving_token,
+        "patientsAhead": live_metrics["patientsAhead"] if live_metrics is not None else patients_ahead,
+        "currentlyServingToken": (
+            live_metrics["currentlyServingToken"]
+            if live_metrics is not None
+            else currently_serving_token
+        ),
+        "liveEstimatedTime": live_metrics["liveEstimatedTime"] if live_metrics is not None else None,
+        "liveEstimatedTimeDisplay": (
+            live_metrics["liveEstimatedTimeDisplay"] if live_metrics is not None else None
+        ),
+        "estimatedWaitMinutes": (
+            live_metrics["estimatedWaitMinutes"] if live_metrics is not None else None
+        ),
+        "delayMinutes": live_metrics["delayMinutes"] if live_metrics is not None else None,
+        "scheduleStatus": live_metrics["scheduleStatus"] if live_metrics is not None else None,
+        "scheduleStatusLabel": (
+            live_metrics["scheduleStatusLabel"] if live_metrics is not None else None
+        ),
         "remainingSpotsAfterBooking": remaining_spots_after_booking,
         "clinic": {
             "id": str(clinic.id),
@@ -1633,6 +1814,8 @@ def list_patient_bookings(
             joinedload(QueueBooking.clinic),
             joinedload(QueueBooking.branch),
             joinedload(QueueBooking.doctor),
+            joinedload(QueueBooking.room),
+            joinedload(QueueBooking.slot).joinedload(ClinicDoctorSlot.room),
         )
         .where(
             or_(
@@ -1681,39 +1864,37 @@ def list_patient_bookings(
         for qs in qs_rows
     }
 
-    # Compute live queue ahead count & currently serving token for active upcoming bookings
+    # Compute live queue ahead count, currently serving token, and delay status for active upcoming bookings
+    now_ist = datetime.now(IST)
     results: list[dict] = []
     for b in bookings:
-        patients_ahead: int | None = None
-        currently_serving: str | None = None
+        qs = qs_lookup.get((b.doctor_id, b.branch_id, b.booking_date, b.slot_start_time, b.slot_end_time))
+        live_metrics: dict | None = None
         if b.booking_date >= today and b.status in ACTIVE_QUEUE_AHEAD_STATUSES:
             slot_peer_stmt = select(QueueBooking).where(
                 QueueBooking.doctor_id == b.doctor_id,
                 QueueBooking.booking_date == b.booking_date,
                 QueueBooking.slot_start_time == b.slot_start_time,
                 QueueBooking.slot_end_time == b.slot_end_time,
-                QueueBooking.status.in_(ACTIVE_QUEUE_AHEAD_STATUSES),
+                QueueBooking.status.notin_(("cancelled", "no_show")),
             )
             if b.branch_id is not None:
                 slot_peer_stmt = slot_peer_stmt.where(QueueBooking.branch_id == b.branch_id)
             else:
                 slot_peer_stmt = slot_peer_stmt.where(QueueBooking.branch_id.is_(None))
             peers = db.scalars(slot_peer_stmt).all()
-            patients_ahead = sum(
-                1
-                for p in peers
-                if (p.queue_position, p.token_number) < (b.queue_position, b.token_number)
+            live_metrics = compute_live_queue_metrics(
+                b,
+                slot_peers=peers,
+                queue_session=qs,
+                now_dt=now_ist,
             )
-            serving = next((p for p in peers if p.status == "in_consultation"), None)
-            currently_serving = serving.token_code if serving else None
 
-        qs = qs_lookup.get((b.doctor_id, b.branch_id, b.booking_date, b.slot_start_time, b.slot_end_time))
         results.append(
             serialize_booking(
                 b,
-                patients_ahead=patients_ahead,
-                currently_serving_token=currently_serving,
                 queue_session=qs,
+                live_metrics=live_metrics,
             )
         )
     return results
@@ -1836,6 +2017,17 @@ def cancel_patient_booking(
                 "reason": booking.cancel_reason or "Cancelled by patient",
                 "portal_url": build_portal_url("/clinic-portal/queue"),
             },
+        )
+        from app.services.clinic_queue_service import dispatch_turn_milestone_alerts
+
+        dispatch_turn_milestone_alerts(
+            db,
+            clinic=clinic_obj,
+            doctor_id=booking.doctor_id,
+            branch_id=booking.branch_id,
+            booking_date=booking.booking_date,
+            slot_start_time=booking.slot_start_time,
+            slot_end_time=booking.slot_end_time,
         )
     return serialize_booking(booking)
 

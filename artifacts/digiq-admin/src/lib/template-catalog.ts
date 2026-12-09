@@ -52,6 +52,7 @@ export const SAMPLE_TEMPLATE_VALUES: Record<string, string> = {
   tentative_time: '10:45 AM',
   arrival_time: '10:35 AM',
   booking_source: 'QR Patient Booking',
+  room_name: 'OPD Room 2 (Cabin B)',
   queue_position: '5',
   patients_ahead: '2',
   miss_count: '1',

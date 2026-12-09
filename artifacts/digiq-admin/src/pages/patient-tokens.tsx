@@ -48,6 +48,68 @@ type HubTab = 'all' | 'upcoming' | 'visited' | 'cancelled';
 type PortalSection = 'overview' | 'appointments' | 'doctors' | 'support' | 'profile';
 
 const ACTIVE_STATUSES: BookingStatus[] = ['booked', 'checked_in', 'in_consultation'];
+const LIVE_POLL_INTERVAL_MS = 20_000;
+
+function getScheduleStatusBadge(b: QueueBookingItem): {
+  label: string;
+  className: string;
+  dotClass: string;
+} | null {
+  if (!b.isToday || !ACTIVE_STATUSES.includes(b.status) || !b.scheduleStatus) {
+    return null;
+  }
+  const label = b.scheduleStatusLabel || '';
+  switch (b.scheduleStatus) {
+    case 'on_time':
+      return {
+        label: label || 'On Time',
+        className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+        dotClass: 'bg-emerald-500',
+      };
+    case 'delayed':
+      return {
+        label: label || `Delayed by ~${Math.max(1, b.delayMinutes ?? 5)} min`,
+        className:
+          (b.delayMinutes ?? 0) >= 20
+            ? 'bg-rose-50 text-rose-800 border-rose-200'
+            : 'bg-amber-50 text-amber-900 border-amber-200',
+        dotClass: (b.delayMinutes ?? 0) >= 20 ? 'bg-rose-500' : 'bg-amber-500',
+      };
+    case 'early':
+      return {
+        label: label || `Running ~${Math.abs(b.delayMinutes ?? 5)} min early`,
+        className: 'bg-sky-50 text-sky-800 border-sky-200',
+        dotClass: 'bg-sky-500',
+      };
+    case 'in_consultation':
+      return {
+        label: label || 'In Consultation',
+        className: 'bg-indigo-50 text-indigo-800 border-indigo-200',
+        dotClass: 'bg-indigo-500',
+      };
+    case 'paused':
+      return {
+        label: label || 'Queue Paused',
+        className: 'bg-amber-50 text-amber-800 border-amber-200',
+        dotClass: 'bg-amber-500',
+      };
+    case 'not_started':
+      return {
+        label: label || 'Not Started',
+        className: 'bg-slate-50 text-slate-700 border-slate-200',
+        dotClass: 'bg-slate-400',
+      };
+    default:
+      return null;
+  }
+}
+
+function formatPatientsAheadLabel(b: QueueBookingItem): string {
+  if (b.status === 'in_consultation') return 'In consultation';
+  if (b.patientsAhead === null || b.patientsAhead === undefined) return '—';
+  if (b.patientsAhead === 0) return 'You are next';
+  return `${b.patientsAhead} ${b.patientsAhead === 1 ? 'patient' : 'patients'} ahead`;
+}
 
 const STATUS_BADGE: Record<
   BookingStatus,
@@ -133,6 +195,7 @@ export default function PatientTokensPage() {
   const [scope, setScope] = useState<HubTab>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [supportSummary, setSupportSummary] = useState<TicketSummaryCounts | null>(null);
@@ -258,6 +321,7 @@ export default function PatientTokensPage() {
           setBookings(res.bookings);
           setAllBookings(res.bookings);
           setSummary(res.summary ?? EMPTY_SUMMARY);
+          setLastUpdatedAt(new Date());
         } else {
           const [scopedRes, allRes] = await Promise.all([
             patientApi.listMyBookings(targetScope as PatientBookingScope),
@@ -267,6 +331,7 @@ export default function PatientTokensPage() {
           setBookings(scopedRes.bookings);
           setAllBookings(allRes.bookings);
           setSummary(scopedRes.summary ?? allRes.summary ?? EMPTY_SUMMARY);
+          setLastUpdatedAt(new Date());
         }
       } catch (err: any) {
         if (err?.status === 401) {
@@ -285,6 +350,34 @@ export default function PatientTokensPage() {
   useEffect(() => {
     loadBookings(scope);
   }, [scope, loadBookings]);
+
+  const hasActiveTodayBooking = useMemo(
+    () => allBookings.some((b) => b.isToday && ACTIVE_STATUSES.includes(b.status)),
+    [allBookings],
+  );
+
+  // Automatically refresh live queue progress & delay status while today's appointments are active
+  useEffect(() => {
+    if (!hasActiveTodayBooking) return;
+    if (activeSection !== 'overview' && activeSection !== 'appointments') return;
+
+    const triggerSilentRefresh = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadBookings(scope, true);
+    };
+
+    const intervalId = window.setInterval(triggerSilentRefresh, LIVE_POLL_INTERVAL_MS);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        loadBookings(scope, true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [hasActiveTodayBooking, activeSection, scope, loadBookings]);
 
   // Preload support ticket counts once patient session is confirmed so the Support nav badge reflects open/replied queries
   useEffect(() => {
@@ -746,7 +839,22 @@ export default function PatientTokensPage() {
                       ? "Today's Active Appointment"
                       : 'Next Upcoming Appointment'}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(() => {
+                      const schedBadge = getScheduleStatusBadge(spotlightBooking);
+                      return schedBadge ? (
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold',
+                            schedBadge.className,
+                          )}
+                          data-testid="spotlight-schedule-status"
+                        >
+                          <span className={cn('h-1.5 w-1.5 rounded-full', schedBadge.dotClass)} />
+                          {schedBadge.label}
+                        </span>
+                      ) : null;
+                    })()}
                     <span
                       className={cn(
                         'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold',
@@ -810,30 +918,68 @@ export default function PatientTokensPage() {
                       </div>
                     </div>
 
-                    {/* Live Queue Progress Pill */}
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      {spotlightBooking.patientsAhead !== null && (
-                        <div className="rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3.5 py-2 text-left sm:text-right">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-[#0A7D8C]">
-                            Live Queue Progress
+                    {spotlightBooking.isToday && lastUpdatedAt && (
+                      <div className="inline-flex items-center gap-1.5 self-start rounded-full border border-[#CBE8EE] bg-[#F0FBFD] px-3 py-1 text-[11px] font-semibold text-[#0A7D8C] md:self-center">
+                        <span className="h-1.5 w-1.5 rounded-full bg-teal-500" />
+                        Auto-refreshing ·{' '}
+                        {lastUpdatedAt.toLocaleTimeString([], {
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Live Queue Tracker Strip: Your Token, Current Token, Patients Ahead, Cabin/Room */}
+                  <div
+                    className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+                    data-testid="spotlight-live-tracker"
+                  >
+                    <div className="rounded-xl border border-[#D4E6FA] bg-[#F4F8FF] px-3 py-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#4A5975]">
+                        Your Token
+                      </div>
+                      <div className="mt-0.5 font-mono text-base font-black text-[#172C83]">
+                        {spotlightBooking.tokenCode}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3 py-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#0A7D8C]">
+                        Current Token
+                      </div>
+                      <div className="mt-0.5 font-mono text-base font-black text-[#103948]">
+                        {spotlightBooking.currentlyServingToken || 'Not started'}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3 py-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#0A7D8C]">
+                        Patients Ahead
+                      </div>
+                      <div className="mt-0.5 text-sm font-extrabold text-[#103948]">
+                        {formatPatientsAheadLabel(spotlightBooking)}
+                      </div>
+                      {spotlightBooking.isToday &&
+                        spotlightBooking.estimatedWaitMinutes !== null &&
+                        spotlightBooking.estimatedWaitMinutes !== undefined &&
+                        spotlightBooking.status !== 'in_consultation' && (
+                          <div className="text-[10.5px] font-semibold text-[#3C5C69]">
+                            Est. wait ~{spotlightBooking.estimatedWaitMinutes} min
                           </div>
-                          <div className="text-sm font-extrabold text-[#103948]">
-                            {spotlightBooking.status === 'in_consultation'
-                              ? 'Now in consultation'
-                              : spotlightBooking.patientsAhead === 0
-                                ? 'You are next in queue'
-                                : `${spotlightBooking.patientsAhead} ${
-                                    spotlightBooking.patientsAhead === 1 ? 'patient' : 'patients'
-                                  } ahead`}
-                          </div>
-                          {spotlightBooking.currentlyServingToken && (
-                            <div className="text-[11px] font-semibold text-[#3C5C69]">
-                              Now serving:{' '}
-                              <span className="font-mono font-bold">
-                                {spotlightBooking.currentlyServingToken}
-                              </span>
-                            </div>
-                          )}
+                        )}
+                    </div>
+
+                    <div className="rounded-xl border border-[#DCE7FB] bg-[#F7FAFF] px-3 py-2.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#4A5975]">
+                        OPD Cabin / Room
+                      </div>
+                      <div className="mt-0.5 text-sm font-extrabold text-[#172C83]">
+                        {spotlightBooking.roomName || 'Assigned at desk'}
+                      </div>
+                      {spotlightBooking.roomCode && (
+                        <div className="text-[10.5px] font-semibold text-[#5F6F86]">
+                          Code: {spotlightBooking.roomCode}
                         </div>
                       )}
                     </div>
@@ -855,23 +1001,40 @@ export default function PatientTokensPage() {
                           spotlightBooking.slotEndTime,
                         )}
                       </div>
-                      {spotlightBooking.roomName && (
-                        <div className="mt-1 inline-flex items-center rounded-md bg-[#EAF3FF] px-2 py-0.5 text-[10.5px] font-bold text-[#172C83]">
-                          OPD Room: {spotlightBooking.roomName}
-                        </div>
-                      )}
                     </div>
 
                     <div className="rounded-xl border border-[#D4E6FA] bg-[#EFF6FF] p-3">
                       <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-[#172C83]">
                         <Clock className="h-3 w-3 text-[#087DE5]" />
-                        Tentative Consultation
+                        {spotlightBooking.isToday &&
+                        spotlightBooking.liveEstimatedTimeDisplay &&
+                        spotlightBooking.liveEstimatedTimeDisplay !==
+                          spotlightBooking.tentativeTimeDisplay
+                          ? 'Updated Est. Time'
+                          : 'Given Tentative Time'}
                       </div>
-                      <div className="mt-0.5 text-base font-black text-[#172C83]">
-                        {spotlightBooking.tentativeTimeDisplay}
+                      <div className="mt-0.5 flex items-baseline gap-2">
+                        <span className="text-base font-black text-[#172C83]">
+                          {spotlightBooking.isToday && spotlightBooking.liveEstimatedTimeDisplay
+                            ? spotlightBooking.liveEstimatedTimeDisplay
+                            : spotlightBooking.tentativeTimeDisplay}
+                        </span>
+                        {spotlightBooking.isToday &&
+                          spotlightBooking.liveEstimatedTimeDisplay &&
+                          spotlightBooking.liveEstimatedTimeDisplay !==
+                            spotlightBooking.tentativeTimeDisplay && (
+                            <span className="text-[11px] font-semibold text-[#5F6F86] line-through">
+                              {spotlightBooking.tentativeTimeDisplay}
+                            </span>
+                          )}
                       </div>
                       <div className="text-[11px] text-[#4A5975]">
-                        Queue position #{spotlightBooking.queuePosition}
+                        {spotlightBooking.isToday &&
+                        spotlightBooking.liveEstimatedTimeDisplay &&
+                        spotlightBooking.liveEstimatedTimeDisplay !==
+                          spotlightBooking.tentativeTimeDisplay
+                          ? `Given time: ${spotlightBooking.tentativeTimeDisplay} · Pos #${spotlightBooking.queuePosition}`
+                          : `Queue position #${spotlightBooking.queuePosition}`}
                       </div>
                     </div>
 
@@ -1109,6 +1272,23 @@ export default function PatientTokensPage() {
                                   Today
                                 </span>
                               )}
+                              {(() => {
+                                const schedBadge = getScheduleStatusBadge(b);
+                                return schedBadge ? (
+                                  <span
+                                    className={cn(
+                                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold',
+                                      schedBadge.className,
+                                    )}
+                                    data-testid={`schedule-status-badge-${b.id}`}
+                                  >
+                                    <span
+                                      className={cn('h-1.5 w-1.5 rounded-full', schedBadge.dotClass)}
+                                    />
+                                    {schedBadge.label}
+                                  </span>
+                                ) : null;
+                              })()}
                             </div>
                             {b.doctor?.specialization && (
                               <p className="text-xs font-semibold text-[#315CEB]">
@@ -1137,16 +1317,55 @@ export default function PatientTokensPage() {
                               Live Queue
                             </div>
                             <div className="text-xs font-extrabold text-[#103948]">
-                              {b.status === 'in_consultation'
-                                ? 'In consultation'
-                                : b.patientsAhead === 0
-                                  ? 'Next in queue'
-                                  : `${b.patientsAhead} ahead`}
+                              {formatPatientsAheadLabel(b)}
                               {b.currentlyServingToken ? ` · Now ${b.currentlyServingToken}` : ''}
                             </div>
+                            {b.roomName && (
+                              <div className="text-[10.5px] font-semibold text-[#172C83]">
+                                Cabin: {b.roomName}
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
+
+                      {/* Compact live queue strip for active appointments */}
+                      {isActive && b.patientsAhead !== null && (
+                        <div className="mt-3.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <div className="rounded-lg border border-[#DCE7FB] bg-[#F6F9FF] px-2.5 py-1.5">
+                            <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                              Your Token
+                            </div>
+                            <div className="font-mono text-xs font-black text-[#172C83]">
+                              {b.tokenCode}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#CDE7EE] bg-[#F2FBFC] px-2.5 py-1.5">
+                            <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#0A7D8C]">
+                              Current Token
+                            </div>
+                            <div className="font-mono text-xs font-black text-[#103948]">
+                              {b.currentlyServingToken || 'Not started'}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#CDE7EE] bg-[#F2FBFC] px-2.5 py-1.5">
+                            <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#0A7D8C]">
+                              Patients Ahead
+                            </div>
+                            <div className="text-xs font-extrabold text-[#103948]">
+                              {formatPatientsAheadLabel(b)}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-[#DCE7FB] bg-[#F6F9FF] px-2.5 py-1.5">
+                            <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                              OPD Cabin / Room
+                            </div>
+                            <div className="text-xs font-extrabold text-[#172C83]">
+                              {b.roomName || 'Assigned at desk'}
+                            </div>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Queue session status notice when paused, stopped, or ended */}
                       {b.queueStatus && b.queueStatus !== 'active' && (
@@ -1207,13 +1426,40 @@ export default function PatientTokensPage() {
                         <div>
                           <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
                             <Clock className="h-3 w-3 text-[#087DE5]" />
-                            Tentative Consultation
+                            {b.isToday &&
+                            isActive &&
+                            b.liveEstimatedTimeDisplay &&
+                            b.liveEstimatedTimeDisplay !== b.tentativeTimeDisplay
+                              ? 'Updated Est. Time'
+                              : 'Tentative Consultation'}
                           </div>
-                          <div className="mt-0.5 text-sm font-extrabold text-[#172C83]">
-                            {b.tentativeTimeDisplay}
+                          <div className="mt-0.5 flex items-baseline gap-1.5">
+                            <span className="text-sm font-extrabold text-[#172C83]">
+                              {b.isToday && isActive && b.liveEstimatedTimeDisplay
+                                ? b.liveEstimatedTimeDisplay
+                                : b.tentativeTimeDisplay}
+                            </span>
+                            {b.isToday &&
+                              isActive &&
+                              b.liveEstimatedTimeDisplay &&
+                              b.liveEstimatedTimeDisplay !== b.tentativeTimeDisplay && (
+                                <span className="text-[11px] font-semibold text-[#5F6F86] line-through">
+                                  {b.tentativeTimeDisplay}
+                                </span>
+                              )}
                           </div>
                           <div className="text-[11px] text-[#5F6F86]">
-                            Position #{b.queuePosition} in slot
+                            {b.isToday &&
+                            isActive &&
+                            b.liveEstimatedTimeDisplay &&
+                            b.liveEstimatedTimeDisplay !== b.tentativeTimeDisplay
+                              ? `Given ${b.tentativeTimeDisplay}${
+                                  b.estimatedWaitMinutes !== null &&
+                                  b.estimatedWaitMinutes !== undefined
+                                    ? ` · ~${b.estimatedWaitMinutes}m wait`
+                                    : ''
+                                }`
+                              : `Position #${b.queuePosition} in slot`}
                           </div>
                         </div>
 

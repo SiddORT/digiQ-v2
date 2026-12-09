@@ -18,7 +18,6 @@ logger = logging.getLogger("digiq.messaging")
 # These catalog entries are configurable in advance, but have no event producer yet.
 FUTURE_TEMPLATE_EVENTS = {
     "clinic_registration_approved": "Clinic registration has no separate approval workflow yet.",
-    "queue_turn_approaching": "Automatic approaching-turn notifications are not available yet.",
 }
 
 
@@ -817,6 +816,44 @@ DEFAULT_APPOINTMENT_REMINDER_EMAIL_HTML = _branded_email_html(
               </div>""",
 )
 
+DEFAULT_QUEUE_TURN_APPROACHING_EMAIL_HTML = _branded_email_html(
+    title="Your Turn Is Approaching — Token {{token_code}}",
+    header_title="DigiQ Live Queue",
+    header_subtitle="Turn Approaching Alert",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your turn for <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> is approaching. Only <strong>{{patients_ahead}}</strong> waiting patients are ahead of you.
+              </p>
+              <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#ECFEFF;border:1px solid #A5F3FC;font-size:13.5px;line-height:1.7;color:#155E75;">
+                <strong>Your Token:</strong> {{token_code}}<br/>
+                <strong>Patients Ahead:</strong> {{patients_ahead}}<br/>
+                <strong>OPD Cabin / Room:</strong> {{room_name}}<br/>
+                <strong>Estimated Consultation:</strong> {{tentative_time}}
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Track Live Queue</a>
+              </div>""",
+)
+
+DEFAULT_QUEUE_TURN_NEXT_EMAIL_HTML = _branded_email_html(
+    title="You Are Next in Queue — Token {{token_code}}",
+    header_title="DigiQ Live Queue",
+    header_subtitle="You Are Up Next",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                You are <strong>next in line</strong> to see <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong>. Please wait near the OPD room so you do not miss your call.
+              </p>
+              <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#ECFDF5;border:1px solid #A7F3D0;font-size:13.5px;line-height:1.7;color:#065F46;">
+                <strong>Your Token:</strong> {{token_code}}<br/>
+                <strong>Queue Status:</strong> Next in Line<br/>
+                <strong>OPD Cabin / Room:</strong> {{room_name}}<br/>
+                <strong>Estimated Time:</strong> {{tentative_time}}
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Open Live Queue</a>
+              </div>""",
+)
+
 DEFAULT_TOKEN_MISSED_EMAIL_HTML = _branded_email_html(
     title="Queue Turn Missed — Token {{token_code}}",
     header_title="DigiQ Doctors",
@@ -982,12 +1019,16 @@ DEFAULT_APPOINTMENT_REMINDER_SMS_BODY = (
     "({{slot_time}}). Recommended arrival: {{arrival_time}}. - DigiQ"
 )
 DEFAULT_QUEUE_TURN_APPROACHING_SMS_BODY = (
-    "Almost your turn! Token {{token_code}} for Dr. {{doctor_name}} at {{clinic_name}} has "
-    "{{patients_ahead}} ahead. Est. time: {{tentative_time}}. - DigiQ"
+    "Almost your turn, {{patient_name}}! Token {{token_code}} for Dr. {{doctor_name}} at {{clinic_name}} "
+    "({{room_name}}) has {{patients_ahead}} ahead. Est. time: {{tentative_time}}. - DigiQ"
+)
+DEFAULT_QUEUE_TURN_NEXT_SMS_BODY = (
+    "You are next, {{patient_name}}! Token {{token_code}} for Dr. {{doctor_name}} at {{clinic_name}}. "
+    "Please wait near {{room_name}} (est. {{tentative_time}}). - DigiQ"
 )
 DEFAULT_TOKEN_CALLED_SMS_BODY = (
     "Your turn now! Token {{token_code}} ({{patient_name}}) is called by Dr. {{doctor_name}} "
-    "at {{clinic_name}}. Please proceed to the consultation room. - DigiQ"
+    "at {{clinic_name}}. Please proceed to {{room_name}}. - DigiQ"
 )
 DEFAULT_TOKEN_MISSED_SMS_BODY = (
     "Missed turn #{{miss_count}} for Token {{token_code}} with Dr. {{doctor_name}} at {{clinic_name}}. "
@@ -1651,21 +1692,80 @@ DEFAULT_TEMPLATES = [
         "is_active": True,
     },
     {
+        "channel": "email",
+        "template_key": "queue_turn_approaching",
+        "name": "Queue Turn Approaching",
+        "description": "Email alert sent to a waiting patient when 3 or 2 patients remain ahead of their turn.",
+        "subject": "Your Turn Is Approaching — Token {{token_code}} ({{patients_ahead}} ahead)",
+        "body": DEFAULT_QUEUE_TURN_APPROACHING_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "room_name",
+            "patients_ahead",
+            "tentative_time",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
         "channel": "sms",
         "template_key": "queue_turn_approaching",
         "name": "Queue Turn Approaching",
-        "description": "SMS alert sent to a waiting patient when only a few tokens remain ahead of their turn.",
+        "description": "SMS alert sent to a waiting patient when 3 or 2 patients remain ahead of their turn.",
         "subject": None,
         "body": DEFAULT_QUEUE_TURN_APPROACHING_SMS_BODY,
         "dlt_template_id": "",
         "variables": [
+            "patient_name",
             "token_code",
             "doctor_name",
             "clinic_name",
+            "room_name",
             "patients_ahead",
             "tentative_time",
         ],
-        "is_active": False,
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "queue_turn_next",
+        "name": "Queue Turn Next",
+        "description": "Email alert sent to a waiting patient when they are next in line for consultation.",
+        "subject": "You Are Next in Queue — Token {{token_code}} ({{room_name}})",
+        "body": DEFAULT_QUEUE_TURN_NEXT_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "room_name",
+            "tentative_time",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "queue_turn_next",
+        "name": "Queue Turn Next",
+        "description": "SMS alert sent to a waiting patient when they are next in line for consultation.",
+        "subject": None,
+        "body": DEFAULT_QUEUE_TURN_NEXT_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "room_name",
+            "tentative_time",
+        ],
+        "is_active": True,
     },
     {
         "channel": "sms",
@@ -1675,7 +1775,7 @@ DEFAULT_TEMPLATES = [
         "subject": None,
         "body": DEFAULT_TOKEN_CALLED_SMS_BODY,
         "dlt_template_id": "",
-        "variables": ["token_code", "patient_name", "doctor_name", "clinic_name"],
+        "variables": ["token_code", "patient_name", "doctor_name", "clinic_name", "room_name"],
         "is_active": True,
     },
     {
@@ -1922,6 +2022,7 @@ SAMPLE_TEMPLATE_DATA: dict[str, str] = {
     "tentative_time": "10:45 AM",
     "arrival_time": "10:35 AM",
     "booking_source": "QR Patient Booking",
+    "room_name": "OPD Room 2 (Cabin B)",
     "queue_position": "5",
     "patients_ahead": "2",
     "miss_count": "1",

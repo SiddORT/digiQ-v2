@@ -32,7 +32,9 @@ from app.services.patient_booking_service import (
     DATE_ISO_RE,
     DAY_INDEX,
     EARLY_ARRIVAL_MINUTES,
+    IST,
     VALID_DAYS,
+    compute_live_queue_metrics,
     compute_slot_capacity,
     compute_tentative_and_arrival_times,
     format_hhmm_12h,
@@ -46,6 +48,12 @@ logger = logging.getLogger("digiq.clinic_queue")
 WAITING_STATUSES = ("booked", "checked_in", "missed")
 ACTIVE_QUEUE_STATUSES = ("booked", "checked_in", "in_consultation", "missed")
 TERMINAL_STATUSES = ("completed", "cancelled", "no_show")
+TURN_ALERT_MILESTONE_ORDER = ("3", "2", "next")
+TURN_ALERT_BY_AHEAD_COUNT = {
+    3: ("3", "queue_turn_approaching"),
+    2: ("2", "queue_turn_approaching"),
+    0: ("next", "queue_turn_next"),
+}
 BOOKING_SOURCE_LABELS = {
     "qr_guest": "QR / Online",
     "qr_patient": "QR / Patient App",
@@ -329,6 +337,166 @@ def serialize_clinic_queue_token(
         "cancelReason": booking.cancel_reason,
         "createdAt": _iso(booking.created_at),
     }
+
+
+def _parse_turn_alerts_sent(raw: str | None) -> set[str]:
+    if not raw:
+        return set()
+    return {part.strip() for part in raw.split(",") if part.strip()}
+
+
+def _format_turn_alerts_sent(milestones: set[str]) -> str | None:
+    if not milestones:
+        return None
+    ordered = [m for m in TURN_ALERT_MILESTONE_ORDER if m in milestones]
+    extras = sorted(m for m in milestones if m not in TURN_ALERT_MILESTONE_ORDER)
+    return ",".join(ordered + extras)
+
+
+def _resolve_booking_room_label(booking: QueueBooking) -> str:
+    if booking.room_name and booking.room_name.strip():
+        return booking.room_name.strip()
+    room_obj = getattr(booking, "room", None)
+    if room_obj is not None and room_obj.room_name:
+        return room_obj.room_name
+    slot_obj = getattr(booking, "slot", None)
+    if slot_obj is not None:
+        slot_room = getattr(slot_obj, "room", None)
+        if slot_room is not None and slot_room.room_name:
+            return slot_room.room_name
+    return "Consultation Room"
+
+
+def dispatch_turn_milestone_alerts(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    doctor_id: uuid.UUID,
+    branch_id: uuid.UUID | None,
+    booking_date: date,
+    slot_start_time: str,
+    slot_end_time: str,
+    now_dt: datetime | None = None,
+) -> list[dict]:
+    """Evaluate waiting bookings in an active today slot and send 3/2/next SMS+email turn alerts once per milestone."""
+    effective_today = now_dt.astimezone(IST).date() if now_dt is not None else today_ist()
+    if booking_date != effective_today:
+        return []
+
+    qs = _fetch_queue_session(
+        db,
+        doctor_id=doctor_id,
+        branch_id=branch_id,
+        queue_date=booking_date,
+        slot_start_time=slot_start_time,
+        slot_end_time=slot_end_time,
+    )
+    if qs is not None and qs.status in ("paused", "stopped", "ended"):
+        return []
+
+    stmt = (
+        select(QueueBooking)
+        .options(
+            joinedload(QueueBooking.doctor),
+            joinedload(QueueBooking.room),
+            joinedload(QueueBooking.slot).joinedload(ClinicDoctorSlot.room),
+            joinedload(QueueBooking.patient),
+        )
+        .where(
+            QueueBooking.doctor_id == doctor_id,
+            QueueBooking.booking_date == booking_date,
+            QueueBooking.slot_start_time == slot_start_time,
+            QueueBooking.slot_end_time == slot_end_time,
+            QueueBooking.status.notin_(("cancelled", "no_show")),
+        )
+        .order_by(QueueBooking.queue_position.asc(), QueueBooking.token_number.asc())
+    )
+    if branch_id is not None:
+        stmt = stmt.where(QueueBooking.branch_id == branch_id)
+    else:
+        stmt = stmt.where(QueueBooking.branch_id.is_(None))
+
+    slot_bookings = list(db.scalars(stmt).unique().all())
+    waiting = sorted(
+        [b for b in slot_bookings if b.status in WAITING_STATUSES],
+        key=lambda b: (b.queue_position, b.token_number),
+    )
+    if not waiting:
+        return []
+
+    now_utc = utcnow()
+    portal_url = build_portal_url("/my-tokens")
+    pending: list[tuple[QueueBooking, str, str, int, dict]] = []
+
+    for waiting_ahead, w_booking in enumerate(waiting):
+        milestone_spec = TURN_ALERT_BY_AHEAD_COUNT.get(waiting_ahead)
+        if milestone_spec is None:
+            continue
+        milestone_code, template_key = milestone_spec
+        sent_set = _parse_turn_alerts_sent(w_booking.turn_alerts_sent)
+        if milestone_code in sent_set:
+            continue
+
+        sent_set.add(milestone_code)
+        w_booking.turn_alerts_sent = _format_turn_alerts_sent(sent_set)
+        w_booking.updated_at = now_utc
+
+        metrics = compute_live_queue_metrics(
+            w_booking,
+            slot_peers=slot_bookings,
+            queue_session=qs,
+            now_dt=now_dt,
+        )
+        pending.append((w_booking, milestone_code, template_key, waiting_ahead, metrics))
+
+    if not pending:
+        return []
+
+    db.commit()
+
+    dispatched: list[dict] = []
+    for w_booking, milestone_code, template_key, waiting_ahead, metrics in pending:
+        linked_patient = w_booking.patient
+        if linked_patient is None and w_booking.patient_id:
+            linked_patient = db.get(PatientAccount, w_booking.patient_id)
+        if linked_patient is None:
+            linked_patient = db.scalar(
+                select(PatientAccount).where(PatientAccount.phone == w_booking.patient_phone)
+            )
+        patient_email = linked_patient.email if linked_patient else None
+        doctor_name = w_booking.doctor.full_name if w_booking.doctor else "Doctor"
+        room_name = _resolve_booking_room_label(w_booking)
+        est_time_display = metrics.get("liveEstimatedTimeDisplay") or format_hhmm_12h(w_booking.tentative_time)
+
+        result = dispatch_template_notifications(
+            db,
+            template_key=template_key,
+            owner_type="patient",
+            owner_name=w_booking.patient_name,
+            to_email=patient_email,
+            to_phone=w_booking.patient_phone,
+            variables={
+                "patient_name": w_booking.patient_name,
+                "token_code": w_booking.token_code,
+                "doctor_name": doctor_name,
+                "clinic_name": clinic.clinic_name,
+                "room_name": room_name,
+                "patients_ahead": str(waiting_ahead),
+                "tentative_time": est_time_display,
+                "portal_url": portal_url,
+            },
+        )
+        dispatched.append(
+            {
+                "bookingId": str(w_booking.id),
+                "tokenCode": w_booking.token_code,
+                "milestone": milestone_code,
+                "templateKey": template_key,
+                "roomName": room_name,
+                "result": result,
+            }
+        )
+    return dispatched
 
 
 def _fetch_slot_bookings(
@@ -1138,6 +1306,7 @@ def update_queue_token_action(
                 "doctor_name": doctor_name,
                 "clinic_name": clinic.clinic_name,
                 "branch_name": branch_label,
+                "room_name": _resolve_booking_room_label(booking),
             },
         )
     elif action == "complete":
@@ -1234,6 +1403,17 @@ def update_queue_token_action(
                 "reason": booking.cancel_reason or "Cancelled by clinic staff",
                 "portal_url": portal_url,
             },
+        )
+
+    if action in ("start_consultation", "complete", "missed", "late_insert", "cancel"):
+        dispatch_turn_milestone_alerts(
+            db,
+            clinic=clinic,
+            doctor_id=booking.doctor_id,
+            branch_id=booking.branch_id,
+            booking_date=booking.booking_date,
+            slot_start_time=booking.slot_start_time,
+            slot_end_time=booking.slot_end_time,
         )
 
     return {
@@ -1484,6 +1664,7 @@ def reschedule_queue_token(
     booking.is_late = False
     booking.late_inserted_at = None
     booking.reminder_sent_at = None
+    booking.turn_alerts_sent = None
 
     booking.is_overbooked = bool(is_at_capacity and confirm_overbook)
     booking.overbook_reason = (
@@ -1570,6 +1751,25 @@ def reschedule_queue_token(
         ]
     )
 
+    dispatch_turn_milestone_alerts(
+        db,
+        clinic=clinic,
+        doctor_id=doctor.id,
+        branch_id=scope_branch_id,
+        booking_date=old_date,
+        slot_start_time=old_slot_start,
+        slot_end_time=old_slot_end,
+    )
+    dispatch_turn_milestone_alerts(
+        db,
+        clinic=clinic,
+        doctor_id=doctor.id,
+        branch_id=scope_branch_id,
+        booking_date=target_date,
+        slot_start_time=slot.start_time,
+        slot_end_time=slot.end_time,
+    )
+
     return {
         "token": serialize_clinic_queue_token(booking, waiting_position=waiting_pos),
         "previousTokenCode": old_token_code,
@@ -1642,23 +1842,24 @@ def update_queue_session_status(
         slot_end_time=slot.end_time,
     )
     now = utcnow()
+    slot_room_id = getattr(slot, "room_id", None)
     if session is None:
         session = QueueSession(
             clinic_id=clinic.id,
             branch_id=scope_branch_id,
             doctor_id=doctor.id,
             slot_id=slot.id,
-            room_id=slot.room_id,
+            room_id=slot_room_id,
             queue_date=target_date,
             slot_start_time=slot.start_time,
             slot_end_time=slot.end_time,
-            slot_label=slot.label,
+            slot_label=getattr(slot, "label", None),
             status="active",
         )
         db.add(session)
         db.flush()
-    elif slot.room_id is not None and session.room_id != slot.room_id:
-        session.room_id = slot.room_id
+    elif slot_room_id is not None and getattr(session, "room_id", None) != slot_room_id:
+        session.room_id = slot_room_id
 
     if session.status == "ended" and action != "end":
         raise ClinicQueueError(

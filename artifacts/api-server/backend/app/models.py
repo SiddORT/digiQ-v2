@@ -1182,6 +1182,7 @@ class QueueBooking(Base):
     previous_schedule_summary: Mapped[str | None] = mapped_column(String(255), nullable=True)
     reschedule_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    turn_alerts_sent: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
     )
