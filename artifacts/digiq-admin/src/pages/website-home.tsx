@@ -5,13 +5,11 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
   BellRing,
-  Building2,
   CalendarCheck2,
   Check,
   CheckCircle2,
   Clock,
   Layers,
-  ListOrdered,
   Mail,
   Menu,
   MessageSquare,
@@ -23,11 +21,11 @@ import {
   Stethoscope,
   Users,
   X,
-  BarChart3,
   RefreshCw,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { HeroClinicTransformation } from '@/components/hero-clinic-transformation';
+import { RoleClinicShowcase } from '@/components/role-clinic-showcase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -58,49 +56,6 @@ import {
   type EnquiryInquiryType,
   type PublicEnquirySubmitResponse,
 } from '@/lib/enquiries-api';
-
-const FEATURES = [
-  {
-    icon: ListOrdered,
-    title: 'Queue & Token Management',
-    description:
-      'Run calm, predictable OPD queues with live token boards, check-in tracking, pause/resume controls, and smart late-arrival handling.',
-    accent: 'from-[#172C83] to-[#315CEB]',
-    highlights: ['Live OPD board', 'Instant token calling', 'Zero waiting-room chaos'],
-  },
-  {
-    icon: QrCode,
-    title: 'QR & Online Slot Booking',
-    description:
-      'Print clinic and doctor QR posters so patients scan, pick an available slot, and receive a digital token in seconds — no app download needed.',
-    accent: 'from-[#315CEB] to-[#087DE5]',
-    highlights: ['Clinic & doctor QR posters', 'Guest & patient OTP flow', 'Tentative arrival times'],
-  },
-  {
-    icon: Building2,
-    title: 'Multi-Branch & Doctor Portals',
-    description:
-      'Manage single clinics or multi-city hospital groups with branch-scoped logins, doctor-branch mapping, and dedicated Doctor Portals.',
-    accent: 'from-[#087DE5] to-[#12BFD0]',
-    highlights: ['Unified group console', 'Doctor schedule control', 'Multi-clinic doctor login'],
-  },
-  {
-    icon: BellRing,
-    title: 'Automated Communications',
-    description:
-      'Keep patients and staff informed automatically via SMS, WhatsApp, and branded email templates with complete delivery logs.',
-    accent: 'from-[#0B8E9B] to-[#12BFD0]',
-    highlights: ['SMS & WhatsApp alerts', 'Custom email templates', 'Full delivery logs'],
-  },
-  {
-    icon: BarChart3,
-    title: 'Analytics & Enterprise Security',
-    description:
-      'Track OPD throughput, peak hours, and wait times while protecting clinic operations with role-based permissions and full audit trails.',
-    accent: 'from-[#10235D] to-[#315CEB]',
-    highlights: ['OPD utilization insights', 'Role-based access control', 'Session & audit tracking'],
-  },
-];
 
 const WORKFLOW_STEPS = [
   {
@@ -472,52 +427,7 @@ export default function WebsiteHomePage() {
               </p>
             </motion.div>
 
-            <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-6">
-              {FEATURES.map((feature, index) => {
-                const Icon = feature.icon;
-                const spanClass =
-                  index < 3
-                    ? 'lg:col-span-2'
-                    : index === FEATURES.length - 1
-                      ? 'sm:col-span-2 lg:col-span-3'
-                      : 'lg:col-span-3';
-                return (
-                  <motion.div
-                    key={feature.title}
-                    initial={prefersReducedMotion ? false : { opacity: 0.98, y: 16 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true, amount: 0.08 }}
-                    transition={{ duration: 0.42, delay: index * 0.06 }}
-                    whileHover={prefersReducedMotion ? undefined : { y: -4 }}
-                    className={`portal-glass-panel flex flex-col justify-between rounded-3xl p-6 ${spanClass}`}
-                  >
-                    <div>
-                      <div
-                        className={`grid h-12 w-12 place-items-center rounded-2xl bg-gradient-to-br ${feature.accent} text-white shadow-md`}
-                      >
-                        <Icon className="h-5 w-5" />
-                      </div>
-                      <h3 className="mt-5 text-[18px] font-extrabold text-[#10235D]">
-                        {feature.title}
-                      </h3>
-                      <p className="mt-2 text-[13.5px] leading-relaxed text-[#5F6F86]">
-                        {feature.description}
-                      </p>
-                    </div>
-                    <div className="mt-5 flex flex-wrap gap-1.5 border-t border-[#DCE8FA]/80 pt-4">
-                      {feature.highlights.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-full bg-[#EEF5FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#172C83]"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </div>
+            <RoleClinicShowcase />
           </div>
         </section>
 
