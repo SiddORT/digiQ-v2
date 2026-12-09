@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Calendar, Clock, Plus, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
+import { AlertTriangle, Calendar, Clock, DoorOpen, Plus, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   DAYS_OF_WEEK,
+  type ClinicOpdRoom,
   type DayOfWeek,
   type DoctorSlotPayload,
 } from '@/lib/clinic-api';
@@ -17,6 +18,8 @@ export interface EditableSlot extends DoctorSlotPayload {
 interface DoctorScheduleEditorProps {
   slots: EditableSlot[];
   onChange: (nextSlots: EditableSlot[]) => void;
+  rooms?: ClinicOpdRoom[];
+  roomConflictError?: string | null;
 }
 
 type ScheduleMode = 'mon-sat-split' | 'mon-fri' | 'custom';
@@ -68,9 +71,15 @@ function detectScheduleMode(slots: EditableSlot[]): ScheduleMode {
   return 'custom';
 }
 
-export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorProps) {
+export function DoctorScheduleEditor({
+  slots,
+  onChange,
+  rooms = [],
+  roomConflictError = null,
+}: DoctorScheduleEditorProps) {
   const [mode, setMode] = useState<ScheduleMode>(() => detectScheduleMode(slots));
   const activeDays = new Set<DayOfWeek>(slots.map((s) => s.dayOfWeek));
+  const activeRooms = rooms.filter((r) => r.status === 'active');
 
   useEffect(() => {
     const detected = detectScheduleMode(slots);
@@ -85,6 +94,7 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
     if (activeDays.has(day)) {
       onChange(slots.filter((s) => s.dayOfWeek !== day));
     } else {
+      const existingRoomId = slots.find((s) => s.roomId)?.roomId ?? null;
       onChange([
         ...slots,
         {
@@ -93,6 +103,7 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
           startTime: '09:00',
           endTime: '13:00',
           label: null,
+          roomId: existingRoomId,
         },
       ]);
     }
@@ -114,18 +125,23 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
         startTime: defaultStart,
         endTime: defaultEnd,
         label: null,
+        roomId: last?.roomId ?? null,
       },
     ]);
   }
 
   function updateSlot(
     clientKey: string,
-    patch: Partial<Pick<EditableSlot, 'startTime' | 'endTime'>>,
+    patch: Partial<Pick<EditableSlot, 'startTime' | 'endTime' | 'roomId'>>,
   ) {
     setMode('custom');
     onChange(
       slots.map((s) => (s.clientKey === clientKey ? { ...s, ...patch, label: null } : s)),
     );
+  }
+
+  function applyRoomToAllSlots(roomId: string | null) {
+    onChange(slots.map((s) => ({ ...s, roomId })));
   }
 
   function removeSlot(clientKey: string) {
@@ -267,6 +283,47 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
         </div>
       </div>
 
+      {roomConflictError && (
+        <div
+          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800"
+          role="alert"
+          data-testid="room-conflict-alert"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+          <span>{roomConflictError}</span>
+        </div>
+      )}
+
+      {rooms.length > 0 && slots.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2EAF7] bg-white px-3 py-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#4A5975]">
+            <DoorOpen className="h-3.5 w-3.5 text-[#315CEB]" />
+            Quick-assign OPD Room to all slots:
+          </span>
+          <select
+            value=""
+            onChange={(e) => {
+              if (e.target.value === '__clear__') {
+                applyRoomToAllSlots(null);
+              } else if (e.target.value) {
+                applyRoomToAllSlots(e.target.value);
+              }
+            }}
+            className="h-8 rounded-lg border border-[#D8E2F2] bg-[#F8FAFE] px-2.5 text-xs font-medium text-[#172B4D] focus:border-[#315CEB] focus:outline-none"
+            data-testid="select-apply-room-all"
+          >
+            <option value="">Choose room to apply...</option>
+            {activeRooms.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.roomName}
+                {r.roomCode ? ` (${r.roomCode})` : ''}
+              </option>
+            ))}
+            <option value="__clear__">Clear room from all slots</option>
+          </select>
+        </div>
+      )}
+
       {/* Per-day Slot Rows */}
       {activeDays.size === 0 ? (
         <div className="rounded-xl border border-dashed border-[#CBD8EE] bg-white/70 px-4 py-4 text-center text-xs text-[#718096]">
@@ -307,7 +364,7 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
                   {daySlots.map((slot, idx) => (
                     <div
                       key={slot.clientKey}
-                      className="flex items-center gap-2"
+                      className="flex flex-wrap items-center gap-2"
                     >
                       <Input
                         type="time"
@@ -316,7 +373,7 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
                         onChange={(e) =>
                           updateSlot(slot.clientKey, { startTime: e.target.value })
                         }
-                        className="h-9 flex-1 rounded-lg px-2.5 text-xs"
+                        className="h-9 min-w-[110px] flex-1 rounded-lg px-2.5 text-xs"
                         aria-label={`${day} slot ${idx + 1} start time`}
                         data-testid={`input-slot-start-${day}-${idx}`}
                       />
@@ -328,10 +385,34 @@ export function DoctorScheduleEditor({ slots, onChange }: DoctorScheduleEditorPr
                         onChange={(e) =>
                           updateSlot(slot.clientKey, { endTime: e.target.value })
                         }
-                        className="h-9 flex-1 rounded-lg px-2.5 text-xs"
+                        className="h-9 min-w-[110px] flex-1 rounded-lg px-2.5 text-xs"
                         aria-label={`${day} slot ${idx + 1} end time`}
                         data-testid={`input-slot-end-${day}-${idx}`}
                       />
+                      {rooms.length > 0 && (
+                        <select
+                          value={slot.roomId || ''}
+                          onChange={(e) =>
+                            updateSlot(slot.clientKey, {
+                              roomId: e.target.value ? e.target.value : null,
+                            })
+                          }
+                          aria-label={`${day} slot ${idx + 1} OPD room`}
+                          className="h-9 min-w-[140px] flex-1 rounded-lg border border-input bg-white px-2.5 text-xs font-medium text-[#172B4D] focus:border-[#315CEB] focus:outline-none"
+                          data-testid={`select-slot-room-${day}-${idx}`}
+                        >
+                          <option value="">No OPD room</option>
+                          {rooms
+                            .filter((r) => r.status === 'active' || r.id === slot.roomId)
+                            .map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.roomName}
+                                {r.roomCode ? ` (${r.roomCode})` : ''}
+                                {r.status === 'inactive' ? ' [Inactive]' : ''}
+                              </option>
+                            ))}
+                        </select>
+                      )}
                       <Button
                         type="button"
                         variant="ghost"

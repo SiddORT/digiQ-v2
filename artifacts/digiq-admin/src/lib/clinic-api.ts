@@ -7,9 +7,44 @@ export type DayOfWeek = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
 
 export const DAYS_OF_WEEK: DayOfWeek[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+export interface ClinicOpdRoomBrief {
+  id: string;
+  roomName: string;
+  roomCode: string | null;
+  floorOrWing?: string | null;
+  status?: 'active' | 'inactive';
+}
+
+export interface ClinicOpdRoom {
+  id: string;
+  clinicId: string;
+  branchId: string | null;
+  branchName: string | null;
+  roomName: string;
+  roomCode: string | null;
+  floorOrWing: string | null;
+  notes: string | null;
+  status: 'active' | 'inactive';
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface OpdRoomPayload {
+  roomName: string;
+  roomCode?: string | null;
+  floorOrWing?: string | null;
+  notes?: string | null;
+  branchId?: string | null;
+  status: 'active' | 'inactive';
+}
+
 export interface DoctorSlot {
   id: string;
   branchId?: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
+  roomCode?: string | null;
+  room?: ClinicOpdRoomBrief | null;
   dayOfWeek: DayOfWeek;
   startTime: string;
   endTime: string;
@@ -23,6 +58,7 @@ export interface DoctorSlotPayload {
   startTime: string;
   endTime: string;
   label?: string | null;
+  roomId?: string | null;
 }
 
 export interface DoctorUnavailability {
@@ -91,6 +127,8 @@ export interface ClinicProfile {
   id: string;
   clinicName: string;
   slug: string;
+  tokenPrefix?: string | null;
+  effectiveTokenPrefix?: string | null;
   clinicType: ClinicType;
   phone: string;
   email: string | null;
@@ -128,6 +166,8 @@ export interface ClinicDoctor {
   branchName: string | null;
   branchMappings: DoctorBranchMapping[];
   fullName: string;
+  tokenPrefix?: string | null;
+  effectiveTokenPrefix?: string | null;
   specialization: string;
   qualification: string | null;
   registrationNumber: string | null;
@@ -174,6 +214,7 @@ export interface DoctorPortalInviteResponse {
 
 export interface DoctorPayload {
   fullName: string;
+  tokenPrefix?: string | null;
   specialization: string;
   qualification?: string | null;
   registrationNumber?: string | null;
@@ -197,6 +238,8 @@ export interface ClinicBranch {
   clinicId: string;
   branchName: string;
   branchCode: string | null;
+  tokenPrefix?: string | null;
+  effectiveTokenPrefix?: string | null;
   loginId: string | null;
   loginEnabled: boolean;
   hasPassword: boolean;
@@ -235,6 +278,7 @@ export interface BranchCredentialsResponse {
 export interface BranchPayload {
   branchName: string;
   branchCode?: string | null;
+  tokenPrefix?: string | null;
   phone?: string | null;
   email?: string | null;
   pincode: string;
@@ -312,6 +356,9 @@ export interface PublicDoctorUpcomingDaySlot {
   startTime: string;
   endTime: string;
   label: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
+  roomCode?: string | null;
   isUnavailable: boolean;
   unavailabilityReason: string | null;
 }
@@ -368,6 +415,8 @@ export type QueueTokenStatus =
 
 export interface ClinicQueueSession {
   id: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
   status: QueueSessionStatus;
   statusReason: string | null;
   pausedAt: string | null;
@@ -383,6 +432,10 @@ export interface ClinicQueueSlotSummary {
   startTime: string;
   endTime: string;
   label: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
+  roomCode?: string | null;
+  room?: ClinicOpdRoomBrief | null;
   totalSpots: number;
   bookedCount: number;
   waitingCount: number;
@@ -391,6 +444,53 @@ export interface ClinicQueueSlotSummary {
   queueStatusReason: string | null;
   isUnavailable: boolean;
   unavailabilityReason: string | null;
+}
+
+export interface ActiveOpdItem {
+  key: string;
+  doctorId: string;
+  doctorName: string;
+  specialization: string;
+  branchId: string | null;
+  branchName: string | null;
+  bookingDate: string;
+  slotId: string;
+  startTime: string;
+  endTime: string;
+  timeRangeDisplay: string;
+  label: string | null;
+  windowState: 'live' | 'upcoming' | 'ended';
+  room: ClinicOpdRoomBrief | null;
+  roomId: string | null;
+  roomName: string | null;
+  roomCode: string | null;
+  sessionStatus: QueueSessionStatus;
+  sessionStatusReason: string | null;
+  isUnavailable: boolean;
+  unavailabilityReason: string | null;
+  currentToken: {
+    id: string;
+    tokenCode: string;
+    patientName: string;
+  } | null;
+  nextToken: {
+    id: string;
+    tokenCode: string;
+    patientName: string;
+    status: QueueTokenStatus;
+  } | null;
+  waitingCount: number;
+  arrivedCount: number;
+  completedCount: number;
+  bookedCount: number;
+  totalSpots: number;
+}
+
+export interface ActiveOpdsResponse {
+  date: string;
+  dayOfWeek: DayOfWeek;
+  currentTimeIst: string;
+  opds: ActiveOpdItem[];
 }
 
 export interface ClinicQueueCapacity {
@@ -418,6 +518,9 @@ export interface ClinicQueueToken {
   slotStartTime: string;
   slotEndTime: string;
   slotLabel: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
+  roomCode?: string | null;
   bookingSource: 'qr_guest' | 'qr_patient' | 'portal_guest' | 'phone' | 'walk_in';
   bookingSourceLabel: string;
   patientName: string;
@@ -547,6 +650,9 @@ export interface ClinicDashboardLiveQueueSlot {
   endTime: string;
   timeRangeDisplay: string;
   label: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
+  roomCode?: string | null;
   totalSpots: number;
   isUnavailable: boolean;
   unavailabilityReason: string | null;
@@ -563,6 +669,7 @@ export interface ClinicDashboardLiveQueue {
   branchName: string | null;
   bookingDate: string;
   todaySlotsCount: number;
+  room?: ClinicOpdRoomBrief | null;
   slot: ClinicDashboardLiveQueueSlot;
   session: ClinicQueueSession;
   currentToken: ClinicQueueToken | null;
@@ -689,6 +796,48 @@ export const clinicApi = {
     }),
 
   me: () => clinicFetch<ClinicMeResponse>('/auth/me'),
+
+  updateProfile: (payload: { tokenPrefix?: string | null }) =>
+    clinicFetch<{ clinic: ClinicProfile; branch: ClinicBranch | null; message: string }>('/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  listRooms: (params?: { branchId?: string | null; status?: 'active' | 'inactive' }) => {
+    const qs = new URLSearchParams();
+    if (params?.branchId && params.branchId !== 'all') qs.set('branchId', params.branchId);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return clinicFetch<{ rooms: ClinicOpdRoom[]; totalCount: number; activeCount: number }>(
+      `/rooms${suffix}`,
+    );
+  },
+
+  createRoom: (payload: OpdRoomPayload) =>
+    clinicFetch<{ room: ClinicOpdRoom }>('/rooms', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateRoom: (id: string, payload: OpdRoomPayload) =>
+    clinicFetch<{ room: ClinicOpdRoom }>(`/rooms/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  updateRoomStatus: (id: string, status: 'active' | 'inactive') =>
+    clinicFetch<{ room: ClinicOpdRoom }>(`/rooms/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+
+  listActiveOpds: (params?: { date?: string; branchId?: string | null }) => {
+    const qs = new URLSearchParams();
+    if (params?.date) qs.set('date', params.date);
+    if (params?.branchId && params.branchId !== 'all') qs.set('branchId', params.branchId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return clinicFetch<ActiveOpdsResponse>(`/queue/active-opds${suffix}`);
+  },
 
   getDashboard: (branchId?: string | null) => {
     const qs = branchId && branchId !== 'all' ? `?branchId=${encodeURIComponent(branchId)}` : '';

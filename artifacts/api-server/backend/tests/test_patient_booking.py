@@ -393,7 +393,7 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
     assert book1.status_code == 201
     b1 = book1.json()["booking"]
     assert b1["tokenNumber"] == 1
-    assert b1["tokenCode"] == "T-01"
+    assert b1["tokenCode"].endswith("-01") and len(b1["tokenCode"].split("-")) == 3
     assert b1["queuePosition"] == 1
     assert b1["tentativeTime"] == "10:00"
     assert b1["recommendedArrivalTime"] == "09:50"
@@ -422,7 +422,7 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
     assert book2.status_code == 201
     b2 = book2.json()["booking"]
     assert b2["tokenNumber"] == 2
-    assert b2["tokenCode"] == "T-02"
+    assert b2["tokenCode"].endswith("-02") and b2["tokenCode"].rsplit("-", 1)[0] == b1["tokenCode"].rsplit("-", 1)[0]
     assert b2["queuePosition"] == 2
     assert b2["tentativeTime"] == "10:15"
     assert b2["recommendedArrivalTime"] == "10:05"
@@ -506,7 +506,7 @@ def test_signed_in_patient_otp_auth_direct_booking_and_my_tokens():
     )
     assert book_a.status_code == 201
     booking_a = book_a.json()["booking"]
-    assert booking_a["tokenCode"] == "T-01"
+    assert booking_a["tokenCode"].endswith("-01") and len(booking_a["tokenCode"].split("-")) == 3
     assert booking_a["bookingSource"] == "qr_patient"
     assert booking_a["tentativeTime"] == "09:00"
     assert booking_a["recommendedArrivalTime"] == "08:50"
@@ -598,20 +598,20 @@ def test_otp_send_hides_pii_and_cancellation_compacts_queue_positions():
         headers={"X-CSRF-Token": csrf2},
         json={"branchId": seed["branch_a_id"], "bookingDate": seed["tomorrow"], "slotId": seed["slot_a_id"]},
     ).json()["booking"]
-    assert b1["tokenCode"] == "T-01" and b1["queuePosition"] == 1 and b1["tentativeTime"] == "09:00"
-    assert b2["tokenCode"] == "T-02" and b2["queuePosition"] == 2 and b2["tentativeTime"] == "09:20"
+    assert b1["tokenCode"].endswith("-01") and b1["queuePosition"] == 1 and b1["tentativeTime"] == "09:00"
+    assert b2["tokenCode"].endswith("-02") and b2["queuePosition"] == 2 and b2["tentativeTime"] == "09:20"
 
     # T-01 cancels -> T-02 compacts to queuePosition=1 (09:00 / arrive 08:50)
     cancel1 = c1.post(f"/api/patient/bookings/{b1['id']}/cancel", headers={"X-CSRF-Token": csrf1})
     assert cancel1.status_code == 200
 
-    # T-03 books next -> gets token T-03, queuePosition=2 (09:20 / arrive 09:10), NOT colliding with T-02!
+    # T-03 books next -> gets token *-03, queuePosition=2 (09:20 / arrive 09:10), NOT colliding with *-02!
     b3 = c3.post(
         f"/api/patient/public/{seed['clinic_slug']}/doctors/{seed['doctor_id']}/book",
         headers={"X-CSRF-Token": csrf3},
         json={"branchId": seed["branch_a_id"], "bookingDate": seed["tomorrow"], "slotId": seed["slot_a_id"]},
     ).json()["booking"]
-    assert b3["tokenCode"] == "T-03"
+    assert b3["tokenCode"].endswith("-03")
     assert b3["queuePosition"] == 2
     assert b3["tentativeTime"] == "09:20"
     assert b3["recommendedArrivalTime"] == "09:10"
@@ -621,13 +621,13 @@ def test_otp_send_hides_pii_and_cancellation_compacts_queue_positions():
     t2_list = c2.get("/api/patient/bookings", params={"scope": "upcoming"}).json()["bookings"]
     t3_list = c3.get("/api/patient/bookings", params={"scope": "upcoming"}).json()["bookings"]
     assert len(t2_list) == 1
-    assert t2_list[0]["tokenCode"] == "T-02"
+    assert t2_list[0]["tokenCode"] == b2["tokenCode"]
     assert t2_list[0]["queuePosition"] == 1
     assert t2_list[0]["tentativeTime"] == "09:00"
     assert t2_list[0]["patientsAhead"] == 0
 
     assert len(t3_list) == 1
-    assert t3_list[0]["tokenCode"] == "T-03"
+    assert t3_list[0]["tokenCode"] == b3["tokenCode"]
     assert t3_list[0]["queuePosition"] == 2
     assert t3_list[0]["tentativeTime"] == "09:20"
     assert t3_list[0]["patientsAhead"] == 1

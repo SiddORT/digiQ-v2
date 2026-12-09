@@ -7,6 +7,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  DoorOpen,
   ExternalLink,
   Filter,
   Loader2,
@@ -474,17 +475,18 @@ export function ClinicDashboardView({
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {/* Doctor / Slot Switcher Strip when multiple slots exist today */}
-                  {liveQueues.length > 1 && (
+                  {/* Doctor / Room / Slot Switcher Strip for all OPDs today */}
+                  {liveQueues.length >= 1 && (
                     <div
                       className="flex flex-wrap items-center gap-2 border-b border-[#EEF3FB] pb-3.5"
                       data-testid="live-queue-switcher"
                     >
                       <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-[#718096]">
-                        Active Today ({liveQueues.length}):
+                        OPDs Today ({liveQueues.length}):
                       </span>
                       {liveQueues.map((item) => {
                         const isSelected = item.key === activeLiveQueue.key;
+                        const roomLabel = item.room?.roomName || item.slot.roomName;
                         return (
                           <button
                             key={item.key}
@@ -496,7 +498,7 @@ export function ClinicDashboardView({
                                 ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-sm'
                                 : 'border-[#E2EAF7] bg-[#F8FAFE] text-[#4A5975] hover:border-[#C5D6F2] hover:bg-white',
                             )}
-                            data-testid={`live-queue-pill-${item.doctorId}`}
+                            data-testid={`live-queue-pill-${item.slot.id}`}
                           >
                             <span
                               className={cn(
@@ -508,10 +510,24 @@ export function ClinicDashboardView({
                                     : 'bg-slate-300',
                               )}
                             />
-                            <span className="max-w-[160px] truncate">{item.doctorName}</span>
+                            {roomLabel && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-extrabold text-[#172C83] ring-1 ring-[#D4E2F8]">
+                                <DoorOpen className="h-2.5 w-2.5 text-[#315CEB]" />
+                                {roomLabel}
+                              </span>
+                            )}
+                            <span className="max-w-[150px] truncate">{item.doctorName}</span>
+                            <span className="text-[10px] font-normal text-[#718096]">
+                              {item.slot.startTime}–{item.slot.endTime}
+                            </span>
                             {showGroupFeatures && item.branchName && (
                               <span className="rounded-md bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-[#315CEB]">
                                 {item.branchName}
+                              </span>
+                            )}
+                            {item.currentToken && (
+                              <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-800">
+                                {item.currentToken.tokenCode}
                               </span>
                             )}
                             <span className="font-mono text-[10px] text-[#718096]">
@@ -558,8 +574,17 @@ export function ClinicDashboardView({
                           <span>·</span>
                           <span>{activeLiveQueue.specialization}</span>
                         </div>
+                        {(activeLiveQueue.room?.roomName || activeLiveQueue.slot.roomName) && (
+                          <div
+                            className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-[#EAF3FF] px-2 py-0.5 text-[11px] font-bold text-[#172C83]"
+                            data-testid="dashboard-current-slot-room"
+                          >
+                            <DoorOpen className="h-3 w-3 text-[#315CEB]" />
+                            {activeLiveQueue.room?.roomName || activeLiveQueue.slot.roomName}
+                          </div>
+                        )}
                         {activeLiveQueue.branchName && (
-                          <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#315CEB]">
+                          <div className="mt-1 ml-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#315CEB]">
                             <Building2 className="h-3 w-3" />
                             {activeLiveQueue.branchName}
                           </div>

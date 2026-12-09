@@ -11,6 +11,7 @@ from app.services.clinic_queue_service import (
     ClinicQueueError,
     create_manual_queue_token,
     get_clinic_slot_queue,
+    list_clinic_active_opds,
     reschedule_queue_token,
     update_queue_session_status,
     update_queue_token_action,
@@ -65,6 +66,25 @@ def _error_response(exc: ClinicQueueError) -> JSONResponse:
         **exc.extra,
     }
     return JSONResponse(status_code=exc.status_code, content=body)
+
+
+@router.get("/active-opds")
+def clinic_list_active_opds(
+    date: str | None = Query(default=None, max_length=10),
+    branchId: str | None = Query(default=None, max_length=64),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        return list_clinic_active_opds(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            date_raw=date,
+            branch_id_raw=branchId,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
 
 
 @router.get("/slot")

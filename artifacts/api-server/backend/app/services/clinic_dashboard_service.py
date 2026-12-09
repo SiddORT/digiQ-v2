@@ -154,7 +154,7 @@ def get_clinic_dashboard(
             .options(
                 joinedload(ClinicDoctor.branch),
                 selectinload(ClinicDoctor.branch_mappings).joinedload(ClinicDoctorBranchMapping.branch),
-                selectinload(ClinicDoctor.slots),
+                selectinload(ClinicDoctor.slots).joinedload(ClinicDoctorSlot.room),
                 selectinload(ClinicDoctor.unavailabilities),
             )
             .where(ClinicDoctor.clinic_id == clinic.id)
@@ -280,128 +280,105 @@ def get_clinic_dashboard(
         if b.booking_date == today:
             today_bookings_by_slot[(b.doctor_id, b.branch_id, b.slot_start_time, b.slot_end_time)].append(b)
 
-    # Build Live Queue Access items for today (within current scope)
+    # Build Live Queue Access items for ALL scheduled OPDs today (within current scope)
     live_queues: list[dict] = []
 
-    def _build_live_entry(
+    def _build_live_entries(
         doc: ClinicDoctor,
         branch_obj: ClinicBranch | None,
         doc_today_slots: list[ClinicDoctorSlot],
-    ) -> dict | None:
+    ) -> list[dict]:
         if not doc_today_slots:
-            return None
+            return []
         b_id = branch_obj.id if branch_obj is not None else None
         sorted_slots = sorted(
             doc_today_slots,
             key=lambda s: (s.start_time, s.display_order),
         )
-
-        # Pick the best "current" slot for this doctor/branch today:
-        # Priority:
-        # 1) Slot with an active `in_consultation` token
-        # 2) Live time window (start <= now <= end) and not unavailable/ended
-        # 3) Upcoming slot with waiting tokens or earliest upcoming slot
-        # 4) Most recent slot with bookings
-        # 5) First slot of the day
-        chosen_slot: ClinicDoctorSlot | None = None
-        chosen_priority = -1
-
-        for idx, slot in enumerate(sorted_slots):
+        entries: list[dict] = []
+        for slot in sorted_slots:
             slot_bookings = today_bookings_by_slot.get(
                 (doc.id, b_id, slot.start_time, slot.end_time), []
             )
-            sess = sessions_by_key.get((doc.id, b_id, slot.start_time, slot.end_time))
-            sess_status = sess.status if sess else "active"
-            is_unavail, _ = _slot_is_unavailable_on_date(doc, slot, today, b_id)
+            sess = sessions_by_key.get(
+                (doc.id, b_id, slot.start_time, slot.end_time)
+            )
+            is_unavail, unavail_reason = _slot_is_unavailable_on_date(doc, slot, today, b_id)
+            total_spots = compute_slot_capacity(
+                slot.start_time, slot.end_time, doc.avg_consultation_minutes
+            )
+
+            in_consult = [b for b in slot_bookings if b.status == "in_consultation"]
+            waiting = sorted(
+                [b for b in slot_bookings if b.status in WAITING_STATUSES],
+                key=lambda b: (b.queue_position, b.token_number),
+            )
+            active_capacity_used = sum(
+                1 for b in slot_bookings if b.status not in ACTIVE_CAPACITY_EXCLUDED_STATUSES
+            )
+            arrived_count = sum(1 for b in waiting if b.status == "checked_in")
+            completed_count = sum(1 for b in slot_bookings if b.status == "completed")
+
+            current_token = serialize_clinic_queue_token(in_consult[0], waiting_position=None) if in_consult else None
+            next_token = serialize_clinic_queue_token(waiting[0], waiting_position=1) if waiting else None
             win_state = _slot_window_state(slot.start_time, slot.end_time, current_hhmm)
-            has_in_consult = any(b.status == "in_consultation" for b in slot_bookings)
-            has_waiting = any(b.status in WAITING_STATUSES for b in slot_bookings)
+            room_obj = slot.room
+            room_brief = (
+                {
+                    "id": str(room_obj.id),
+                    "roomName": room_obj.room_name,
+                    "roomCode": room_obj.room_code,
+                    "floorOrWing": room_obj.floor_or_wing,
+                    "status": room_obj.status,
+                }
+                if room_obj
+                else None
+            )
 
-            if has_in_consult:
-                prio = 600 - idx
-            elif win_state == "live" and not is_unavail and sess_status != "ended":
-                prio = 500 + (20 if has_waiting else 0) - idx
-            elif win_state == "upcoming" and not is_unavail and has_waiting:
-                prio = 400 - idx
-            elif win_state == "upcoming" and not is_unavail:
-                prio = 300 - idx
-            elif has_waiting:
-                prio = 250 - idx
-            elif len(slot_bookings) > 0:
-                prio = 200 - idx
-            else:
-                prio = 100 - idx
-
-            if prio > chosen_priority:
-                chosen_priority = prio
-                chosen_slot = slot
-
-        if chosen_slot is None:
-            return None
-
-        slot_bookings = today_bookings_by_slot.get(
-            (doc.id, b_id, chosen_slot.start_time, chosen_slot.end_time), []
-        )
-        sess = sessions_by_key.get(
-            (doc.id, b_id, chosen_slot.start_time, chosen_slot.end_time)
-        )
-        is_unavail, unavail_reason = _slot_is_unavailable_on_date(doc, chosen_slot, today, b_id)
-        total_spots = compute_slot_capacity(
-            chosen_slot.start_time, chosen_slot.end_time, doc.avg_consultation_minutes
-        )
-
-        in_consult = [b for b in slot_bookings if b.status == "in_consultation"]
-        waiting = sorted(
-            [b for b in slot_bookings if b.status in WAITING_STATUSES],
-            key=lambda b: (b.queue_position, b.token_number),
-        )
-        active_capacity_used = sum(
-            1 for b in slot_bookings if b.status not in ACTIVE_CAPACITY_EXCLUDED_STATUSES
-        )
-        arrived_count = sum(1 for b in waiting if b.status == "checked_in")
-        completed_count = sum(1 for b in slot_bookings if b.status == "completed")
-
-        current_token = serialize_clinic_queue_token(in_consult[0], waiting_position=None) if in_consult else None
-        next_token = serialize_clinic_queue_token(waiting[0], waiting_position=1) if waiting else None
-        win_state = _slot_window_state(chosen_slot.start_time, chosen_slot.end_time, current_hhmm)
-
-        return {
-            "key": f"{doc.id}:{b_id or 'main'}:{chosen_slot.id}",
-            "doctorId": str(doc.id),
-            "doctorName": doc.full_name,
-            "specialization": doc.specialization,
-            "avgConsultationMinutes": doc.avg_consultation_minutes or 15,
-            "branchId": str(branch_obj.id) if branch_obj else None,
-            "branchName": branch_obj.branch_name if branch_obj else None,
-            "bookingDate": today.isoformat(),
-            "todaySlotsCount": len(sorted_slots),
-            "slot": {
-                "id": str(chosen_slot.id),
-                "dayOfWeek": chosen_slot.day_of_week,
-                "startTime": chosen_slot.start_time,
-                "endTime": chosen_slot.end_time,
-                "timeRangeDisplay": f"{format_hhmm_12h(chosen_slot.start_time)} – {format_hhmm_12h(chosen_slot.end_time)}",
-                "label": chosen_slot.label,
-                "totalSpots": total_spots,
-                "isUnavailable": is_unavail,
-                "unavailabilityReason": unavail_reason,
-                "windowState": win_state,
-            },
-            "session": serialize_queue_session(sess),
-            "currentToken": current_token,
-            "nextToken": next_token,
-            "waitingCount": len(waiting),
-            "arrivedCount": arrived_count,
-            "completedCount": completed_count,
-            "bookedCount": active_capacity_used,
-            "remainingSpots": max(0, total_spots - active_capacity_used),
-            "_sortScore": (
-                1 if current_token else 0,
-                1 if win_state == "live" and not is_unavail else 0,
-                len(waiting),
-                1 if win_state == "upcoming" and not is_unavail else 0,
-            ),
-        }
+            entries.append(
+                {
+                    "key": f"{doc.id}:{b_id or 'main'}:{slot.id}",
+                    "doctorId": str(doc.id),
+                    "doctorName": doc.full_name,
+                    "specialization": doc.specialization,
+                    "avgConsultationMinutes": doc.avg_consultation_minutes or 15,
+                    "branchId": str(branch_obj.id) if branch_obj else None,
+                    "branchName": branch_obj.branch_name if branch_obj else None,
+                    "bookingDate": today.isoformat(),
+                    "todaySlotsCount": len(sorted_slots),
+                    "room": room_brief,
+                    "slot": {
+                        "id": str(slot.id),
+                        "dayOfWeek": slot.day_of_week,
+                        "startTime": slot.start_time,
+                        "endTime": slot.end_time,
+                        "timeRangeDisplay": f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}",
+                        "label": slot.label,
+                        "roomId": str(slot.room_id) if slot.room_id else None,
+                        "roomName": room_obj.room_name if room_obj else None,
+                        "roomCode": room_obj.room_code if room_obj else None,
+                        "totalSpots": total_spots,
+                        "isUnavailable": is_unavail,
+                        "unavailabilityReason": unavail_reason,
+                        "windowState": win_state,
+                    },
+                    "session": serialize_queue_session(sess),
+                    "currentToken": current_token,
+                    "nextToken": next_token,
+                    "waitingCount": len(waiting),
+                    "arrivedCount": arrived_count,
+                    "completedCount": completed_count,
+                    "bookedCount": active_capacity_used,
+                    "remainingSpots": max(0, total_spots - active_capacity_used),
+                    "_sortScore": (
+                        1 if current_token else 0,
+                        1 if win_state == "live" and not is_unavail else 0,
+                        len(waiting),
+                        1 if win_state == "upcoming" and not is_unavail else 0,
+                    ),
+                }
+            )
+        return entries
 
     active_scoped_doctors = [d for d in scoped_doctors if d.status == "active"]
     for doc in active_scoped_doctors:
@@ -424,18 +401,14 @@ def get_clinic_dashboard(
                     for s in (doc.slots or [])
                     if s.branch_id == br.id and s.day_of_week == today_dow
                 ]
-                entry = _build_live_entry(doc, br, doc_today_slots)
-                if entry is not None:
-                    live_queues.append(entry)
+                live_queues.extend(_build_live_entries(doc, br, doc_today_slots))
         else:
             doc_today_slots = [
                 s
                 for s in (doc.slots or [])
                 if s.branch_id is None and s.day_of_week == today_dow
             ]
-            entry = _build_live_entry(doc, None, doc_today_slots)
-            if entry is not None:
-                live_queues.append(entry)
+            live_queues.extend(_build_live_entries(doc, None, doc_today_slots))
 
     live_queues.sort(
         key=lambda item: (item["_sortScore"], item["doctorName"]),

@@ -1,0 +1,349 @@
+"""End-to-end backend tests for OPD rooms, room conflict validation, clinic-doctor token codes,
+and concurrent multi-OPD live queue switching.
+"""
+
+import uuid
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+
+from app.database import SessionLocal
+from app.main import app
+from app.models import ClinicDoctor, ClinicOpdRoom, ClinicRegistration, QueueBooking
+from app.security import hash_password
+from app.services import notification_service
+from app.services.patient_booking_service import VALID_DAYS, today_ist
+
+TEST_SLUG_PREFIX = "test-opd-rooms-"
+
+
+def _cleanup_test_clinics() -> None:
+    with SessionLocal() as db:
+        clinics = db.scalars(
+            select(ClinicRegistration).where(ClinicRegistration.slug.like(f"{TEST_SLUG_PREFIX}%"))
+        ).all()
+        for c in clinics:
+            db.delete(c)
+        db.commit()
+
+
+@pytest.fixture(autouse=True)
+def isolate_and_cleanup(monkeypatch):
+    # Isolate outbound messaging so tests never hit live SMTP/SMS gateways
+    monkeypatch.setattr(
+        notification_service,
+        "dispatch_template_notifications",
+        lambda *args, **kwargs: None,
+    )
+    _cleanup_test_clinics()
+    yield
+    _cleanup_test_clinics()
+
+
+def _create_logged_in_clinic(*, clinic_type: str = "individual", token_prefix: str | None = None):
+    suffix = uuid.uuid4().hex[:8]
+    phone = f"+9195{uuid.uuid4().int % 100000000:08d}"
+    email = f"opdrooms-{suffix}@example.com"
+    slug = f"{TEST_SLUG_PREFIX}{suffix}"
+    password = "TestPassword@123"
+
+    with SessionLocal() as db:
+        clinic = ClinicRegistration(
+            phone=phone,
+            email=email,
+            clinic_name=f"Sunrise Polyclinic {suffix}",
+            slug=slug,
+            token_prefix=token_prefix,
+            clinic_type=clinic_type,
+            password_hash=hash_password(password),
+            city="Bengaluru",
+            state="Karnataka",
+            country="India",
+            pincode="560038",
+            address_line_1="100 Feet Road",
+            status="active",
+        )
+        db.add(clinic)
+        db.commit()
+        clinic_id = str(clinic.id)
+
+    client = TestClient(app)
+    login_res = client.post(
+        "/api/clinic-portal/auth/login",
+        json={"identifier": phone, "password": password, "rememberMe": False},
+    )
+    assert login_res.status_code == 200, login_res.text
+    csrf = login_res.json()["csrfToken"]
+    client.headers.update({"X-CSRF-Token": csrf})
+    return client, {"id": clinic_id, "slug": slug, "phone": phone}
+
+
+def test_opd_rooms_crud_and_slot_conflict_validation():
+    client, _clinic = _create_logged_in_clinic(token_prefix="SUN")
+    today = today_ist()
+    today_dow = VALID_DAYS[today.weekday()]
+
+    # 1. Create two OPD rooms
+    r1_res = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Room 101", "roomCode": "R101", "floorOrWing": "Ground Floor"},
+    )
+    assert r1_res.status_code == 201, r1_res.text
+    r1 = r1_res.json()["room"]
+    assert r1["roomName"] == "Room 101"
+    assert r1["roomCode"] == "R101"
+    assert r1["status"] == "active"
+
+    r2_res = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Cabin B", "roomCode": "CB", "floorOrWing": "First Floor"},
+    )
+    assert r2_res.status_code == 201, r2_res.text
+    r2 = r2_res.json()["room"]
+
+    # Duplicate room name blocked (case-insensitive)
+    dup_res = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "room 101"},
+    )
+    assert dup_res.status_code == 409
+    assert dup_res.json()["code"] == "DUPLICATE_ROOM_NAME"
+
+    # Update room
+    upd_res = client.put(
+        f"/api/clinic-portal/rooms/{r2['id']}",
+        json={"roomName": "Cabin B1", "roomCode": "CB1", "floorOrWing": "1st Floor", "status": "active"},
+    )
+    assert upd_res.status_code == 200, upd_res.text
+    assert upd_res.json()["room"]["roomName"] == "Cabin B1"
+
+    # 2. Create Doctor 1 assigned to Room 101 today 09:00-13:00
+    d1_res = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Ananya Sharma",
+            "tokenPrefix": "AS",
+            "specialization": "Cardiology",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": today_dow,
+                    "startTime": "09:00",
+                    "endTime": "13:00",
+                    "roomId": r1["id"],
+                }
+            ],
+        },
+    )
+    assert d1_res.status_code == 201, d1_res.text
+    d1 = d1_res.json()["doctor"]
+    assert d1["slots"][0]["roomId"] == r1["id"]
+    assert d1["slots"][0]["roomName"] == "Room 101"
+
+    # 3. Doctor 2 attempting overlapping slot in SAME room (Room 101) -> 409 ROOM_SLOT_CONFLICT
+    conflict_res = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Rohan Mehta",
+            "tokenPrefix": "RM",
+            "specialization": "Orthopedics",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": today_dow,
+                    "startTime": "10:00",
+                    "endTime": "12:00",
+                    "roomId": r1["id"],
+                }
+            ],
+        },
+    )
+    assert conflict_res.status_code == 409, conflict_res.text
+    assert conflict_res.json()["code"] == "ROOM_SLOT_CONFLICT"
+    assert "Room 101" in conflict_res.json()["error"]
+    assert "Dr. Ananya Sharma" in conflict_res.json()["error"]
+
+    # 4. Doctor 2 with overlapping slot in DIFFERENT room (Cabin B1) -> ALLOWED!
+    d2_res = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Rohan Mehta",
+            "tokenPrefix": "RM",
+            "specialization": "Orthopedics",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": today_dow,
+                    "startTime": "10:00",
+                    "endTime": "12:00",
+                    "roomId": r2["id"],
+                }
+            ],
+        },
+    )
+    assert d2_res.status_code == 201, d2_res.text
+    d2 = d2_res.json()["doctor"]
+    assert d2["slots"][0]["roomId"] == r2["id"]
+    assert d2["slots"][0]["roomName"] == "Cabin B1"
+
+    # 5. Deactivate a room -> status changes to inactive
+    deact_res = client.patch(
+        f"/api/clinic-portal/rooms/{r2['id']}/status",
+        json={"status": "inactive"},
+    )
+    assert deact_res.status_code == 200
+    assert deact_res.json()["room"]["status"] == "inactive"
+
+
+def test_clinic_doctor_token_codes_and_multi_opd_switching():
+    client, clinic_meta = _create_logged_in_clinic(token_prefix="SUN")
+    today = today_ist()
+    today_dow = VALID_DAYS[today.weekday()]
+    tomorrow = today + timedelta(days=1)
+    tomorrow_dow = VALID_DAYS[tomorrow.weekday()]
+
+    r1 = client.post("/api/clinic-portal/rooms", json={"roomName": "Room 101", "roomCode": "R101"}).json()["room"]
+    r2 = client.post("/api/clinic-portal/rooms", json={"roomName": "Room 102", "roomCode": "R102"}).json()["room"]
+
+    # Create two doctors with same initials and no custom prefix -> must auto-derive distinct prefixes
+    d1 = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Amit Sharma",
+            "specialization": "General Medicine",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {"dayOfWeek": today_dow, "startTime": "09:00", "endTime": "13:00", "roomId": r1["id"]},
+                {"dayOfWeek": today_dow, "startTime": "16:00", "endTime": "19:00", "roomId": r1["id"]},
+                {"dayOfWeek": tomorrow_dow, "startTime": "09:00", "endTime": "12:00", "roomId": r1["id"]},
+            ],
+        },
+    ).json()["doctor"]
+
+    d2 = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Ankit Sharma",
+            "specialization": "Pediatrics",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {"dayOfWeek": today_dow, "startTime": "09:30", "endTime": "13:00", "roomId": r2["id"]},
+            ],
+        },
+    ).json()["doctor"]
+
+    assert d1["effectiveTokenPrefix"] != d2["effectiveTokenPrefix"]
+
+    d1_today_am = next(s for s in d1["slots"] if s["dayOfWeek"] == today_dow and s["startTime"] == "09:00")
+    d1_tomorrow_am = next(s for s in d1["slots"] if s["dayOfWeek"] == tomorrow_dow and s["startTime"] == "09:00")
+    d2_today_am = next(s for s in d2["slots"] if s["dayOfWeek"] == today_dow and s["startTime"] == "09:30")
+
+    # Issue walk-in tokens in both concurrent OPDs
+    t1_res = client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": d1["id"],
+            "bookingDate": today.isoformat(),
+            "slotId": d1_today_am["id"],
+            "bookingSource": "walk_in",
+            "patientName": "Patient One",
+            "patientPhone": "9876543210",
+            "markArrived": True,
+        },
+    )
+    assert t1_res.status_code == 201, t1_res.text
+    t1 = t1_res.json()["token"]
+    assert t1["tokenCode"] == f"SUN-{d1['effectiveTokenPrefix']}-01"
+    assert t1["roomName"] == "Room 101"
+
+    t2_res = client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": d2["id"],
+            "bookingDate": today.isoformat(),
+            "slotId": d2_today_am["id"],
+            "bookingSource": "walk_in",
+            "patientName": "Patient Two",
+            "patientPhone": "9876543211",
+            "markArrived": True,
+        },
+    )
+    assert t2_res.status_code == 201, t2_res.text
+    t2 = t2_res.json()["token"]
+    assert t2["tokenCode"] == f"SUN-{d2['effectiveTokenPrefix']}-01"
+    assert t2["tokenCode"] != t1["tokenCode"]
+    assert t2["roomName"] == "Room 102"
+
+    # Put Patient One IN consultation in Room 101
+    in_res = client.post(
+        f"/api/clinic-portal/queue/tokens/{t1['id']}/action",
+        json={"action": "start_consultation"},
+    )
+    assert in_res.status_code == 200
+
+    # Active OPDs endpoint must return ALL 3 today slots (2 for d1, 1 for d2) with room & live token data
+    active_res = client.get(f"/api/clinic-portal/queue/active-opds?date={today.isoformat()}")
+    assert active_res.status_code == 200, active_res.text
+    opds = active_res.json()["opds"]
+    assert len(opds) == 3
+    opd_by_slot = {o["slotId"]: o for o in opds}
+    assert opd_by_slot[d1_today_am["id"]]["roomName"] == "Room 101"
+    assert opd_by_slot[d1_today_am["id"]]["currentToken"]["tokenCode"] == t1["tokenCode"]
+    assert opd_by_slot[d2_today_am["id"]]["roomName"] == "Room 102"
+    assert opd_by_slot[d2_today_am["id"]]["nextToken"]["tokenCode"] == t2["tokenCode"]
+
+    # Clinic Dashboard liveQueues must also return ALL 3 today slots (not just 1 per doctor!)
+    dash_res = client.get("/api/clinic-portal/dashboard")
+    assert dash_res.status_code == 200, dash_res.text
+    live_queues = dash_res.json()["liveQueues"]
+    assert len(live_queues) == 3
+    lq_by_slot = {q["slot"]["id"]: q for q in live_queues}
+    assert lq_by_slot[d1_today_am["id"]]["room"]["roomName"] == "Room 101"
+    assert lq_by_slot[d2_today_am["id"]]["room"]["roomName"] == "Room 102"
+
+    # Reschedule t2 to tomorrow for d1? (Reschedule stays on same doctor -> let's test d1 second token)
+    t3_res = client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": d1["id"],
+            "bookingDate": today.isoformat(),
+            "slotId": d1_today_am["id"],
+            "bookingSource": "phone",
+            "patientName": "Patient Three",
+            "patientPhone": "9876543212",
+            "markArrived": False,
+        },
+    )
+    assert t3_res.status_code == 201
+    t3 = t3_res.json()["token"]
+    assert t3["tokenCode"] == f"SUN-{d1['effectiveTokenPrefix']}-02"
+
+    resched_res = client.post(
+        f"/api/clinic-portal/queue/tokens/{t3['id']}/reschedule",
+        json={
+            "bookingDate": tomorrow.isoformat(),
+            "slotId": d1_tomorrow_am["id"],
+            "reason": "Patient requested tomorrow",
+        },
+    )
+    assert resched_res.status_code == 200, resched_res.text
+    moved = resched_res.json()["token"]
+    assert moved["tokenCode"] == f"SUN-{d1['effectiveTokenPrefix']}-01"
+    assert moved["roomName"] == "Room 101"
+
+    # Public availability API returns room info on slots
+    pub_avail = client.get(
+        f"/api/patient/public/{clinic_meta['slug']}/doctors/{d1['id']}/availability"
+    )
+    assert pub_avail.status_code == 200, pub_avail.text
+    today_day = next(d for d in pub_avail.json()["days"] if d["date"] == today.isoformat())
+    am_slot = next(s for s in today_day["slots"] if s["id"] == d1_today_am["id"])
+    assert am_slot["roomId"] == r1["id"]
+    assert am_slot["roomName"] == "Room 101"

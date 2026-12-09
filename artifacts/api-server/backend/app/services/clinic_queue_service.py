@@ -11,6 +11,7 @@ from app.models import (
     ClinicDoctorBranchMapping,
     ClinicDoctorSlot,
     ClinicDoctorUnavailability,
+    ClinicOpdRoom,
     ClinicRegistration,
     PatientAccount,
     QueueBooking,
@@ -35,8 +36,10 @@ from app.services.patient_booking_service import (
     compute_slot_capacity,
     compute_tentative_and_arrival_times,
     format_hhmm_12h,
+    now_ist_hhmm,
     today_ist,
 )
+from app.services.token_code_service import generate_token_code
 
 logger = logging.getLogger("digiq.clinic_queue")
 
@@ -97,7 +100,7 @@ def _parse_date(raw: str | None) -> date:
 
 def _doctor_eager_options():
     return (
-        selectinload(ClinicDoctor.slots),
+        selectinload(ClinicDoctor.slots).joinedload(ClinicDoctorSlot.room),
         selectinload(ClinicDoctor.unavailabilities),
         selectinload(ClinicDoctor.branch_mappings).joinedload(ClinicDoctorBranchMapping.branch),
         joinedload(ClinicDoctor.branch),
@@ -225,10 +228,24 @@ def _fetch_queue_session(
     return db.scalar(stmt)
 
 
+def _serialize_room_brief(room: ClinicOpdRoom | None) -> dict | None:
+    if room is None:
+        return None
+    return {
+        "id": str(room.id),
+        "roomName": room.room_name,
+        "roomCode": room.room_code,
+        "floorOrWing": room.floor_or_wing,
+        "status": room.status,
+    }
+
+
 def serialize_queue_session(session: QueueSession | None) -> dict:
     if session is None:
         return {
             "id": None,
+            "roomId": None,
+            "roomName": None,
             "status": "active",
             "statusReason": None,
             "pausedAt": None,
@@ -237,8 +254,11 @@ def serialize_queue_session(session: QueueSession | None) -> dict:
             "endedAt": None,
             "updatedAt": None,
         }
+    room = getattr(session, "room", None)
     return {
         "id": str(session.id),
+        "roomId": str(session.room_id) if session.room_id else None,
+        "roomName": room.room_name if room else None,
         "status": session.status,
         "statusReason": session.status_reason,
         "pausedAt": _iso(session.paused_at),
@@ -256,6 +276,8 @@ def serialize_clinic_queue_token(
 ) -> dict:
     tentative_12h = format_hhmm_12h(booking.tentative_time)
     arrival_12h = format_hhmm_12h(booking.recommended_arrival_time)
+    room_obj = getattr(booking, "room", None)
+    resolved_room_name = booking.room_name or (room_obj.room_name if room_obj else None)
     return {
         "id": str(booking.id),
         "tokenNumber": booking.token_number,
@@ -267,6 +289,9 @@ def serialize_clinic_queue_token(
         "slotStartTime": booking.slot_start_time,
         "slotEndTime": booking.slot_end_time,
         "slotLabel": booking.slot_label,
+        "roomId": str(booking.room_id) if booking.room_id else (str(room_obj.id) if room_obj else None),
+        "roomName": resolved_room_name,
+        "roomCode": room_obj.room_code if room_obj else None,
         "bookingSource": booking.booking_source,
         "bookingSourceLabel": BOOKING_SOURCE_LABELS.get(booking.booking_source, booking.booking_source),
         "patientName": booking.patient_name,
@@ -456,6 +481,10 @@ def get_clinic_slot_queue(
                 "startTime": s.start_time,
                 "endTime": s.end_time,
                 "label": s.label,
+                "roomId": str(s.room_id) if s.room_id else None,
+                "roomName": s.room.room_name if s.room else None,
+                "roomCode": s.room.room_code if s.room else None,
+                "room": _serialize_room_brief(s.room),
                 "totalSpots": total_spots,
                 "bookedCount": len(active_b),
                 "waitingCount": len(waiting_b),
@@ -731,7 +760,13 @@ def create_manual_queue_token(
 
     now = utcnow()
     next_token_number = max((b.token_number for b in existing_bookings), default=0) + 1
-    token_code = f"T-{next_token_number:02d}"
+    token_code = generate_token_code(
+        db,
+        clinic=clinic,
+        branch=_branch,
+        doctor=doctor,
+        token_number=next_token_number,
+    )
     next_queue_position = max((b.queue_position for b in active_bookings), default=0) + 1
     tentative_time, recommended_arrival_time = compute_tentative_and_arrival_times(
         slot.start_time, next_queue_position, avg_mins
@@ -743,6 +778,8 @@ def create_manual_queue_token(
         branch_id=scope_branch_id,
         doctor_id=doctor.id,
         slot_id=slot.id,
+        room_id=slot.room_id,
+        room_name=slot.room.room_name if slot.room else None,
         patient_id=None,
         booking_date=target_date,
         slot_start_time=slot.start_time,
@@ -1409,14 +1446,23 @@ def reschedule_queue_token(
         if b.id != booking.id
     ]
 
+    branch_obj = db.get(ClinicBranch, scope_branch_id) if scope_branch_id else None
     next_token_number = max((b.token_number for b in target_bookings), default=0) + 1
-    new_token_code = f"T-{next_token_number:02d}"
+    new_token_code = generate_token_code(
+        db,
+        clinic=clinic,
+        branch=branch_obj,
+        doctor=doctor,
+        token_number=next_token_number,
+    )
     next_queue_position = max((b.queue_position for b in active_target_bookings), default=0) + 1
     tentative_time, recommended_arrival_time = compute_tentative_and_arrival_times(
         slot.start_time, next_queue_position, avg_mins
     )
 
     booking.slot_id = slot.id
+    booking.room_id = slot.room_id
+    booking.room_name = slot.room.room_name if slot.room else None
     booking.booking_date = target_date
     booking.slot_start_time = slot.start_time
     booking.slot_end_time = slot.end_time
@@ -1602,6 +1648,7 @@ def update_queue_session_status(
             branch_id=scope_branch_id,
             doctor_id=doctor.id,
             slot_id=slot.id,
+            room_id=slot.room_id,
             queue_date=target_date,
             slot_start_time=slot.start_time,
             slot_end_time=slot.end_time,
@@ -1610,6 +1657,8 @@ def update_queue_session_status(
         )
         db.add(session)
         db.flush()
+    elif slot.room_id is not None and session.room_id != slot.room_id:
+        session.room_id = slot.room_id
 
     if session.status == "ended" and action != "end":
         raise ClinicQueueError(
@@ -1699,4 +1748,264 @@ def update_queue_session_status(
     return {
         "session": serialize_queue_session(session),
         "message": message,
+    }
+
+
+def _slot_window_state_for_date(
+    start_time: str,
+    end_time: str,
+    *,
+    target_date: date,
+    today: date,
+    current_hhmm: str,
+) -> str:
+    if target_date > today:
+        return "upcoming"
+    if target_date < today:
+        return "ended"
+    if current_hhmm < start_time:
+        return "upcoming"
+    if current_hhmm <= end_time:
+        return "live"
+    return "ended"
+
+
+def list_clinic_active_opds(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    scoped_branch: ClinicBranch | None,
+    date_raw: str | None = None,
+    branch_id_raw: str | None = None,
+) -> dict:
+    """Return every scheduled OPD slot for the given date across all active doctors in scope.
+
+    Used by Queue Management's persistent one-click Active OPDs switcher so staff can
+    switch between concurrent OPDs across rooms without re-picking dropdowns.
+    """
+    target_date = _parse_date(date_raw)
+    target_dow = VALID_DAYS[target_date.weekday()]
+    today = today_ist()
+    current_hhmm = now_ist_hhmm()
+    is_group = clinic.clinic_type == "group"
+
+    all_branches = list(
+        db.scalars(
+            select(ClinicBranch)
+            .where(ClinicBranch.clinic_id == clinic.id)
+            .order_by(ClinicBranch.is_primary.desc(), ClinicBranch.branch_name.asc())
+        ).all()
+    )
+    branches_by_id = {b.id: b for b in all_branches}
+
+    filter_branch: ClinicBranch | None = None
+    if scoped_branch is not None:
+        filter_branch = scoped_branch
+    elif is_group and branch_id_raw and branch_id_raw.strip() and branch_id_raw.strip().lower() != "all":
+        b_uuid = _parse_uuid(branch_id_raw, "branch")
+        filter_branch = branches_by_id.get(b_uuid)
+        if filter_branch is None:
+            raise ClinicQueueError("Selected clinic branch was not found.", code="BRANCH_NOT_FOUND", status_code=404)
+
+    all_doctors = list(
+        db.scalars(
+            select(ClinicDoctor)
+            .options(*_doctor_eager_options())
+            .where(
+                ClinicDoctor.clinic_id == clinic.id,
+                ClinicDoctor.status == "active",
+            )
+            .order_by(ClinicDoctor.full_name.asc())
+        )
+        .unique()
+        .all()
+    )
+
+    date_bookings = list(
+        db.scalars(
+            select(QueueBooking)
+            .options(joinedload(QueueBooking.room))
+            .where(
+                QueueBooking.clinic_id == clinic.id,
+                QueueBooking.booking_date == target_date,
+            )
+            .order_by(QueueBooking.queue_position.asc(), QueueBooking.token_number.asc())
+        ).all()
+    )
+    date_sessions = list(
+        db.scalars(
+            select(QueueSession)
+            .options(joinedload(QueueSession.room))
+            .where(
+                QueueSession.clinic_id == clinic.id,
+                QueueSession.queue_date == target_date,
+            )
+        ).all()
+    )
+
+    bookings_by_key: dict[tuple[uuid.UUID, uuid.UUID | None, str, str], list[QueueBooking]] = {}
+    for b in date_bookings:
+        bookings_by_key.setdefault(
+            (b.doctor_id, b.branch_id, b.slot_start_time, b.slot_end_time), []
+        ).append(b)
+
+    sessions_by_key: dict[tuple[uuid.UUID, uuid.UUID | None, str, str], QueueSession] = {
+        (qs.doctor_id, qs.branch_id, qs.slot_start_time, qs.slot_end_time): qs
+        for qs in date_sessions
+    }
+
+    opds: list[dict] = []
+
+    def _append_slot_opd(doc: ClinicDoctor, branch_obj: ClinicBranch | None, slot: ClinicDoctorSlot) -> None:
+        b_id = branch_obj.id if branch_obj is not None else None
+        slot_bookings = bookings_by_key.get((doc.id, b_id, slot.start_time, slot.end_time), [])
+        sess = sessions_by_key.get((doc.id, b_id, slot.start_time, slot.end_time))
+        sess_status = sess.status if sess else "active"
+
+        # Check unavailability
+        is_unavail = False
+        unavail_reason: str | None = None
+        for u in doc.unavailabilities or []:
+            if u.unavailable_date != target_date:
+                continue
+            if b_id is not None:
+                if u.branch_id is not None and u.branch_id != b_id:
+                    continue
+            elif u.branch_id is not None:
+                continue
+            if u.is_full_day or u.slot_id == slot.id or (
+                u.slot_start_time == slot.start_time and u.slot_end_time == slot.end_time
+            ):
+                is_unavail = True
+                unavail_reason = u.reason
+                break
+
+        avg_mins = (
+            doc.avg_consultation_minutes
+            if (doc.avg_consultation_minutes and doc.avg_consultation_minutes > 0)
+            else 15
+        )
+        total_spots = compute_slot_capacity(slot.start_time, slot.end_time, avg_mins)
+        in_consult = [b for b in slot_bookings if b.status == "in_consultation"]
+        waiting = sorted(
+            [b for b in slot_bookings if b.status in WAITING_STATUSES],
+            key=lambda b: (b.queue_position, b.token_number),
+        )
+        active_used = sum(1 for b in slot_bookings if b.status not in ACTIVE_CAPACITY_EXCLUDED_STATUSES)
+        arrived_count = sum(1 for b in waiting if b.status == "checked_in")
+        completed_count = sum(1 for b in slot_bookings if b.status == "completed")
+        win_state = _slot_window_state_for_date(
+            slot.start_time,
+            slot.end_time,
+            target_date=target_date,
+            today=today,
+            current_hhmm=current_hhmm,
+        )
+        cur = in_consult[0] if in_consult else None
+        nxt = waiting[0] if waiting else None
+        room_obj = slot.room or (sess.room if sess else None)
+
+        opds.append(
+            {
+                "key": f"{doc.id}:{b_id or 'main'}:{slot.id}",
+                "doctorId": str(doc.id),
+                "doctorName": doc.full_name,
+                "specialization": doc.specialization,
+                "branchId": str(b_id) if b_id else None,
+                "branchName": branch_obj.branch_name if branch_obj else None,
+                "bookingDate": target_date.isoformat(),
+                "slotId": str(slot.id),
+                "startTime": slot.start_time,
+                "endTime": slot.end_time,
+                "timeRangeDisplay": f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}",
+                "label": slot.label,
+                "windowState": win_state,
+                "room": _serialize_room_brief(room_obj),
+                "roomId": str(room_obj.id) if room_obj else None,
+                "roomName": room_obj.room_name if room_obj else None,
+                "roomCode": room_obj.room_code if room_obj else None,
+                "sessionStatus": sess_status,
+                "sessionStatusReason": sess.status_reason if sess else None,
+                "isUnavailable": is_unavail,
+                "unavailabilityReason": unavail_reason,
+                "currentToken": {
+                    "id": str(cur.id),
+                    "tokenCode": cur.token_code,
+                    "patientName": cur.patient_name,
+                }
+                if cur
+                else None,
+                "nextToken": {
+                    "id": str(nxt.id),
+                    "tokenCode": nxt.token_code,
+                    "patientName": nxt.patient_name,
+                    "status": nxt.status,
+                }
+                if nxt
+                else None,
+                "waitingCount": len(waiting),
+                "arrivedCount": arrived_count,
+                "completedCount": completed_count,
+                "bookedCount": active_used,
+                "totalSpots": total_spots,
+                "_sortScore": (
+                    1 if cur else 0,
+                    1 if (win_state == "live" and not is_unavail and sess_status != "ended") else 0,
+                    1 if len(waiting) > 0 else 0,
+                    1 if (win_state == "upcoming" and not is_unavail) else 0,
+                ),
+            }
+        )
+
+    for doc in all_doctors:
+        if is_group:
+            if filter_branch is not None:
+                mapped_ids = {m.branch_id for m in (doc.branch_mappings or [])}
+                if filter_branch.id not in mapped_ids and doc.branch_id != filter_branch.id:
+                    continue
+                target_branches = [filter_branch]
+            else:
+                mapped_ids = {m.branch_id for m in (doc.branch_mappings or [])}
+                if doc.branch_id:
+                    mapped_ids.add(doc.branch_id)
+                target_branches = [
+                    branches_by_id[bid]
+                    for bid in mapped_ids
+                    if bid in branches_by_id and branches_by_id[bid].status == "active"
+                ]
+                target_branches.sort(key=lambda b: (not b.is_primary, b.branch_name))
+            for br in target_branches:
+                day_slots = sorted(
+                    [s for s in (doc.slots or []) if s.branch_id == br.id and s.day_of_week == target_dow],
+                    key=lambda s: (s.start_time, s.display_order),
+                )
+                for slot in day_slots:
+                    _append_slot_opd(doc, br, slot)
+        else:
+            day_slots = sorted(
+                [s for s in (doc.slots or []) if s.branch_id is None and s.day_of_week == target_dow],
+                key=lambda s: (s.start_time, s.display_order),
+            )
+            for slot in day_slots:
+                _append_slot_opd(doc, None, slot)
+
+    opds.sort(
+        key=lambda item: (
+            -item["_sortScore"][0],
+            -item["_sortScore"][1],
+            -item["_sortScore"][2],
+            -item["_sortScore"][3],
+            item["startTime"],
+            (item["roomName"] or "ZZZ").lower(),
+            item["doctorName"].lower(),
+        )
+    )
+    for item in opds:
+        item.pop("_sortScore", None)
+
+    return {
+        "date": target_date.isoformat(),
+        "dayOfWeek": target_dow,
+        "currentTimeIst": current_hhmm,
+        "opds": opds,
     }

@@ -283,7 +283,8 @@ def test_reschedule_end_to_end_notifications_and_metadata(superadmin_client, mon
         )
         assert create_res.status_code == 201, create_res.text
         orig_token = create_res.json()["token"]
-        assert orig_token["tokenCode"] == "T-01"
+        assert orig_token["tokenCode"].endswith("-01")
+        assert len(orig_token["tokenCode"].split("-")) == 3
         assert orig_token["isRescheduled"] is False
 
         # Clear any booking confirmation notifications captured above
@@ -307,7 +308,7 @@ def test_reschedule_end_to_end_notifications_and_metadata(superadmin_client, mon
         assert moved["slotId"] == meta["slot_tomorrow_am_id"]
         assert moved["slotStartTime"] == "10:00"
         assert moved["slotEndTime"] == "11:00"
-        assert moved["tokenCode"] == "T-01"
+        assert moved["tokenCode"] == orig_token["tokenCode"]
         assert moved["queuePosition"] == 1
         assert moved["tentativeTime"] == "10:00"
         assert moved["status"] == "booked"
@@ -316,7 +317,7 @@ def test_reschedule_end_to_end_notifications_and_metadata(superadmin_client, mon
         assert moved["rescheduledAt"] is not None
         assert moved["rescheduleReason"] == "Doctor conference in morning"
         assert meta["today"] in (moved["previousScheduleSummary"] or "")
-        assert body["previousTokenCode"] == "T-01"
+        assert body["previousTokenCode"] == orig_token["tokenCode"]
         assert body["previousDate"] == meta["today"]
 
         # 3. Verify old slot is now empty and new slot contains the rescheduled token
@@ -338,14 +339,14 @@ def test_reschedule_end_to_end_notifications_and_metadata(superadmin_client, mon
         assert sent_emails[0]["template_key"] == "appointment_rescheduled"
         assert sent_emails[0]["to_email"] == patient_email
         assert sent_emails[0]["variables"]["booking_date"] == meta["tomorrow"]
-        assert sent_emails[0]["variables"]["token_code"] == "T-01"
+        assert sent_emails[0]["variables"]["token_code"] == moved["tokenCode"]
         assert sent_emails[0]["variables"]["tentative_time"] == "10:00 AM"
 
         assert len(sent_sms) == 1
         assert sent_sms[0]["template_key"] == "appointment_rescheduled"
         assert sent_sms[0]["to_phone"] == patient_phone
         assert sent_sms[0]["variables"]["booking_date"] == meta["tomorrow"]
-        assert sent_sms[0]["variables"]["token_code"] == "T-01"
+        assert sent_sms[0]["variables"]["token_code"] == moved["tokenCode"]
 
         with SessionLocal() as db:
             logs = db.scalars(
@@ -532,7 +533,8 @@ def test_reschedule_validations_and_overbook_override(monkeypatch):
         )
         assert overbook_res.status_code == 200, overbook_res.text
         moved_a = overbook_res.json()["token"]
-        assert moved_a["tokenCode"] == "T-02"
+        assert moved_a["tokenCode"].endswith("-02")
+        assert len(moved_a["tokenCode"].split("-")) == 3
         assert moved_a["isOverbooked"] is True
         assert moved_a["isRescheduled"] is True
         assert moved_a["status"] == "booked"

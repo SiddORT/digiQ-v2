@@ -8,6 +8,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  DoorOpen,
   Footprints,
   ListOrdered,
   Loader2,
@@ -52,6 +53,7 @@ import { useToast } from '@/hooks/use-toast';
 import {
   clinicApi,
   ClinicApiError,
+  type ActiveOpdItem,
   type ClinicBranch,
   type ClinicDoctor,
   type ClinicMeResponse,
@@ -272,6 +274,39 @@ export function ClinicQueueWorkspace({
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [actioningTokenId, setActioningTokenId] = useState<string | null>(null);
+
+  // Concurrent Active OPDs switcher state (Clinic Portal mode)
+  const showActiveOpdsBar = queueApi === clinicApi;
+  const [activeOpds, setActiveOpds] = useState<ActiveOpdItem[]>([]);
+  const [loadingActiveOpds, setLoadingActiveOpds] = useState(false);
+
+  const loadActiveOpds = useCallback(async () => {
+    if (!showActiveOpdsBar) return;
+    setLoadingActiveOpds(true);
+    try {
+      const res = await clinicApi.listActiveOpds({
+        date: selectedDate,
+        branchId: isGroup ? (lockedBranchId || null) : null,
+      });
+      setActiveOpds(res.opds || []);
+    } catch {
+      // Non-fatal: keep previous switcher state
+    } finally {
+      setLoadingActiveOpds(false);
+    }
+  }, [showActiveOpdsBar, selectedDate, isGroup, lockedBranchId]);
+
+  useEffect(() => {
+    loadActiveOpds();
+  }, [loadActiveOpds]);
+
+  function handleSelectActiveOpd(opd: ActiveOpdItem) {
+    if (!lockedBranchId && isGroup && opd.branchId && opd.branchId !== selectedBranchId) {
+      setSelectedBranchId(opd.branchId);
+    }
+    setSelectedDoctorId(opd.doctorId);
+    setSelectedSlotId(opd.slotId);
+  }
 
   // Manual token modal state
   const [manualModalOpen, setManualModalOpen] = useState(false);
@@ -688,6 +723,102 @@ export function ClinicQueueWorkspace({
 
   return (
     <div className="space-y-5" data-testid="clinic-queue-workspace">
+      {/* Persistent One-Click Active OPDs Switcher Bar */}
+      {showActiveOpdsBar && activeOpds.length > 0 && (
+        <div
+          className="portal-glass-panel rounded-2xl border border-[#DCE6F7] bg-white/85 px-4 py-3 shadow-xs backdrop-blur-md"
+          data-testid="active-opds-switcher-bar"
+        >
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#172C83]">
+                Active OPDs on {formatIsoDateShort(selectedDate)} ({activeOpds.length})
+              </span>
+              <span className="hidden text-[11px] text-[#718096] sm:inline">
+                — click any room or doctor to switch instantly
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                loadActiveOpds();
+                loadQueue({ silent: true });
+              }}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#315CEB] hover:bg-[#EAF3FF]"
+              data-testid="button-refresh-active-opds"
+            >
+              <RefreshCw className={cn('h-3 w-3', loadingActiveOpds && 'animate-spin')} />
+              Sync OPDs
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {activeOpds.map((opd) => {
+              const isSelected =
+                opd.doctorId === selectedDoctorId &&
+                opd.slotId === (queueData?.selectedSlot?.id || selectedSlotId) &&
+                (!isGroup || !opd.branchId || opd.branchId === selectedBranchId);
+              const statusDot =
+                opd.isUnavailable || opd.sessionStatus === 'stopped' || opd.sessionStatus === 'ended'
+                  ? 'bg-rose-500'
+                  : opd.sessionStatus === 'paused'
+                    ? 'bg-amber-500'
+                    : opd.currentToken
+                      ? 'bg-indigo-600'
+                      : 'bg-emerald-500';
+              return (
+                <button
+                  key={opd.key}
+                  type="button"
+                  onClick={() => handleSelectActiveOpd(opd)}
+                  className={cn(
+                    'flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-all',
+                    isSelected
+                      ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-sm ring-1 ring-[#315CEB]/25'
+                      : 'border-[#E2EAF7] bg-[#F8FAFE] text-[#4A5975] hover:border-[#B6CBF0] hover:bg-white',
+                  )}
+                  data-testid={`active-opd-pill-${opd.slotId}`}
+                >
+                  <span className={cn('h-2 w-2 shrink-0 rounded-full', statusDot)} />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {opd.roomName && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-0.5 text-[10px] font-extrabold text-[#172C83] ring-1 ring-[#D4E2F8]">
+                          <DoorOpen className="h-2.5 w-2.5 text-[#315CEB]" />
+                          {opd.roomName}
+                        </span>
+                      )}
+                      <span className="max-w-[140px] truncate font-bold text-[#172B4D]">
+                        {opd.doctorName}
+                      </span>
+                      {opd.currentToken && (
+                        <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-indigo-800">
+                          In: {opd.currentToken.tokenCode}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#5F6F86]">
+                      <span>{opd.timeRangeDisplay}</span>
+                      <span>·</span>
+                      <span>
+                        {opd.waitingCount} waiting
+                        {opd.arrivedCount > 0 ? ` (${opd.arrivedCount} arrived)` : ''}
+                      </span>
+                      {isGroup && opd.branchName && (
+                        <>
+                          <span>·</span>
+                          <span className="font-semibold text-[#315CEB]">{opd.branchName}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Filter & Selector Panel */}
       <Panel
         title="Live Queue Management"
@@ -884,9 +1015,17 @@ export function ClinicQueueWorkspace({
                   >
                     <span className={cn('h-2 w-2 shrink-0 rounded-full', dotColor)} />
                     <div>
-                      <div className="font-bold">
-                        {formatSlotRange(slot.startTime, slot.endTime)}
-                        {slot.label ? ` · ${slot.label}` : ''}
+                      <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                        <span>
+                          {formatSlotRange(slot.startTime, slot.endTime)}
+                          {slot.label ? ` · ${slot.label}` : ''}
+                        </span>
+                        {slot.roomName && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-extrabold text-[#172C83] ring-1 ring-[#D4E2F8]">
+                            <DoorOpen className="h-2.5 w-2.5 text-[#315CEB]" />
+                            {slot.roomName}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[10.5px] opacity-80">
                         {slot.bookedCount}/{slot.totalSpots} spots · {slot.waitingCount} waiting

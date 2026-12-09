@@ -92,6 +92,7 @@ function toEditableSlots(slots: DoctorSlot[]): EditableSlot[] {
     startTime: s.startTime,
     endTime: s.endTime,
     label: s.label ?? null,
+    roomId: s.roomId ?? null,
   }));
 }
 
@@ -1511,7 +1512,9 @@ export default function DoctorPortalPage() {
                                         : 'border-[#DCE6F7] bg-white text-[#4A5975]'
                                     }`}
                                   >
-                                    {s.startTime}–{s.endTime} {s.label ? `(${s.label})` : ''}
+                                    {s.startTime}–{s.endTime}
+                                    {s.roomName ? ` · ${s.roomName}` : ''}
+                                    {s.label ? ` (${s.label})` : ''}
                                   </button>
                                 );
                               })}

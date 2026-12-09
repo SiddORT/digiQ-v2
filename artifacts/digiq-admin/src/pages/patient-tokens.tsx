@@ -855,6 +855,11 @@ export default function PatientTokensPage() {
                           spotlightBooking.slotEndTime,
                         )}
                       </div>
+                      {spotlightBooking.roomName && (
+                        <div className="mt-1 inline-flex items-center rounded-md bg-[#EAF3FF] px-2 py-0.5 text-[10.5px] font-bold text-[#172C83]">
+                          OPD Room: {spotlightBooking.roomName}
+                        </div>
+                      )}
                     </div>
 
                     <div className="rounded-xl border border-[#D4E6FA] bg-[#EFF6FF] p-3">
@@ -1192,6 +1197,11 @@ export default function PatientTokensPage() {
                           <div className="text-[11px] text-[#5F6F86]">
                             {formatSlotRange(b.slotStartTime, b.slotEndTime)}
                           </div>
+                          {b.roomName && (
+                            <div className="mt-1 inline-flex items-center rounded-md bg-[#EAF3FF] px-2 py-0.5 text-[10.5px] font-bold text-[#172C83]">
+                              {b.roomName}
+                            </div>
+                          )}
                         </div>
 
                         <div>

@@ -705,9 +705,17 @@ export default function PublicDoctorPage() {
                                 <div className="text-sm font-extrabold text-[#172B4D]">
                                   {formatSlotRange(slot.startTime, slot.endTime)}
                                 </div>
-                                {slot.label && (
-                                  <div className="mt-0.5 text-[11px] font-semibold text-[#5F6F86]">
-                                    {slot.label}
+                                {(slot.roomName || slot.label) && (
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[#5F6F86]">
+                                    {slot.roomName && (
+                                      <span
+                                        className="inline-flex items-center rounded-md bg-[#EAF3FF] px-1.5 py-0.5 text-[10.5px] font-bold text-[#172C83]"
+                                        data-testid={`slot-room-${slot.id}`}
+                                      >
+                                        {slot.roomName}
+                                      </span>
+                                    )}
+                                    {slot.label && <span>{slot.label}</span>}
                                   </div>
                                 )}
                               </div>

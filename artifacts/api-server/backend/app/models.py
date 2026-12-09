@@ -346,6 +346,7 @@ class ClinicRegistration(Base):
     email: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True, index=True)
     clinic_name: Mapped[str] = mapped_column(String(180), nullable=False)
     slug: Mapped[str] = mapped_column(String(160), unique=True, nullable=False, index=True)
+    token_prefix: Mapped[str | None] = mapped_column(String(12), nullable=True)
     clinic_type: Mapped[str] = mapped_column(String(24), nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     pincode: Mapped[str | None] = mapped_column(String(12), nullable=True)
@@ -384,6 +385,9 @@ class ClinicRegistration(Base):
     )
     doctors: Mapped[list["ClinicDoctor"]] = relationship(
         "ClinicDoctor", back_populates="clinic", cascade="all, delete-orphan"
+    )
+    opd_rooms: Mapped[list["ClinicOpdRoom"]] = relationship(
+        "ClinicOpdRoom", back_populates="clinic", cascade="all, delete-orphan"
     )
 
 
@@ -484,6 +488,7 @@ class ClinicBranch(Base):
     )
     branch_name: Mapped[str] = mapped_column(String(160), nullable=False)
     branch_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    token_prefix: Mapped[str | None] = mapped_column(String(12), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(24), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     pincode: Mapped[str] = mapped_column(String(12), nullable=False)
@@ -522,6 +527,47 @@ class ClinicBranch(Base):
     sessions: Mapped[list["ClinicSession"]] = relationship(
         "ClinicSession", back_populates="branch", cascade="all, delete-orphan"
     )
+    opd_rooms: Mapped[list["ClinicOpdRoom"]] = relationship(
+        "ClinicOpdRoom", back_populates="branch", cascade="all, delete-orphan"
+    )
+
+
+class ClinicOpdRoom(Base):
+    __tablename__ = "clinic_opd_rooms"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'inactive')", name="ck_clinic_opd_rooms_status"),
+        Index("ix_clinic_opd_rooms_clinic_status", "clinic_id", "status"),
+        Index("ix_clinic_opd_rooms_clinic_branch_status", "clinic_id", "branch_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    room_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    room_code: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    floor_or_wing: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    notes: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active", index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration", back_populates="opd_rooms")
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch", back_populates="opd_rooms")
+    slots: Mapped[list["ClinicDoctorSlot"]] = relationship("ClinicDoctorSlot", back_populates="room")
 
 
 class DoctorSpecialization(Base):
@@ -707,6 +753,7 @@ class ClinicDoctor(Base):
     invited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     invite_responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    token_prefix: Mapped[str | None] = mapped_column(String(12), nullable=True)
     specialization: Mapped[str] = mapped_column(String(120), nullable=False)
     qualification: Mapped[str | None] = mapped_column(String(160), nullable=True)
     registration_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
@@ -818,6 +865,9 @@ class ClinicDoctorSlot(Base):
     branch_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="CASCADE"), nullable=True, index=True
     )
+    room_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_opd_rooms.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     day_of_week: Mapped[str] = mapped_column(String(10), nullable=False)
     start_time: Mapped[str] = mapped_column(String(10), nullable=False)
     end_time: Mapped[str] = mapped_column(String(10), nullable=False)
@@ -836,6 +886,7 @@ class ClinicDoctorSlot(Base):
 
     doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor", back_populates="slots")
     branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")
+    room: Mapped["ClinicOpdRoom | None"] = relationship("ClinicOpdRoom", back_populates="slots")
     unavailabilities: Mapped[list["ClinicDoctorUnavailability"]] = relationship(
         "ClinicDoctorUnavailability", back_populates="slot", cascade="all, delete-orphan"
     )
@@ -1084,6 +1135,10 @@ class QueueBooking(Base):
     slot_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("clinic_doctor_slots.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    room_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_opd_rooms.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    room_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
     patient_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("patient_accounts.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -1142,6 +1197,7 @@ class QueueBooking(Base):
     branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")
     doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor")
     slot: Mapped["ClinicDoctorSlot | None"] = relationship("ClinicDoctorSlot")
+    room: Mapped["ClinicOpdRoom | None"] = relationship("ClinicOpdRoom")
     patient: Mapped["PatientAccount | None"] = relationship("PatientAccount", back_populates="bookings")
 
 
@@ -1192,6 +1248,9 @@ class QueueSession(Base):
     slot_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("clinic_doctor_slots.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    room_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_opd_rooms.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     queue_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     slot_start_time: Mapped[str] = mapped_column(String(10), nullable=False)
     slot_end_time: Mapped[str] = mapped_column(String(10), nullable=False)
@@ -1219,6 +1278,7 @@ class QueueSession(Base):
     branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")
     doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor")
     slot: Mapped["ClinicDoctorSlot | None"] = relationship("ClinicDoctorSlot")
+    room: Mapped["ClinicOpdRoom | None"] = relationship("ClinicOpdRoom")
 
 
 class InAppNotification(Base):

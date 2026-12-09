@@ -18,6 +18,7 @@ from app.models import (
     ClinicDoctorBranchMapping,
     ClinicDoctorSlot,
     ClinicDoctorUnavailability,
+    ClinicOpdRoom,
     ClinicRegistration,
     ClinicSession,
     utcnow,
@@ -66,6 +67,11 @@ from app.services.notification_service import (
     notify_super_admin_branch_added,
     notify_super_admin_doctor_added,
 )
+from app.services.token_code_service import (
+    derive_clinic_token_prefix,
+    normalize_token_prefix,
+    resolve_clinic_doctor_prefixes,
+)
 
 logger = logging.getLogger("digiq.clinic_portal")
 
@@ -113,6 +119,7 @@ class DoctorSlotInput(BaseModel):
     startTime: str = Field(..., min_length=5, max_length=10)
     endTime: str = Field(..., min_length=5, max_length=10)
     label: str | None = Field(default=None, max_length=80)
+    roomId: str | None = Field(default=None, max_length=64)
 
 
 class DoctorBranchMappingInput(BaseModel):
@@ -126,6 +133,7 @@ class DoctorBranchMappingInput(BaseModel):
 
 class DoctorInput(BaseModel):
     fullName: str = Field(..., min_length=2, max_length=160)
+    tokenPrefix: str | None = Field(default=None, max_length=12)
     specialization: str = Field(..., min_length=2, max_length=120)
     qualification: str | None = Field(default=None, max_length=160)
     registrationNumber: str | None = Field(default=None, max_length=80)
@@ -172,6 +180,7 @@ class DoctorUnavailabilityBulkDeleteInput(BaseModel):
 class BranchInput(BaseModel):
     branchName: str = Field(..., min_length=2, max_length=160)
     branchCode: str | None = Field(default=None, max_length=64)
+    tokenPrefix: str | None = Field(default=None, max_length=12)
     phone: str | None = Field(default=None, max_length=24)
     email: str | None = Field(default=None, max_length=255)
     pincode: str = Field(..., min_length=6, max_length=12)
@@ -182,6 +191,23 @@ class BranchInput(BaseModel):
     addressLine2: str | None = Field(default=None, max_length=255)
     isPrimary: bool = False
     status: Literal["active", "inactive"] = "active"
+
+
+class ClinicProfileUpdateInput(BaseModel):
+    tokenPrefix: str | None = Field(default=None, max_length=12)
+
+
+class OpdRoomInput(BaseModel):
+    roomName: str = Field(..., min_length=1, max_length=80)
+    roomCode: str | None = Field(default=None, max_length=24)
+    floorOrWing: str | None = Field(default=None, max_length=80)
+    notes: str | None = Field(default=None, max_length=255)
+    branchId: str | None = Field(default=None, max_length=64)
+    status: Literal["active", "inactive"] = "active"
+
+
+class OpdRoomStatusInput(BaseModel):
+    status: Literal["active", "inactive"]
 
 
 class BranchCredentialsInput(BaseModel):
@@ -235,10 +261,39 @@ def _build_doctor_share_url(
     return f"{_build_public_origin(request)}{_build_doctor_share_path(slug, doctor_id, branch_id)}"
 
 
+def _serialize_opd_room(room: ClinicOpdRoom) -> dict:
+    return {
+        "id": str(room.id),
+        "clinicId": str(room.clinic_id),
+        "branchId": str(room.branch_id) if room.branch_id else None,
+        "branchName": room.branch.branch_name if room.branch else None,
+        "roomName": room.room_name,
+        "roomCode": room.room_code,
+        "floorOrWing": room.floor_or_wing,
+        "notes": room.notes,
+        "status": room.status,
+        "createdAt": _iso(room.created_at),
+        "updatedAt": _iso(room.updated_at),
+    }
+
+
 def _serialize_slot(slot: ClinicDoctorSlot) -> dict:
+    room = slot.room
     return {
         "id": str(slot.id),
         "branchId": str(slot.branch_id) if slot.branch_id else None,
+        "roomId": str(slot.room_id) if slot.room_id else None,
+        "roomName": room.room_name if room else None,
+        "roomCode": room.room_code if room else None,
+        "room": {
+            "id": str(room.id),
+            "roomName": room.room_name,
+            "roomCode": room.room_code,
+            "floorOrWing": room.floor_or_wing,
+            "status": room.status,
+        }
+        if room
+        else None,
         "dayOfWeek": slot.day_of_week,
         "startTime": slot.start_time,
         "endTime": slot.end_time,
@@ -390,6 +445,9 @@ def _build_upcoming_days(
                     "startTime": s.start_time,
                     "endTime": s.end_time,
                     "label": s.label,
+                    "roomId": str(s.room_id) if s.room_id else None,
+                    "roomName": s.room.room_name if s.room else None,
+                    "roomCode": s.room.room_code if s.room else None,
                     "isUnavailable": bool(full_day_entry or slot_u),
                     "unavailabilityReason": (
                         full_day_entry.reason
@@ -435,12 +493,16 @@ def _validate_slots_input(raw_slots: list[DoctorSlotInput]) -> list[dict]:
                 },
             )
         label_clean = _clean_optional_str(slot.label)
+        room_uuid: uuid.UUID | None = None
+        if slot.roomId and slot.roomId.strip():
+            room_uuid = _parse_uuid(slot.roomId, "room")
         item = {
             "id": slot.id.strip() if slot.id and slot.id.strip() else None,
             "day_of_week": slot.dayOfWeek,
             "start_time": start_clean,
             "end_time": end_clean,
             "label": label_clean,
+            "room_id": room_uuid,
             "input_order": idx,
         }
         by_day.setdefault(slot.dayOfWeek, []).append(item)
@@ -461,6 +523,116 @@ def _validate_slots_input(raw_slots: list[DoctorSlotInput]) -> list[dict]:
     return normalized
 
 
+def _validate_slot_rooms_and_conflicts(
+    db: Session,
+    *,
+    doctor: ClinicDoctor,
+    branch_id: uuid.UUID | None,
+    normalized_slots: list[dict],
+    existing_slots: list[ClinicDoctorSlot],
+) -> None:
+    assigned_room_ids = {item["room_id"] for item in normalized_slots if item["room_id"] is not None}
+    if not assigned_room_ids:
+        return
+
+    rooms = list(
+        db.scalars(
+            select(ClinicOpdRoom).where(
+                ClinicOpdRoom.id.in_(assigned_room_ids),
+                ClinicOpdRoom.clinic_id == doctor.clinic_id,
+            )
+        ).all()
+    )
+    rooms_by_id = {r.id: r for r in rooms}
+    existing_room_ids_on_doctor = {s.room_id for s in existing_slots if s.room_id is not None}
+
+    for r_id in assigned_room_ids:
+        room = rooms_by_id.get(r_id)
+        if room is None:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "One or more selected OPD rooms were not found for this clinic.",
+                    "code": "ROOM_NOT_FOUND",
+                },
+            )
+        if branch_id is not None:
+            if room.branch_id != branch_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "error": f"OPD room '{room.room_name}' does not belong to the selected clinic branch.",
+                        "code": "ROOM_BRANCH_MISMATCH",
+                    },
+                )
+        elif room.branch_id is not None:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": f"OPD room '{room.room_name}' belongs to a specific branch.",
+                    "code": "ROOM_BRANCH_MISMATCH",
+                },
+            )
+        if room.status != "active" and room.id not in existing_room_ids_on_doctor:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": f"OPD room '{room.room_name}' is inactive. Activate it or choose another room.",
+                    "code": "ROOM_INACTIVE",
+                },
+            )
+
+    # Check overlapping slots in the same room across other active doctors in this clinic/branch
+    stmt = (
+        select(ClinicDoctorSlot)
+        .options(joinedload(ClinicDoctorSlot.doctor), joinedload(ClinicDoctorSlot.room))
+        .join(ClinicDoctor, ClinicDoctor.id == ClinicDoctorSlot.doctor_id)
+        .where(
+            ClinicDoctor.clinic_id == doctor.clinic_id,
+            ClinicDoctor.id != doctor.id,
+            ClinicDoctor.status == "active",
+            ClinicDoctorSlot.room_id.in_(assigned_room_ids),
+        )
+    )
+    if branch_id is not None:
+        stmt = stmt.where(ClinicDoctorSlot.branch_id == branch_id)
+    else:
+        stmt = stmt.where(ClinicDoctorSlot.branch_id.is_(None))
+
+    other_slots = list(db.scalars(stmt).all())
+    for item in normalized_slots:
+        r_id = item["room_id"]
+        if r_id is None:
+            continue
+        room = rooms_by_id[r_id]
+        for other in other_slots:
+            if other.room_id != r_id or other.day_of_week != item["day_of_week"]:
+                continue
+            if other.start_time < item["end_time"] and item["start_time"] < other.end_time:
+                other_doc_name = other.doctor.full_name if other.doctor else "another doctor"
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": (
+                            f"{room.room_name} is already booked on {item['day_of_week']} "
+                            f"from {other.start_time} to {other.end_time} by {other_doc_name}. "
+                            "Assign a different room or choose a non-overlapping time window."
+                        ),
+                        "code": "ROOM_SLOT_CONFLICT",
+                        "conflict": {
+                            "roomId": str(room.id),
+                            "roomName": room.room_name,
+                            "dayOfWeek": item["day_of_week"],
+                            "startTime": item["start_time"],
+                            "endTime": item["end_time"],
+                            "conflictingDoctorName": other_doc_name,
+                            "conflictingStartTime": other.start_time,
+                            "conflictingEndTime": other.end_time,
+                        },
+                    },
+                )
+
+
 def _sync_doctor_schedule(
     db: Session,
     doctor: ClinicDoctor,
@@ -476,6 +648,13 @@ def _sync_doctor_schedule(
     if slots_input is not None:
         normalized = _validate_slots_input(slots_input)
         existing_slots = [s for s in (doctor.slots or []) if s.branch_id == branch_id]
+        _validate_slot_rooms_and_conflicts(
+            db,
+            doctor=doctor,
+            branch_id=branch_id,
+            normalized_slots=normalized,
+            existing_slots=existing_slots,
+        )
         existing_by_id = {str(s.id): s for s in existing_slots}
         existing_by_key = {
             (s.day_of_week, s.start_time, s.end_time): s for s in existing_slots
@@ -500,6 +679,7 @@ def _sync_doctor_schedule(
                 matched.start_time = item["start_time"]
                 matched.end_time = item["end_time"]
                 matched.label = item["label"]
+                matched.room_id = item["room_id"]
                 matched.display_order = item["display_order"]
                 matched.updated_at = utcnow()
                 kept_ids.add(matched.id)
@@ -507,6 +687,7 @@ def _sync_doctor_schedule(
                 new_slot = ClinicDoctorSlot(
                     doctor_id=doctor.id,
                     branch_id=branch_id,
+                    room_id=item["room_id"],
                     day_of_week=item["day_of_week"],
                     start_time=item["start_time"],
                     end_time=item["end_time"],
@@ -634,6 +815,8 @@ def _serialize_clinic(clinic: ClinicRegistration) -> dict:
         "id": str(clinic.id),
         "clinicName": clinic.clinic_name,
         "slug": clinic.slug,
+        "tokenPrefix": clinic.token_prefix,
+        "effectiveTokenPrefix": derive_clinic_token_prefix(clinic, None),
         "clinicType": clinic.clinic_type,
         "phone": clinic.phone,
         "email": clinic.email,
@@ -648,12 +831,25 @@ def _serialize_clinic(clinic: ClinicRegistration) -> dict:
     }
 
 
-def _serialize_branch(branch: ClinicBranch, doctor_count: int = 0) -> dict:
+def _serialize_branch(
+    branch: ClinicBranch,
+    doctor_count: int = 0,
+    clinic: ClinicRegistration | None = None,
+) -> dict:
+    eff_prefix = (
+        derive_clinic_token_prefix(clinic, branch)
+        if clinic is not None
+        else derive_clinic_token_prefix(branch.clinic, branch)
+        if getattr(branch, "clinic", None) is not None
+        else (branch.token_prefix or branch.branch_code or "BRN")
+    )
     return {
         "id": str(branch.id),
         "clinicId": str(branch.clinic_id),
         "branchName": branch.branch_name,
         "branchCode": branch.branch_code,
+        "tokenPrefix": branch.token_prefix,
+        "effectiveTokenPrefix": eff_prefix,
         "loginId": branch.login_id,
         "loginEnabled": branch.login_enabled,
         "hasPassword": bool(branch.password_hash),
@@ -736,6 +932,7 @@ def _serialize_doctor(
     clinic_slug: str | None = None,
     request: Request | None = None,
     scope_branch_id: uuid.UUID | None = None,
+    effective_token_prefix: str | None = None,
 ) -> dict:
     today = _today_local()
     all_mappings = list(doctor.branch_mappings or [])
@@ -837,6 +1034,8 @@ def _serialize_doctor(
         "branchName": resolved_branch_name,
         "branchMappings": serialized_mappings,
         "fullName": doctor.full_name,
+        "tokenPrefix": doctor.token_prefix,
+        "effectiveTokenPrefix": effective_token_prefix or doctor.token_prefix,
         "specialization": doctor.specialization,
         "qualification": doctor.qualification,
         "registrationNumber": doctor.registration_number,
@@ -1209,6 +1408,285 @@ def get_clinic_portal_dashboard(
     )
 
 
+@router.patch("/profile")
+@router.put("/profile")
+def update_clinic_profile(
+    payload: ClinicProfileUpdateInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        clean_prefix = normalize_token_prefix(
+            payload.tokenPrefix,
+            field_label="Branch token prefix" if ctx.branch is not None else "Clinic token prefix",
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_TOKEN_PREFIX"},
+        )
+
+    if ctx.branch is not None:
+        ctx.branch.token_prefix = clean_prefix
+        ctx.branch.updated_at = utcnow()
+        db.commit()
+        db.refresh(ctx.branch)
+        return {
+            "clinic": _serialize_clinic(ctx.clinic),
+            "branch": _serialize_branch(ctx.branch, clinic=ctx.clinic),
+            "message": "Branch token prefix updated.",
+        }
+
+    ctx.clinic.token_prefix = clean_prefix
+    ctx.clinic.updated_at = utcnow()
+    db.commit()
+    db.refresh(ctx.clinic)
+    return {
+        "clinic": _serialize_clinic(ctx.clinic),
+        "branch": None,
+        "message": "Clinic token prefix updated.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# OPD Rooms Management (Clinic & Branch Scoped)
+# ---------------------------------------------------------------------------
+
+
+def _resolve_room_branch_id(
+    db: Session,
+    *,
+    ctx: ClinicAuthContext,
+    branch_id_raw: str | None,
+) -> uuid.UUID | None:
+    if ctx.branch is not None:
+        return ctx.branch.id
+    if ctx.clinic.clinic_type == "group":
+        if branch_id_raw and branch_id_raw.strip():
+            b_uuid = _parse_uuid(branch_id_raw, "branch")
+            branch = db.scalar(
+                select(ClinicBranch).where(
+                    ClinicBranch.id == b_uuid,
+                    ClinicBranch.clinic_id == ctx.clinic.id,
+                )
+            )
+            if branch is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail={"error": "Selected clinic branch was not found.", "code": "BRANCH_NOT_FOUND"},
+                )
+            return branch.id
+        primary = db.scalar(
+            select(ClinicBranch)
+            .where(ClinicBranch.clinic_id == ctx.clinic.id)
+            .order_by(ClinicBranch.is_primary.desc(), ClinicBranch.created_at.asc())
+        )
+        if primary is None:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "Add a clinic branch before creating OPD rooms for a Group clinic.",
+                    "code": "BRANCH_REQUIRED",
+                },
+            )
+        return primary.id
+    return None
+
+
+def _check_duplicate_room_name(
+    db: Session,
+    *,
+    clinic_id: uuid.UUID,
+    branch_id: uuid.UUID | None,
+    room_name: str,
+    exclude_room_id: uuid.UUID | None = None,
+) -> None:
+    stmt = select(ClinicOpdRoom).where(
+        ClinicOpdRoom.clinic_id == clinic_id,
+        func.lower(ClinicOpdRoom.room_name) == room_name.strip().lower(),
+    )
+    if branch_id is not None:
+        stmt = stmt.where(ClinicOpdRoom.branch_id == branch_id)
+    else:
+        stmt = stmt.where(ClinicOpdRoom.branch_id.is_(None))
+    if exclude_room_id is not None:
+        stmt = stmt.where(ClinicOpdRoom.id != exclude_room_id)
+    if db.scalar(stmt) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": f"An OPD room named '{room_name.strip()}' already exists in this clinic.",
+                "code": "DUPLICATE_ROOM_NAME",
+            },
+        )
+
+
+@router.get("/rooms")
+def list_clinic_opd_rooms(
+    branchId: str | None = Query(default=None, max_length=64),
+    status: Literal["active", "inactive"] | None = Query(default=None),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    stmt = (
+        select(ClinicOpdRoom)
+        .options(joinedload(ClinicOpdRoom.branch))
+        .where(ClinicOpdRoom.clinic_id == ctx.clinic.id)
+        .order_by(ClinicOpdRoom.status.asc(), ClinicOpdRoom.room_name.asc())
+    )
+    if ctx.branch is not None:
+        stmt = stmt.where(ClinicOpdRoom.branch_id == ctx.branch.id)
+    elif branchId and branchId.strip() and branchId.strip().lower() != "all":
+        b_uuid = _parse_uuid(branchId, "branch")
+        stmt = stmt.where(ClinicOpdRoom.branch_id == b_uuid)
+
+    all_rooms = list(db.scalars(stmt).all())
+    total_count = len(all_rooms)
+    active_count = sum(1 for r in all_rooms if r.status == "active")
+    filtered = [r for r in all_rooms if r.status == status] if status else all_rooms
+    return {
+        "rooms": [_serialize_opd_room(r) for r in filtered],
+        "totalCount": total_count,
+        "activeCount": active_count,
+    }
+
+
+@router.post("/rooms", status_code=201)
+def create_clinic_opd_room(
+    payload: OpdRoomInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    room_name = payload.roomName.strip()
+    if len(room_name) < 1:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Room name is required.", "code": "VALIDATION_ERROR"},
+        )
+    branch_id = _resolve_room_branch_id(db, ctx=ctx, branch_id_raw=payload.branchId)
+    _check_duplicate_room_name(
+        db,
+        clinic_id=ctx.clinic.id,
+        branch_id=branch_id,
+        room_name=room_name,
+    )
+    room_code = _clean_optional_str(payload.roomCode)
+    if room_code:
+        room_code = room_code.upper()[:24]
+
+    room = ClinicOpdRoom(
+        clinic_id=ctx.clinic.id,
+        branch_id=branch_id,
+        room_name=room_name[:80],
+        room_code=room_code,
+        floor_or_wing=_clean_optional_str(payload.floorOrWing),
+        notes=_clean_optional_str(payload.notes),
+        status=payload.status,
+    )
+    db.add(room)
+    db.commit()
+    created = db.scalar(
+        select(ClinicOpdRoom)
+        .options(joinedload(ClinicOpdRoom.branch))
+        .where(ClinicOpdRoom.id == room.id)
+    )
+    return {"room": _serialize_opd_room(created or room)}
+
+
+@router.put("/rooms/{room_id}")
+@router.patch("/rooms/{room_id}")
+def update_clinic_opd_room(
+    room_id: str,
+    payload: OpdRoomInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    r_uuid = _parse_uuid(room_id, "room")
+    room = db.scalar(
+        select(ClinicOpdRoom)
+        .options(joinedload(ClinicOpdRoom.branch))
+        .where(ClinicOpdRoom.id == r_uuid, ClinicOpdRoom.clinic_id == ctx.clinic.id)
+    )
+    if room is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "OPD room not found.", "code": "ROOM_NOT_FOUND"},
+        )
+    if ctx.branch is not None and room.branch_id != ctx.branch.id:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "You can only manage OPD rooms for your own clinic branch.", "code": "BRANCH_SCOPE_FORBIDDEN"},
+        )
+
+    room_name = payload.roomName.strip()
+    if len(room_name) < 1:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Room name is required.", "code": "VALIDATION_ERROR"},
+        )
+
+    target_branch_id = room.branch_id
+    if ctx.branch is None and ctx.clinic.clinic_type == "group" and payload.branchId:
+        target_branch_id = _resolve_room_branch_id(db, ctx=ctx, branch_id_raw=payload.branchId)
+
+    _check_duplicate_room_name(
+        db,
+        clinic_id=ctx.clinic.id,
+        branch_id=target_branch_id,
+        room_name=room_name,
+        exclude_room_id=room.id,
+    )
+    room_code = _clean_optional_str(payload.roomCode)
+    if room_code:
+        room_code = room_code.upper()[:24]
+
+    room.room_name = room_name[:80]
+    room.room_code = room_code
+    room.floor_or_wing = _clean_optional_str(payload.floorOrWing)
+    room.notes = _clean_optional_str(payload.notes)
+    room.branch_id = target_branch_id
+    room.status = payload.status
+    room.updated_at = utcnow()
+    db.commit()
+    updated = db.scalar(
+        select(ClinicOpdRoom)
+        .options(joinedload(ClinicOpdRoom.branch))
+        .where(ClinicOpdRoom.id == room.id)
+        .execution_options(populate_existing=True)
+    )
+    return {"room": _serialize_opd_room(updated or room)}
+
+
+@router.patch("/rooms/{room_id}/status")
+def update_clinic_opd_room_status(
+    room_id: str,
+    payload: OpdRoomStatusInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    r_uuid = _parse_uuid(room_id, "room")
+    room = db.scalar(
+        select(ClinicOpdRoom)
+        .options(joinedload(ClinicOpdRoom.branch))
+        .where(ClinicOpdRoom.id == r_uuid, ClinicOpdRoom.clinic_id == ctx.clinic.id)
+    )
+    if room is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "OPD room not found.", "code": "ROOM_NOT_FOUND"},
+        )
+    if ctx.branch is not None and room.branch_id != ctx.branch.id:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "You can only manage OPD rooms for your own clinic branch.", "code": "BRANCH_SCOPE_FORBIDDEN"},
+        )
+    room.status = payload.status
+    room.updated_at = utcnow()
+    db.commit()
+    db.refresh(room)
+    return {"room": _serialize_opd_room(room)}
+
+
 # ---------------------------------------------------------------------------
 # Reports & Analytics
 # ---------------------------------------------------------------------------
@@ -1395,7 +1873,7 @@ def _doctor_eager_options():
         joinedload(ClinicDoctor.clinic),
         joinedload(ClinicDoctor.doctor_account),
         selectinload(ClinicDoctor.branch_mappings).joinedload(ClinicDoctorBranchMapping.branch),
-        selectinload(ClinicDoctor.slots),
+        selectinload(ClinicDoctor.slots).joinedload(ClinicDoctorSlot.room),
         selectinload(ClinicDoctor.unavailabilities),
     )
 
@@ -1453,6 +1931,7 @@ def list_clinic_doctors(
             or any(m.branch and q in m.branch.branch_name.lower() for m in (d.branch_mappings or []))
         ]
 
+    doctor_prefixes = resolve_clinic_doctor_prefixes(db, clinic_id=ctx.clinic.id)
     return {
         "doctors": [
             _serialize_doctor(
@@ -1460,6 +1939,7 @@ def list_clinic_doctors(
                 clinic_slug=ctx.clinic.slug,
                 request=request,
                 scope_branch_id=selected_filter_branch_id,
+                effective_token_prefix=doctor_prefixes.get(d.id),
             )
             for d in filtered
         ],
@@ -1498,6 +1978,28 @@ def create_clinic_doctor(
 
     phone = _clean_optional_phone(payload.phone)
     email = normalize_email(payload.email)
+    try:
+        token_prefix = normalize_token_prefix(payload.tokenPrefix, field_label="Doctor token prefix")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_TOKEN_PREFIX"},
+        )
+    if token_prefix:
+        dup_doc = db.scalar(
+            select(ClinicDoctor).where(
+                ClinicDoctor.clinic_id == ctx.clinic.id,
+                func.upper(ClinicDoctor.token_prefix) == token_prefix,
+            )
+        )
+        if dup_doc is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": f"Token prefix '{token_prefix}' is already assigned to {dup_doc.full_name}. Choose a different short code.",
+                    "code": "DUPLICATE_DOCTOR_TOKEN_PREFIX",
+                },
+            )
     scope_branch_id = ctx.branch.id if ctx.branch is not None else None
     branch_id = (
         scope_branch_id
@@ -1509,6 +2011,7 @@ def create_clinic_doctor(
         clinic_id=ctx.clinic.id,
         branch_id=branch_id,
         full_name=full_name,
+        token_prefix=token_prefix,
         specialization=specialization,
         qualification=_clean_optional_str(payload.qualification),
         registration_number=_clean_optional_str(payload.registrationNumber),
@@ -1599,12 +2102,14 @@ def create_clinic_doctor(
         .where(ClinicDoctor.id == doctor.id)
         .execution_options(populate_existing=True)
     )
+    doctor_prefixes = resolve_clinic_doctor_prefixes(db, clinic_id=ctx.clinic.id)
     return {
         "doctor": _serialize_doctor(
             created or doctor,
             clinic_slug=ctx.clinic.slug,
             request=request,
             scope_branch_id=scope_branch_id,
+            effective_token_prefix=doctor_prefixes.get(doctor.id),
         )
     }
 
@@ -1653,7 +2158,32 @@ def update_clinic_doctor(
             detail={"error": "Doctor name and specialization are required.", "code": "VALIDATION_ERROR"},
         )
 
+    try:
+        token_prefix = normalize_token_prefix(payload.tokenPrefix, field_label="Doctor token prefix")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_TOKEN_PREFIX"},
+        )
+    if token_prefix:
+        dup_doc = db.scalar(
+            select(ClinicDoctor).where(
+                ClinicDoctor.clinic_id == ctx.clinic.id,
+                ClinicDoctor.id != doctor.id,
+                func.upper(ClinicDoctor.token_prefix) == token_prefix,
+            )
+        )
+        if dup_doc is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": f"Token prefix '{token_prefix}' is already assigned to {dup_doc.full_name}. Choose a different short code.",
+                    "code": "DUPLICATE_DOCTOR_TOKEN_PREFIX",
+                },
+            )
+
     doctor.full_name = full_name
+    doctor.token_prefix = token_prefix
     doctor.specialization = specialization
     doctor.qualification = _clean_optional_str(payload.qualification)
     doctor.registration_number = _clean_optional_str(payload.registrationNumber)
@@ -1732,12 +2262,14 @@ def update_clinic_doctor(
         .where(ClinicDoctor.id == doctor.id)
         .execution_options(populate_existing=True)
     )
+    doctor_prefixes = resolve_clinic_doctor_prefixes(db, clinic_id=ctx.clinic.id)
     return {
         "doctor": _serialize_doctor(
             updated or doctor,
             clinic_slug=ctx.clinic.slug,
             request=request,
             scope_branch_id=scope_branch_id,
+            effective_token_prefix=doctor_prefixes.get(doctor.id),
         )
     }
 
@@ -2705,10 +3237,19 @@ def create_clinic_branch(
         for b in existing_primaries:
             b.is_primary = False
 
+    try:
+        branch_token_prefix = normalize_token_prefix(payload.tokenPrefix, field_label="Branch token prefix")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_TOKEN_PREFIX"},
+        )
+
     branch = ClinicBranch(
         clinic_id=ctx.clinic.id,
         branch_name=payload.branchName.strip(),
         branch_code=_clean_branch_code(payload.branchCode),
+        token_prefix=branch_token_prefix,
         phone=_clean_optional_phone(payload.phone),
         email=normalize_email(payload.email),
         pincode=pincode,
@@ -2765,8 +3306,17 @@ def update_clinic_branch(
         for other in other_primaries:
             other.is_primary = False
 
+    try:
+        branch_token_prefix = normalize_token_prefix(payload.tokenPrefix, field_label="Branch token prefix")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_TOKEN_PREFIX"},
+        )
+
     branch.branch_name = payload.branchName.strip()
     branch.branch_code = _clean_branch_code(payload.branchCode)
+    branch.token_prefix = branch_token_prefix
     branch.phone = _clean_optional_phone(payload.phone)
     branch.email = normalize_email(payload.email)
     branch.pincode = pincode

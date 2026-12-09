@@ -115,7 +115,7 @@ def _doctor_record_eager_options():
     return (
         joinedload(ClinicDoctor.clinic),
         joinedload(ClinicDoctor.branch),
-        selectinload(ClinicDoctor.slots),
+        selectinload(ClinicDoctor.slots).joinedload(ClinicDoctorSlot.room),
         selectinload(ClinicDoctor.unavailabilities),
         selectinload(ClinicDoctor.branch_mappings).joinedload(ClinicDoctorBranchMapping.branch),
     )

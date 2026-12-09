@@ -43,6 +43,7 @@ from app.services.notification_service import (
     notify_clinic_appointment_booked,
     notify_clinic_appointment_cancelled,
 )
+from app.services.token_code_service import generate_token_code
 
 logger = logging.getLogger("digiq.patient_booking")
 
@@ -733,7 +734,7 @@ def update_patient_profile(
 
 def _doctor_eager_options():
     return (
-        selectinload(ClinicDoctor.slots),
+        selectinload(ClinicDoctor.slots).joinedload(ClinicDoctorSlot.room),
         selectinload(ClinicDoctor.unavailabilities),
         selectinload(ClinicDoctor.branch_mappings).joinedload(ClinicDoctorBranchMapping.branch),
         joinedload(ClinicDoctor.branch),
@@ -968,6 +969,9 @@ def get_doctor_booking_availability(
                     "startTime": s.start_time,
                     "endTime": s.end_time,
                     "label": s.label,
+                    "roomId": str(s.room_id) if s.room_id else None,
+                    "roomName": s.room.room_name if s.room else None,
+                    "roomCode": s.room.room_code if s.room else None,
                     "totalSpots": total_spots,
                     "bookedSpots": booked_spots,
                     "remainingSpots": remaining_spots,
@@ -1057,6 +1061,12 @@ def serialize_booking(
     tentative_12h = format_hhmm_12h(booking.tentative_time)
     arrival_12h = format_hhmm_12h(booking.recommended_arrival_time)
 
+    slot_obj = getattr(booking, "slot", None)
+    room_obj = getattr(booking, "room", None) or (getattr(slot_obj, "room", None) if slot_obj else None)
+    resolved_room_name = booking.room_name or (room_obj.room_name if room_obj else None)
+    resolved_room_id = str(booking.room_id) if booking.room_id else (str(room_obj.id) if room_obj else None)
+    resolved_room_code = room_obj.room_code if room_obj else None
+
     return {
         "id": str(booking.id),
         "tokenNumber": booking.token_number,
@@ -1067,6 +1077,9 @@ def serialize_booking(
         "slotStartTime": booking.slot_start_time,
         "slotEndTime": booking.slot_end_time,
         "slotLabel": booking.slot_label,
+        "roomId": resolved_room_id,
+        "roomName": resolved_room_name,
+        "roomCode": resolved_room_code,
         "bookingSource": booking.booking_source,
         "patientName": booking.patient_name,
         "patientPhone": booking.patient_phone,
@@ -1434,7 +1447,13 @@ def create_slot_booking(
             )
 
     next_token_number = max((b.token_number for b in existing_bookings), default=0) + 1
-    token_code = f"T-{next_token_number:02d}"
+    token_code = generate_token_code(
+        db,
+        clinic=clinic,
+        branch=selected_branch,
+        doctor=doctor,
+        token_number=next_token_number,
+    )
     queue_position = max((b.queue_position for b in active_bookings), default=0) + 1
     tentative_time, recommended_arrival_time = compute_tentative_and_arrival_times(
         slot.start_time, queue_position, avg_mins
@@ -1445,6 +1464,8 @@ def create_slot_booking(
         branch_id=scope_branch_id,
         doctor_id=doctor.id,
         slot_id=slot.id,
+        room_id=slot.room_id,
+        room_name=slot.room.room_name if slot.room else None,
         patient_id=resolved_patient_id,
         booking_date=target_date,
         slot_start_time=slot.start_time,

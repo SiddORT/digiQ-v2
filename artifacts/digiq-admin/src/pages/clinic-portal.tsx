@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  DoorOpen,
   Edit3,
   ExternalLink,
   Eye,
@@ -43,6 +44,7 @@ import {
 import { DigiQLogo } from '@/components/brand-logo';
 import { useQuery } from '@tanstack/react-query';
 import { ClinicNotificationsView } from '@/components/clinic-notifications-view';
+import { ClinicOpdRoomsPanel } from '@/components/clinic-opd-rooms-panel';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
 import { ClinicReportsView } from '@/components/clinic-reports-view';
 import { ClinicSupportView } from '@/components/clinic-support-view';
@@ -83,6 +85,7 @@ import {
   type BranchPayload,
   type ClinicBranch,
   type ClinicDoctor,
+  type ClinicOpdRoom,
   type ClinicMeResponse,
   type DoctorBranchMappingPayload,
   type DoctorPayload,
@@ -142,6 +145,7 @@ const SPECIALIZATIONS = [
 
 interface DoctorFormState {
   fullName: string;
+  tokenPrefix: string;
   specialization: string;
   qualification: string;
   registrationNumber: string;
@@ -160,6 +164,7 @@ interface DoctorFormState {
 
 const EMPTY_DOCTOR_FORM: DoctorFormState = {
   fullName: '',
+  tokenPrefix: '',
   specialization: '',
   qualification: '',
   registrationNumber: '',
@@ -223,6 +228,7 @@ function suggestLoginId(clinicSlug: string, branch: ClinicBranch): string {
 interface BranchFormState {
   branchName: string;
   branchCode: string;
+  tokenPrefix: string;
   phone: string;
   email: string;
   pincode: string;
@@ -238,6 +244,7 @@ interface BranchFormState {
 const EMPTY_BRANCH_FORM: BranchFormState = {
   branchName: '',
   branchCode: '',
+  tokenPrefix: '',
   phone: '',
   email: '',
   pincode: '',
@@ -267,6 +274,7 @@ export default function ClinicPortalPage() {
   const [loadingMe, setLoadingMe] = useState(true);
   const [activeTab, setActiveTab] = useState(() => {
     if (location.includes('/clinic-portal/queue')) return 'queue';
+    if (location.includes('/clinic-portal/rooms')) return 'rooms';
     if (location.includes('/clinic-portal/qr')) return 'qr';
     if (location.includes('/clinic-portal/branches')) return 'branches';
     return 'dashboard';
@@ -300,6 +308,10 @@ export default function ClinicPortalPage() {
   // Branches state
   const [branches, setBranches] = useState<ClinicBranch[]>([]);
   const [loadingBranches, setLoadingBranches] = useState(false);
+
+  // OPD Rooms state
+  const [rooms, setRooms] = useState<ClinicOpdRoom[]>([]);
+  const [loadingRooms, setLoadingRooms] = useState(false);
 
   // Doctor full-page form state
   const [editingDoctor, setEditingDoctor] = useState<ClinicDoctor | null>(null);
@@ -405,14 +417,27 @@ export default function ClinicPortalPage() {
     }
   }, [toast]);
 
+  const loadRooms = useCallback(async () => {
+    setLoadingRooms(true);
+    try {
+      const res = await clinicApi.listRooms();
+      setRooms(res.rooms);
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingRooms(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadSession().then((session) => {
       if (session) {
         loadDoctors();
         loadBranches();
+        loadRooms();
       }
     });
-  }, [loadSession, loadDoctors, loadBranches]);
+  }, [loadSession, loadDoctors, loadBranches, loadRooms]);
 
   // Automatic Indian pincode lookup in branch dialog
   useEffect(() => {
@@ -624,6 +649,7 @@ export default function ClinicPortalPage() {
             startTime: s.startTime,
             endTime: s.endTime,
             label: null,
+            roomId: s.roomId ?? null,
           }))
         : (doc.clinicDays || []).map((day, idx) => ({
             clientKey: `legacy-${day}-${idx}`,
@@ -631,6 +657,7 @@ export default function ClinicPortalPage() {
             startTime: doc.clinicStartTime || '09:00',
             endTime: doc.clinicEndTime || '17:00',
             label: null,
+            roomId: null,
           }));
 
     const mappedBranchIds: string[] = [];
@@ -645,6 +672,7 @@ export default function ClinicPortalPage() {
           startTime: s.startTime,
           endTime: s.endTime,
           label: null,
+          roomId: s.roomId ?? null,
         }));
       }
     } else if (doc.branchId) {
@@ -655,6 +683,7 @@ export default function ClinicPortalPage() {
     setActiveMappingBranchId(mappedBranchIds[0] || '');
     setDoctorForm({
       fullName: doc.fullName,
+      tokenPrefix: doc.tokenPrefix || '',
       specialization: doc.specialization,
       qualification: doc.qualification || '',
       registrationNumber: doc.registrationNumber || '',
@@ -792,6 +821,7 @@ export default function ClinicPortalPage() {
             startTime: s.startTime,
             endTime: s.endTime,
             label: null,
+            roomId: s.roomId || null,
           })),
         });
         toast({
@@ -842,6 +872,7 @@ export default function ClinicPortalPage() {
             startTime: s.startTime,
             endTime: s.endTime,
             label: null,
+            roomId: s.roomId || null,
           })),
         });
       }
@@ -858,6 +889,7 @@ export default function ClinicPortalPage() {
 
     const payload: DoctorPayload = {
       fullName: doctorForm.fullName.trim(),
+      tokenPrefix: doctorForm.tokenPrefix.trim() ? doctorForm.tokenPrefix.trim().toUpperCase() : null,
       specialization: doctorForm.specialization.trim(),
       qualification: doctorForm.qualification.trim() || null,
       registrationNumber: doctorForm.registrationNumber.trim() || null,
@@ -887,6 +919,7 @@ export default function ClinicPortalPage() {
             startTime: s.startTime,
             endTime: s.endTime,
             label: null,
+            roomId: s.roomId || null,
           })),
       branchMappings: branchMappingsPayload,
     };
@@ -986,6 +1019,7 @@ export default function ClinicPortalPage() {
     setBranchForm({
       branchName: branch.branchName,
       branchCode: branch.branchCode || '',
+      tokenPrefix: branch.tokenPrefix || '',
       phone: branch.phone || '',
       email: branch.email || '',
       pincode: branch.pincode,
@@ -1024,6 +1058,7 @@ export default function ClinicPortalPage() {
     const payload: BranchPayload = {
       branchName: branchForm.branchName.trim(),
       branchCode: branchForm.branchCode.trim() || null,
+      tokenPrefix: branchForm.tokenPrefix.trim() ? branchForm.tokenPrefix.trim().toUpperCase() : null,
       phone: branchForm.phone.trim() || null,
       email: branchForm.email.trim() || null,
       pincode: branchForm.pincode.trim(),
@@ -1344,7 +1379,7 @@ export default function ClinicPortalPage() {
   const isMainWorkspace =
     !isDoctorsSection && !isReportsRoute && !isNotificationsRoute && !isSupportRoute;
 
-  const selectWorkspaceTab = (tab: 'dashboard' | 'queue' | 'qr' | 'branches', path: string) => {
+  const selectWorkspaceTab = (tab: 'dashboard' | 'queue' | 'rooms' | 'qr' | 'branches', path: string) => {
     setActiveTab(tab);
     if (!isMainWorkspace) {
       setLocation(path);
@@ -1397,6 +1432,16 @@ export default function ClinicPortalPage() {
     {
       label: 'Clinic Setup',
       items: [
+        {
+          key: 'rooms',
+          label: 'OPD Rooms',
+          icon: DoorOpen,
+          active: isMainWorkspace && activeTab === 'rooms',
+          onClick: () => selectWorkspaceTab('rooms', '/clinic-portal/rooms'),
+          badge: rooms.filter((r) => r.status === 'active').length || undefined,
+          testId: 'tab-rooms',
+          mobileTestId: 'mobile-tab-rooms',
+        },
         {
           key: 'qr',
           label: 'Branded QR Code',
@@ -1480,6 +1525,11 @@ export default function ClinicPortalPage() {
                 title: 'Live Queue Management',
                 subtitle: 'Call tokens, record walk-ins, and control active OPD sessions.',
               }
+            : activeTab === 'rooms'
+              ? {
+                  title: 'OPD Rooms & Token Codes',
+                  subtitle: 'Configure consultation rooms/cabins and your clinic short code for queue tokens.',
+                }
             : activeTab === 'qr'
               ? {
                   title: 'Branded QR Code',
@@ -1665,6 +1715,8 @@ export default function ClinicPortalPage() {
                     <DoctorScheduleEditor
                       slots={doctorForm.slots}
                       onChange={(nextSlots) => setDoctorForm((f) => ({ ...f, slots: nextSlots }))}
+                      rooms={rooms.filter((r) => r.branchId === scopedBranch.id)}
+                      roomConflictError={doctorFormError}
                     />
                   </div>
                 </Panel>
@@ -1714,6 +1766,40 @@ export default function ClinicPortalPage() {
                               <option key={s} value={s} />
                             ))}
                           </datalist>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="doc-token-prefix" className="text-xs font-semibold text-[#172B4D]">
+                            Doctor Token Short Code <span className="font-normal text-[#718096]">(Optional)</span>
+                          </Label>
+                          <Input
+                            id="doc-token-prefix"
+                            value={doctorForm.tokenPrefix}
+                            onChange={(e) =>
+                              setDoctorForm((f) => ({
+                                ...f,
+                                tokenPrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6),
+                              }))
+                            }
+                            placeholder={
+                              editingDoctor?.effectiveTokenPrefix
+                                ? `Auto: ${editingDoctor.effectiveTokenPrefix}`
+                                : 'Auto-derived (e.g. AS, RM)'
+                            }
+                            maxLength={6}
+                            className="h-10 rounded-xl font-mono uppercase tracking-wider"
+                            data-testid="input-doctor-token-prefix"
+                          />
+                          <p className="text-[11px] text-[#718096]">
+                            2–6 letters/digits used in token codes like{' '}
+                            <span className="font-mono font-semibold text-[#172C83]">
+                              {me?.clinic.effectiveTokenPrefix || 'CLN'}-
+                              {doctorForm.tokenPrefix || editingDoctor?.effectiveTokenPrefix || 'DR'}-01
+                            </span>
+                            .
+                          </p>
                         </div>
                       </div>
 
@@ -1980,6 +2066,8 @@ export default function ClinicPortalPage() {
                                         },
                                       }))
                                     }
+                                    rooms={rooms.filter((r) => r.branchId === currentBid)}
+                                    roomConflictError={doctorFormError}
                                   />
                                 );
                               })()}
@@ -1996,6 +2084,8 @@ export default function ClinicPortalPage() {
                           onChange={(nextSlots) =>
                             setDoctorForm((f) => ({ ...f, slots: nextSlots }))
                           }
+                          rooms={rooms}
+                          roomConflictError={doctorFormError}
                         />
                       )}
                     </div>
@@ -2659,6 +2749,20 @@ export default function ClinicPortalPage() {
             />
           </TabsContent>
 
+          {/* TAB 1B: OPD ROOMS & TOKEN CODES */}
+          <TabsContent value="rooms">
+            <ClinicOpdRoomsPanel
+              me={me}
+              branches={branches}
+              rooms={rooms}
+              loadingRooms={loadingRooms}
+              onRoomsChanged={loadRooms}
+              onProfileChanged={async () => {
+                await loadSession();
+              }}
+            />
+          </TabsContent>
+
           {/* TAB 1: BRANDED QR CODE */}
           <TabsContent value="qr">
             <ClinicQrCard
@@ -3199,6 +3303,26 @@ export default function ClinicPortalPage() {
                   placeholder="BLR-IND"
                   className="h-10 rounded-xl font-mono uppercase"
                   data-testid="input-branch-code"
+                />
+              </div>
+
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="branch-token-prefix" className="text-xs font-semibold text-[#172B4D]">
+                  Branch Token Short Code <span className="font-normal text-[#718096]">(Optional, 2–6 chars)</span>
+                </Label>
+                <Input
+                  id="branch-token-prefix"
+                  value={branchForm.tokenPrefix}
+                  onChange={(e) =>
+                    setBranchForm((f) => ({
+                      ...f,
+                      tokenPrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6),
+                    }))
+                  }
+                  placeholder="Auto-derived from branch name (e.g. IND)"
+                  maxLength={6}
+                  className="h-10 rounded-xl font-mono uppercase tracking-wider"
+                  data-testid="input-branch-token-prefix"
                 />
               </div>
             </div>

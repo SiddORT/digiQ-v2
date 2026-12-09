@@ -93,6 +93,9 @@ export interface BookingAvailabilitySlot {
   startTime: string;
   endTime: string;
   label: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
+  roomCode?: string | null;
   totalSpots: number;
   bookedSpots: number;
   remainingSpots: number;
@@ -169,6 +172,9 @@ export interface QueueBookingItem {
   slotStartTime: string;
   slotEndTime: string;
   slotLabel: string | null;
+  roomId?: string | null;
+  roomName?: string | null;
+  roomCode?: string | null;
   bookingSource: 'qr_guest' | 'qr_patient' | 'portal_guest' | 'walk_in' | 'phone';
   patientName: string;
   patientPhone: string;
