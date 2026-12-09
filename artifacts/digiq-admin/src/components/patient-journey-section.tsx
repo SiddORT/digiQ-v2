@@ -199,7 +199,7 @@ function StagePreviewCard({ activeStep, reducedMotion }: { activeStep: number; r
     <div
       ref={previewRef}
       data-testid="patient-journey-preview"
-      className="relative flex h-full flex-col justify-between overflow-hidden rounded-3xl border border-white/22 bg-[#0B1C4E]/75 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_48px_-18px_rgba(5,14,46,0.75)] backdrop-blur-xl sm:p-6"
+      className="relative flex h-full flex-col justify-between overflow-hidden rounded-3xl border border-white/22 bg-[#0B1C4E]/75 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_48px_-18px_rgba(5,14,46,0.75)] backdrop-blur-xl sm:p-5"
     >
       {/* Subtle decorative radial glow */}
       <div
@@ -208,7 +208,7 @@ function StagePreviewCard({ activeStep, reducedMotion }: { activeStep: number; r
       />
 
       {/* Preview Header */}
-      <div className="relative z-10 flex items-center justify-between gap-2 border-b border-white/12 pb-3.5">
+      <div className="relative z-10 flex items-center justify-between gap-2 border-b border-white/12 pb-3">
         <div className="flex items-center gap-2">
           <span className="inline-flex h-2 w-2 rounded-full bg-[#6EE7F5] shadow-[0_0_8px_#6EE7F5]" />
           <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#7BE8F4]">
@@ -221,7 +221,7 @@ function StagePreviewCard({ activeStep, reducedMotion }: { activeStep: number; r
       </div>
 
       {/* Stage Body */}
-      <div className="relative z-10 my-5 flex min-h-[248px] flex-col justify-center">
+      <div className="relative z-10 my-3 flex min-h-[196px] flex-col justify-center lg:my-3.5 lg:min-h-[200px]">
         {activeStep === 0 && (
           <div key="stage-know" data-testid="preview-stage-know" className="space-y-4">
             <div className="journey-stage-enter flex items-center gap-4 rounded-2xl border border-white/18 bg-white/10 p-3.5">
@@ -476,7 +476,8 @@ export function PatientJourneySection() {
   const avatarTrackRef = useRef<HTMLDivElement | null>(null);
   const avatarMoverRef = useRef<HTMLDivElement | null>(null);
   const trackFillRef = useRef<HTMLDivElement | null>(null);
-  const manualLockRef = useRef<{ locked: boolean; scrollY: number }>({ locked: false, scrollY: 0 });
+  const desktopTriggerRef = useRef<ScrollTrigger | null>(null);
+  const scrollTweenRef = useRef<gsap.core.Tween | null>(null);
   const activeStepRef = useRef(0);
 
   const [activeStep, setActiveStep] = useState(0);
@@ -526,128 +527,170 @@ export function PatientJourneySection() {
     [prefersReducedMotion],
   );
 
-  // Clicking any step card, milestone node, or keyword pill selects that stage immediately
+  // Clicking any step card, milestone node, or keyword pill navigates directly to that stage
   const handleSelectStep = useCallback(
     (idx: number) => {
-      activeStepRef.current = idx;
-      setActiveStep(idx);
-      manualLockRef.current = {
-        locked: true,
-        scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
-      };
-      moveAvatarToProgress(idx / (JOURNEY_STEPS.length - 1), prefersReducedMotion);
+      const clampedIdx = Math.max(0, Math.min(JOURNEY_STEPS.length - 1, idx));
+      const targetProgress = clampedIdx / (JOURNEY_STEPS.length - 1);
+      const desktopTrigger = desktopTriggerRef.current;
+
+      if (desktopTrigger && typeof window !== 'undefined') {
+        const targetScroll =
+          desktopTrigger.start + targetProgress * (desktopTrigger.end - desktopTrigger.start);
+
+        scrollTweenRef.current?.kill();
+        const scrollState = { y: window.scrollY };
+        scrollTweenRef.current = gsap.to(scrollState, {
+          y: targetScroll,
+          duration: 0.6,
+          ease: 'power2.inOut',
+          onUpdate: () => {
+            window.scrollTo(0, scrollState.y);
+          },
+          onComplete: () => {
+            scrollTweenRef.current = null;
+          },
+        });
+        return;
+      }
+
+      activeStepRef.current = clampedIdx;
+      setActiveStep(clampedIdx);
+      moveAvatarToProgress(targetProgress, prefersReducedMotion);
     },
     [moveAvatarToProgress, prefersReducedMotion],
   );
 
   // Keep avatar aligned when reduced-motion toggles or on initial mount
   useEffect(() => {
+    if (desktopTriggerRef.current) return;
     moveAvatarToProgress(activeStepRef.current / (JOURNEY_STEPS.length - 1), true);
   }, [moveAvatarToProgress]);
 
-  // GSAP ScrollTrigger choreography (desktop scrub + mobile reveals, cleanly disabled for reduced motion)
+  // GSAP ScrollTrigger choreography (desktop pinned scrub + snap, mobile subtle reveals, disabled for reduced motion)
   useEffect(() => {
-    if (prefersReducedMotion || !sectionRef.current) return;
+    if (prefersReducedMotion || !sectionRef.current) {
+      desktopTriggerRef.current = null;
+      return;
+    }
+
+    const cancelClickScroll = () => {
+      if (scrollTweenRef.current) {
+        scrollTweenRef.current.kill();
+        scrollTweenRef.current = null;
+      }
+    };
+
+    const getHeaderOffset = () => {
+      if (typeof document === 'undefined') return 72;
+      const header = document.querySelector('header');
+      return header ? Math.ceil(header.getBoundingClientRect().height) : 72;
+    };
 
     const mm = gsap.matchMedia();
 
-    // Desktop: smooth ScrollTrigger scrub driving avatar, progress fill, and active step
+    // Desktop: pinned ScrollTrigger timeline with generous per-stage scroll distance and smooth snapping
     mm.add('(min-width: 1024px)', () => {
-      const trigger = ScrollTrigger.create({
-        trigger: sectionRef.current,
-        start: 'top 68%',
-        end: 'bottom 58%',
-        scrub: true,
-        onUpdate: (self) => {
-          // If the user clicked a step manually, respect it until they scroll meaningfully
-          if (manualLockRef.current.locked) {
-            if (Math.abs(window.scrollY - manualLockRef.current.scrollY) < 48) {
-              return;
-            }
-            manualLockRef.current.locked = false;
-          }
+      const sectionEl = sectionRef.current;
+      const avatarEl = avatarMoverRef.current;
+      const fillEl = trackFillRef.current;
+      if (!sectionEl || !avatarEl || !fillEl) return;
 
-          const p = self.progress;
-          if (avatarMoverRef.current) {
-            gsap.set(avatarMoverRef.current, { left: `${p * 100}%` });
-          }
-          if (trackFillRef.current) {
-            gsap.set(trackFillRef.current, { scaleX: p });
-          }
+      const stepCount = JOURNEY_STEPS.length;
+      const snapPoints = JOURNEY_STEPS.map((_, idx) => idx / (stepCount - 1));
 
+      const tl = gsap.timeline({
+        onUpdate: () => {
+          const p = tl.progress();
           const stepIdx = Math.min(
-            JOURNEY_STEPS.length - 1,
-            Math.max(0, Math.round(p * (JOURNEY_STEPS.length - 1))),
+            stepCount - 1,
+            Math.max(0, Math.round(p * (stepCount - 1))),
           );
           if (stepIdx !== activeStepRef.current) {
             activeStepRef.current = stepIdx;
             setActiveStep(stepIdx);
           }
         },
+        scrollTrigger: {
+          trigger: sectionEl,
+          start: () => `top ${getHeaderOffset()}px`,
+          end: () => `+=${Math.max(2100, Math.round(window.innerHeight * 2.5))}`,
+          pin: true,
+          pinSpacing: true,
+          anticipatePin: 1,
+          scrub: 0.6,
+          invalidateOnRefresh: true,
+          snap: {
+            snapTo: snapPoints,
+            duration: { min: 0.2, max: 0.45 },
+            delay: 0.12,
+            ease: 'power2.out',
+            inertia: false,
+          },
+        },
       });
 
+      tl.fromTo(avatarEl, { left: '0%' }, { left: '100%', ease: 'none', duration: 1 }, 0);
+      tl.fromTo(fillEl, { scaleX: 0 }, { scaleX: 1, ease: 'none', duration: 1 }, 0);
+
+      desktopTriggerRef.current = tl.scrollTrigger ?? null;
+
+      window.addEventListener('wheel', cancelClickScroll, { passive: true });
+      window.addEventListener('touchstart', cancelClickScroll, { passive: true });
+
+      if (typeof document !== 'undefined' && document.fonts?.ready) {
+        document.fonts.ready.then(() => ScrollTrigger.refresh());
+      }
+
       return () => {
-        trigger.kill();
+        cancelClickScroll();
+        window.removeEventListener('wheel', cancelClickScroll);
+        window.removeEventListener('touchstart', cancelClickScroll);
+        desktopTriggerRef.current = null;
+        tl.scrollTrigger?.kill();
+        tl.kill();
       };
     });
 
-    // Mobile & Tablet: lightweight scroll-triggered card reveals + gentle step progression
+    // Mobile & Tablet: no pinning; subtle one-time card entrance reveals while preserving click-to-switch stages
     mm.add('(max-width: 1023px)', () => {
-      const cards = gsap.utils.toArray<HTMLElement>('.journey-step-card', sectionRef.current);
-      const triggers: ScrollTrigger[] = [];
+      desktopTriggerRef.current = null;
+      moveAvatarToProgress(activeStepRef.current / (JOURNEY_STEPS.length - 1), true);
 
-      cards.forEach((card, idx) => {
+      const cards = gsap.utils.toArray<HTMLElement>('.journey-step-card', sectionRef.current);
+      const tweens: gsap.core.Tween[] = [];
+
+      cards.forEach((card) => {
         const tween = gsap.fromTo(
           card,
-          { opacity: 0.85, y: 16 },
+          { opacity: 0.85, y: 14 },
           {
             opacity: 1,
             y: 0,
-            duration: 0.4,
+            duration: 0.38,
             ease: 'power2.out',
+            clearProps: 'transform',
             scrollTrigger: {
               trigger: card,
-              start: 'top 82%',
+              start: 'top 86%',
               once: true,
             },
           },
         );
-        if (tween.scrollTrigger) {
-          triggers.push(tween.scrollTrigger);
-        }
-
-        const stepTrigger = ScrollTrigger.create({
-          trigger: card,
-          start: 'top 62%',
-          end: 'bottom 42%',
-          onEnter: () => {
-            if (manualLockRef.current.locked) {
-              if (Math.abs(window.scrollY - manualLockRef.current.scrollY) < 60) return;
-              manualLockRef.current.locked = false;
-            }
-            activeStepRef.current = idx;
-            setActiveStep(idx);
-            moveAvatarToProgress(idx / (JOURNEY_STEPS.length - 1), false);
-          },
-          onEnterBack: () => {
-            if (manualLockRef.current.locked) {
-              if (Math.abs(window.scrollY - manualLockRef.current.scrollY) < 60) return;
-              manualLockRef.current.locked = false;
-            }
-            activeStepRef.current = idx;
-            setActiveStep(idx);
-            moveAvatarToProgress(idx / (JOURNEY_STEPS.length - 1), false);
-          },
-        });
-        triggers.push(stepTrigger);
+        tweens.push(tween);
       });
 
       return () => {
-        triggers.forEach((t) => t.kill());
+        tweens.forEach((t) => {
+          t.scrollTrigger?.kill();
+          t.kill();
+        });
       };
     });
 
     return () => {
+      cancelClickScroll();
+      desktopTriggerRef.current = null;
       mm.revert();
     };
   }, [prefersReducedMotion, moveAvatarToProgress]);
@@ -657,10 +700,10 @@ export function PatientJourneySection() {
       id="workflow"
       ref={sectionRef}
       data-testid="patient-journey-section"
-      className="scroll-mt-20 py-14 lg:py-20"
+      className="scroll-mt-[72px] py-12 lg:flex lg:min-h-[min(calc(100svh-72px),680px)] lg:items-center lg:py-3"
     >
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="relative overflow-hidden rounded-[32px] border border-white/85 bg-gradient-to-br from-[#10235D] via-[#172C83] to-[#0A4D8C] p-6 text-white shadow-[0_30px_70px_-24px_rgba(16,35,93,0.45)] sm:p-10 lg:p-12">
+      <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="relative overflow-hidden rounded-[32px] border border-white/85 bg-gradient-to-br from-[#10235D] via-[#172C83] to-[#0A4D8C] p-6 text-white shadow-[0_30px_70px_-24px_rgba(16,35,93,0.45)] sm:p-8 lg:px-8 lg:py-6 xl:px-10 xl:py-7">
           {/* Subtle ambient radial highlights */}
           <div
             aria-hidden="true"
@@ -672,8 +715,8 @@ export function PatientJourneySection() {
           />
 
           {/* Top Header Row */}
-          <div className="relative z-10 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-            <div className="max-w-2xl">
+          <div className="relative z-10 flex flex-col justify-between gap-3 lg:flex-row lg:items-end">
+            <div className="max-w-3xl">
               {/* Interactive Know · Plan · Arrive · Consult Keyword Trail */}
               <div
                 className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-[0.18em]"
@@ -711,12 +754,12 @@ export function PatientJourneySection() {
                 })}
               </div>
 
-              <h2 className="mt-2.5 text-3xl font-extrabold tracking-tight sm:text-4xl">
+              <h2 className="mt-1.5 text-2xl font-extrabold tracking-tight sm:text-3xl lg:text-[28px] lg:leading-tight xl:text-[32px]">
                 Designed Around Every Step of the Patient Journey
               </h2>
             </div>
 
-            <div className="inline-flex w-fit items-center gap-2 rounded-full border border-white/18 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white/85 backdrop-blur-md">
+            <div className="inline-flex w-fit shrink-0 items-center gap-2 rounded-full border border-white/18 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white/85 backdrop-blur-md">
               <span className="h-2 w-2 rounded-full bg-[#6EE7F5]" />
               <span>
                 {prefersReducedMotion ? 'Select a stage' : 'Scroll or click a step'} ·{' '}
@@ -729,8 +772,8 @@ export function PatientJourneySection() {
           </div>
 
           {/* 4-Stop Animated Patient Journey Track */}
-          <div className="relative z-10 mt-9 rounded-2xl border border-white/14 bg-white/[0.06] px-4 pb-5 pt-16 backdrop-blur-md sm:px-8 sm:pt-20">
-            <div ref={avatarTrackRef} className="relative mx-4 sm:mx-8">
+          <div className="relative z-10 mt-5 rounded-2xl border border-white/14 bg-white/[0.06] px-3 pb-3 pt-[94px] backdrop-blur-md sm:px-6 sm:pb-3.5 sm:pt-[98px] lg:mt-4 lg:pt-[96px]">
+            <div ref={avatarTrackRef} className="relative mx-7 sm:mx-12 lg:mx-14">
               {/* Base Track Rail */}
               <div className="h-2 w-full overflow-hidden rounded-full bg-white/15">
                 <div
@@ -745,7 +788,7 @@ export function PatientJourneySection() {
               <div
                 ref={avatarMoverRef}
                 data-testid="patient-avatar"
-                className="pointer-events-none absolute -top-[62px] z-20 -translate-x-1/2 sm:-top-[66px]"
+                className="pointer-events-none absolute -top-[82px] z-20 -translate-x-1/2 sm:-top-[84px]"
                 style={{ left: '0%' }}
               >
                 <PatientAvatarSvg
@@ -754,11 +797,12 @@ export function PatientJourneySection() {
                 />
               </div>
 
-              {/* 4 Milestone Stop Nodes */}
-              <div className="relative -mt-3 flex items-start justify-between">
+              {/* 4 Milestone Stop Nodes — centered at exact 0%, 33.33%, 66.67%, 100% track coordinates */}
+              <div className="relative -mt-[14px] h-[54px] sm:h-[58px]">
                 {JOURNEY_STEPS.map((item, idx) => {
                   const isActive = idx === activeStep;
                   const isReached = idx <= activeStep;
+                  const leftPct = `${(idx / (JOURNEY_STEPS.length - 1)) * 100}%`;
                   return (
                     <button
                       key={item.step}
@@ -766,7 +810,8 @@ export function PatientJourneySection() {
                       onClick={() => handleSelectStep(idx)}
                       aria-label={`Jump to step ${item.step}: ${item.keyword}`}
                       data-testid={`journey-stop-${item.step}`}
-                      className="group flex flex-col items-center focus:outline-none"
+                      style={{ left: leftPct }}
+                      className="group absolute top-0 flex -translate-x-1/2 flex-col items-center focus:outline-none"
                     >
                       <span
                         className={`grid h-5 w-5 place-items-center rounded-full border-2 transition-all duration-300 ${
@@ -780,14 +825,14 @@ export function PatientJourneySection() {
                         {idx < activeStep && <Check className="h-3 w-3 stroke-[3]" />}
                       </span>
                       <span
-                        className={`mt-2 font-mono text-[10px] font-bold transition-colors ${
+                        className={`mt-1.5 font-mono text-[10px] font-bold transition-colors ${
                           isActive ? 'text-[#7BE8F4]' : 'text-white/55 group-hover:text-white/85'
                         }`}
                       >
                         {item.step}
                       </span>
                       <span
-                        className={`text-[11px] font-bold transition-colors sm:text-xs ${
+                        className={`whitespace-nowrap text-[11px] font-bold transition-colors sm:text-xs ${
                           isActive ? 'text-white' : 'text-white/65 group-hover:text-white'
                         }`}
                       >
@@ -801,9 +846,9 @@ export function PatientJourneySection() {
           </div>
 
           {/* Interactive 4 Steps + Live Preview Card */}
-          <div className="relative z-10 mt-7 grid gap-6 lg:grid-cols-12 lg:items-stretch">
+          <div className="relative z-10 mt-5 grid gap-4 lg:mt-4 lg:grid-cols-12 lg:items-stretch">
             {/* Left: 4 Clickable Step Cards */}
-            <div className="grid gap-4 sm:grid-cols-2 lg:col-span-7">
+            <div className="grid gap-3 sm:grid-cols-2 lg:col-span-7">
               {JOURNEY_STEPS.map((item, idx) => {
                 const Icon = item.icon;
                 const isActive = idx === activeStep;
@@ -816,7 +861,7 @@ export function PatientJourneySection() {
                     aria-pressed={isActive}
                     data-testid={`journey-step-${item.step}`}
                     onClick={() => handleSelectStep(idx)}
-                    className={`journey-step-card group flex flex-col rounded-2xl border p-5 text-left backdrop-blur-md transition-all duration-300 ${
+                    className={`journey-step-card group flex flex-col rounded-2xl border p-3.5 text-left backdrop-blur-md transition-all duration-300 xl:p-4 ${
                       isActive
                         ? 'border-[#6EE7F5]/75 bg-white/16 shadow-[0_18px_38px_-16px_rgba(18,191,208,0.45)] ring-1 ring-[#6EE7F5]/35'
                         : 'border-white/16 bg-white/[0.08] hover:border-white/30 hover:bg-white/[0.12]'
@@ -824,13 +869,13 @@ export function PatientJourneySection() {
                   >
                     <div className="flex w-full items-center justify-between">
                       <span
-                        className={`grid h-10 w-10 place-items-center rounded-xl transition-colors ${
+                        className={`grid h-9 w-9 place-items-center rounded-xl transition-colors ${
                           isActive
                             ? 'bg-gradient-to-br from-[#12BFD0] to-[#38BDF8] text-[#0B1C4E] shadow-[0_6px_16px_-4px_rgba(18,191,208,0.65)]'
                             : 'bg-white/14 text-[#7BE8F4]'
                         }`}
                       >
-                        <Icon className="h-5 w-5" />
+                        <Icon className="h-[18px] w-[18px]" />
                       </span>
                       <div className="flex items-center gap-1.5">
                         {isCompleted && (
@@ -849,14 +894,14 @@ export function PatientJourneySection() {
                     </div>
 
                     <div
-                      className={`mt-4 text-xs font-extrabold uppercase tracking-[0.16em] ${
+                      className={`mt-2.5 text-xs font-extrabold uppercase tracking-[0.16em] ${
                         isActive ? 'text-[#7BE8F4]' : 'text-[#7BE8F4]/75'
                       }`}
                     >
                       {item.keyword}
                     </div>
-                    <h3 className="mt-1 text-[16px] font-bold text-white">{item.title}</h3>
-                    <p className="mt-2 text-[13px] leading-relaxed text-white/78">
+                    <h3 className="mt-0.5 text-[15px] font-bold text-white">{item.title}</h3>
+                    <p className="mt-1 text-[12.5px] leading-snug text-white/78">
                       {item.description}
                     </p>
                   </button>
