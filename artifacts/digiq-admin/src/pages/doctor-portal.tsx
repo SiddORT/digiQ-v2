@@ -1,0 +1,1816 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link, useLocation, useRoute } from 'wouter';
+import {
+  Activity,
+  AlertCircle,
+  Building2,
+  Calendar,
+  CalendarOff,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  LayoutDashboard,
+  ListOrdered,
+  Loader2,
+  LogOut,
+  MailCheck,
+  MapPin,
+  PauseCircle,
+  Phone,
+  PlayCircle,
+  RefreshCw,
+  Search,
+  Square,
+  Stethoscope,
+  StopCircle,
+  Trash2,
+  UserCheck,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { DigiQLogo } from '@/components/brand-logo';
+import {
+  DoctorScheduleEditor,
+  type EditableSlot,
+} from '@/components/doctor-schedule-editor';
+import { EmptyState, Panel, StatCard, StatusPill, type Tone } from '@/components/kit';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import type {
+  ClinicQueueToken,
+  ClinicSlotQueueResponse,
+  DayOfWeek,
+  DoctorSlot,
+} from '@/lib/clinic-api';
+import {
+  DoctorApiError,
+  doctorAuthApi,
+  doctorPortalApi,
+  type DoctorClinicOverview,
+  type DoctorPatientRecord,
+  type DoctorPortalOverviewResponse,
+} from '@/lib/doctor-api';
+
+type SectionKey = 'overview' | 'opd' | 'schedule' | 'patients';
+
+const VALID_DAYS_JS: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function todayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function toEditableSlots(slots: DoctorSlot[]): EditableSlot[] {
+  return slots.map((s, idx) => ({
+    clientKey: s.id || `slot-${idx}-${s.dayOfWeek}-${s.startTime}`,
+    id: s.id,
+    dayOfWeek: s.dayOfWeek,
+    startTime: s.startTime,
+    endTime: s.endTime,
+    label: s.label ?? null,
+  }));
+}
+
+function opdStatusTone(status: string): Tone {
+  if (status === 'active') return 'active';
+  if (status === 'paused') return 'warning';
+  return 'expired';
+}
+
+function tokenStatusTone(status: string): Tone {
+  if (status === 'in_consultation') return 'info';
+  if (status === 'checked_in' || status === 'completed') return 'active';
+  if (status === 'missed') return 'warning';
+  if (status === 'cancelled' || status === 'no_show') return 'revoked';
+  return 'navy';
+}
+
+function tokenStatusLabel(status: string): string {
+  switch (status) {
+    case 'booked':
+      return 'Booked';
+    case 'checked_in':
+      return 'Arrived';
+    case 'in_consultation':
+      return 'In Consultation';
+    case 'completed':
+      return 'Completed';
+    case 'missed':
+      return 'Missed';
+    case 'cancelled':
+      return 'Cancelled';
+    case 'no_show':
+      return 'No Show';
+    default:
+      return status;
+  }
+}
+
+export default function DoctorPortalPage() {
+  const [, setLocation] = useLocation();
+  const [matchSection, paramsSection] = useRoute('/doctor-portal/:section');
+
+  const activeSection: SectionKey = useMemo(() => {
+    const raw = matchSection ? paramsSection?.section : 'overview';
+    if (raw === 'opd' || raw === 'schedule' || raw === 'patients' || raw === 'overview') {
+      return raw;
+    }
+    return 'overview';
+  }, [matchSection, paramsSection]);
+
+  const [overview, setOverview] = useState<DoctorPortalOverviewResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Invitation action state
+  const [respondingInviteId, setRespondingInviteId] = useState<string | null>(null);
+
+  // Selected clinic/branch for OPD & Schedule
+  const [selectedClinicDocId, setSelectedClinicDocId] = useState<string>('');
+  const [selectedBranchId, setSelectedBranchId] = useState<string>('');
+
+  // Live OPD state
+  const [opdDate, setOpdDate] = useState<string>(() => todayIso());
+  const [selectedSlotId, setSelectedSlotId] = useState<string>('');
+  const [queueData, setQueueData] = useState<ClinicSlotQueueResponse | null>(null);
+  const [loadingQueue, setLoadingQueue] = useState(false);
+  const [mutatingTokenId, setMutatingTokenId] = useState<string | null>(null);
+  const [sessionDialog, setSessionDialog] = useState<{
+    action: 'pause' | 'stop' | 'end';
+    title: string;
+    description: string;
+  } | null>(null);
+  const [sessionReason, setSessionReason] = useState('');
+  const [updatingSession, setUpdatingSession] = useState(false);
+
+  // Schedule & Unavailability state
+  const [editableSlots, setEditableSlots] = useState<EditableSlot[]>([]);
+  const [avgMinutes, setAvgMinutes] = useState<number>(15);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [unavailDate, setUnavailDate] = useState<string>(() => todayIso());
+  const [unavailEndDate, setUnavailEndDate] = useState<string>('');
+  const [unavailFullDay, setUnavailFullDay] = useState(true);
+  const [unavailSlotIds, setUnavailSlotIds] = useState<string[]>([]);
+  const [unavailReason, setUnavailReason] = useState('');
+  const [savingUnavail, setSavingUnavail] = useState(false);
+  const [deletingUnavailId, setDeletingUnavailId] = useState<string | null>(null);
+
+  // Patients state
+  const [patients, setPatients] = useState<DoctorPatientRecord[]>([]);
+  const [loadingPatients, setLoadingPatients] = useState(false);
+  const [patientSearch, setPatientSearch] = useState('');
+  const [patientClinicFilter, setPatientClinicFilter] = useState<string>('all');
+  const [patientActiveOnly, setPatientActiveOnly] = useState(false);
+  const [expandedPatientKey, setExpandedPatientKey] = useState<string | null>(null);
+
+  const loadOverview = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      else setRefreshing(true);
+      try {
+        const data = await doctorPortalApi.getOverview();
+        setOverview(data);
+        if (data.clinics.length > 0) {
+          setSelectedClinicDocId((prev) => {
+            if (prev && data.clinics.some((c) => c.clinicDoctorId === prev)) return prev;
+            return data.clinics[0].clinicDoctorId;
+          });
+        }
+      } catch (err) {
+        if (err instanceof DoctorApiError && err.status === 401) {
+          setLocation('/doctor-login');
+          return;
+        }
+        setBanner({
+          type: 'error',
+          text: err instanceof DoctorApiError ? err.message : 'Failed to load Doctor Portal.',
+        });
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [setLocation],
+  );
+
+  useEffect(() => {
+    loadOverview(false);
+  }, [loadOverview]);
+
+  const selectedClinic: DoctorClinicOverview | null = useMemo(() => {
+    if (!overview || overview.clinics.length === 0) return null;
+    return (
+      overview.clinics.find((c) => c.clinicDoctorId === selectedClinicDocId) ||
+      overview.clinics[0]
+    );
+  }, [overview, selectedClinicDocId]);
+
+  // Keep selectedBranchId synced when switching clinic
+  useEffect(() => {
+    if (!selectedClinic) {
+      setSelectedBranchId('');
+      return;
+    }
+    const realBranches = selectedClinic.branches.filter((b) => b.branchId);
+    if (realBranches.length > 0) {
+      setSelectedBranchId((prev) => {
+        if (prev && realBranches.some((b) => b.branchId === prev)) return prev;
+        return realBranches[0].branchId || '';
+      });
+    } else {
+      setSelectedBranchId('');
+    }
+  }, [selectedClinic]);
+
+  // Keep schedule editor synced with selected clinic + branch
+  const selectedScopeBranch = useMemo(() => {
+    if (!selectedClinic) return null;
+    if (selectedBranchId) {
+      return selectedClinic.branches.find((b) => b.branchId === selectedBranchId) || null;
+    }
+    return selectedClinic.branches[0] || null;
+  }, [selectedClinic, selectedBranchId]);
+
+  useEffect(() => {
+    if (!selectedClinic) return;
+    setAvgMinutes(selectedClinic.avgConsultationMinutes || 15);
+    const scopeSlots = selectedScopeBranch ? selectedScopeBranch.slots : selectedClinic.slots;
+    setEditableSlots(toEditableSlots(scopeSlots));
+  }, [selectedClinic, selectedScopeBranch]);
+
+  // Load Live OPD Queue
+  const loadQueue = useCallback(
+    async (overrideSlotId?: string | null) => {
+      if (!selectedClinic) {
+        setQueueData(null);
+        return;
+      }
+      setLoadingQueue(true);
+      try {
+        const res = await doctorPortalApi.getSlotQueue({
+          clinicDoctorId: selectedClinic.clinicDoctorId,
+          date: opdDate,
+          slotId: overrideSlotId !== undefined ? overrideSlotId : selectedSlotId || null,
+          branchId: selectedBranchId || null,
+        });
+        setQueueData(res);
+        if (res.selectedSlot?.id) {
+          setSelectedSlotId(res.selectedSlot.id);
+        } else {
+          setSelectedSlotId('');
+        }
+      } catch (err) {
+        setBanner({
+          type: 'error',
+          text: err instanceof DoctorApiError ? err.message : 'Unable to load OPD queue.',
+        });
+      } finally {
+        setLoadingQueue(false);
+      }
+    },
+    [selectedClinic, opdDate, selectedSlotId, selectedBranchId],
+  );
+
+  useEffect(() => {
+    if (activeSection === 'opd' && selectedClinic) {
+      loadQueue(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSection, selectedClinic?.clinicDoctorId, selectedBranchId, opdDate]);
+
+  // Load Patients
+  const loadPatients = useCallback(async () => {
+    setLoadingPatients(true);
+    try {
+      const res = await doctorPortalApi.listPatients({
+        clinicDoctorId: patientClinicFilter !== 'all' ? patientClinicFilter : undefined,
+        search: patientSearch || undefined,
+        activeOnly: patientActiveOnly,
+      });
+      setPatients(res.patients);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof DoctorApiError ? err.message : 'Unable to load patients.',
+      });
+    } finally {
+      setLoadingPatients(false);
+    }
+  }, [patientClinicFilter, patientSearch, patientActiveOnly]);
+
+  useEffect(() => {
+    if (activeSection === 'patients' && overview) {
+      loadPatients();
+    }
+  }, [activeSection, overview, loadPatients]);
+
+  async function handleRespondInvitation(clinicDoctorId: string, action: 'accept' | 'decline') {
+    setRespondingInviteId(clinicDoctorId);
+    setBanner(null);
+    try {
+      const res = await doctorPortalApi.respondInvitation(clinicDoctorId, action);
+      setBanner({ type: 'success', text: res.message });
+      await loadOverview(true);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof DoctorApiError ? err.message : 'Could not update invitation.',
+      });
+    } finally {
+      setRespondingInviteId(null);
+    }
+  }
+
+  async function handleTokenAction(
+    token: ClinicQueueToken,
+    action: 'arrived' | 'start_consultation' | 'complete' | 'missed' | 'cancel',
+  ) {
+    setMutatingTokenId(token.id);
+    setBanner(null);
+    try {
+      const res = await doctorPortalApi.performTokenAction(token.id, { action });
+      setBanner({ type: 'success', text: res.message });
+      await loadQueue(selectedSlotId || null);
+      await loadOverview(true);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof DoctorApiError ? err.message : 'Could not update token status.',
+      });
+    } finally {
+      setMutatingTokenId(null);
+    }
+  }
+
+  async function handleSessionStatusAction(
+    action: 'pause' | 'resume' | 'stop' | 'end',
+    reason?: string,
+  ) {
+    if (!selectedClinic || !queueData?.selectedSlot) return;
+    setUpdatingSession(true);
+    setBanner(null);
+    try {
+      const res = await doctorPortalApi.updateSessionStatus({
+        clinicDoctorId: selectedClinic.clinicDoctorId,
+        branchId: selectedBranchId || null,
+        bookingDate: queueData.date,
+        slotId: queueData.selectedSlot.id,
+        action,
+        reason: reason?.trim() || null,
+      });
+      setBanner({ type: 'success', text: res.message });
+      setSessionDialog(null);
+      setSessionReason('');
+      await loadQueue(queueData.selectedSlot.id);
+      await loadOverview(true);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof DoctorApiError ? err.message : 'Could not update OPD status.',
+      });
+    } finally {
+      setUpdatingSession(false);
+    }
+  }
+
+  async function handleSaveSchedule(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedClinic) return;
+    setSavingSchedule(true);
+    setBanner(null);
+    try {
+      const res = await doctorPortalApi.updateSchedule(selectedClinic.clinicDoctorId, {
+        branchId: selectedBranchId || null,
+        avgConsultationMinutes: avgMinutes,
+        slots: editableSlots.map((s) => ({
+          id: s.id ?? null,
+          dayOfWeek: s.dayOfWeek,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          label: s.label ?? null,
+        })),
+      });
+      setBanner({ type: 'success', text: res.message });
+      await loadOverview(true);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof DoctorApiError ? err.message : 'Could not save weekly schedule.',
+      });
+    } finally {
+      setSavingSchedule(false);
+    }
+  }
+
+  const unavailDaySlots = useMemo(() => {
+    if (!unavailDate || !selectedScopeBranch) return [];
+    const parsed = new Date(`${unavailDate}T00:00:00`);
+    if (Number.isNaN(parsed.getTime())) return [];
+    const dow = VALID_DAYS_JS[parsed.getDay()];
+    return selectedScopeBranch.slots.filter((s) => s.dayOfWeek === dow);
+  }, [unavailDate, selectedScopeBranch]);
+
+  async function handleAddUnavailability(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedClinic) return;
+    setSavingUnavail(true);
+    setBanner(null);
+    try {
+      const res = await doctorPortalApi.createUnavailability(selectedClinic.clinicDoctorId, {
+        date: unavailDate,
+        endDate: unavailFullDay && unavailEndDate ? unavailEndDate : null,
+        isFullDay: unavailFullDay,
+        slotIds: unavailFullDay ? [] : unavailSlotIds,
+        reason: unavailReason.trim() || null,
+        branchId: selectedBranchId || null,
+      });
+      setBanner({ type: 'success', text: res.message });
+      setUnavailReason('');
+      setUnavailEndDate('');
+      setUnavailSlotIds([]);
+      await loadOverview(true);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof DoctorApiError ? err.message : 'Could not save unavailability.',
+      });
+    } finally {
+      setSavingUnavail(false);
+    }
+  }
+
+  async function handleDeleteUnavailability(unavailId: string) {
+    if (!selectedClinic) return;
+    setDeletingUnavailId(unavailId);
+    setBanner(null);
+    try {
+      const res = await doctorPortalApi.deleteUnavailability(
+        selectedClinic.clinicDoctorId,
+        unavailId,
+      );
+      setBanner({ type: 'success', text: res.message });
+      await loadOverview(true);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof DoctorApiError ? err.message : 'Could not remove unavailability.',
+      });
+    } finally {
+      setDeletingUnavailId(null);
+    }
+  }
+
+  async function handleSignOut() {
+    setSigningOut(true);
+    try {
+      await doctorAuthApi.logout();
+    } catch {
+      // ignore
+    } finally {
+      setSigningOut(false);
+      setLocation('/doctor-login');
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="grid min-h-[100dvh] place-items-center bg-[#F4F7FC]">
+        <div className="flex flex-col items-center gap-3 text-sm text-[#718096]">
+          <Loader2 className="h-7 w-7 animate-spin text-[#315CEB]" />
+          Loading your Doctor Portal...
+        </div>
+      </div>
+    );
+  }
+
+  if (!overview) return null;
+
+  const navItems: Array<{
+    key: SectionKey;
+    label: string;
+    href: string;
+    icon: typeof LayoutDashboard;
+    badge?: number;
+  }> = [
+    {
+      key: 'overview',
+      label: 'Clinics Overview',
+      href: '/doctor-portal',
+      icon: LayoutDashboard,
+      badge: overview.summary.pendingInvitationCount || undefined,
+    },
+    {
+      key: 'opd',
+      label: 'Live OPD & Queue',
+      href: '/doctor-portal/opd',
+      icon: ListOrdered,
+      badge: overview.summary.todayWaitingCount || undefined,
+    },
+    {
+      key: 'schedule',
+      label: 'Schedule & Leave',
+      href: '/doctor-portal/schedule',
+      icon: Calendar,
+    },
+    {
+      key: 'patients',
+      label: 'Patients',
+      href: '/doctor-portal/patients',
+      icon: Users,
+      badge: overview.summary.totalUniquePatients || undefined,
+    },
+  ];
+
+  const realBranches = selectedClinic ? selectedClinic.branches.filter((b) => b.branchId) : [];
+
+  return (
+    <div className="min-h-[100dvh] bg-[#F4F7FC] text-[#172B4D]">
+      {/* Top Header */}
+      <header className="sticky top-0 z-30 border-b border-[#DCE6F7] bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <Link href="/doctor-portal" className="flex items-center gap-2.5">
+              <DigiQLogo imgClassName="h-9" />
+            </Link>
+            <span className="hidden h-5 w-px bg-[#DCE6F7] sm:inline-block" />
+            <div className="hidden sm:block">
+              <div className="flex items-center gap-1.5 text-sm font-bold text-[#172B4D]">
+                <Stethoscope className="h-4 w-4 text-[#315CEB]" />
+                <span data-testid="text-doctor-portal-name">{overview.doctor.fullName}</span>
+              </div>
+              <div className="font-mono text-[11px] text-[#718096]">{overview.doctor.phone}</div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={refreshing}
+              onClick={() => {
+                loadOverview(true);
+                if (activeSection === 'opd') loadQueue(selectedSlotId || null);
+                if (activeSection === 'patients') loadPatients();
+              }}
+              className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172B4D]"
+              data-testid="button-doctor-refresh"
+            >
+              <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              Refresh
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={signingOut}
+              onClick={handleSignOut}
+              className="h-9 rounded-xl border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+              data-testid="button-doctor-logout"
+            >
+              {signingOut ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <LogOut className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Sign Out
+            </Button>
+          </div>
+        </div>
+
+        {/* Navigation Bar */}
+        <div className="border-t border-[#EEF2FA] bg-[#F8FAFE]">
+          <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-4 py-2 sm:px-6">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.key;
+              return (
+                <Link
+                  key={item.key}
+                  href={item.href}
+                  data-testid={`nav-doctor-${item.key}`}
+                  className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all ${
+                    active
+                      ? 'bg-[#172C83] text-white shadow-sm'
+                      : 'text-[#4A5975] hover:bg-white hover:text-[#172C83]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {item.label}
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                        active ? 'bg-white/20 text-white' : 'bg-[#EAF3FF] text-[#172C83]'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+        {banner && (
+          <div
+            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-semibold ${
+              banner.type === 'success'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-rose-200 bg-rose-50 text-rose-800'
+            }`}
+            data-testid="banner-doctor-portal"
+          >
+            <div className="flex items-center gap-2">
+              {banner.type === 'success' ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              ) : (
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+              )}
+              <span>{banner.text}</span>
+            </div>
+            <button type="button" onClick={() => setBanner(null)} className="opacity-70 hover:opacity-100">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* ==================== OVERVIEW SECTION ==================== */}
+        {activeSection === 'overview' && (
+          <div className="space-y-6">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <StatCard
+                label="Accepted Clinics"
+                value={overview.summary.acceptedClinicCount}
+                icon={<Building2 className="h-5 w-5" />}
+                accent="linear-gradient(135deg, #172C83 0%, #315CEB 100%)"
+                testId="stat-doctor-accepted-clinics"
+              />
+              <StatCard
+                label="Pending Invitations"
+                value={overview.summary.pendingInvitationCount}
+                icon={<MailCheck className="h-5 w-5" />}
+                accent="linear-gradient(135deg, #D97706 0%, #F59E0B 100%)"
+                testId="stat-doctor-pending-invites"
+              />
+              <StatCard
+                label="Waiting Today"
+                value={overview.summary.todayWaitingCount}
+                icon={<Clock className="h-5 w-5" />}
+                accent="linear-gradient(135deg, #087DE5 0%, #12BFD0 100%)"
+                testId="stat-doctor-waiting-today"
+              />
+              <StatCard
+                label="Completed Today"
+                value={overview.summary.todayCompletedCount}
+                icon={<CheckCircle2 className="h-5 w-5" />}
+                accent="linear-gradient(135deg, #059669 0%, #10B981 100%)"
+                testId="stat-doctor-completed-today"
+              />
+            </div>
+
+            {/* Pending Invitations */}
+            {overview.pendingInvitations.length > 0 && (
+              <Panel
+                title="Pending Clinic Invitations"
+                subtitle="Accept an invitation to manage slots, unavailabilities, and live OPD for that clinic"
+              >
+                <div className="grid gap-3 md:grid-cols-2" data-testid="list-pending-invitations">
+                  {overview.pendingInvitations.map((inv) => (
+                    <div
+                      key={inv.clinicDoctorId}
+                      data-testid={`card-pending-invite-${inv.clinicDoctorId}`}
+                      className="flex flex-col justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50/40 p-4"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-bold text-[#172B4D]">{inv.clinicName}</div>
+                            <div className="text-xs text-[#526B94]">
+                              {inv.specialization}
+                              {inv.clinicCity ? ` · ${inv.clinicCity}` : ''}
+                            </div>
+                          </div>
+                          <StatusPill tone="warning">Pending Acceptance</StatusPill>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-[#4A5975]">
+                          <span>{inv.slotCount} configured slot{inv.slotCount === 1 ? '' : 's'}</span>
+                          {inv.branchNames.length > 0 && (
+                            <span>Branches: {inv.branchNames.join(', ')}</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={respondingInviteId === inv.clinicDoctorId}
+                          onClick={() => handleRespondInvitation(inv.clinicDoctorId, 'accept')}
+                          className="h-9 flex-1 rounded-xl bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700"
+                          data-testid={`button-accept-invite-${inv.clinicDoctorId}`}
+                        >
+                          {respondingInviteId === inv.clinicDoctorId ? (
+                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Check className="mr-1.5 h-3.5 w-3.5" />
+                          )}
+                          Accept Invitation
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={respondingInviteId === inv.clinicDoctorId}
+                          onClick={() => handleRespondInvitation(inv.clinicDoctorId, 'decline')}
+                          className="h-9 rounded-xl border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                          data-testid={`button-decline-invite-${inv.clinicDoctorId}`}
+                        >
+                          <XCircle className="mr-1.5 h-3.5 w-3.5" />
+                          Decline
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Panel>
+            )}
+
+            {/* Registered Clinics */}
+            <Panel
+              title="My Registered Clinics"
+              subtitle="Live OPD numbers, weekly slots, and quick access across every clinic you belong to"
+            >
+              {overview.clinics.length === 0 ? (
+                <EmptyState
+                  icon={<Building2 className="h-5 w-5" />}
+                  title="No accepted clinics yet"
+                  description="Accept a pending clinic invitation above or ask your clinic administrator to add your mobile number."
+                />
+              ) : (
+                <div className="grid gap-4 lg:grid-cols-2" data-testid="list-doctor-clinics">
+                  {overview.clinics.map((c) => (
+                    <div
+                      key={c.clinicDoctorId}
+                      data-testid={`card-doctor-clinic-${c.clinicDoctorId}`}
+                      className="flex flex-col justify-between gap-4 rounded-2xl border border-[#DCE6F7] bg-white p-5 shadow-xs transition-all hover:border-[#315CEB]/40"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h3 className="text-base font-bold text-[#172B4D]">{c.clinicName}</h3>
+                              <StatusPill tone={opdStatusTone(c.liveOpd.opdStatus)}>
+                                OPD {c.liveOpd.opdStatus}
+                              </StatusPill>
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[#718096]">
+                              <span>{c.specialization}</span>
+                              {c.clinicCity && (
+                                <span className="inline-flex items-center gap-1">
+                                  <MapPin className="h-3 w-3" />
+                                  {c.clinicCity}
+                                </span>
+                              )}
+                              <span>· {c.slots.length} weekly slots</span>
+                            </div>
+                          </div>
+                          <span className="rounded-lg bg-[#F0F6FF] px-2.5 py-1 text-[11px] font-semibold text-[#172C83]">
+                            {c.todayAvailability.label}
+                          </span>
+                        </div>
+
+                        {/* Live OPD Metrics */}
+                        <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] p-3 text-center">
+                          <div>
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
+                              Current Token
+                            </div>
+                            <div className="mt-0.5 font-mono text-base font-extrabold text-[#172C83]">
+                              {c.liveOpd.currentTokenCode || '—'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
+                              Waiting
+                            </div>
+                            <div className="mt-0.5 text-base font-extrabold text-[#087DE5]">
+                              {c.liveOpd.waitingCount}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
+                              Completed
+                            </div>
+                            <div className="mt-0.5 text-base font-extrabold text-emerald-700">
+                              {c.liveOpd.completedCount}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Group Branches Summary */}
+                        {c.clinicType === 'group' && c.branches.some((b) => b.branchId) && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {c.branches.map((b) => (
+                              <span
+                                key={b.branchId || b.branchName}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#DCE6F7] bg-white px-2.5 py-1 text-[11px] font-medium text-[#4A5975]"
+                              >
+                                <MapPin className="h-3 w-3 text-[#315CEB]" />
+                                <strong className="text-[#172B4D]">{b.branchName}</strong>
+                                <span>({b.slots.length} slots)</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 border-t border-[#EEF2FA] pt-3">
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            setSelectedClinicDocId(c.clinicDoctorId);
+                            setLocation('/doctor-portal/opd');
+                          }}
+                          className="h-9 flex-1 rounded-xl bg-[#172C83] text-xs font-semibold text-white hover:bg-[#10235D]"
+                          data-testid={`button-open-opd-${c.clinicDoctorId}`}
+                        >
+                          <Activity className="mr-1.5 h-3.5 w-3.5" />
+                          Open Live OPD
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setSelectedClinicDocId(c.clinicDoctorId);
+                            setLocation('/doctor-portal/schedule');
+                          }}
+                          className="h-9 flex-1 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
+                          data-testid={`button-open-schedule-${c.clinicDoctorId}`}
+                        >
+                          <Calendar className="mr-1.5 h-3.5 w-3.5" />
+                          Slots & Leave
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
+          </div>
+        )}
+
+        {/* ==================== LIVE OPD & QUEUE SECTION ==================== */}
+        {activeSection === 'opd' && (
+          <div className="space-y-5">
+            {overview.clinics.length === 0 ? (
+              <Panel title="Live OPD & Queue">
+                <EmptyState
+                  icon={<ListOrdered className="h-5 w-5" />}
+                  title="No accepted clinics"
+                  description="Accept a clinic invitation from the Clinics Overview tab to run live OPD queues."
+                />
+              </Panel>
+            ) : (
+              <>
+                {/* Switcher bar */}
+                <Panel title="OPD Session Switcher" subtitle="Select clinic, date, and slot to manage your live token queue">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold text-[#455E87]">Clinic</Label>
+                      <Select
+                        value={selectedClinic?.clinicDoctorId || ''}
+                        onValueChange={(v) => {
+                          setSelectedClinicDocId(v);
+                          setSelectedSlotId('');
+                        }}
+                      >
+                        <SelectTrigger className="h-10 rounded-xl" data-testid="select-opd-clinic">
+                          <SelectValue placeholder="Select clinic" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {overview.clinics.map((c) => (
+                            <SelectItem key={c.clinicDoctorId} value={c.clinicDoctorId}>
+                              {c.clinicName}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {realBranches.length > 0 && (
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold text-[#455E87]">Branch</Label>
+                        <Select
+                          value={selectedBranchId}
+                          onValueChange={(v) => {
+                            setSelectedBranchId(v);
+                            setSelectedSlotId('');
+                          }}
+                        >
+                          <SelectTrigger className="h-10 rounded-xl">
+                            <SelectValue placeholder="Select branch" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {realBranches.map((b) => (
+                              <SelectItem key={b.branchId!} value={b.branchId!}>
+                                {b.branchName}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold text-[#455E87]">OPD Date</Label>
+                      <Input
+                        type="date"
+                        value={opdDate}
+                        onChange={(e) => {
+                          setOpdDate(e.target.value);
+                          setSelectedSlotId('');
+                        }}
+                        className="h-10 rounded-xl"
+                        data-testid="input-opd-date"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold text-[#455E87]">Consultation Slot</Label>
+                      <Select
+                        value={selectedSlotId}
+                        onValueChange={(v) => {
+                          setSelectedSlotId(v);
+                          loadQueue(v);
+                        }}
+                        disabled={!queueData || queueData.availableSlots.length === 0}
+                      >
+                        <SelectTrigger className="h-10 rounded-xl" data-testid="select-opd-slot">
+                          <SelectValue placeholder="No slots on this day" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(queueData?.availableSlots || []).map((s) => (
+                            <SelectItem key={s.id} value={s.id}>
+                              {s.startTime}–{s.endTime} {s.label ? `(${s.label})` : ''} · {s.bookedCount} booked
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </Panel>
+
+                {loadingQueue ? (
+                  <div className="flex items-center justify-center py-12 text-xs text-[#718096]">
+                    <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#315CEB]" />
+                    Loading slot queue...
+                  </div>
+                ) : !queueData || !queueData.selectedSlot ? (
+                  <Panel title="No OPD Slot Scheduled">
+                    <EmptyState
+                      icon={<Calendar className="h-5 w-5" />}
+                      title="No slots configured for this day"
+                      description="Pick another date or add consultation slots for this weekday in the Schedule & Leave tab."
+                    />
+                  </Panel>
+                ) : (
+                  <>
+                    {/* OPD Session Controls */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE6F7] bg-white p-4">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <StatusPill
+                          tone={opdStatusTone(queueData.session.status)}
+                          testId="pill-doctor-opd-status"
+                        >
+                          OPD {queueData.session.status}
+                        </StatusPill>
+                        <span className="text-xs font-semibold text-[#172B4D]">
+                          {queueData.selectedSlot.startTime} – {queueData.selectedSlot.endTime}
+                          {queueData.selectedSlot.label ? ` (${queueData.selectedSlot.label})` : ''}
+                        </span>
+                        {queueData.session.statusReason && (
+                          <span className="text-xs text-[#718096]">
+                            Reason: {queueData.session.statusReason}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {queueData.session.status === 'active' && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setSessionDialog({
+                                action: 'pause',
+                                title: 'Pause OPD Session',
+                                description: 'Temporarily pause this OPD slot. Patients will see the pause reason.',
+                              })
+                            }
+                            className="h-8 rounded-lg border-amber-200 bg-amber-50 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                            data-testid="button-opd-pause"
+                          >
+                            <PauseCircle className="mr-1.5 h-3.5 w-3.5" />
+                            Pause OPD
+                          </Button>
+                        )}
+                        {(queueData.session.status === 'paused' ||
+                          queueData.session.status === 'stopped') && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={updatingSession}
+                            onClick={() => handleSessionStatusAction('resume')}
+                            className="h-8 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700"
+                            data-testid="button-opd-resume"
+                          >
+                            <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
+                            Resume OPD
+                          </Button>
+                        )}
+                        {queueData.session.status !== 'stopped' &&
+                          queueData.session.status !== 'ended' && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setSessionDialog({
+                                  action: 'stop',
+                                  title: 'Stop OPD Bookings',
+                                  description: 'Stop accepting new bookings for this slot while finishing existing tokens.',
+                                })
+                              }
+                              className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                              data-testid="button-opd-stop"
+                            >
+                              <StopCircle className="mr-1.5 h-3.5 w-3.5" />
+                              Stop OPD
+                            </Button>
+                          )}
+                        {queueData.session.status !== 'ended' && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setSessionDialog({
+                                action: 'end',
+                                title: 'End OPD Session',
+                                description: 'Permanently close this OPD session for today. Ended sessions cannot be reopened.',
+                              })
+                            }
+                            className="h-8 rounded-lg border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                            data-testid="button-opd-end"
+                          >
+                            <Square className="mr-1.5 h-3.5 w-3.5" />
+                            End Session
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Currently Serving & Next Up */}
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="rounded-2xl border border-[#B5CEFA] bg-gradient-to-br from-[#F0F6FF] to-white p-5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#315CEB]">
+                          Currently Serving
+                        </div>
+                        {queueData.currentlyServing ? (
+                          <div className="mt-2 flex items-center justify-between gap-3">
+                            <div>
+                              <div className="font-mono text-2xl font-extrabold text-[#10235D]">
+                                {queueData.currentlyServing.tokenCode}
+                              </div>
+                              <div className="text-sm font-bold text-[#172B4D]">
+                                {queueData.currentlyServing.patientName}
+                              </div>
+                              <div className="font-mono text-xs text-[#526B94]">
+                                {queueData.currentlyServing.patientPhone}
+                              </div>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={mutatingTokenId === queueData.currentlyServing.id}
+                              onClick={() =>
+                                handleTokenAction(queueData.currentlyServing!, 'complete')
+                              }
+                              className="h-9 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                              data-testid="button-complete-current"
+                            >
+                              <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
+                              Complete
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="mt-2 text-sm text-[#718096]">
+                            No patient in consultation right now.
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="rounded-2xl border border-[#DCE6F7] bg-white p-5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#718096]">
+                          Next Up ({queueData.capacity.waitingCount} Waiting · {queueData.capacity.completedCount} Completed)
+                        </div>
+                        {queueData.nextUp ? (
+                          <div className="mt-2 flex items-center justify-between gap-3">
+                            <div>
+                              <div className="font-mono text-2xl font-extrabold text-[#172B4D]">
+                                {queueData.nextUp.tokenCode}
+                              </div>
+                              <div className="text-sm font-bold text-[#172B4D]">
+                                {queueData.nextUp.patientName}
+                              </div>
+                              <div className="text-xs text-[#526B94]">
+                                {tokenStatusLabel(queueData.nextUp.status)} · {queueData.nextUp.tentativeTimeDisplay}
+                              </div>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={
+                                mutatingTokenId === queueData.nextUp.id ||
+                                Boolean(queueData.currentlyServing)
+                              }
+                              onClick={() =>
+                                handleTokenAction(queueData.nextUp!, 'start_consultation')
+                              }
+                              className="h-9 rounded-xl bg-[#172C83] px-3.5 text-xs font-semibold text-white hover:bg-[#10235D]"
+                              data-testid="button-start-next"
+                            >
+                              <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
+                              Start Consult
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="mt-2 text-sm text-[#718096]">
+                            No waiting patients in this slot.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Queue Tokens Table */}
+                    <Panel
+                      title="Slot Queue Tokens"
+                      subtitle={`${queueData.tokens.length} token${queueData.tokens.length === 1 ? '' : 's'} · Capacity ${queueData.capacity.activeCount}/${queueData.capacity.totalSpots}`}
+                    >
+                      {queueData.tokens.length === 0 ? (
+                        <EmptyState
+                          icon={<ListOrdered className="h-5 w-5" />}
+                          title="No tokens booked for this slot"
+                          description="Patient bookings from QR codes, online portal, or clinic reception will appear here."
+                        />
+                      ) : (
+                        <div className="divide-y divide-[#EEF2FA]">
+                          {queueData.tokens.map((t) => {
+                            const busy = mutatingTokenId === t.id;
+                            const isWaiting = ['booked', 'checked_in', 'missed'].includes(t.status);
+                            return (
+                              <div
+                                key={t.id}
+                                data-testid={`row-doctor-token-${t.id}`}
+                                className="flex flex-col justify-between gap-3 py-3.5 sm:flex-row sm:items-center"
+                              >
+                                <div className="flex items-start gap-3">
+                                  <div className="grid h-10 w-12 shrink-0 place-items-center rounded-xl bg-[#EAF3FF] font-mono text-sm font-extrabold text-[#172C83]">
+                                    {t.tokenCode}
+                                  </div>
+                                  <div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-sm font-bold text-[#172B4D]">
+                                        {t.patientName}
+                                      </span>
+                                      <StatusPill tone={tokenStatusTone(t.status)}>
+                                        {tokenStatusLabel(t.status)}
+                                      </StatusPill>
+                                      <span className="rounded-md bg-[#F4F7FC] px-2 py-0.5 text-[10.5px] font-medium text-[#526B94]">
+                                        {t.bookingSourceLabel}
+                                      </span>
+                                    </div>
+                                    <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-[#718096]">
+                                      <span className="font-mono">{t.patientPhone}</span>
+                                      <span>Est. {t.tentativeTimeDisplay}</span>
+                                      {t.patientAge != null && <span>{t.patientAge}y</span>}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {(t.status === 'booked' || t.status === 'missed') && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={busy}
+                                      onClick={() => handleTokenAction(t, 'arrived')}
+                                      className="h-8 rounded-lg border-emerald-200 bg-emerald-50/50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                                      data-testid={`button-token-arrived-${t.id}`}
+                                    >
+                                      <UserCheck className="mr-1 h-3.5 w-3.5" />
+                                      Check In
+                                    </Button>
+                                  )}
+                                  {isWaiting && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      disabled={busy || Boolean(queueData.currentlyServing)}
+                                      onClick={() => handleTokenAction(t, 'start_consultation')}
+                                      className="h-8 rounded-lg bg-[#172C83] px-2.5 text-xs font-semibold text-white hover:bg-[#10235D]"
+                                      data-testid={`button-token-start-${t.id}`}
+                                    >
+                                      <PlayCircle className="mr-1 h-3.5 w-3.5" />
+                                      Start
+                                    </Button>
+                                  )}
+                                  {(t.status === 'in_consultation' || t.status === 'checked_in') && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      disabled={busy}
+                                      onClick={() => handleTokenAction(t, 'complete')}
+                                      className="h-8 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                                      data-testid={`button-token-complete-${t.id}`}
+                                    >
+                                      <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
+                                      Complete
+                                    </Button>
+                                  )}
+                                  {isWaiting && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={busy}
+                                      onClick={() => handleTokenAction(t, 'missed')}
+                                      className="h-8 rounded-lg border-amber-200 px-2.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
+                                      data-testid={`button-token-missed-${t.id}`}
+                                    >
+                                      Missed
+                                    </Button>
+                                  )}
+                                  {!['completed', 'cancelled', 'no_show'].includes(t.status) && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      disabled={busy}
+                                      onClick={() => handleTokenAction(t, 'cancel')}
+                                      className="h-8 rounded-lg px-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                                      data-testid={`button-token-cancel-${t.id}`}
+                                    >
+                                      Cancel
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </Panel>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* ==================== SCHEDULE & UNAVAILABILITY SECTION ==================== */}
+        {activeSection === 'schedule' && (
+          <div className="space-y-6">
+            {overview.clinics.length === 0 || !selectedClinic ? (
+              <Panel title="Schedule & Leave">
+                <EmptyState
+                  icon={<Calendar className="h-5 w-5" />}
+                  title="No accepted clinics"
+                  description="Accept a clinic invitation first to edit your weekly slots and unavailabilities."
+                />
+              </Panel>
+            ) : (
+              <>
+                <Panel title="Select Clinic" subtitle="Slots and leave dates are configured separately per accepted clinic">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold text-[#455E87]">Clinic</Label>
+                      <Select
+                        value={selectedClinic.clinicDoctorId}
+                        onValueChange={(v) => setSelectedClinicDocId(v)}
+                      >
+                        <SelectTrigger className="h-10 rounded-xl" data-testid="select-schedule-clinic">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {overview.clinics.map((c) => (
+                            <SelectItem key={c.clinicDoctorId} value={c.clinicDoctorId}>
+                              {c.clinicName}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {realBranches.length > 0 && (
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold text-[#455E87]">Branch</Label>
+                        <Select value={selectedBranchId} onValueChange={setSelectedBranchId}>
+                          <SelectTrigger className="h-10 rounded-xl">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {realBranches.map((b) => (
+                              <SelectItem key={b.branchId!} value={b.branchId!}>
+                                {b.branchName}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold text-[#455E87]">
+                        Avg Consultation Time (mins)
+                      </Label>
+                      <Input
+                        type="number"
+                        min={5}
+                        max={120}
+                        value={avgMinutes}
+                        onChange={(e) => setAvgMinutes(Number(e.target.value) || 15)}
+                        className="h-10 rounded-xl"
+                        data-testid="input-doctor-avg-mins"
+                      />
+                    </div>
+                  </div>
+                </Panel>
+
+                {/* Weekly Slots Editor */}
+                <Panel
+                  title={`Weekly Consultation Slots — ${selectedClinic.clinicName}`}
+                  subtitle="Changes immediately update patient booking availability for this clinic"
+                >
+                  <form onSubmit={handleSaveSchedule} className="space-y-4">
+                    <DoctorScheduleEditor slots={editableSlots} onChange={setEditableSlots} />
+                    <div className="flex justify-end">
+                      <Button
+                        type="submit"
+                        disabled={savingSchedule}
+                        className="h-10 rounded-xl bg-[#172C83] px-5 text-xs font-bold text-white hover:bg-[#10235D]"
+                        data-testid="button-save-doctor-schedule"
+                      >
+                        {savingSchedule ? (
+                          <>
+                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                            Saving Schedule...
+                          </>
+                        ) : (
+                          'Save Weekly Schedule'
+                        )}
+                      </Button>
+                    </div>
+                  </form>
+                </Panel>
+
+                {/* Unavailability Manager */}
+                <Panel
+                  title="Mark Unavailability / Leave"
+                  subtitle="Block full days, multi-day ranges, or specific slots at this clinic"
+                >
+                  <div className="grid gap-6 lg:grid-cols-2">
+                    <form onSubmit={handleAddUnavailability} className="space-y-4">
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={unavailFullDay ? 'default' : 'outline'}
+                          onClick={() => setUnavailFullDay(true)}
+                          className={`h-8 rounded-lg text-xs ${unavailFullDay ? 'bg-[#172C83] text-white' : ''}`}
+                        >
+                          Full Day / Date Range
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={!unavailFullDay ? 'default' : 'outline'}
+                          onClick={() => setUnavailFullDay(false)}
+                          className={`h-8 rounded-lg text-xs ${!unavailFullDay ? 'bg-[#172C83] text-white' : ''}`}
+                        >
+                          Specific Slot(s)
+                        </Button>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <Label className="text-xs font-semibold text-[#455E87]">
+                            {unavailFullDay ? 'Start Date' : 'Date'}
+                          </Label>
+                          <Input
+                            type="date"
+                            required
+                            value={unavailDate}
+                            onChange={(e) => {
+                              setUnavailDate(e.target.value);
+                              setUnavailSlotIds([]);
+                            }}
+                            className="h-10 rounded-xl"
+                            data-testid="input-doctor-unavail-date"
+                          />
+                        </div>
+                        {unavailFullDay && (
+                          <div className="space-y-1">
+                            <Label className="text-xs font-semibold text-[#455E87]">
+                              End Date (Optional)
+                            </Label>
+                            <Input
+                              type="date"
+                              min={unavailDate}
+                              value={unavailEndDate}
+                              onChange={(e) => setUnavailEndDate(e.target.value)}
+                              className="h-10 rounded-xl"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {!unavailFullDay && (
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold text-[#455E87]">
+                            Select Slot(s) on {unavailDate}
+                          </Label>
+                          {unavailDaySlots.length === 0 ? (
+                            <p className="text-xs text-[#718096]">
+                              No weekly slots scheduled for this weekday.
+                            </p>
+                          ) : (
+                            <div className="flex flex-wrap gap-2">
+                              {unavailDaySlots.map((s) => {
+                                const checked = unavailSlotIds.includes(s.id);
+                                return (
+                                  <button
+                                    key={s.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setUnavailSlotIds((prev) =>
+                                        checked
+                                          ? prev.filter((id) => id !== s.id)
+                                          : [...prev, s.id],
+                                      )
+                                    }
+                                    className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
+                                      checked
+                                        ? 'border-[#172C83] bg-[#EAF3FF] text-[#172C83]'
+                                        : 'border-[#DCE6F7] bg-white text-[#4A5975]'
+                                    }`}
+                                  >
+                                    {s.startTime}–{s.endTime} {s.label ? `(${s.label})` : ''}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold text-[#455E87]">
+                          Reason (Optional)
+                        </Label>
+                        <Input
+                          value={unavailReason}
+                          onChange={(e) => setUnavailReason(e.target.value)}
+                          placeholder="e.g. Conference, Surgery, Personal Leave"
+                          className="h-10 rounded-xl"
+                          data-testid="input-doctor-unavail-reason"
+                        />
+                      </div>
+
+                      <Button
+                        type="submit"
+                        disabled={savingUnavail}
+                        className="h-10 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700"
+                        data-testid="button-save-doctor-unavail"
+                      >
+                        {savingUnavail ? (
+                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <CalendarOff className="mr-1.5 h-3.5 w-3.5" />
+                        )}
+                        Mark Unavailable
+                      </Button>
+                    </form>
+
+                    {/* Existing Upcoming Unavailabilities */}
+                    <div className="space-y-2.5">
+                      <div className="text-xs font-bold uppercase tracking-wider text-[#526B94]">
+                        Upcoming Unavailabilities ({selectedScopeBranch?.upcomingUnavailabilities.length || 0})
+                      </div>
+                      {!selectedScopeBranch ||
+                      selectedScopeBranch.upcomingUnavailabilities.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-[#DCE6F7] p-6 text-center text-xs text-[#718096]">
+                          No upcoming leave or blocked slots for this clinic.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {selectedScopeBranch.upcomingUnavailabilities.map((u) => (
+                            <div
+                              key={u.id}
+                              data-testid={`row-doctor-unavail-${u.id}`}
+                              className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/40 px-3.5 py-2.5"
+                            >
+                              <div>
+                                <div className="text-xs font-bold text-[#172B4D]">
+                                  {u.date}{' '}
+                                  <span className="font-semibold text-rose-700">
+                                    {u.isFullDay
+                                      ? '(Full Day)'
+                                      : `(${u.slotStartTime}–${u.slotEndTime})`}
+                                  </span>
+                                </div>
+                                {u.reason && (
+                                  <div className="text-[11px] text-[#526B94]">{u.reason}</div>
+                                )}
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                disabled={deletingUnavailId === u.id}
+                                onClick={() => handleDeleteUnavailability(u.id)}
+                                className="h-8 w-8 rounded-lg p-0 text-rose-700 hover:bg-rose-100"
+                                data-testid={`button-delete-unavail-${u.id}`}
+                              >
+                                {deletingUnavailId === u.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                )}
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </Panel>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* ==================== PATIENTS SECTION ==================== */}
+        {activeSection === 'patients' && (
+          <div className="space-y-5">
+            <Panel
+              title="Patients & Visit History"
+              subtitle="Repeat visits are grouped per patient so you can see their active token and complete visit history"
+            >
+              <div className="mb-4 grid gap-3 sm:grid-cols-3">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+                  <Input
+                    value={patientSearch}
+                    onChange={(e) => setPatientSearch(e.target.value)}
+                    placeholder="Search name, mobile, token..."
+                    className="h-10 rounded-xl pl-9 text-xs"
+                    data-testid="input-doctor-patients-search"
+                  />
+                </div>
+
+                <Select value={patientClinicFilter} onValueChange={setPatientClinicFilter}>
+                  <SelectTrigger className="h-10 rounded-xl text-xs">
+                    <SelectValue placeholder="All clinics" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Accepted Clinics</SelectItem>
+                    {overview.clinics.map((c) => (
+                      <SelectItem key={c.clinicDoctorId} value={c.clinicDoctorId}>
+                        {c.clinicName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <div className="flex items-center">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={patientActiveOnly ? 'default' : 'outline'}
+                    onClick={() => setPatientActiveOnly((v) => !v)}
+                    className={`h-10 w-full rounded-xl text-xs font-semibold ${
+                      patientActiveOnly ? 'bg-[#172C83] text-white' : ''
+                    }`}
+                  >
+                    {patientActiveOnly ? 'Showing Active Token Only' : 'Filter: Active Token Only'}
+                  </Button>
+                </div>
+              </div>
+
+              {loadingPatients ? (
+                <div className="flex items-center justify-center py-12 text-xs text-[#718096]">
+                  <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#315CEB]" />
+                  Loading patients...
+                </div>
+              ) : patients.length === 0 ? (
+                <EmptyState
+                  icon={<Users className="h-5 w-5" />}
+                  title="No patients found"
+                  description="Patients who book tokens with you across your accepted clinics will appear here."
+                />
+              ) : (
+                <div className="divide-y divide-[#EEF2FA]" data-testid="list-doctor-patients">
+                  {patients.map((p) => {
+                    const expanded = expandedPatientKey === p.patientKey;
+                    return (
+                      <div key={p.patientKey} className="py-3.5" data-testid={`row-patient-${p.patientKey}`}>
+                        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-[#172B4D]">
+                                {p.patientName}
+                              </span>
+                              {p.currentActiveToken ? (
+                                <span
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-[#B5CEFA] bg-[#EAF3FF] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#172C83]"
+                                  data-testid={`badge-patient-active-token-${p.patientKey}`}
+                                >
+                                  Active Token: {p.currentActiveToken.tokenCode} ·{' '}
+                                  {tokenStatusLabel(p.currentActiveToken.status)}
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#64748B]">
+                                  No Active Token
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3 text-xs text-[#526B94]">
+                              <span className="inline-flex items-center gap-1 font-mono">
+                                <Phone className="h-3 w-3 text-[#315CEB]" />
+                                {p.patientPhone}
+                              </span>
+                              <span>
+                                <strong>{p.visitCount}</strong> visit{p.visitCount === 1 ? '' : 's'} (
+                                {p.completedVisits} completed)
+                              </span>
+                              <span>Last visit: {p.lastVisitDate}</span>
+                              {p.clinicsVisited.length > 0 && (
+                                <span>Clinics: {p.clinicsVisited.join(', ')}</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setExpandedPatientKey(expanded ? null : p.patientKey)
+                            }
+                            className="h-8 shrink-0 rounded-lg border-[#DCE6F7] px-3 text-xs font-semibold text-[#172C83]"
+                            data-testid={`button-expand-patient-${p.patientKey}`}
+                          >
+                            {expanded ? (
+                              <>
+                                Hide Visits
+                                <ChevronUp className="ml-1 h-3.5 w-3.5" />
+                              </>
+                            ) : (
+                              <>
+                                View {p.visitCount} Visit{p.visitCount === 1 ? '' : 's'}
+                                <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                              </>
+                            )}
+                          </Button>
+                        </div>
+
+                        {expanded && (
+                          <div className="mt-3 space-y-2 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] p-3">
+                            {p.visits.map((v) => (
+                              <div
+                                key={v.bookingId}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-xs shadow-2xs"
+                              >
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono font-bold text-[#172C83]">
+                                    {v.tokenCode}
+                                  </span>
+                                  <span className="font-semibold text-[#172B4D]">
+                                    {v.bookingDate}
+                                  </span>
+                                  <span className="text-[#526B94]">
+                                    {v.slotStartTime}–{v.slotEndTime}
+                                    {v.slotLabel ? ` (${v.slotLabel})` : ''}
+                                  </span>
+                                  <span className="text-[#4A5975]">
+                                    · {v.clinicName}
+                                    {v.branchName ? ` / ${v.branchName}` : ''}
+                                  </span>
+                                </div>
+                                <StatusPill tone={tokenStatusTone(v.status)}>
+                                  {tokenStatusLabel(v.status)}
+                                </StatusPill>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Panel>
+          </div>
+        )}
+      </main>
+
+      {/* OPD Session Pause / Stop / End Reason Dialog */}
+      <Dialog
+        open={Boolean(sessionDialog)}
+        onOpenChange={(open) => {
+          if (!open && !updatingSession) {
+            setSessionDialog(null);
+            setSessionReason('');
+          }
+        }}
+      >
+        <DialogContent className="rounded-2xl border-[#DCE6F7] sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-[#172B4D]">{sessionDialog?.title}</DialogTitle>
+            <DialogDescription className="text-xs text-[#4A5975]">
+              {sessionDialog?.description}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5 py-2">
+            <Label htmlFor="opd-session-reason" className="text-xs font-semibold text-[#172B4D]">
+              Reason (Required)
+            </Label>
+            <Input
+              id="opd-session-reason"
+              value={sessionReason}
+              onChange={(e) => setSessionReason(e.target.value)}
+              placeholder="e.g. Emergency round, lunch break, OPD completed"
+              className="h-10 rounded-xl"
+              data-testid="input-opd-session-reason"
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={updatingSession}
+              onClick={() => setSessionDialog(null)}
+              className="rounded-xl text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={updatingSession || !sessionReason.trim()}
+              onClick={() =>
+                sessionDialog &&
+                handleSessionStatusAction(sessionDialog.action, sessionReason)
+              }
+              className="rounded-xl bg-[#172C83] text-xs font-semibold text-white hover:bg-[#10235D]"
+              data-testid="button-confirm-opd-session-action"
+            >
+              {updatingSession ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
+              Confirm
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

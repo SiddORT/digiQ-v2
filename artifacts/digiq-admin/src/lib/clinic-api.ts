@@ -146,8 +146,30 @@ export interface ClinicDoctor {
   todayAvailability: TodayAvailability;
   doctorSharePath: string | null;
   doctorShareUrl: string | null;
+  doctorAccountId?: string | null;
+  portalLinkStatus?: 'not_invited' | 'invite_sent' | 'pending_acceptance' | 'accepted' | 'declined';
+  portalAccountStatus?: 'pending' | 'active' | 'suspended' | null;
+  invitedAt?: string | null;
+  inviteRespondedAt?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
+}
+
+export interface DoctorPortalInviteResponse {
+  doctor: ClinicDoctor;
+  portalLinkStatus: 'not_invited' | 'invite_sent' | 'pending_acceptance' | 'accepted' | 'declined';
+  accountExists: boolean;
+  alreadyAccepted: boolean;
+  phone: string;
+  setupUrl: string | null;
+  inviteToken?: string;
+  loginUrl: string;
+  expiresAt: string | null;
+  delivery: {
+    sms: { attempted: boolean; sent: boolean; reason?: string | null };
+    email: { attempted: boolean; sent: boolean; reason?: string | null };
+  };
+  message: string;
 }
 
 export interface DoctorPayload {
@@ -682,6 +704,11 @@ export const clinicApi = {
     clinicFetch<{ doctor: ClinicDoctor }>(`/doctors/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    }),
+
+  inviteDoctor: (id: string) =>
+    clinicFetch<DoctorPortalInviteResponse>(`/doctors/${encodeURIComponent(id)}/invite`, {
+      method: 'POST',
     }),
 
   listDoctorUnavailabilities: (doctorId: string, includePast = false) => {

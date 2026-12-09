@@ -114,6 +114,12 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 
+import {
+  DoctorInviteResultDialog,
+  DoctorPortalStatusBadge,
+  type DoctorInviteDialogData,
+} from '@/components/doctor-invite-dialog';
+
 const SPECIALIZATIONS = [
   'General Medicine',
   'Pediatrics',
@@ -300,6 +306,8 @@ export default function ClinicPortalPage() {
   const [savingDoctor, setSavingDoctor] = useState(false);
   const [updatingDoctorStatusId, setUpdatingDoctorStatusId] = useState<string | null>(null);
   const [doctorPendingDeactivate, setDoctorPendingDeactivate] = useState<ClinicDoctor | null>(null);
+  const [invitingDoctorId, setInvitingDoctorId] = useState<string | null>(null);
+  const [inviteResultDialog, setInviteResultDialog] = useState<DoctorInviteDialogData | null>(null);
   const initializedFormKeyRef = useRef<string | null>(null);
 
   // Doctor Unavailability & Quick QR modal state
@@ -1198,6 +1206,33 @@ export default function ClinicPortalPage() {
       setTimeout(() => setCopiedCreds(false), 2000);
     } catch {
       // ignore clipboard errors
+    }
+  }
+
+  async function handleInviteDoctor(doc: ClinicDoctor) {
+    setInvitingDoctorId(doc.id);
+    try {
+      const res = await clinicApi.inviteDoctor(doc.id);
+      setDoctors((prev) => prev.map((d) => (d.id === doc.id ? res.doctor : d)));
+      setInviteResultDialog({
+        doctorName: res.doctor.fullName,
+        phone: res.phone,
+        portalLinkStatus: res.portalLinkStatus,
+        accountExists: res.accountExists,
+        alreadyAccepted: res.alreadyAccepted,
+        setupUrl: res.setupUrl,
+        loginUrl: res.loginUrl,
+        message: res.message,
+        delivery: res.delivery,
+      });
+    } catch (err) {
+      toast({
+        title: 'Could not send invite',
+        description: err instanceof ClinicApiError ? err.message : 'Unable to send Doctor Portal invite.',
+        variant: 'destructive',
+      });
+    } finally {
+      setInvitingDoctorId(null);
     }
   }
 
@@ -2219,6 +2254,10 @@ export default function ClinicPortalPage() {
                           <StatusPill tone={doc.status === 'active' ? 'active' : 'expired'}>
                             {doc.status}
                           </StatusPill>
+                          <DoctorPortalStatusBadge
+                            status={doc.portalLinkStatus}
+                            testId={`badge-doctor-portal-status-${doc.id}`}
+                          />
                           {upcomingUnavails.length > 0 && (
                             <span
                               className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700"
@@ -2331,6 +2370,31 @@ export default function ClinicPortalPage() {
                       </div>
 
                       <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        {!isBranchSession && doc.portalLinkStatus !== 'accepted' && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={!doc.phone || invitingDoctorId === doc.id}
+                            title={
+                              doc.phone
+                                ? 'Send or resend Doctor Portal activation invite'
+                                : 'Add a mobile number for this doctor first'
+                            }
+                            onClick={() => handleInviteDoctor(doc)}
+                            className="h-8 rounded-lg border-[#B5CEFA] bg-[#F0F6FF] text-xs font-semibold text-[#172C83] hover:bg-[#E2EEFF]"
+                            data-testid={`button-invite-doctor-${doc.id}`}
+                          >
+                            {invitingDoctorId === doc.id ? (
+                              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Send className="mr-1.5 h-3.5 w-3.5" />
+                            )}
+                            {doc.portalLinkStatus && doc.portalLinkStatus !== 'not_invited'
+                              ? 'Resend Invite'
+                              : 'Invite'}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="outline"
@@ -3424,6 +3488,11 @@ export default function ClinicPortalPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <DoctorInviteResultDialog
+        data={inviteResultDialog}
+        onClose={() => setInviteResultDialog(null)}
+      />
     </GlassPortalShell>
   );
 }

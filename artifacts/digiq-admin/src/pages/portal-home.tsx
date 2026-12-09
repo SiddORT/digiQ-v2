@@ -24,11 +24,20 @@ const PORTAL_ACTIONS = [
   {
     href: '/clinic-login',
     title: 'Clinic Login',
-    description: 'Sign in as a clinic administrator, receptionist, or doctor to manage queues.',
-    icon: Stethoscope,
+    description: 'Sign in as a clinic administrator or front-desk staff to manage clinics and queues.',
+    icon: Building2,
     badge: 'Clinic Staff',
     accent: 'from-[#315CEB] to-[#087DE5]',
     testId: 'button-portal-clinic-login',
+  },
+  {
+    href: '/doctor-login',
+    title: 'Doctor Login',
+    description: 'Sign in with your mobile number and password to manage OPD queues, slots, and patients across clinics.',
+    icon: Stethoscope,
+    badge: 'Doctors',
+    accent: 'from-[#1D4ED8] to-[#0284C7]',
+    testId: 'button-portal-doctor-login',
   },
   {
     href: '/guest-booking',

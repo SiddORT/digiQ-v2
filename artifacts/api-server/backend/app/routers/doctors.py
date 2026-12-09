@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
@@ -11,7 +11,13 @@ from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
 from app.dependencies import AuthContext, require_superadmin
 from app.models import ClinicDoctor, ClinicRegistration, DoctorSpecialization, utcnow
+from app.routers.doctor_auth import build_doctor_portal_urls
 from app.services.audit_service import record_audit_log
+from app.services.doctor_auth_service import (
+    DoctorAuthError,
+    auto_link_doctor_if_active_account,
+    invite_doctor_to_portal,
+)
 
 router = APIRouter(prefix="/doctors", tags=["doctors"])
 
@@ -147,6 +153,11 @@ def _serialize(doctor: ClinicDoctor) -> dict:
         "consultationFee": doctor.consultation_fee,
         "avgConsultationMinutes": doctor.avg_consultation_minutes,
         "status": doctor.status,
+        "doctorAccountId": str(doctor.doctor_account_id) if doctor.doctor_account_id else None,
+        "portalLinkStatus": doctor.portal_link_status or "not_invited",
+        "portalAccountStatus": doctor.doctor_account.status if doctor.doctor_account else None,
+        "invitedAt": _iso(doctor.invited_at),
+        "inviteRespondedAt": _iso(doctor.invite_responded_at),
         "createdAt": _iso(doctor.created_at),
         "updatedAt": _iso(doctor.updated_at),
     }
@@ -204,6 +215,7 @@ def list_admin_doctors(
         joinedload(ClinicDoctor.clinic),
         joinedload(ClinicDoctor.branch),
         joinedload(ClinicDoctor.specialization_ref),
+        joinedload(ClinicDoctor.doctor_account),
     )
 
     if status != "all":
@@ -313,6 +325,7 @@ def create_admin_doctor(
     )
     db.add(doctor)
     db.flush()
+    auto_link_doctor_if_active_account(db, clinic_doctor=doctor)
 
     clinic_note = f" at clinic '{clinic.clinic_name}'" if clinic else " (unassigned clinic)"
     record_audit_log(
@@ -334,6 +347,7 @@ def create_admin_doctor(
             joinedload(ClinicDoctor.clinic),
             joinedload(ClinicDoctor.branch),
             joinedload(ClinicDoctor.specialization_ref),
+            joinedload(ClinicDoctor.doctor_account),
         )
         .where(ClinicDoctor.id == doctor.id)
     )
@@ -402,6 +416,7 @@ def update_admin_doctor(
         doctor.branch_id = None
     doctor.status = payload.status
     doctor.updated_at = utcnow()
+    auto_link_doctor_if_active_account(db, clinic_doctor=doctor)
 
     record_audit_log(
         db,
@@ -422,12 +437,80 @@ def update_admin_doctor(
             joinedload(ClinicDoctor.clinic),
             joinedload(ClinicDoctor.branch),
             joinedload(ClinicDoctor.specialization_ref),
+            joinedload(ClinicDoctor.doctor_account),
         )
         .where(ClinicDoctor.id == doctor.id)
     )
     return {
         "doctor": _serialize(updated or doctor),
         "message": f"Doctor '{doctor.full_name}' updated.",
+    }
+
+
+@router.post("/{doctor_id}/invite")
+def invite_admin_doctor_portal(
+    request: Request,
+    doctor_id: str,
+    ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> dict:
+    parsed_id = _parse_uuid(doctor_id, "doctor")
+    doctor = db.scalar(
+        select(ClinicDoctor)
+        .options(
+            joinedload(ClinicDoctor.clinic),
+            joinedload(ClinicDoctor.branch),
+            joinedload(ClinicDoctor.specialization_ref),
+            joinedload(ClinicDoctor.doctor_account),
+        )
+        .where(ClinicDoctor.id == parsed_id)
+    )
+    if doctor is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
+        )
+
+    setup_url_base, login_url_base = build_doctor_portal_urls(request)
+    try:
+        invite_result = invite_doctor_to_portal(
+            db,
+            clinic_doctor=doctor,
+            setup_url_base=setup_url_base,
+            login_url_base=login_url_base,
+            inviter_name=doctor.clinic.clinic_name if doctor.clinic else "DigiQ Super Admin",
+        )
+    except DoctorAuthError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.message, "code": exc.code},
+        )
+
+    record_audit_log(
+        db,
+        action="DOCTOR_PORTAL_INVITED",
+        status="success",
+        admin_user_id=ctx.user.id,
+        description=f"Sent Doctor Portal invite to '{doctor.full_name}' ({invite_result.get('phone')}).",
+        ip_address=ctx.metadata.ip_address,
+        user_agent=ctx.metadata.user_agent,
+    )
+    db.commit()
+
+    refreshed = db.scalar(
+        select(ClinicDoctor)
+        .options(
+            joinedload(ClinicDoctor.clinic),
+            joinedload(ClinicDoctor.branch),
+            joinedload(ClinicDoctor.specialization_ref),
+            joinedload(ClinicDoctor.doctor_account),
+        )
+        .where(ClinicDoctor.id == doctor.id)
+        .execution_options(populate_existing=True)
+    )
+    return {
+        "doctor": _serialize(refreshed or doctor),
+        **invite_result,
     }
 
 

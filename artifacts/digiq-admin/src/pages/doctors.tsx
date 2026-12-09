@@ -17,7 +17,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Award,
+  Send,
+  Loader2,
 } from 'lucide-react';
+import {
+  DoctorInviteResultDialog,
+  DoctorPortalStatusBadge,
+  type DoctorInviteDialogData,
+} from '@/components/doctor-invite-dialog';
+import type { PortalLinkStatus } from '@/lib/doctor-api';
 import {
   PageHeader,
   Panel,
@@ -91,6 +99,11 @@ export interface AdminDoctorItem {
   clinicStartTime: string | null;
   clinicEndTime: string | null;
   status: DoctorStatus;
+  doctorAccountId?: string | null;
+  portalLinkStatus?: PortalLinkStatus;
+  portalAccountStatus?: 'pending' | 'active' | 'suspended' | null;
+  invitedAt?: string | null;
+  inviteRespondedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -200,6 +213,32 @@ async function patchDoctorStatus(
   );
 }
 
+async function inviteAdminDoctor(id: string): Promise<{
+  doctor: AdminDoctorItem;
+  portalLinkStatus: PortalLinkStatus;
+  accountExists: boolean;
+  alreadyAccepted: boolean;
+  phone: string;
+  setupUrl: string | null;
+  loginUrl: string;
+  message: string;
+  delivery?: DoctorInviteDialogData['delivery'];
+}> {
+  const csrf = readCsrfCookie();
+  const res = await fetch(`${DOCTORS_API}/${id}/invite`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+    },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body.error || 'Failed to send Doctor Portal invite.');
+  }
+  return body;
+}
+
 function statusTone(status: DoctorStatus): Tone {
   return status === 'active' ? 'active' : 'expired';
 }
@@ -248,6 +287,8 @@ export default function DoctorsPage() {
   const [formClinicId, setFormClinicId] = useState<string>('none');
   const [formStatus, setFormStatus] = useState<DoctorStatus>('active');
   const [formError, setFormError] = useState<string | null>(null);
+  const [inviteDialog, setInviteDialog] = useState<DoctorInviteDialogData | null>(null);
+  const [invitingDoctorId, setInvitingDoctorId] = useState<string | null>(null);
 
   const queryParams = {
     status: statusFilter,
@@ -310,6 +351,35 @@ export default function DoctorsPage() {
       }
       setFormError(errorMessage(e, 'Failed to save doctor.'));
     },
+  });
+
+  const inviteMutation = useMutation({
+    mutationFn: (doc: AdminDoctorItem) => {
+      setInvitingDoctorId(doc.id);
+      return inviteAdminDoctor(doc.id);
+    },
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['superadmin-doctors'] });
+      setInviteDialog({
+        doctorName: res.doctor.fullName,
+        phone: res.phone,
+        portalLinkStatus: res.portalLinkStatus,
+        accountExists: res.accountExists,
+        alreadyAccepted: res.alreadyAccepted,
+        setupUrl: res.setupUrl,
+        loginUrl: res.loginUrl,
+        message: res.message,
+        delivery: res.delivery,
+      });
+    },
+    onError: (e: Error) => {
+      toast({
+        title: 'Could not send invite',
+        description: e.message,
+        variant: 'destructive',
+      });
+    },
+    onSettled: () => setInvitingDoctorId(null),
   });
 
   const toggleStatusMutation = useMutation({
@@ -674,6 +744,7 @@ export default function DoctorsPage() {
                     <th className="px-4 py-3">Specialization</th>
                     <th className="px-4 py-3">Clinic Days & Time</th>
                     <th className="px-4 py-3">Clinic</th>
+                    <th className="px-4 py-3">Portal Access</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
@@ -745,6 +816,13 @@ export default function DoctorsPage() {
                       </td>
 
                       <td className="whitespace-nowrap px-4 py-3.5">
+                        <DoctorPortalStatusBadge
+                          status={doc.portalLinkStatus}
+                          testId={`badge-admin-doctor-portal-${doc.id}`}
+                        />
+                      </td>
+
+                      <td className="whitespace-nowrap px-4 py-3.5">
                         <StatusPill tone={statusTone(doc.status)} testId={`pill-doctor-status-${doc.id}`}>
                           {doc.status}
                         </StatusPill>
@@ -752,6 +830,26 @@ export default function DoctorsPage() {
 
                       <td className="whitespace-nowrap px-4 py-3.5 text-right">
                         <div className="inline-flex items-center gap-1.5">
+                          {doc.portalLinkStatus !== 'accepted' && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!doc.phone || invitingDoctorId === doc.id}
+                              onClick={() => inviteMutation.mutate(doc)}
+                              className="h-8 rounded-lg border-[#B5CEFA] bg-[#F0F6FF] px-2.5 text-xs font-semibold text-[#172C83] hover:bg-[#E2EEFF]"
+                              data-testid={`button-admin-invite-doctor-${doc.id}`}
+                            >
+                              {invitingDoctorId === doc.id ? (
+                                <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Send className="mr-1 h-3.5 w-3.5" />
+                              )}
+                              {doc.portalLinkStatus && doc.portalLinkStatus !== 'not_invited'
+                                ? 'Resend'
+                                : 'Invite'}
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             size="sm"
@@ -1114,6 +1212,11 @@ export default function DoctorsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <DoctorInviteResultDialog
+        data={inviteDialog}
+        onClose={() => setInviteDialog(null)}
+      />
     </div>
   );
 }

@@ -147,6 +147,70 @@ DEFAULT_SUPPORT_TICKET_RESOLVED_SMS_BODY = (
     "DigiQ Support: Ticket {{ticket_number}} ({{ticket_subject}}) has been marked resolved by {{responder_name}}. - DigiQ"
 )
 
+DEFAULT_DOCTOR_PORTAL_INVITE_SMS_BODY = (
+    "Hello Dr. {{doctor_name}}, {{clinic_name}} has invited you to activate your DigiQ Doctor Portal. "
+    "Complete setup here: {{setup_url}} - DigiQ Doctors"
+)
+
+DEFAULT_DOCTOR_CLINIC_LINKED_SMS_BODY = (
+    "Hello Dr. {{doctor_name}}, {{clinic_name}} has added you as a doctor on DigiQ. "
+    "Sign in to your Doctor Portal to accept the invitation: {{login_url}} - DigiQ Doctors"
+)
+
+DEFAULT_DOCTOR_ACTIVATION_OTP_SMS_BODY = (
+    "Your DigiQ Doctor Portal activation OTP is {{otp}}. "
+    "Valid for {{expiry_minutes}} minutes. Do not share this code with anyone. - DigiQ Doctors"
+)
+
+DEFAULT_DOCTOR_PASSWORD_RESET_OTP_SMS_BODY = (
+    "Your DigiQ Doctor Portal password reset OTP is {{otp}}. "
+    "Valid for {{expiry_minutes}} minutes. If you did not request this, ignore this SMS. - DigiQ Doctors"
+)
+
+DEFAULT_DOCTOR_PORTAL_INVITE_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Activate Your DigiQ Doctor Portal</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Doctor Portal</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Account Activation Invite</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{doctor_name}}</strong>,</p>
+              <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#4A5975;">
+                <strong>{{clinic_name}}</strong> has invited you to activate your <strong>DigiQ Doctor Portal</strong> account. Verify your mobile number via OTP and set a password to manage your OPD queues, consultation slots, unavailabilities, and patient lists across all your clinics.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{setup_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Activate Doctor Account</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                If the button above does not work, copy and paste this link into your browser: {{setup_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
 DEFAULT_SUPPORT_TICKET_REPLIED_EMAIL_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -508,6 +572,56 @@ DEFAULT_TEMPLATES = [
         "body": DEFAULT_SUPPORT_TICKET_RESOLVED_SMS_BODY,
         "dlt_template_id": "",
         "variables": ["recipient_name", "responder_name", "ticket_number", "ticket_subject"],
+    },
+    {
+        "channel": "email",
+        "template_key": "doctor_portal_invite",
+        "name": "Doctor Portal Activation Invite",
+        "description": "Sent to a doctor's email with a one-time setup link to verify their mobile number and set a Doctor Portal password.",
+        "subject": "{{clinic_name}} invited you to DigiQ Doctor Portal",
+        "body": DEFAULT_DOCTOR_PORTAL_INVITE_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["doctor_name", "clinic_name", "setup_url"],
+    },
+    {
+        "channel": "sms",
+        "template_key": "doctor_portal_invite",
+        "name": "Doctor Portal Activation Invite",
+        "description": "DLT-approved SMS sent via KIT API with a setup link for a doctor to activate their Doctor Portal account.",
+        "subject": None,
+        "body": DEFAULT_DOCTOR_PORTAL_INVITE_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["doctor_name", "clinic_name", "setup_url"],
+    },
+    {
+        "channel": "sms",
+        "template_key": "doctor_clinic_linked_invite",
+        "name": "Doctor New Clinic Invitation",
+        "description": "DLT-approved SMS sent via KIT API when an existing Doctor Portal account is invited by another clinic.",
+        "subject": None,
+        "body": DEFAULT_DOCTOR_CLINIC_LINKED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["doctor_name", "clinic_name", "login_url"],
+    },
+    {
+        "channel": "sms",
+        "template_key": "doctor_activation_otp",
+        "name": "Doctor Portal Activation OTP",
+        "description": "DLT-approved SMS sent via KIT API with a 6-digit OTP to verify a doctor's mobile number during account setup.",
+        "subject": None,
+        "body": DEFAULT_DOCTOR_ACTIVATION_OTP_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["doctor_name", "otp", "expiry_minutes"],
+    },
+    {
+        "channel": "sms",
+        "template_key": "doctor_password_reset_otp",
+        "name": "Doctor Password Reset OTP",
+        "description": "DLT-approved SMS sent via KIT API with a 6-digit OTP to reset a Doctor Portal password.",
+        "subject": None,
+        "body": DEFAULT_DOCTOR_PASSWORD_RESET_OTP_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["doctor_name", "otp", "expiry_minutes"],
     },
 ]
 

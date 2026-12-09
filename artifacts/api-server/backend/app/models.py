@@ -432,11 +432,141 @@ class DoctorSpecialization(Base):
     doctors: Mapped[list["ClinicDoctor"]] = relationship("ClinicDoctor", back_populates="specialization_ref")
 
 
+class DoctorAccount(Base):
+    __tablename__ = "doctor_accounts"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'active', 'suspended')", name="ck_doctor_accounts_status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    phone: Mapped[str] = mapped_column(String(24), unique=True, nullable=False, index=True)
+    full_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="pending", server_default="pending", index=True
+    )
+    failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    sessions: Mapped[list["DoctorSession"]] = relationship(
+        "DoctorSession", back_populates="doctor_account", cascade="all, delete-orphan"
+    )
+    auth_challenges: Mapped[list["DoctorAuthChallenge"]] = relationship(
+        "DoctorAuthChallenge", back_populates="doctor_account", cascade="all, delete-orphan"
+    )
+    clinic_doctors: Mapped[list["ClinicDoctor"]] = relationship(
+        "ClinicDoctor", back_populates="doctor_account"
+    )
+
+
+class DoctorSession(Base):
+    __tablename__ = "doctor_sessions"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'revoked', 'expired')", name="ck_doctor_sessions_status"),
+        Index("ix_doctor_sessions_account_status", "doctor_account_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    doctor_account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("doctor_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    session_token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    csrf_token: Mapped[str] = mapped_column(String(128), nullable=False)
+    device_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    browser: Mapped[str] = mapped_column(String(120), nullable=False)
+    operating_system: Mapped[str] = mapped_column(String(120), nullable=False)
+    ip_address: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    last_activity_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active", index=True
+    )
+
+    doctor_account: Mapped["DoctorAccount"] = relationship("DoctorAccount", back_populates="sessions")
+
+
+class DoctorAuthChallenge(Base):
+    __tablename__ = "doctor_auth_challenges"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('invite_setup', 'invite_otp', 'password_reset_otp')",
+            name="ck_doctor_auth_challenges_purpose",
+        ),
+        CheckConstraint(
+            "channel IN ('link', 'sms', 'email')",
+            name="ck_doctor_auth_challenges_channel",
+        ),
+        Index(
+            "ix_doctor_auth_challenges_account_purpose_created",
+            "doctor_account_id",
+            "purpose",
+            "created_at",
+        ),
+        Index(
+            "ix_doctor_auth_challenges_dest_purpose_created",
+            "destination",
+            "purpose",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    doctor_account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("doctor_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    clinic_doctor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctors.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False)
+    destination: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    code_hash: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    token_hash: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+
+    doctor_account: Mapped["DoctorAccount"] = relationship("DoctorAccount", back_populates="auth_challenges")
+    clinic_doctor: Mapped["ClinicDoctor | None"] = relationship("ClinicDoctor")
+
+
 class ClinicDoctor(Base):
     __tablename__ = "clinic_doctors"
     __table_args__ = (
         CheckConstraint("status IN ('active', 'inactive')", name="ck_clinic_doctors_status"),
+        CheckConstraint(
+            "portal_link_status IN ('not_invited', 'invite_sent', 'pending_acceptance', 'accepted', 'declined')",
+            name="ck_clinic_doctors_portal_link_status",
+        ),
         Index("ix_clinic_doctors_clinic_status", "clinic_id", "status"),
+        Index("ix_clinic_doctors_account_link_status", "doctor_account_id", "portal_link_status"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -449,6 +579,14 @@ class ClinicDoctor(Base):
     specialization_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("doctor_specializations.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    doctor_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("doctor_accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    portal_link_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="not_invited", server_default="not_invited", index=True
+    )
+    invited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    invite_responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     specialization: Mapped[str] = mapped_column(String(120), nullable=False)
     qualification: Mapped[str | None] = mapped_column(String(160), nullable=True)
@@ -483,6 +621,9 @@ class ClinicDoctor(Base):
     branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch", back_populates="doctors")
     specialization_ref: Mapped["DoctorSpecialization | None"] = relationship(
         "DoctorSpecialization", back_populates="doctors"
+    )
+    doctor_account: Mapped["DoctorAccount | None"] = relationship(
+        "DoctorAccount", back_populates="clinic_doctors"
     )
     slots: Mapped[list["ClinicDoctorSlot"]] = relationship(
         "ClinicDoctorSlot",
@@ -647,7 +788,7 @@ class CommunicationLog(Base):
     __tablename__ = "communication_logs"
     __table_args__ = (
         CheckConstraint("channel IN ('sms', 'email')", name="ck_comm_logs_channel"),
-        CheckConstraint("owner_type IN ('clinic', 'patient', 'admin')", name="ck_comm_logs_owner_type"),
+        CheckConstraint("owner_type IN ('clinic', 'patient', 'doctor', 'admin')", name="ck_comm_logs_owner_type"),
         CheckConstraint("status IN ('sent', 'failed', 'queued')", name="ck_comm_logs_status"),
         Index("ix_comm_logs_channel_created", "channel", "created_at"),
         Index("ix_comm_logs_owner_type_created", "owner_type", "created_at"),

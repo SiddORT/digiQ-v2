@@ -59,7 +59,7 @@ def _serialize(row: CommunicationLog) -> dict:
 @router.get("")
 def list_communication_logs(
     channel: Literal["all", "sms", "email"] = Query(default="all"),
-    ownerType: Literal["all", "clinic", "patient", "admin"] = Query(default="all"),
+    ownerType: Literal["all", "clinic", "patient", "doctor", "admin"] = Query(default="all"),
     status: Literal["all", "sent", "failed", "queued"] = Query(default="all"),
     search: str | None = Query(default=None, max_length=160),
     dateFrom: str | None = Query(default=None),

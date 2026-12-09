@@ -23,6 +23,12 @@ from app.models import (
     utcnow,
 )
 from app.routers.clinic_registration import PINCODE_RE, normalize_email, normalize_phone
+from app.routers.doctor_auth import build_doctor_portal_urls
+from app.services.doctor_auth_service import (
+    DoctorAuthError,
+    auto_link_doctor_if_active_account,
+    invite_doctor_to_portal,
+)
 from app.security import (
     ClientMetadata,
     SlidingWindowRateLimiter,
@@ -837,6 +843,11 @@ def _serialize_doctor(
         "todayAvailability": today_avail,
         "doctorSharePath": share_path,
         "doctorShareUrl": share_url,
+        "doctorAccountId": str(doctor.doctor_account_id) if doctor.doctor_account_id else None,
+        "portalLinkStatus": doctor.portal_link_status or "not_invited",
+        "portalAccountStatus": doctor.doctor_account.status if doctor.doctor_account else None,
+        "invitedAt": _iso(doctor.invited_at),
+        "inviteRespondedAt": _iso(doctor.invite_responded_at),
         "createdAt": _iso(doctor.created_at),
         "updatedAt": _iso(doctor.updated_at),
     }
@@ -1192,6 +1203,8 @@ def get_clinic_portal_dashboard(
 def _doctor_eager_options():
     return (
         joinedload(ClinicDoctor.branch),
+        joinedload(ClinicDoctor.clinic),
+        joinedload(ClinicDoctor.doctor_account),
         selectinload(ClinicDoctor.branch_mappings).joinedload(ClinicDoctorBranchMapping.branch),
         selectinload(ClinicDoctor.slots),
         selectinload(ClinicDoctor.unavailabilities),
@@ -1382,6 +1395,7 @@ def create_clinic_doctor(
             branch_id=None,
         )
     branch_obj = db.get(ClinicBranch, branch_id) if branch_id else None
+    auto_link_doctor_if_active_account(db, clinic_doctor=doctor)
     notify_super_admin_doctor_added(
         db,
         ctx.clinic,
@@ -1520,6 +1534,7 @@ def update_clinic_doctor(
             end_time_input=payload.clinicEndTime,
             branch_id=None,
         )
+    auto_link_doctor_if_active_account(db, clinic_doctor=doctor)
     db.commit()
 
     updated = db.scalar(
@@ -1669,6 +1684,60 @@ def remove_doctor_branch_mapping(
     return {
         "deleted": True,
         "doctor": _serialize_doctor(refreshed or doctor, clinic_slug=ctx.clinic.slug, request=request),
+    }
+
+
+@router.post("/doctors/{doctor_id}/invite")
+def invite_clinic_doctor_portal(
+    request: Request,
+    doctor_id: str,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    if ctx.is_branch_scoped:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "Only the clinic administrator can invite doctors to the Doctor Portal.",
+                "code": "GROUP_ADMIN_REQUIRED",
+            },
+        )
+    d_uuid = _parse_uuid(doctor_id, "doctor")
+    doctor = db.scalar(
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == ctx.clinic.id)
+    )
+    if doctor is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
+        )
+
+    setup_url_base, login_url_base = build_doctor_portal_urls(request)
+    try:
+        invite_result = invite_doctor_to_portal(
+            db,
+            clinic_doctor=doctor,
+            setup_url_base=setup_url_base,
+            login_url_base=login_url_base,
+            inviter_name=ctx.clinic.clinic_name,
+        )
+    except DoctorAuthError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.message, "code": exc.code},
+        )
+
+    refreshed = db.scalar(
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(ClinicDoctor.id == doctor.id)
+        .execution_options(populate_existing=True)
+    )
+    return {
+        "doctor": _serialize_doctor(refreshed or doctor, clinic_slug=ctx.clinic.slug, request=request),
+        **invite_result,
     }
 
 
