@@ -139,7 +139,32 @@ def clean_state():
     doctor_password_reset_rate_limiter.reset()
 
 
-def test_full_doctor_invite_otp_activation_multi_clinic_opd_and_patients():
+def test_full_doctor_invite_otp_activation_multi_clinic_opd_and_patients(monkeypatch):
+    from app.services import messaging_service
+    from app.services.messaging_service import DeliveryResult
+
+    # Isolate outbound SMTP and KIT SMS transports so lifecycle tests never hit live gateways.
+    monkeypatch.setattr(
+        messaging_service,
+        "send_raw_email",
+        lambda *args, **kwargs: DeliveryResult(attempted=False, sent=False, reason="Test SMTP isolated"),
+    )
+
+    class _FakeHttpxClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            raise RuntimeError("Test SMS transport isolated")
+
+    monkeypatch.setattr(messaging_service.httpx, "Client", _FakeHttpxClient)
+
     c1 = _seed_clinic("+919999600001", "Sunrise Heart Clinic", "sunrise-heart-doc-test")
     c2 = _seed_clinic("+919999600002", "Metro Care Hospital", "metro-care-doc-test")
     c3 = _seed_clinic("+919999600003", "Eastside Polyclinic", "eastside-poly-doc-test")
@@ -470,6 +495,62 @@ def test_full_doctor_invite_otp_activation_multi_clinic_opd_and_patients():
     )
 
 
+def _setup_isolated_reset_transports(monkeypatch, *, sms_sent: bool = True, email_sent: bool = True):
+    import re
+    from sqlalchemy import select
+    from app.models import CommunicationTemplate
+    from app.services import doctor_auth_service, messaging_service
+    from app.services.messaging_service import (
+        DeliveryResult,
+        ensure_default_templates,
+        render_template_text,
+    )
+
+    sent_sms: list[dict] = []
+    sent_emails: list[dict] = []
+
+    def fake_send_raw_email(db, *, to_email: str, subject: str, html_body: str, require_enabled: bool = True):
+        otp_match = re.search(r"\b(\d{6})\b", html_body)
+        sent_emails.append(
+            {
+                "to_email": to_email,
+                "subject": subject,
+                "html_body": html_body,
+                "otp": otp_match.group(1) if otp_match else None,
+            }
+        )
+        if email_sent:
+            return DeliveryResult(attempted=True, sent=True)
+        return DeliveryResult(attempted=True, sent=False, reason="Simulated SMTP failure")
+
+    def fake_send_template_sms(db, *, template_key: str, to_phone: str, variables: dict[str, str]):
+        ensure_default_templates(db)
+        tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "sms",
+                CommunicationTemplate.template_key == template_key,
+            )
+        )
+        if not tpl or not tpl.is_active:
+            return DeliveryResult(attempted=False, sent=False, reason="SMS template is not active.")
+        rendered = render_template_text(tpl.body, variables)
+        sent_sms.append(
+            {
+                "template_key": template_key,
+                "to_phone": to_phone,
+                "rendered": rendered,
+                "otp": variables.get("otp"),
+            }
+        )
+        if sms_sent:
+            return DeliveryResult(attempted=True, sent=True)
+        return DeliveryResult(attempted=True, sent=False, reason="Simulated SMS failure")
+
+    monkeypatch.setattr(messaging_service, "send_raw_email", fake_send_raw_email)
+    monkeypatch.setattr(doctor_auth_service, "send_template_sms", fake_send_template_sms)
+    return sent_sms, sent_emails
+
+
 def test_doctor_opd_summary_analytics_and_csv_export():
     from datetime import datetime, timezone
 
@@ -687,4 +768,233 @@ def test_doctor_opd_summary_analytics_and_csv_export():
     assert "City Care Clinic" in csv_text
     assert "All Linked Clinics (Overall)" in csv_text
     assert "Pending Invite Clinic" not in csv_text
+
+
+def test_doctor_password_reset_sends_same_otp_via_sms_and_email(monkeypatch):
+    from sqlalchemy import select
+    from app.models import CommunicationTemplate
+    from app.services.messaging_service import ensure_default_templates
+
+    doc_phone = "+919888600011"
+    doc_email = "dr.dual.otp@test.digiq.in"
+
+    sent_sms, sent_emails = _setup_isolated_reset_transports(
+        monkeypatch, sms_sent=True, email_sent=True
+    )
+
+    with SessionLocal() as db:
+        ensure_default_templates(db)
+        sms_tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "sms",
+                CommunicationTemplate.template_key == "doctor_password_reset_otp",
+            )
+        )
+        email_tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "email",
+                CommunicationTemplate.template_key == "doctor_password_reset_link",
+            )
+        )
+        assert sms_tpl is not None and email_tpl is not None
+        assert email_tpl.is_active is True
+        orig_sms_active = sms_tpl.is_active
+        sms_tpl.is_active = True
+
+        acct = DoctorAccount(
+            phone=doc_phone,
+            full_name="Ananya Dual",
+            email=doc_email,
+            password_hash=hash_password(STRONG_PW),
+            status="active",
+        )
+        db.add(acct)
+        db.commit()
+
+    try:
+        client = TestClient(app)
+        res = client.post("/api/doctor-auth/forgot-password/send", json={"phone": doc_phone})
+        assert res.status_code == 200, res.text
+        body = res.json()
+
+        assert body["channels"]["sms"]["sent"] is True
+        assert body["channels"]["email"]["sent"] is True
+        assert body["maskedEmail"] is not None
+        assert "@" in body["maskedEmail"]
+        assert "devOtp" not in body
+        assert "SMS" in body["message"] and "email" in body["message"]
+
+        assert len(sent_sms) == 1
+        assert len(sent_emails) == 1
+        assert sent_emails[0]["to_email"] == doc_email
+        assert sent_sms[0]["otp"] is not None
+        assert sent_sms[0]["otp"] == sent_emails[0]["otp"]
+        assert len(sent_sms[0]["otp"]) == 6
+
+        # Both SMS and Email delivery attempts are logged in CommunicationLog
+        with SessionLocal() as db:
+            logs = db.scalars(
+                select(CommunicationLog).where(
+                    CommunicationLog.recipient.in_([doc_phone, doc_email]),
+                    CommunicationLog.template_key.in_(
+                        ["doctor_password_reset_otp", "doctor_password_reset_link"]
+                    ),
+                )
+            ).all()
+            assert {l.channel for l in logs} == {"sms", "email"}
+            assert all(l.status == "sent" for l in logs)
+
+        # The OTP delivered over email/SMS verifies cleanly
+        verify_res = client.post(
+            "/api/doctor-auth/forgot-password/verify",
+            json={"challengeId": body["challengeId"], "otp": sent_emails[0]["otp"]},
+        )
+        assert verify_res.status_code == 200, verify_res.text
+        assert verify_res.json()["verified"] is True
+    finally:
+        with SessionLocal() as db:
+            sms_tpl = db.scalar(
+                select(CommunicationTemplate).where(
+                    CommunicationTemplate.channel == "sms",
+                    CommunicationTemplate.template_key == "doctor_password_reset_otp",
+                )
+            )
+            if sms_tpl is not None:
+                sms_tpl.is_active = orig_sms_active
+            db.execute(delete(CommunicationLog).where(CommunicationLog.recipient == doc_email))
+            db.commit()
+
+
+def test_doctor_password_reset_falls_back_to_clinic_doctor_email_and_sms_only(monkeypatch):
+    from sqlalchemy import select
+    from app.models import CommunicationTemplate
+    from app.services.messaging_service import ensure_default_templates
+
+    clinic = _seed_clinic("+919999600021", "Fallback Clinic", "fallback-doc-reset-clinic")
+    phone_with_linked_email = "+919888600021"
+    linked_email = "dr.linked.fallback@test.digiq.in"
+    phone_no_email = "+919888600022"
+
+    sent_sms, sent_emails = _setup_isolated_reset_transports(
+        monkeypatch, sms_sent=True, email_sent=True
+    )
+
+    with SessionLocal() as db:
+        ensure_default_templates(db)
+        sms_tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "sms",
+                CommunicationTemplate.template_key == "doctor_password_reset_otp",
+            )
+        )
+        email_tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "email",
+                CommunicationTemplate.template_key == "doctor_password_reset_link",
+            )
+        )
+        assert sms_tpl is not None and email_tpl is not None
+        orig_sms_active = sms_tpl.is_active
+        orig_email_active = email_tpl.is_active
+        sms_tpl.is_active = True
+        email_tpl.is_active = True
+
+        acct_linked = DoctorAccount(
+            phone=phone_with_linked_email,
+            full_name="Rohan Linked",
+            email=None,
+            password_hash=hash_password(STRONG_PW),
+            status="active",
+        )
+        acct_no_email = DoctorAccount(
+            phone=phone_no_email,
+            full_name="Meera SmsOnly",
+            email=None,
+            password_hash=hash_password(STRONG_PW),
+            status="active",
+        )
+        db.add_all([acct_linked, acct_no_email])
+        db.flush()
+
+        db.add(
+            ClinicDoctor(
+                clinic_id=clinic.id,
+                doctor_account_id=acct_linked.id,
+                portal_link_status="accepted",
+                full_name="Dr. Rohan Linked",
+                specialization="General Medicine",
+                phone=phone_with_linked_email,
+                email=linked_email,
+                status="active",
+            )
+        )
+        db.commit()
+
+    try:
+        client = TestClient(app)
+
+        # Case 1: DoctorAccount has no email, falls back to linked ClinicDoctor email
+        res1 = client.post(
+            "/api/doctor-auth/forgot-password/send",
+            json={"phone": phone_with_linked_email},
+        )
+        assert res1.status_code == 200, res1.text
+        b1 = res1.json()
+        assert b1["channels"]["sms"]["sent"] is True
+        assert b1["channels"]["email"]["sent"] is True
+        assert b1["maskedEmail"] is not None
+        assert "devOtp" not in b1
+        assert len(sent_emails) == 1
+        assert sent_emails[0]["to_email"] == linked_email
+        assert sent_emails[0]["otp"] == sent_sms[0]["otp"]
+
+        # Case 2: Doctor has no email anywhere -> SMS-only fallback without error
+        res2 = client.post(
+            "/api/doctor-auth/forgot-password/send",
+            json={"phone": phone_no_email},
+        )
+        assert res2.status_code == 200, res2.text
+        b2 = res2.json()
+        assert b2["channels"]["sms"]["sent"] is True
+        assert b2["channels"]["email"]["attempted"] is False
+        assert b2["channels"]["email"]["sent"] is False
+        assert b2["maskedEmail"] is None
+        assert "devOtp" not in b2
+        assert len(sent_emails) == 1  # Still only the first doctor's email
+
+        # Case 3: Neither SMS nor Email sends -> devOtp fallback is returned in non-production
+        _setup_isolated_reset_transports(monkeypatch, sms_sent=False, email_sent=False)
+        doctor_password_reset_rate_limiter.reset()
+        with SessionLocal() as db:
+            db.execute(delete(DoctorAuthChallenge))
+            db.commit()
+        res3 = client.post(
+            "/api/doctor-auth/forgot-password/send",
+            json={"phone": phone_no_email},
+        )
+        assert res3.status_code == 200, res3.text
+        b3 = res3.json()
+        assert b3["channels"]["sms"]["sent"] is False
+        assert b3["channels"]["email"]["sent"] is False
+        assert "devOtp" in b3 and len(b3["devOtp"]) == 6
+    finally:
+        with SessionLocal() as db:
+            sms_tpl = db.scalar(
+                select(CommunicationTemplate).where(
+                    CommunicationTemplate.channel == "sms",
+                    CommunicationTemplate.template_key == "doctor_password_reset_otp",
+                )
+            )
+            email_tpl = db.scalar(
+                select(CommunicationTemplate).where(
+                    CommunicationTemplate.channel == "email",
+                    CommunicationTemplate.template_key == "doctor_password_reset_link",
+                )
+            )
+            if sms_tpl is not None:
+                sms_tpl.is_active = orig_sms_active
+            if email_tpl is not None:
+                email_tpl.is_active = orig_email_active
+            db.execute(delete(CommunicationLog).where(CommunicationLog.recipient == linked_email))
+            db.commit()
 

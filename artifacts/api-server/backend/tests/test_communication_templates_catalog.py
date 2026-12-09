@@ -181,6 +181,35 @@ def test_status_toggle_endpoint_persists_and_audits(superadmin_client):
         )
 
 
+def test_doctor_password_reset_email_template_unlocked_for_otp(superadmin_client):
+    res = superadmin_client.get("/api/communication-templates?channel=email")
+    assert res.status_code == 200, res.text
+    target = next(
+        item for item in res.json()["items"] if item["templateKey"] == "doctor_password_reset_link"
+    )
+    assert target["eventAvailable"] is True
+    assert target["eventUnavailableReason"] is None
+    assert target["isActive"] is True
+    assert target["variables"] == ["doctor_name", "otp", "expiry_minutes"]
+    assert "{{otp}}" in target["body"]
+    assert "{{reset_url}}" not in target["body"]
+
+    original_active = target["isActive"]
+    try:
+        for desired in (True, False, True):
+            toggle = superadmin_client.patch(
+                f"/api/communication-templates/{target['id']}/status",
+                json={"isActive": desired},
+            )
+            assert toggle.status_code == 200, toggle.text
+            assert toggle.json()["template"]["isActive"] is desired
+    finally:
+        superadmin_client.patch(
+            f"/api/communication-templates/{target['id']}/status",
+            json={"isActive": original_active},
+        )
+
+
 def test_future_templates_cannot_be_activated_but_remain_editable(superadmin_client):
     for channel in ("email", "sms"):
         items = superadmin_client.get(f"/api/communication-templates?channel={channel}").json()["items"]

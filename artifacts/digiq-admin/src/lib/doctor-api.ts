@@ -63,14 +63,22 @@ export interface DoctorInviteValidationResponse {
   expiresAt: string | null;
 }
 
+export interface DoctorOtpChannelStatus {
+  attempted: boolean;
+  sent: boolean;
+  reason?: string | null;
+}
+
 export interface DoctorOtpSendResponse {
   challengeId: string;
   phone: string;
   maskedPhone: string;
+  maskedEmail?: string | null;
   expiresInSeconds: number;
   resendAfterSeconds: number;
   channels: {
-    sms: { attempted: boolean; sent: boolean; reason?: string | null };
+    sms: DoctorOtpChannelStatus;
+    email?: DoctorOtpChannelStatus;
   };
   message: string;
   devOtp?: string;

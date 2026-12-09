@@ -9,6 +9,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  Mail,
   MessageSquareText,
   Phone,
   RefreshCw,
@@ -24,7 +25,11 @@ import {
   evaluateClinicPasswordRules,
   PasswordStrengthChecklist,
 } from '@/pages/clinic-reset-password';
-import { DoctorApiError, doctorAuthApi } from '@/lib/doctor-api';
+import {
+  DoctorApiError,
+  doctorAuthApi,
+  type DoctorOtpSendResponse,
+} from '@/lib/doctor-api';
 
 const CLINIC_BG_SRC = `${import.meta.env.BASE_URL}clinic-login-bg.jpg`;
 
@@ -57,6 +62,8 @@ export default function DoctorLoginPage() {
   const [fpPhone, setFpPhone] = useState('');
   const [fpChallengeId, setFpChallengeId] = useState<string | null>(null);
   const [fpMaskedPhone, setFpMaskedPhone] = useState('');
+  const [fpMaskedEmail, setFpMaskedEmail] = useState<string | null>(null);
+  const [fpChannels, setFpChannels] = useState<DoctorOtpSendResponse['channels'] | null>(null);
   const [fpOtp, setFpOtp] = useState('');
   const [fpDevOtp, setFpDevOtp] = useState<string | null>(null);
   const [fpCooldown, setFpCooldown] = useState(0);
@@ -183,6 +190,8 @@ export default function DoctorLoginPage() {
       setFpPhone(target);
       setFpChallengeId(res.challengeId);
       setFpMaskedPhone(res.maskedPhone);
+      setFpMaskedEmail(res.maskedEmail ?? null);
+      setFpChannels(res.channels ?? null);
       setFpDevOtp(res.devOtp ?? null);
       setFpCooldown(res.resendAfterSeconds || 30);
       setNotice(res.message);
@@ -202,7 +211,7 @@ export default function DoctorLoginPage() {
     if (!fpChallengeId) return;
     setError(null);
     if (fpOtp.trim().length < 4) {
-      setError('Enter the 6-digit OTP sent to your mobile.');
+      setError('Enter the 6-digit OTP sent to your mobile or email.');
       return;
     }
     setLoading(true);
@@ -212,7 +221,7 @@ export default function DoctorLoginPage() {
         otp: fpOtp.trim(),
       });
       setFpResetToken(res.resetToken);
-      setNotice('Mobile number verified. Choose a strong new password below.');
+      setNotice('OTP verified. Choose a strong new password below.');
       setView('forgot-reset');
     } catch (err) {
       setError(err instanceof DoctorApiError ? err.message : 'Invalid or expired OTP.');
@@ -255,18 +264,31 @@ export default function DoctorLoginPage() {
   const titleByView: Record<ViewMode, string> = {
     login: 'Doctor Sign In',
     'forgot-send': 'Reset Doctor Password',
-    'forgot-verify': 'Verify Mobile OTP',
+    'forgot-verify': 'Verify Reset OTP',
     'forgot-reset': 'Set New Password',
     'forgot-done': 'Password Updated',
   };
+
+  const forgotVerifySubtitle = (() => {
+    const smsSent = Boolean(fpChannels?.sms?.sent);
+    const emailSent = Boolean(fpChannels?.email?.sent && fpMaskedEmail);
+    const phoneDisplay = fpMaskedPhone || fpPhone;
+    if (smsSent && emailSent) {
+      return `Enter the 6-digit verification code sent via SMS to ${phoneDisplay} and email to ${fpMaskedEmail}.`;
+    }
+    if (emailSent) {
+      return `Enter the 6-digit verification code sent via email to ${fpMaskedEmail}.`;
+    }
+    return `Enter the 6-digit verification code sent to ${phoneDisplay}.`;
+  })();
 
   const subtitleByView: Record<ViewMode, string> = {
     login:
       authMode === 'otp'
         ? 'Sign in with a 6-digit SMS OTP sent to your registered mobile number to run OPD queues, manage slots, and view patients across all your clinics.'
         : 'Sign in with your mobile number and password to run OPD queues, manage slots, and view patients across all your clinics.',
-    'forgot-send': 'Enter your registered mobile number to receive a 6-digit password reset OTP.',
-    'forgot-verify': `Enter the 6-digit verification code sent to ${fpMaskedPhone || fpPhone}.`,
+    'forgot-send': 'Enter your registered mobile number to receive a 6-digit password reset OTP via SMS and email (if on file).',
+    'forgot-verify': forgotVerifySubtitle,
     'forgot-reset': 'Create a strong new password for your Doctor Portal account.',
     'forgot-done': 'Your password has been updated. You can now sign in with your new password.',
   };
@@ -685,6 +707,46 @@ export default function DoctorLoginPage() {
 
       {view === 'forgot-verify' && (
         <form onSubmit={handleVerifyForgotOtp} className="space-y-4">
+          {fpChannels && (
+            <div
+              className="space-y-2 rounded-xl border border-[#D8E2F2] bg-[#F8FAFE] px-3.5 py-2.5 text-xs text-[#172B4D]"
+              data-testid="panel-doctor-fp-channels"
+            >
+              <div className="flex items-center justify-between gap-2" data-testid="status-doctor-fp-sms">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#334155]">
+                  <MessageSquareText className="h-3.5 w-3.5 text-[#315CEB]" />
+                  SMS · {fpMaskedPhone || fpPhone}
+                </span>
+                <span
+                  className={
+                    fpChannels.sms?.sent
+                      ? 'rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800'
+                      : 'rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600'
+                  }
+                >
+                  {fpChannels.sms?.sent ? 'Sent' : 'Not sent'}
+                </span>
+              </div>
+              {fpMaskedEmail && (
+                <div className="flex items-center justify-between gap-2" data-testid="status-doctor-fp-email">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#334155]">
+                    <Mail className="h-3.5 w-3.5 text-[#315CEB]" />
+                    Email · {fpMaskedEmail}
+                  </span>
+                  <span
+                    className={
+                      fpChannels.email?.sent
+                        ? 'rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800'
+                        : 'rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600'
+                    }
+                  >
+                    {fpChannels.email?.sent ? 'Sent' : 'Not sent'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {fpDevOtp && (
             <div
               className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
@@ -696,7 +758,7 @@ export default function DoctorLoginPage() {
 
           <div className="space-y-1.5">
             <Label htmlFor="doctor-fp-otp" className="text-xs font-semibold text-[#172B4D]">
-              6-Digit Mobile OTP
+              6-Digit Verification OTP
             </Label>
             <Input
               id="doctor-fp-otp"

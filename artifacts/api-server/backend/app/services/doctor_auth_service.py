@@ -160,6 +160,37 @@ def mask_phone(phone: str) -> str:
     return f"{phone[:4]}••••{phone[-4:]}"
 
 
+def mask_email(email: str) -> str:
+    trimmed = (email or "").strip()
+    if "@" not in trimmed:
+        return trimmed
+    local, domain = trimmed.split("@", 1)
+    if len(local) <= 2:
+        masked_local = f"{local[:1]}•••"
+    else:
+        masked_local = f"{local[:2]}•••{local[-1:]}"
+    return f"{masked_local}@{domain}"
+
+
+def _resolve_doctor_email(db: Session, account: DoctorAccount) -> str | None:
+    direct = (account.email or "").strip()
+    if direct:
+        return direct
+    linked_emails = db.scalars(
+        select(ClinicDoctor.email)
+        .where(
+            ClinicDoctor.doctor_account_id == account.id,
+            ClinicDoctor.email.is_not(None),
+        )
+        .order_by(ClinicDoctor.updated_at.desc(), ClinicDoctor.created_at.desc())
+    ).all()
+    for candidate in linked_emails:
+        cleaned = (candidate or "").strip()
+        if cleaned:
+            return cleaned
+    return None
+
+
 def _invite_token_hash(raw_token: str) -> str:
     return hash_session_token(f"doctor-invite-token:{raw_token}")
 
@@ -1457,6 +1488,7 @@ def send_doctor_password_reset_otp(
             "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
         },
     )
+    masked_phone = mask_phone(norm_phone)
     record_communication_log(
         db,
         channel="sms",
@@ -1464,18 +1496,64 @@ def send_doctor_password_reset_otp(
         owner_name=account.full_name,
         owner_type="doctor",
         template_key="doctor_password_reset_otp",
-        message_preview=f"Doctor password reset OTP sent to {mask_phone(norm_phone)}",
+        message_preview=f"Doctor password reset OTP sent to {masked_phone}",
         provider="kit_sms" if sms_result.attempted else "system",
         status="sent" if sms_result.sent else ("failed" if sms_result.attempted else "queued"),
         error_message=None if sms_result.sent else sms_result.reason,
     )
+
+    doctor_email = _resolve_doctor_email(db, account)
+    masked_email = mask_email(doctor_email) if doctor_email else None
+    email_result = None
+    if doctor_email:
+        email_result = send_template_email(
+            db,
+            template_key="doctor_password_reset_link",
+            to_email=doctor_email,
+            variables={
+                "doctor_name": account.full_name,
+                "otp": otp,
+                "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
+            },
+        )
+        record_communication_log(
+            db,
+            channel="email",
+            recipient=doctor_email,
+            owner_name=account.full_name,
+            owner_type="doctor",
+            template_key="doctor_password_reset_link",
+            subject="Your DigiQ Doctor Portal password reset OTP",
+            message_preview=f"Doctor password reset OTP sent to {masked_email}",
+            provider="smtp" if email_result.attempted else "system",
+            status="sent" if email_result.sent else ("failed" if email_result.attempted else "queued"),
+            error_message=None if email_result.sent else email_result.reason,
+        )
+
     db.commit()
     db.refresh(challenge)
+
+    email_attempted = email_result.attempted if email_result is not None else False
+    email_sent = email_result.sent if email_result is not None else False
+    email_reason = email_result.reason if email_result is not None else "No email address on file."
+
+    if sms_result.sent and email_sent:
+        message = (
+            f"A 6-digit password reset OTP has been sent via SMS to {masked_phone} "
+            f"and email to {masked_email}."
+        )
+    elif sms_result.sent:
+        message = f"A 6-digit password reset OTP has been sent via SMS to {masked_phone}."
+    elif email_sent:
+        message = f"A 6-digit password reset OTP has been sent via email to {masked_email}."
+    else:
+        message = f"Password reset OTP generated for {masked_phone}."
 
     resp: dict = {
         "challengeId": str(challenge.id),
         "phone": norm_phone,
-        "maskedPhone": mask_phone(norm_phone),
+        "maskedPhone": masked_phone,
+        "maskedEmail": masked_email,
         "expiresInSeconds": DOCTOR_OTP_EXPIRY_MINUTES * 60,
         "resendAfterSeconds": DOCTOR_OTP_RESEND_COOLDOWN_SECONDS,
         "channels": {
@@ -1483,15 +1561,16 @@ def send_doctor_password_reset_otp(
                 "attempted": sms_result.attempted,
                 "sent": sms_result.sent,
                 "reason": sms_result.reason,
-            }
+            },
+            "email": {
+                "attempted": email_attempted,
+                "sent": email_sent,
+                "reason": email_reason,
+            },
         },
-        "message": (
-            f"A 6-digit password reset OTP has been sent to {mask_phone(norm_phone)}."
-            if sms_result.sent
-            else f"Password reset OTP generated for {mask_phone(norm_phone)}."
-        ),
+        "message": message,
     }
-    if settings.environment != "production" and not sms_result.sent:
+    if settings.environment != "production" and not (sms_result.sent or email_sent):
         logger.info("Dev doctor reset OTP for %s: %s", norm_phone, otp)
         resp["devOtp"] = otp
     return resp

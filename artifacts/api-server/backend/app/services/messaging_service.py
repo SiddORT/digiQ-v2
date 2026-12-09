@@ -21,7 +21,6 @@ FUTURE_TEMPLATE_EVENTS = {
     "appointment_reminder": "Scheduled appointment reminders are not available yet.",
     "appointment_rescheduled": "Patient appointment rescheduling is not available yet.",
     "queue_turn_approaching": "Automatic approaching-turn notifications are not available yet.",
-    "doctor_password_reset_link": "Doctor password reset currently uses mobile OTP, not an email reset link.",
 }
 
 
@@ -619,21 +618,22 @@ DEFAULT_CLINIC_PASSWORD_CHANGED_EMAIL_HTML = _branded_email_html(
 )
 
 DEFAULT_DOCTOR_PASSWORD_RESET_LINK_EMAIL_HTML = _branded_email_html(
-    title="Reset Your DigiQ Doctor Portal Password",
+    title="DigiQ Doctor Portal Password Reset OTP",
     header_title="DigiQ Doctor Portal",
-    header_subtitle="Password Reset Request",
+    header_subtitle="Password Reset Verification",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
               <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#4A5975;">
-                We received a request to reset your <strong>DigiQ Doctor Portal</strong> password. Click the button below to choose a new password.
+                We received a request to reset your <strong>DigiQ Doctor Portal</strong> password. Enter the 6-digit one-time verification code below to continue.
               </p>
-              <div style="margin:0 0 24px;text-align:center;">
-                <a href="{{reset_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Reset Doctor Password</a>
+              <div style="margin:0 0 24px;padding:20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#315CEB;margin-bottom:8px;">Your Password Reset OTP</div>
+                <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;font-weight:800;letter-spacing:0.24em;color:#10235D;">{{otp}}</div>
               </div>
-              <div style="margin:0 0 18px;padding:14px 16px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:12.5px;line-height:1.6;color:#334155;">
-                This reset link is valid for <strong>{{expiry_minutes}} minutes</strong> and can only be used once.
-              </div>
-              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
-                If the button above does not work, copy and paste this link: {{reset_url}}
+              <p style="margin:0 0 10px;font-size:13px;line-height:1.6;color:#4A5975;">
+                This code is valid for <strong>{{expiry_minutes}} minutes</strong>. For your security, please do not share this OTP with anyone.
+              </p>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;">
+                If you did not request a password reset, you can safely ignore this email.
               </p>""",
 )
 
@@ -1288,13 +1288,13 @@ DEFAULT_TEMPLATES = [
     {
         "channel": "email",
         "template_key": "doctor_password_reset_link",
-        "name": "Doctor Password Reset Link",
-        "description": "Sent to a doctor's email with a one-time link to reset their Doctor Portal password.",
-        "subject": "Reset your DigiQ Doctor Portal password",
+        "name": "Doctor Password Reset OTP",
+        "description": "Sent to a doctor's email with a 6-digit OTP to reset their Doctor Portal password.",
+        "subject": "Your DigiQ Doctor Portal password reset OTP",
         "body": DEFAULT_DOCTOR_PASSWORD_RESET_LINK_EMAIL_HTML,
         "dlt_template_id": None,
-        "variables": ["doctor_name", "reset_url", "expiry_minutes"],
-        "is_active": False,
+        "variables": ["doctor_name", "otp", "expiry_minutes"],
+        "is_active": True,
     },
     {
         "channel": "email",
