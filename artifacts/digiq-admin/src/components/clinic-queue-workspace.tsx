@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Building2,
   Calendar,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Footprints,
@@ -54,6 +55,7 @@ import {
   type ClinicBranch,
   type ClinicDoctor,
   type ClinicMeResponse,
+  type ClinicQueueSlotSummary,
   type ClinicQueueToken,
   type ClinicSlotQueueResponse,
   type QueueSessionStatus,
@@ -74,6 +76,7 @@ export interface ClinicQueueApiAdapter {
   getSlotQueue: typeof clinicApi.getSlotQueue;
   createManualToken: typeof clinicApi.createManualToken;
   performTokenAction: typeof clinicApi.performTokenAction;
+  rescheduleToken?: typeof clinicApi.rescheduleToken;
   updateQueueSessionStatus: typeof clinicApi.updateQueueSessionStatus;
 }
 
@@ -297,6 +300,20 @@ export function ClinicQueueWorkspace({
   const [savingLate, setSavingLate] = useState(false);
   const [lateError, setLateError] = useState<string | null>(null);
 
+  // Reschedule Appointment modal state
+  const [rescheduleToken, setRescheduleToken] = useState<ClinicQueueToken | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>(() => getTodayIsoLocal());
+  const [rescheduleSlots, setRescheduleSlots] = useState<ClinicQueueSlotSummary[]>([]);
+  const [rescheduleDayOfWeek, setRescheduleDayOfWeek] = useState<string>('');
+  const [loadingRescheduleSlots, setLoadingRescheduleSlots] = useState(false);
+  const [rescheduleSlotId, setRescheduleSlotId] = useState<string>('');
+  const [rescheduleReason, setRescheduleReason] = useState<string>('');
+  const [rescheduleNeedsOverride, setRescheduleNeedsOverride] = useState(false);
+  const [rescheduleConfirmOverbook, setRescheduleConfirmOverbook] = useState(false);
+  const [rescheduleOverbookReason, setRescheduleOverbookReason] = useState('');
+  const [rescheduleError, setRescheduleError] = useState<string | null>(null);
+  const [savingReschedule, setSavingReschedule] = useState(false);
+
   const loadQueue = useCallback(
     async (opts?: { slotIdOverride?: string | null; silent?: boolean }) => {
       if (!selectedDoctorId) {
@@ -434,6 +451,150 @@ export function ClinicQueueWorkspace({
     setLateToken(token);
     setLateTargetPos(String(token.waitingPosition ?? 1));
     setLateError(null);
+  }
+
+  function isSameScheduleSlot(
+    token: ClinicQueueToken | null,
+    targetDate: string,
+    slot: ClinicQueueSlotSummary,
+  ): boolean {
+    if (!token) return false;
+    return (
+      token.bookingDate === targetDate &&
+      token.slotStartTime === slot.startTime &&
+      token.slotEndTime === slot.endTime
+    );
+  }
+
+  function isSlotEligibleForReschedule(
+    token: ClinicQueueToken | null,
+    targetDate: string,
+    slot: ClinicQueueSlotSummary,
+  ): boolean {
+    if (isSameScheduleSlot(token, targetDate, slot)) return false;
+    if (slot.isUnavailable) return false;
+    if (slot.queueStatus === 'stopped' || slot.queueStatus === 'ended') return false;
+    return true;
+  }
+
+  const loadRescheduleSlotsForDate = useCallback(
+    async (dateIso: string, token: ClinicQueueToken) => {
+      if (!selectedDoctorId) return;
+      setLoadingRescheduleSlots(true);
+      setRescheduleError(null);
+      setRescheduleNeedsOverride(false);
+      setRescheduleConfirmOverbook(false);
+      setRescheduleOverbookReason('');
+      try {
+        const res = await queueApi.getSlotQueue({
+          doctorId: selectedDoctorId,
+          date: dateIso,
+          branchId: isGroup ? selectedBranchId || null : null,
+        });
+        setRescheduleSlots(res.availableSlots);
+        setRescheduleDayOfWeek(res.dayOfWeek);
+        const firstEligible = res.availableSlots.find((s) =>
+          isSlotEligibleForReschedule(token, dateIso, s),
+        );
+        if (firstEligible) {
+          setRescheduleSlotId(firstEligible.id);
+          const isFull =
+            firstEligible.totalSpots > 0 && firstEligible.bookedCount >= firstEligible.totalSpots;
+          setRescheduleNeedsOverride(isFull);
+        } else {
+          setRescheduleSlotId('');
+        }
+      } catch (err) {
+        setRescheduleSlots([]);
+        setRescheduleSlotId('');
+        setRescheduleError(
+          err instanceof Error ? err.message : 'Unable to load available slots for this date.',
+        );
+      } finally {
+        setLoadingRescheduleSlots(false);
+      }
+    },
+    [queueApi, selectedDoctorId, isGroup, selectedBranchId],
+  );
+
+  function openRescheduleDialog(token: ClinicQueueToken) {
+    const todayIso = getTodayIsoLocal();
+    const initialDate = token.bookingDate >= todayIso ? token.bookingDate : todayIso;
+    setRescheduleToken(token);
+    setRescheduleDate(initialDate);
+    setRescheduleSlots([]);
+    setRescheduleSlotId('');
+    setRescheduleReason('');
+    setRescheduleNeedsOverride(false);
+    setRescheduleConfirmOverbook(false);
+    setRescheduleOverbookReason('');
+    setRescheduleError(null);
+    void loadRescheduleSlotsForDate(initialDate, token);
+  }
+
+  function handleRescheduleDateChange(newDate: string) {
+    if (!newDate || !rescheduleToken) return;
+    setRescheduleDate(newDate);
+    setRescheduleSlotId('');
+    void loadRescheduleSlotsForDate(newDate, rescheduleToken);
+  }
+
+  function handleSelectRescheduleSlot(slot: ClinicQueueSlotSummary) {
+    setRescheduleSlotId(slot.id);
+    const isFull = slot.totalSpots > 0 && slot.bookedCount >= slot.totalSpots;
+    setRescheduleNeedsOverride(isFull);
+    setRescheduleConfirmOverbook(false);
+    setRescheduleOverbookReason('');
+    setRescheduleError(null);
+  }
+
+  async function handleRescheduleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!rescheduleToken || !queueApi.rescheduleToken) return;
+    setRescheduleError(null);
+
+    if (!rescheduleDate) {
+      setRescheduleError('Please select a new appointment date.');
+      return;
+    }
+    if (!rescheduleSlotId) {
+      setRescheduleError('Please select an available time slot.');
+      return;
+    }
+    if (rescheduleNeedsOverride && !rescheduleConfirmOverbook) {
+      setRescheduleError(
+        'Please confirm the capacity override checkbox to reschedule into this full slot.',
+      );
+      return;
+    }
+
+    setSavingReschedule(true);
+    try {
+      const res = await queueApi.rescheduleToken(rescheduleToken.id, {
+        bookingDate: rescheduleDate,
+        slotId: rescheduleSlotId,
+        reason: rescheduleReason.trim() || null,
+        confirmOverbook: rescheduleConfirmOverbook,
+        overbookReason: rescheduleConfirmOverbook ? rescheduleOverbookReason.trim() || null : null,
+      });
+      toast({
+        title: `Appointment rescheduled to ${res.token.tokenCode}`,
+        description: res.message,
+      });
+      setRescheduleToken(null);
+      await loadQueue({ silent: true });
+    } catch (err) {
+      if (err instanceof ClinicApiError && err.code === 'SLOT_CAPACITY_REACHED') {
+        setRescheduleNeedsOverride(true);
+        setRescheduleError(err.message);
+      } else {
+        setRescheduleError(
+          err instanceof Error ? err.message : 'Could not reschedule appointment.',
+        );
+      }
+    } finally {
+      setSavingReschedule(false);
+    }
   }
 
   async function handleLateInsertSubmit(e: FormEvent) {
@@ -1174,6 +1335,15 @@ export function ClinicQueueWorkspace({
                                 Late Inserted
                               </span>
                             )}
+                            {token.isRescheduled && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[10px] font-bold text-cyan-800"
+                                data-testid={`token-rescheduled-badge-${token.tokenCode}`}
+                              >
+                                <CalendarClock className="h-2.5 w-2.5" />
+                                Rescheduled
+                              </span>
+                            )}
                             {token.missCount > 0 && (
                               <span
                                 className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900"
@@ -1208,6 +1378,18 @@ export function ClinicQueueWorkspace({
                           {token.notes && (
                             <p className="text-[11.5px] text-[#718096]">Note: {token.notes}</p>
                           )}
+                          {token.isRescheduled &&
+                            (token.previousScheduleSummary || token.rescheduleReason) && (
+                              <p
+                                className="text-[11.5px] font-medium text-cyan-800"
+                                data-testid={`token-rescheduled-meta-${token.tokenCode}`}
+                              >
+                                {token.previousScheduleSummary
+                                  ? `Moved from ${token.previousScheduleSummary}`
+                                  : 'Rescheduled'}
+                                {token.rescheduleReason ? ` · Reason: ${token.rescheduleReason}` : ''}
+                              </p>
+                            )}
                           {token.cancelReason && token.status === 'cancelled' && (
                             <p className="text-[11.5px] font-semibold text-rose-700">
                               {token.cancelReason}
@@ -1298,6 +1480,21 @@ export function ClinicQueueWorkspace({
                               <ListOrdered className="mr-1 h-3.5 w-3.5" />
                               Late / Insert
                             </Button>
+
+                            {queueApi.rescheduleToken && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={isBusy}
+                                onClick={() => openRescheduleDialog(token)}
+                                className="h-8 rounded-lg border-cyan-200 bg-cyan-50 px-2.5 text-xs font-bold text-cyan-800 hover:bg-cyan-100"
+                                data-testid={`button-reschedule-${token.tokenCode}`}
+                              >
+                                <CalendarClock className="mr-1 h-3.5 w-3.5" />
+                                Reschedule
+                              </Button>
+                            )}
 
                             <Button
                               type="button"
@@ -1704,6 +1901,244 @@ export function ClinicQueueWorkspace({
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Reschedule Appointment Dialog */}
+      <Dialog
+        open={Boolean(rescheduleToken)}
+        onOpenChange={(open) => {
+          if (!open) setRescheduleToken(null);
+        }}
+      >
+        <DialogContent className="max-w-lg rounded-2xl" data-testid="reschedule-appointment-dialog">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-extrabold text-[#172B4D]">
+              Reschedule Appointment
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#5F6F86]">
+              Move <strong>{rescheduleToken?.tokenCode}</strong> ({rescheduleToken?.patientName}) to
+              a new date and available OPD slot for{' '}
+              <strong>{queueData?.doctor.fullName}</strong>. A new token number and updated
+              tentative time will be assigned and sent to the patient.
+            </DialogDescription>
+          </DialogHeader>
+
+          {rescheduleToken && (
+            <form onSubmit={handleRescheduleSubmit} className="space-y-4">
+              <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-2.5 text-xs text-[#4A5975]">
+                <div className="font-bold text-[#172B4D]">
+                  Current Booking: {rescheduleToken.tokenCode} · {rescheduleToken.patientName} (
+                  {rescheduleToken.patientPhone})
+                </div>
+                <div className="mt-0.5">
+                  {formatIsoDateShort(rescheduleToken.bookingDate)} ·{' '}
+                  {formatSlotRange(rescheduleToken.slotStartTime, rescheduleToken.slotEndTime)}
+                  {rescheduleToken.slotLabel ? ` (${rescheduleToken.slotLabel})` : ''}
+                </div>
+              </div>
+
+              {/* Target Date */}
+              <div>
+                <Label className="mb-1.5 block text-xs font-bold text-[#172B4D]">
+                  New Appointment Date *
+                </Label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    type="date"
+                    min={getTodayIsoLocal()}
+                    value={rescheduleDate}
+                    onChange={(e) => handleRescheduleDateChange(e.target.value)}
+                    className="h-10 w-[176px] rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold text-[#172B4D]"
+                    required
+                    data-testid="input-reschedule-date"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleRescheduleDateChange(getTodayIsoLocal())}
+                    className={cn(
+                      'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
+                      rescheduleDate === getTodayIsoLocal()
+                        ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
+                        : 'text-[#4A5975]',
+                    )}
+                  >
+                    Today
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleRescheduleDateChange(getOffsetIsoLocal(1))}
+                    className={cn(
+                      'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
+                      rescheduleDate === getOffsetIsoLocal(1)
+                        ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
+                        : 'text-[#4A5975]',
+                    )}
+                  >
+                    Tomorrow
+                  </Button>
+                </div>
+              </div>
+
+              {/* Target Slot Picker */}
+              <div>
+                <Label className="mb-1.5 block text-xs font-bold text-[#172B4D]">
+                  Available Slots on {formatIsoDateShort(rescheduleDate)}
+                  {rescheduleDayOfWeek ? ` (${rescheduleDayOfWeek})` : ''} *
+                </Label>
+                {loadingRescheduleSlots ? (
+                  <div className="flex items-center gap-2 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-4 text-xs text-[#5F6F86]">
+                    <Loader2 className="h-4 w-4 animate-spin text-[#315CEB]" />
+                    Loading doctor slots...
+                  </div>
+                ) : rescheduleSlots.length === 0 ? (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-3 text-xs text-amber-900">
+                    No OPD slots are configured for this doctor on {formatIsoDateShort(rescheduleDate)}
+                    . Please pick another date.
+                  </div>
+                ) : (
+                  <div className="grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-2">
+                    {rescheduleSlots.map((slot) => {
+                      const isCurrent = isSameScheduleSlot(rescheduleToken, rescheduleDate, slot);
+                      const isClosed =
+                        slot.queueStatus === 'stopped' || slot.queueStatus === 'ended';
+                      const disabled = isCurrent || slot.isUnavailable || isClosed;
+                      const isSelected = rescheduleSlotId === slot.id;
+                      const isFull = slot.totalSpots > 0 && slot.bookedCount >= slot.totalSpots;
+
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => handleSelectRescheduleSlot(slot)}
+                          className={cn(
+                            'rounded-xl border px-3 py-2.5 text-left text-xs transition-all',
+                            disabled
+                              ? 'cursor-not-allowed border-[#E6ECF7] bg-slate-50 text-slate-400'
+                              : isSelected
+                                ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-xs'
+                                : 'border-[#DCE6F7] bg-white text-[#172B4D] hover:border-[#B6CBF0] hover:bg-[#F8FAFE]',
+                          )}
+                          data-testid={`button-reschedule-slot-${slot.id}`}
+                        >
+                          <div className="font-bold">
+                            {formatSlotRange(slot.startTime, slot.endTime)}
+                            {slot.label ? ` · ${slot.label}` : ''}
+                          </div>
+                          <div className="mt-0.5 text-[10.5px]">
+                            {isCurrent ? (
+                              <span className="font-semibold text-slate-500">Current slot</span>
+                            ) : slot.isUnavailable ? (
+                              <span className="font-semibold text-rose-600">
+                                Unavailable
+                                {slot.unavailabilityReason ? ` (${slot.unavailabilityReason})` : ''}
+                              </span>
+                            ) : isClosed ? (
+                              <span className="font-semibold text-rose-600">
+                                Queue {slot.queueStatus}
+                              </span>
+                            ) : isFull ? (
+                              <span className="font-semibold text-amber-700">
+                                Full ({slot.bookedCount}/{slot.totalSpots}) · Override required
+                              </span>
+                            ) : (
+                              <span className="text-[#5F6F86]">
+                                {slot.bookedCount}/{slot.totalSpots} spots booked
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Optional Reason */}
+              <div>
+                <Label className="text-xs font-bold text-[#172B4D]">
+                  Reason for Rescheduling (optional)
+                </Label>
+                <Input
+                  value={rescheduleReason}
+                  onChange={(e) => setRescheduleReason(e.target.value)}
+                  placeholder="e.g. Patient requested evening slot / Doctor schedule update"
+                  maxLength={255}
+                  className="mt-1 h-10 rounded-xl"
+                  data-testid="input-reschedule-reason"
+                />
+              </div>
+
+              {/* Capacity Override Confirmation */}
+              {rescheduleNeedsOverride && (
+                <div
+                  className="space-y-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5"
+                  data-testid="reschedule-overbook-warning"
+                >
+                  <div className="flex items-start gap-2 text-xs text-amber-950">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <div>
+                      <div className="font-extrabold">Target slot capacity reached</div>
+                      <p className="mt-0.5 text-[11.5px]">
+                        The selected slot is at capacity. Confirm below to override capacity and
+                        move this appointment into the slot.
+                      </p>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                    <Checkbox
+                      checked={rescheduleConfirmOverbook}
+                      onCheckedChange={(v) => setRescheduleConfirmOverbook(Boolean(v))}
+                      data-testid="checkbox-reschedule-confirm-overbook"
+                    />
+                    Confirm capacity override and reschedule
+                  </label>
+                  {rescheduleConfirmOverbook && (
+                    <Input
+                      value={rescheduleOverbookReason}
+                      onChange={(e) => setRescheduleOverbookReason(e.target.value)}
+                      placeholder="Optional override reason"
+                      className="h-9 rounded-lg border-amber-200 bg-white text-xs"
+                      data-testid="input-reschedule-overbook-reason"
+                    />
+                  )}
+                </div>
+              )}
+
+              {rescheduleError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                  {rescheduleError}
+                </div>
+              )}
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setRescheduleToken(null)}
+                  className="rounded-xl"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={savingReschedule || !rescheduleSlotId || loadingRescheduleSlots}
+                  className="rounded-xl bg-[#315CEB] font-bold text-white hover:bg-[#172C83]"
+                  data-testid="button-confirm-reschedule"
+                >
+                  {savingReschedule && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                  {rescheduleNeedsOverride && rescheduleConfirmOverbook
+                    ? 'Confirm Override & Reschedule'
+                    : 'Confirm Reschedule'}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
     </div>

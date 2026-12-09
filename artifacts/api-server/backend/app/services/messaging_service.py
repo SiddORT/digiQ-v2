@@ -19,7 +19,6 @@ logger = logging.getLogger("digiq.messaging")
 FUTURE_TEMPLATE_EVENTS = {
     "clinic_registration_approved": "Clinic registration has no separate approval workflow yet.",
     "appointment_reminder": "Scheduled appointment reminders are not available yet.",
-    "appointment_rescheduled": "Patient appointment rescheduling is not available yet.",
     "queue_turn_approaching": "Automatic approaching-turn notifications are not available yet.",
 }
 
@@ -1519,7 +1518,7 @@ DEFAULT_TEMPLATES = [
             "tentative_time",
             "portal_url",
         ],
-        "is_active": False,
+        "is_active": True,
     },
     {
         "channel": "sms",
@@ -1538,7 +1537,7 @@ DEFAULT_TEMPLATES = [
             "slot_time",
             "tentative_time",
         ],
-        "is_active": False,
+        "is_active": True,
     },
     {
         "channel": "email",

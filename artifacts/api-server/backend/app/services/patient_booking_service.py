@@ -1087,6 +1087,14 @@ def serialize_booking(
         "missCount": int(getattr(booking, "miss_count", 0) or 0),
         "isLate": bool(getattr(booking, "is_late", False)),
         "isOverbooked": bool(getattr(booking, "is_overbooked", False)),
+        "isRescheduled": bool(
+            getattr(booking, "rescheduled_at", None) is not None
+            or int(getattr(booking, "reschedule_count", 0) or 0) > 0
+        ),
+        "rescheduledAt": _iso(getattr(booking, "rescheduled_at", None)),
+        "rescheduleCount": int(getattr(booking, "reschedule_count", 0) or 0),
+        "previousScheduleSummary": getattr(booking, "previous_schedule_summary", None),
+        "rescheduleReason": getattr(booking, "reschedule_reason", None),
         "cancelReason": getattr(booking, "cancel_reason", None),
         "queueStatus": queue_session.status if queue_session else "active",
         "queueStatusReason": queue_session.status_reason if queue_session else None,

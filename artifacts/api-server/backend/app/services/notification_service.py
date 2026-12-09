@@ -42,6 +42,7 @@ EVENT_CLINIC_DOCTOR_ADDED = "clinic_doctor_added"
 
 EVENT_APPOINTMENT_BOOKED_ONLINE = "appointment_booked_online"
 EVENT_APPOINTMENT_BOOKED_MANUAL = "appointment_booked_manual"
+EVENT_APPOINTMENT_RESCHEDULED = "appointment_rescheduled"
 EVENT_APPOINTMENT_CANCELLED = "appointment_cancelled"
 
 EVENT_SUPPORT_TICKET_CREATED = "support_ticket_created"
@@ -376,6 +377,63 @@ def notify_clinic_appointment_cancelled(
             "cancelledBy": cancelled_by,
             "cancelReason": reason or None,
             "linkTarget": "/clinic-portal/queue",
+        },
+    )
+
+
+def notify_patient_appointment_rescheduled(
+    db: Session,
+    booking: QueueBooking,
+    *,
+    patient_id: uuid.UUID,
+    doctor_name: str,
+    clinic_name: str,
+    branch_name: str | None = None,
+    previous_schedule_summary: str | None = None,
+    previous_token_code: str | None = None,
+    reason: str | None = None,
+) -> InAppNotification | None:
+    slot_text = _format_slot_range(booking.slot_start_time, booking.slot_end_time, booking.slot_label)
+    date_text = booking.booking_date.isoformat() if booking.booking_date else ""
+    branch_suffix = f" ({branch_name})" if branch_name else ""
+    prev_suffix = f" Previously: {previous_schedule_summary}." if previous_schedule_summary else ""
+    reason_suffix = f" Reason: {reason}" if reason else ""
+
+    title = f"Appointment rescheduled: Token {booking.token_code}"
+    message = (
+        f"Your appointment with {doctor_name} at {clinic_name}{branch_suffix} has been moved to "
+        f"{date_text}, {slot_text} (New Token {booking.token_code}, est. {_format_hhmm_12h(booking.tentative_time)})."
+        f"{prev_suffix}{reason_suffix}"
+    )
+    return create_notification(
+        db,
+        recipient_scope=SCOPE_PATIENT,
+        clinic_id=booking.clinic_id,
+        branch_id=booking.branch_id,
+        patient_id=patient_id,
+        event_type=EVENT_APPOINTMENT_RESCHEDULED,
+        title=title,
+        message=message,
+        metadata={
+            "bookingId": str(booking.id),
+            "tokenCode": booking.token_code,
+            "tokenNumber": booking.token_number,
+            "previousTokenCode": previous_token_code,
+            "previousScheduleSummary": previous_schedule_summary,
+            "doctorId": str(booking.doctor_id),
+            "doctorName": doctor_name,
+            "clinicId": str(booking.clinic_id),
+            "clinicName": clinic_name,
+            "branchId": str(booking.branch_id) if booking.branch_id else None,
+            "branchName": branch_name,
+            "bookingDate": date_text,
+            "slotStartTime": booking.slot_start_time,
+            "slotEndTime": booking.slot_end_time,
+            "slotLabel": booking.slot_label,
+            "slotDisplay": slot_text,
+            "tentativeTime": booking.tentative_time,
+            "rescheduleReason": reason or None,
+            "linkTarget": "/my-tokens",
         },
     )
 

@@ -24,6 +24,7 @@ from app.services.notification_service import (
     dispatch_template_notifications,
     notify_clinic_appointment_booked,
     notify_clinic_appointment_cancelled,
+    notify_patient_appointment_rescheduled,
 )
 from app.services.patient_booking_service import (
     ACTIVE_CAPACITY_EXCLUDED_STATUSES,
@@ -289,6 +290,13 @@ def serialize_clinic_queue_token(
         "lastMissedAt": _iso(booking.last_missed_at),
         "isLate": bool(booking.is_late),
         "lateInsertedAt": _iso(booking.late_inserted_at),
+        "isRescheduled": bool(
+            booking.rescheduled_at is not None or int(booking.reschedule_count or 0) > 0
+        ),
+        "rescheduledAt": _iso(booking.rescheduled_at),
+        "rescheduleCount": int(booking.reschedule_count or 0),
+        "previousScheduleSummary": booking.previous_schedule_summary,
+        "rescheduleReason": booking.reschedule_reason,
         "checkedInAt": _iso(booking.checked_in_at),
         "consultationStartedAt": _iso(booking.consultation_started_at or booking.called_at),
         "completedAt": _iso(booking.completed_at),
@@ -1194,6 +1202,337 @@ def update_queue_token_action(
     return {
         "token": serialize_clinic_queue_token(booking, waiting_position=waiting_pos),
         "message": message,
+    }
+
+
+def reschedule_queue_token(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    scoped_branch: ClinicBranch | None,
+    booking_id: str,
+    booking_date_raw: str,
+    slot_id_raw: str,
+    reason: str | None = None,
+    confirm_overbook: bool = False,
+    overbook_reason: str | None = None,
+) -> dict:
+    b_uuid = _parse_uuid(booking_id, "booking")
+    target_date = _parse_date(booking_date_raw)
+    target_dow = VALID_DAYS[target_date.weekday()]
+    s_uuid = _parse_uuid(slot_id_raw, "slot")
+
+    booking = db.scalar(
+        select(QueueBooking).where(
+            QueueBooking.id == b_uuid,
+            QueueBooking.clinic_id == clinic.id,
+        )
+    )
+    if booking is None:
+        raise ClinicQueueError("Queue token not found.", code="TOKEN_NOT_FOUND", status_code=404)
+
+    if scoped_branch is not None and booking.branch_id != scoped_branch.id:
+        raise ClinicQueueError(
+            "You do not have permission to reschedule tokens for another clinic branch.",
+            code="BRANCH_FORBIDDEN",
+            status_code=403,
+        )
+
+    # Lock doctor row to serialize concurrent queue mutations
+    locked = db.scalar(
+        select(ClinicDoctor.id)
+        .where(
+            ClinicDoctor.id == booking.doctor_id,
+            ClinicDoctor.clinic_id == clinic.id,
+        )
+        .with_for_update()
+    )
+    if locked is None:
+        raise ClinicQueueError("Doctor not found in your clinic.", code="DOCTOR_NOT_FOUND", status_code=404)
+
+    db.refresh(booking)
+
+    if booking.status not in WAITING_STATUSES:
+        raise ClinicQueueError(
+            f"Only active waiting appointments can be rescheduled (current status: '{booking.status}').",
+            code="INVALID_TRANSITION",
+            status_code=400,
+        )
+
+    if target_date < today_ist():
+        raise ClinicQueueError(
+            "Cannot reschedule an appointment to a past date.",
+            code="PAST_DATE_NOT_ALLOWED",
+            status_code=400,
+        )
+
+    doctor = db.scalar(
+        select(ClinicDoctor)
+        .options(*_doctor_eager_options())
+        .where(
+            ClinicDoctor.id == booking.doctor_id,
+            ClinicDoctor.clinic_id == clinic.id,
+        )
+    )
+    if doctor is None:
+        raise ClinicQueueError("Doctor not found in your clinic.", code="DOCTOR_NOT_FOUND", status_code=404)
+
+    scope_branch_id = booking.branch_id
+    slots = _get_doctor_slots_for_scope(doctor, scope_branch_id)
+    slot = next((s for s in slots if s.id == s_uuid), None)
+    if slot is None:
+        raise ClinicQueueError(
+            "Selected time slot was not found for this doctor and clinic.",
+            code="SLOT_NOT_FOUND",
+            status_code=404,
+        )
+    if slot.day_of_week != target_dow:
+        raise ClinicQueueError(
+            f"Selected slot is for {slot.day_of_week}, which does not match {target_date.isoformat()} ({target_dow}).",
+            code="SLOT_DAY_MISMATCH",
+            status_code=400,
+        )
+
+    if (
+        booking.booking_date == target_date
+        and booking.slot_start_time == slot.start_time
+        and booking.slot_end_time == slot.end_time
+    ):
+        raise ClinicQueueError(
+            "Please select a different date or time slot to reschedule this appointment.",
+            code="SAME_SLOT_RESCHEDULE",
+            status_code=400,
+        )
+
+    day_unavails = [
+        u
+        for u in (doctor.unavailabilities or [])
+        if u.unavailable_date == target_date
+        and (u.branch_id == scope_branch_id if scope_branch_id is not None else u.branch_id is None)
+    ]
+    full_day_u = next((u for u in day_unavails if u.is_full_day), None)
+    if full_day_u is not None:
+        reason_suffix = f" ({full_day_u.reason})" if full_day_u.reason else ""
+        raise ClinicQueueError(
+            f"{doctor.full_name} is marked unavailable for the full day on {target_date.isoformat()}{reason_suffix}.",
+            code="DOCTOR_UNAVAILABLE",
+            status_code=409,
+        )
+    slot_u = next((u for u in day_unavails if not u.is_full_day and u.slot_id == slot.id), None)
+    if slot_u is not None:
+        reason_suffix = f" ({slot_u.reason})" if slot_u.reason else ""
+        raise ClinicQueueError(
+            f"{doctor.full_name} is marked unavailable for this slot on {target_date.isoformat()}{reason_suffix}.",
+            code="DOCTOR_UNAVAILABLE",
+            status_code=409,
+        )
+
+    target_session = _fetch_queue_session(
+        db,
+        doctor_id=doctor.id,
+        branch_id=scope_branch_id,
+        queue_date=target_date,
+        slot_start_time=slot.start_time,
+        slot_end_time=slot.end_time,
+    )
+    if target_session is not None and target_session.status in ("stopped", "ended"):
+        reason_suffix = f" Reason: {target_session.status_reason}" if target_session.status_reason else ""
+        raise ClinicQueueError(
+            f"Cannot reschedule into this slot because its queue is {target_session.status}.{reason_suffix}",
+            code=f"QUEUE_{target_session.status.upper()}",
+            status_code=409,
+        )
+
+    target_bookings = _fetch_slot_bookings(
+        db,
+        doctor_id=doctor.id,
+        branch_id=scope_branch_id,
+        booking_date=target_date,
+        slot_start_time=slot.start_time,
+        slot_end_time=slot.end_time,
+    )
+    active_target_bookings = [
+        b for b in target_bookings if b.status not in ACTIVE_CAPACITY_EXCLUDED_STATUSES
+    ]
+
+    duplicate = next(
+        (b for b in active_target_bookings if b.id != booking.id and b.patient_phone == booking.patient_phone),
+        None,
+    )
+    if duplicate is not None:
+        raise ClinicQueueError(
+            f"Token {duplicate.token_code} is already registered for {booking.patient_phone} in the selected slot.",
+            code="DUPLICATE_BOOKING",
+            status_code=409,
+        )
+
+    avg_mins = (
+        doctor.avg_consultation_minutes
+        if (doctor.avg_consultation_minutes and doctor.avg_consultation_minutes > 0)
+        else 15
+    )
+    total_spots = compute_slot_capacity(slot.start_time, slot.end_time, avg_mins)
+    is_at_capacity = total_spots > 0 and len(active_target_bookings) >= total_spots
+
+    if is_at_capacity and not confirm_overbook:
+        raise ClinicQueueError(
+            f"The selected slot has reached its calculated capacity ({len(active_target_bookings)}/{total_spots} spots). Confirm capacity override to reschedule into this slot.",
+            code="SLOT_CAPACITY_REACHED",
+            status_code=409,
+            extra={
+                "requiresOverbookConfirm": True,
+                "totalSpots": total_spots,
+                "bookedSpots": len(active_target_bookings),
+            },
+        )
+
+    now = utcnow()
+    clean_reason = reason.strip()[:255] if reason and reason.strip() else None
+
+    old_date = booking.booking_date
+    old_slot_start = booking.slot_start_time
+    old_slot_end = booking.slot_end_time
+    old_token_code = booking.token_code
+    old_slot_display = f"{format_hhmm_12h(old_slot_start)} – {format_hhmm_12h(old_slot_end)}"
+    previous_summary = f"{old_date.isoformat()} · {old_slot_display} ({old_token_code})"
+
+    old_slot_bookings = [
+        b
+        for b in _fetch_slot_bookings(
+            db,
+            doctor_id=doctor.id,
+            branch_id=scope_branch_id,
+            booking_date=old_date,
+            slot_start_time=old_slot_start,
+            slot_end_time=old_slot_end,
+        )
+        if b.id != booking.id
+    ]
+
+    next_token_number = max((b.token_number for b in target_bookings), default=0) + 1
+    new_token_code = f"T-{next_token_number:02d}"
+    next_queue_position = max((b.queue_position for b in active_target_bookings), default=0) + 1
+    tentative_time, recommended_arrival_time = compute_tentative_and_arrival_times(
+        slot.start_time, next_queue_position, avg_mins
+    )
+
+    booking.slot_id = slot.id
+    booking.booking_date = target_date
+    booking.slot_start_time = slot.start_time
+    booking.slot_end_time = slot.end_time
+    booking.slot_label = slot.label
+    booking.token_number = next_token_number
+    booking.token_code = new_token_code
+    booking.queue_position = next_queue_position
+    booking.avg_consultation_minutes = avg_mins
+    booking.tentative_time = tentative_time
+    booking.recommended_arrival_time = recommended_arrival_time
+
+    # Reset per-slot queue progression fields when moving to a new slot
+    booking.status = "booked"
+    booking.checked_in_at = None
+    booking.called_at = None
+    booking.consultation_started_at = None
+    booking.miss_count = 0
+    booking.last_missed_at = None
+    booking.is_late = False
+    booking.late_inserted_at = None
+
+    booking.is_overbooked = bool(is_at_capacity and confirm_overbook)
+    booking.overbook_reason = (
+        (overbook_reason.strip()[:255] if overbook_reason and overbook_reason.strip() else "Staff capacity override")
+        if (is_at_capacity and confirm_overbook)
+        else None
+    )
+
+    booking.rescheduled_at = now
+    booking.reschedule_count = int(booking.reschedule_count or 0) + 1
+    booking.previous_schedule_summary = previous_summary[:255]
+    booking.reschedule_reason = clean_reason
+    booking.updated_at = now
+
+    db.flush()
+
+    # Reindex remaining waiting bookings in old slot
+    if old_slot_bookings:
+        old_waiting = sorted(
+            [b for b in old_slot_bookings if b.status in WAITING_STATUSES],
+            key=lambda b: (b.queue_position, b.token_number),
+        )
+        _reindex_slot_queue(old_slot_bookings, ordered_waiting=old_waiting, now=now)
+
+    # Reindex waiting bookings in new slot including moved booking
+    all_new_slot_bookings = target_bookings + [booking]
+    new_waiting = sorted(
+        [b for b in all_new_slot_bookings if b.status in WAITING_STATUSES],
+        key=lambda b: (b.queue_position, b.token_number),
+    )
+    _reindex_slot_queue(all_new_slot_bookings, ordered_waiting=new_waiting, now=now)
+
+    linked_patient = (
+        db.get(PatientAccount, booking.patient_id)
+        if booking.patient_id
+        else db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
+    )
+    branch_obj = db.get(ClinicBranch, scope_branch_id) if scope_branch_id else None
+    branch_name = branch_obj.branch_name if branch_obj else None
+
+    if linked_patient is not None:
+        notify_patient_appointment_rescheduled(
+            db,
+            booking,
+            patient_id=linked_patient.id,
+            doctor_name=doctor.full_name,
+            clinic_name=clinic.clinic_name,
+            branch_name=branch_name,
+            previous_schedule_summary=previous_summary,
+            previous_token_code=old_token_code,
+            reason=clean_reason,
+        )
+
+    db.commit()
+    db.refresh(booking)
+
+    waiting_pos = next((i for i, b in enumerate(new_waiting, start=1) if b.id == booking.id), None)
+    slot_time_display = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
+    portal_url = build_portal_url("/my-tokens")
+
+    enqueue_template_notifications(
+        [
+            dict(
+                template_key="appointment_rescheduled",
+                owner_type="patient",
+                owner_name=booking.patient_name,
+                to_email=linked_patient.email if linked_patient else None,
+                to_phone=booking.patient_phone,
+                variables={
+                    "patient_name": booking.patient_name,
+                    "token_code": booking.token_code,
+                    "doctor_name": doctor.full_name,
+                    "clinic_name": clinic.clinic_name,
+                    "branch_name": branch_name or "Main Clinic",
+                    "booking_date": booking.booking_date.isoformat(),
+                    "slot_time": slot_time_display,
+                    "tentative_time": format_hhmm_12h(booking.tentative_time),
+                    "arrival_time": format_hhmm_12h(booking.recommended_arrival_time),
+                    "previous_schedule": previous_summary,
+                    "reason": clean_reason or "Rescheduled by clinic staff",
+                    "portal_url": portal_url,
+                },
+            )
+        ]
+    )
+
+    return {
+        "token": serialize_clinic_queue_token(booking, waiting_position=waiting_pos),
+        "previousTokenCode": old_token_code,
+        "previousDate": old_date.isoformat(),
+        "previousSlotStartTime": old_slot_start,
+        "previousSlotEndTime": old_slot_end,
+        "message": (
+            f"Rescheduled {booking.patient_name} to {target_date.isoformat()} "
+            f"({slot_time_display}) as Token {booking.token_code}."
+        ),
     }
 
 

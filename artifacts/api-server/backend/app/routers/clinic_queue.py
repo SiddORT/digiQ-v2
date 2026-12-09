@@ -11,6 +11,7 @@ from app.services.clinic_queue_service import (
     ClinicQueueError,
     create_manual_queue_token,
     get_clinic_slot_queue,
+    reschedule_queue_token,
     update_queue_session_status,
     update_queue_token_action,
 )
@@ -38,6 +39,14 @@ class TokenActionInput(BaseModel):
     action: Literal["arrived", "start_consultation", "complete", "missed", "late_insert", "cancel"]
     targetPosition: int | None = Field(default=None, ge=1, le=500)
     reason: str | None = Field(default=None, max_length=255)
+
+
+class RescheduleTokenInput(BaseModel):
+    bookingDate: str = Field(..., min_length=10, max_length=10)
+    slotId: str = Field(..., min_length=1, max_length=64)
+    reason: str | None = Field(default=None, max_length=255)
+    confirmOverbook: bool = False
+    overbookReason: str | None = Field(default=None, max_length=255)
 
 
 class QueueSessionStatusInput(BaseModel):
@@ -130,6 +139,29 @@ def clinic_token_action(
             action=payload.action,
             target_position=payload.targetPosition,
             reason=payload.reason,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.post("/tokens/{booking_id}/reschedule")
+def clinic_reschedule_token(
+    booking_id: str,
+    payload: RescheduleTokenInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        return reschedule_queue_token(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            booking_id=booking_id,
+            booking_date_raw=payload.bookingDate,
+            slot_id_raw=payload.slotId,
+            reason=payload.reason,
+            confirm_overbook=payload.confirmOverbook,
+            overbook_reason=payload.overbookReason,
         )
     except ClinicQueueError as exc:
         return _error_response(exc)

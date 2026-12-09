@@ -439,6 +439,11 @@ export interface ClinicQueueToken {
   lastMissedAt: string | null;
   isLate: boolean;
   lateInsertedAt: string | null;
+  isRescheduled?: boolean;
+  rescheduledAt?: string | null;
+  rescheduleCount?: number;
+  previousScheduleSummary?: string | null;
+  rescheduleReason?: string | null;
   checkedInAt: string | null;
   consultationStartedAt: string | null;
   completedAt: string | null;
@@ -491,6 +496,23 @@ export interface TokenActionPayload {
   action: 'arrived' | 'start_consultation' | 'complete' | 'missed' | 'late_insert' | 'cancel';
   targetPosition?: number | null;
   reason?: string | null;
+}
+
+export interface RescheduleTokenPayload {
+  bookingDate: string;
+  slotId: string;
+  reason?: string | null;
+  confirmOverbook?: boolean;
+  overbookReason?: string | null;
+}
+
+export interface RescheduleTokenResponse {
+  token: ClinicQueueToken;
+  previousTokenCode: string;
+  previousDate: string;
+  previousSlotStartTime: string;
+  previousSlotEndTime: string;
+  message: string;
 }
 
 export interface QueueSessionActionPayload {
@@ -853,6 +875,15 @@ export const clinicApi = {
   performTokenAction: (bookingId: string, payload: TokenActionPayload) =>
     clinicFetch<{ token: ClinicQueueToken; message: string }>(
       `/queue/tokens/${encodeURIComponent(bookingId)}/action`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  rescheduleToken: (bookingId: string, payload: RescheduleTokenPayload) =>
+    clinicFetch<RescheduleTokenResponse>(
+      `/queue/tokens/${encodeURIComponent(bookingId)}/reschedule`,
       {
         method: 'POST',
         body: JSON.stringify(payload),

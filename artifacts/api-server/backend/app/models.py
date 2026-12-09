@@ -1116,6 +1116,10 @@ class QueueBooking(Base):
     last_missed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_late: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     late_inserted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rescheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reschedule_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    previous_schedule_summary: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reschedule_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
     )

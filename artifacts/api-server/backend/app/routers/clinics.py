@@ -416,6 +416,13 @@ def _serialize_booking_record(booking: QueueBooking) -> dict:
         "lastMissedAt": _iso(booking.last_missed_at),
         "isLate": bool(booking.is_late),
         "lateInsertedAt": _iso(booking.late_inserted_at),
+        "isRescheduled": bool(
+            booking.rescheduled_at is not None or int(booking.reschedule_count or 0) > 0
+        ),
+        "rescheduledAt": _iso(booking.rescheduled_at),
+        "rescheduleCount": int(booking.reschedule_count or 0),
+        "previousScheduleSummary": booking.previous_schedule_summary,
+        "rescheduleReason": booking.reschedule_reason,
         "tentativeTime": booking.tentative_time,
         "tentativeTimeDisplay": format_hhmm_12h(booking.tentative_time),
         "recommendedArrivalTime": booking.recommended_arrival_time,
