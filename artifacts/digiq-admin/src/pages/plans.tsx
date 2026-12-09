@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CreditCard,
@@ -63,15 +64,12 @@ import {
   formatInr,
   formatTierRange,
   patchPlanStatus,
-  savePlan,
   targetTypeLabel,
   type PlanBillingCycle,
-  type PlanMutationPayload,
   type PlanStatus,
   type PlanTargetType,
   type SubscriptionPlan,
 } from '@/lib/plans-api';
-import { PlanFormDialog } from '@/components/plans/plan-form-dialog';
 import { PlanDetailDialog } from '@/components/plans/plan-detail-dialog';
 
 function statusTone(status: PlanStatus): Tone {
@@ -90,6 +88,7 @@ function formatLimit(limit: number | null, singular: string, plural: string): st
 }
 
 export default function PlansPage() {
+  const [, setLocation] = useLocation();
   const qc = useQueryClient();
   const { toast } = useToast();
 
@@ -98,10 +97,6 @@ export default function PlansPage() {
   const [targetFilter, setTargetFilter] = useState<'all' | PlanTargetType>('all');
   const [cycleFilter, setCycleFilter] = useState<'all' | PlanBillingCycle>('all');
   const [search, setSearch] = useState('');
-
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingPlan, setEditingPlan] = useState<SubscriptionPlan | null>(null);
-  const [formServerError, setFormServerError] = useState<string | null>(null);
 
   const [previewPlan, setPreviewPlan] = useState<SubscriptionPlan | null>(null);
   const [statusConfirm, setStatusConfirm] = useState<{
@@ -127,31 +122,6 @@ export default function PlansPage() {
     [featureCatalog],
   );
 
-  const saveMutation = useMutation({
-    mutationFn: (payload: PlanMutationPayload) =>
-      savePlan(editingPlan ? editingPlan.id : null, payload),
-    onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ['superadmin-plans'] });
-      setFormOpen(false);
-      setEditingPlan(null);
-      setFormServerError(null);
-      if (previewPlan && previewPlan.id === res.plan.id) {
-        setPreviewPlan(res.plan);
-      }
-      toast({
-        title: editingPlan ? 'Plan updated' : 'Plan created',
-        description: res.message,
-      });
-    },
-    onError: (e: unknown) => {
-      if (isUnauthorized(e)) {
-        triggerUnauthorized();
-        return;
-      }
-      setFormServerError(errorMessage(e, 'Failed to save subscription plan.'));
-    },
-  });
-
   const duplicateMutation = useMutation({
     mutationFn: (planId: string) => duplicatePlan(planId),
     onSuccess: (res) => {
@@ -161,9 +131,7 @@ export default function PlansPage() {
         title: 'Plan duplicated',
         description: `${res.message} Opened as a draft so you can customize and activate it.`,
       });
-      setEditingPlan(res.plan);
-      setFormServerError(null);
-      setFormOpen(true);
+      setLocation(`/plans/${res.plan.id}/edit`);
     },
     onError: (e: unknown) => {
       if (isUnauthorized(e)) {
@@ -205,16 +173,12 @@ export default function PlansPage() {
     },
   });
 
-  const openCreateModal = () => {
-    setEditingPlan(null);
-    setFormServerError(null);
-    setFormOpen(true);
+  const openCreatePage = () => {
+    setLocation('/plans/new');
   };
 
-  const openEditModal = (plan: SubscriptionPlan) => {
-    setEditingPlan(plan);
-    setFormServerError(null);
-    setFormOpen(true);
+  const openEditPage = (plan: SubscriptionPlan) => {
+    setLocation(`/plans/${plan.id}/edit`);
   };
 
   const requestStatusToggle = (plan: SubscriptionPlan) => {
@@ -259,7 +223,7 @@ export default function PlansPage() {
             </Button>
             <Button
               type="button"
-              onClick={openCreateModal}
+              onClick={openCreatePage}
               className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
               data-testid="button-create-plan"
             >
@@ -678,7 +642,7 @@ export default function PlansPage() {
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => openEditModal(plan)}
+                      onClick={() => openEditPage(plan)}
                       className="h-8 rounded-lg bg-white px-2.5 text-xs"
                       data-testid={`button-edit-plan-${plan.id}`}
                     >
@@ -845,7 +809,7 @@ export default function PlansPage() {
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => openEditModal(plan)}
+                          onClick={() => openEditPage(plan)}
                           className="h-8 rounded-lg px-2.5 text-xs"
                         >
                           <Pencil className="mr-1 h-3 w-3" />
@@ -885,20 +849,6 @@ export default function PlansPage() {
         </Panel>
       )}
 
-      {/* Create / Edit Modal */}
-      <PlanFormDialog
-        open={formOpen}
-        onOpenChange={(open) => {
-          setFormOpen(open);
-          if (!open) setFormServerError(null);
-        }}
-        editingPlan={editingPlan}
-        featureCatalog={featureCatalog}
-        isSaving={saveMutation.isPending}
-        serverError={formServerError}
-        onSubmit={(payload) => saveMutation.mutate(payload)}
-      />
-
       {/* Detail & Monthly Cost Estimator Modal */}
       <PlanDetailDialog
         plan={previewPlan}
@@ -907,7 +857,7 @@ export default function PlansPage() {
           if (!open) setPreviewPlan(null);
         }}
         featureCatalog={featureCatalog}
-        onEdit={(plan) => openEditModal(plan)}
+        onEdit={(plan) => openEditPage(plan)}
         onDuplicate={(plan) => duplicateMutation.mutate(plan.id)}
       />
 

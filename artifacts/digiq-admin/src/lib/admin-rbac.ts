@@ -184,6 +184,10 @@ export function fetchAdminUsersAndRoles() {
   return adminFetch<{ users: AdminUserRecord[]; roles: AdminRoleRecord[] }>('/admin-users');
 }
 
+export function fetchAdminRoles() {
+  return adminFetch<{ roles: AdminRoleRecord[] }>('/admin-users/roles');
+}
+
 export function fetchAdminRbacMeta() {
   return adminFetch<AdminRbacMeta>('/admin-users/meta');
 }

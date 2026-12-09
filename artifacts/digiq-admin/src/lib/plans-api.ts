@@ -201,6 +201,16 @@ export async function fetchPlans(params: {
   );
 }
 
+export async function fetchPlanById(
+  id: string,
+): Promise<{ plan: SubscriptionPlan }> {
+  return requestJson<{ plan: SubscriptionPlan }>(
+    `${API_BASE}/${encodeURIComponent(id)}`,
+    { credentials: 'include' },
+    'Failed to load subscription plan.',
+  );
+}
+
 export async function savePlan(
   id: string | null,
   payload: PlanMutationPayload,

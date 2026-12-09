@@ -48,6 +48,9 @@ import PlansPage from '@/pages/plans';
 
 import { AdminResetPasswordPage, AdminSetPasswordPage } from '@/pages/admin-password-token';
 
+import RoleEditorPage from '@/pages/role-editor';
+import PlanEditorPage from '@/pages/plan-editor';
+
 const PUBLIC_PATHS = new Set([
   '/',
   '/admin',
@@ -132,12 +135,16 @@ function Router() {
               <Route path="/dashboard" component={DashboardPage} />
               <Route path="/clinics" component={ClinicsPage} />
               <Route path="/clinics/:clinicId" component={ClinicDetailsPage} />
+              <Route path="/plans/new" component={PlanEditorPage} />
+              <Route path="/plans/:planId/edit" component={PlanEditorPage} />
               <Route path="/plans" component={PlansPage} />
               <Route path="/doctors" component={DoctorsPage} />
               <Route path="/specializations" component={SpecializationsPage} />
               <Route path="/sessions" component={SessionsPage} />
               <Route path="/audit-logs" component={AuditLogsPage} />
               <Route path="/admin-users">{() => <AdminUsersPage />}</Route>
+              <Route path="/role-master/new" component={RoleEditorPage} />
+              <Route path="/role-master/:roleId/edit" component={RoleEditorPage} />
               <Route path="/role-master">{() => <AdminUsersPage defaultTab="roles" />}</Route>
               <Route path="/settings" component={SettingsPage} />
               <Route path="/change-password" component={ChangePasswordPage} />

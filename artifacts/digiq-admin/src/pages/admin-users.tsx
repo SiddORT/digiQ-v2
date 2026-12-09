@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
@@ -32,7 +33,6 @@ import {
   type Tone,
 } from '@/components/kit';
 import { useAdmin, useAdminPermission } from '@/components/app-shell';
-import { RoleEditorDialog } from '@/components/role-editor-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -54,18 +54,14 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { errorMessage, fmtDateTime, initials } from '@/lib/auth';
 import {
-  createAdminRole,
   createAdminUser,
-  fetchAdminRbacMeta,
   fetchAdminUsersAndRoles,
   resendAdminUserInvite,
-  updateAdminRole,
   updateAdminRoleStatus,
   updateAdminUser,
   updateAdminUserStatus,
   type AdminRoleRecord,
   type AdminUserRecord,
-  type RoleSavePayload,
 } from '@/lib/admin-rbac';
 
 function userStatusTone(status: string): Tone {
@@ -116,6 +112,7 @@ function summarizePermissions(role: AdminRoleRecord): string {
 }
 
 export default function AdminUsersPage({ defaultTab }: { defaultTab?: 'users' | 'roles' }) {
+  const [, setLocation] = useLocation();
   const qc = useQueryClient();
   const { toast } = useToast();
   const currentAdmin = useAdmin();
@@ -158,19 +155,9 @@ export default function AdminUsersPage({ defaultTab }: { defaultTab?: 'users' | 
   const [userRoleId, setUserRoleId] = useState<string>('');
   const [userFormError, setUserFormError] = useState<string | null>(null);
 
-  // Role dialog state
-  const [roleDialogOpen, setRoleDialogOpen] = useState(false);
-  const [editingRole, setEditingRole] = useState<AdminRoleRecord | null>(null);
-  const [roleFormError, setRoleFormError] = useState<string | null>(null);
-
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['admin-users-and-roles'],
     queryFn: fetchAdminUsersAndRoles,
-  });
-
-  const { data: meta } = useQuery({
-    queryKey: ['admin-rbac-meta'],
-    queryFn: fetchAdminRbacMeta,
   });
 
   const users = data?.users ?? [];
@@ -250,27 +237,6 @@ export default function AdminUsersPage({ defaultTab }: { defaultTab?: 'users' | 
       toast({ title: 'Resend failed', description: errorMessage(err), variant: 'destructive' }),
   });
 
-  const createRoleMut = useMutation({
-    mutationFn: createAdminRole,
-    onSuccess: async (res) => {
-      await invalidateAll();
-      setRoleDialogOpen(false);
-      toast({ title: 'Role created', description: res.message });
-    },
-    onError: (err) => setRoleFormError(errorMessage(err)),
-  });
-
-  const updateRoleMut = useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: RoleSavePayload }) =>
-      updateAdminRole(id, payload),
-    onSuccess: async (res) => {
-      await invalidateAll();
-      setRoleDialogOpen(false);
-      toast({ title: 'Role updated', description: res.message });
-    },
-    onError: (err) => setRoleFormError(errorMessage(err)),
-  });
-
   const statusRoleMut = useMutation({
     mutationFn: ({ id, status }: { id: number; status: 'active' | 'inactive' }) =>
       updateAdminRoleStatus(id, status),
@@ -328,25 +294,12 @@ export default function AdminUsersPage({ defaultTab }: { defaultTab?: 'users' | 
     }
   };
 
-  const openCreateRoleDialog = () => {
-    setEditingRole(null);
-    setRoleFormError(null);
-    setRoleDialogOpen(true);
+  const openCreateRolePage = () => {
+    setLocation('/role-master/new');
   };
 
-  const openEditRoleDialog = (r: AdminRoleRecord) => {
-    setEditingRole(r);
-    setRoleFormError(null);
-    setRoleDialogOpen(true);
-  };
-
-  const handleSaveRole = (payload: RoleSavePayload) => {
-    setRoleFormError(null);
-    if (editingRole) {
-      updateRoleMut.mutate({ id: editingRole.id, payload });
-    } else {
-      createRoleMut.mutate(payload);
-    }
+  const openEditRolePage = (r: AdminRoleRecord) => {
+    setLocation(`/role-master/${r.id}/edit`);
   };
 
   // Summary metrics
@@ -401,7 +354,7 @@ export default function AdminUsersPage({ defaultTab }: { defaultTab?: 'users' | 
               <Button
                 type="button"
                 size="sm"
-                onClick={openCreateRoleDialog}
+                onClick={openCreateRolePage}
                 className="rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-white hover:opacity-95"
                 data-testid="button-open-create-role"
               >
@@ -763,7 +716,7 @@ export default function AdminUsersPage({ defaultTab }: { defaultTab?: 'users' | 
                                     type="button"
                                     size="sm"
                                     variant="outline"
-                                    onClick={() => openEditRoleDialog(r)}
+                                    onClick={() => openEditRolePage(r)}
                                     className="h-8 rounded-lg px-2.5 text-xs"
                                     data-testid={`button-edit-role-${r.id}`}
                                   >
@@ -937,17 +890,6 @@ export default function AdminUsersPage({ defaultTab }: { defaultTab?: 'users' | 
           </form>
         </DialogContent>
       </Dialog>
-
-      {/* Create / Edit Role Dialog */}
-      <RoleEditorDialog
-        open={roleDialogOpen}
-        onOpenChange={setRoleDialogOpen}
-        role={editingRole}
-        meta={meta}
-        pending={createRoleMut.isPending || updateRoleMut.isPending}
-        error={roleFormError}
-        onSave={handleSaveRole}
-      />
     </div>
   );
 }
