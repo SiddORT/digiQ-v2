@@ -12,6 +12,7 @@ import sys
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -40,7 +41,7 @@ from app.models import (  # noqa: E402
     utcnow,
 )
 from app.security import hash_password, login_rate_limiter  # noqa: E402
-from app.services import clinic_queue_service, notification_service  # noqa: E402
+from app.services import clinic_queue_service, notification_jobs, notification_service  # noqa: E402
 from app.services.messaging_service import DeliveryResult, ensure_default_templates  # noqa: E402
 from app.services.patient_booking_service import (  # noqa: E402
     IST,
@@ -186,7 +187,6 @@ def test_turn_alerts_3_2_next_sms_email_dedup_cabin_and_reschedule_reset(monkeyp
 
     monkeypatch.setattr(notification_service, "send_template_email", fake_send_email)
     monkeypatch.setattr(notification_service, "send_template_sms", fake_send_sms)
-    monkeypatch.setattr(clinic_queue_service, "enqueue_template_notifications", lambda *a, **kw: True)
 
     created_phones: list[str] = []
     created_emails: list[str] = []
@@ -341,6 +341,7 @@ def test_turn_alerts_3_2_next_sms_email_dedup_cabin_and_reschedule_reset(monkeyp
                 booking_id=str(bookings[0].id),
                 action="start_consultation",
             )
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
 
             called_sms = [m for m in sent_sms if m["template_key"] == "token_called"]
             assert len(called_sms) == 1
@@ -392,6 +393,7 @@ def test_turn_alerts_3_2_next_sms_email_dedup_cabin_and_reschedule_reset(monkeyp
                 booking_id=str(bookings[0].id),
                 action="complete",
             )
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
             assert [m for m in sent_sms if m["template_key"] in ("queue_turn_approaching", "queue_turn_next")] == []
             assert [m for m in sent_emails if m["template_key"] in ("queue_turn_approaching", "queue_turn_next")] == []
 
@@ -406,6 +408,7 @@ def test_turn_alerts_3_2_next_sms_email_dedup_cabin_and_reschedule_reset(monkeyp
                 booking_id=str(bookings[1].id),
                 action="start_consultation",
             )
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
             assert {m["to_phone"] for m in sent_sms if m["template_key"] == "queue_turn_next"} == {created_phones[2]}
             assert {m["to_phone"] for m in sent_sms if m["template_key"] == "queue_turn_approaching"} == {
                 created_phones[4],
@@ -424,9 +427,11 @@ def test_turn_alerts_3_2_next_sms_email_dedup_cabin_and_reschedule_reset(monkeyp
                 slot_id_raw=str(slot_tomorrow.id),
                 reason="Patient requested next day",
             )
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
             db.refresh(bookings[4])
             assert bookings[4].turn_alerts_sent is None
         finally:
+            notification_jobs.wait_for_pending_notifications(timeout=5.0)
             if prev_smtp is not None:
                 row = db.get(CommunicationChannelSetting, "smtp")
                 if row:
@@ -500,3 +505,245 @@ def test_turn_alert_templates_unlocked_and_toggleable():
                     f"/api/communication-templates/{target['id']}/status",
                     json={"isActive": orig_active},
                 )
+
+
+def test_turn_alerts_enqueue_asynchronously_without_blocking_queue_action(monkeypatch):
+    suffix = secrets.token_hex(4)
+    today = today_ist()
+    today_dow = VALID_DAYS[today.weekday()]
+
+    delivery_started = Event()
+    release_delivery = Event()
+    turn_alert_keys = ("queue_turn_approaching", "queue_turn_next")
+    delivered_channels: list[tuple[str, str, str]] = []
+
+    def slow_send_email(db, *, template_key: str, to_email: str, variables: dict):
+        if template_key in turn_alert_keys:
+            delivery_started.set()
+            release_delivery.wait(timeout=5.0)
+            delivered_channels.append(("email", template_key, to_email))
+        return DeliveryResult(attempted=True, sent=True)
+
+    def slow_send_sms(db, *, template_key: str, to_phone: str, variables: dict):
+        if template_key in turn_alert_keys:
+            delivery_started.set()
+            release_delivery.wait(timeout=5.0)
+            delivered_channels.append(("sms", template_key, to_phone))
+        return DeliveryResult(attempted=True, sent=True)
+
+    monkeypatch.setattr(notification_service, "send_template_email", slow_send_email)
+    monkeypatch.setattr(notification_service, "send_template_sms", slow_send_sms)
+
+    created_phones: list[str] = []
+    created_emails: list[str] = []
+    clinic_id = None
+    patient_ids: list[uuid.UUID] = []
+    booking_ids: list[uuid.UUID] = []
+    prev_smtp = None
+    prev_sms = None
+    orig_tpl_states: dict[tuple[str, str], bool] = {}
+
+    with SessionLocal() as db:
+        ensure_default_templates(db)
+        smtp_row = db.get(CommunicationChannelSetting, "smtp")
+        sms_row = db.get(CommunicationChannelSetting, "sms")
+        prev_smtp = smtp_row.enabled if smtp_row else None
+        prev_sms = sms_row.enabled if sms_row else None
+        if smtp_row is None:
+            smtp_row = CommunicationChannelSetting(channel="smtp", enabled=True, config_json="{}", secret_json="{}")
+            db.add(smtp_row)
+        else:
+            smtp_row.enabled = True
+        if sms_row is None:
+            sms_row = CommunicationChannelSetting(channel="sms", enabled=True, config_json="{}", secret_json="{}")
+            db.add(sms_row)
+        else:
+            sms_row.enabled = True
+
+        for ch, key in (
+            ("email", "queue_turn_approaching"),
+            ("sms", "queue_turn_approaching"),
+            ("email", "queue_turn_next"),
+            ("sms", "queue_turn_next"),
+            ("sms", "token_called"),
+        ):
+            tpl = db.scalar(
+                select(CommunicationTemplate).where(
+                    CommunicationTemplate.channel == ch,
+                    CommunicationTemplate.template_key == key,
+                )
+            )
+            assert tpl is not None
+            orig_tpl_states[(ch, key)] = tpl.is_active
+            tpl.is_active = True
+
+        clinic = ClinicRegistration(
+            clinic_name=f"Async Turn Clinic {suffix}",
+            slug=f"async-turn-{suffix}",
+            clinic_type="individual",
+            phone=f"+9192{secrets.randbelow(90000000) + 10000000}",
+            email=f"async-turn-{suffix}@example.com",
+            city="Bengaluru",
+            state="Karnataka",
+            pincode="560001",
+            status="active",
+            password_hash=hash_password("Clinic#Pass123!"),
+        )
+        db.add(clinic)
+        db.flush()
+        clinic_id = clinic.id
+
+        room = ClinicOpdRoom(
+            clinic_id=clinic.id,
+            room_name="OPD Room 3",
+            room_code="OPD-3",
+            status="active",
+        )
+        db.add(room)
+        db.flush()
+
+        doctor = ClinicDoctor(
+            clinic_id=clinic.id,
+            full_name="Dr. Arjun Nair",
+            specialization="Cardiology",
+            avg_consultation_minutes=15,
+            status="active",
+        )
+        db.add(doctor)
+        db.flush()
+
+        slot_today = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            room_id=room.id,
+            day_of_week=today_dow,
+            start_time="09:00",
+            end_time="14:00",
+            label="Morning OPD",
+        )
+        db.add(slot_today)
+        db.flush()
+
+        base_phone = 9300000000 + secrets.randbelow(50000000)
+        for i in range(1, 6):
+            phone = f"+91{base_phone + i}"
+            email = f"async-patient-{i}-{suffix}@example.com"
+            created_phones.append(phone)
+            created_emails.append(email)
+            patient = PatientAccount(
+                phone=phone,
+                full_name=f"Async Patient {i}",
+                email=email,
+                status="active",
+            )
+            db.add(patient)
+            db.flush()
+            patient_ids.append(patient.id)
+
+            booking = QueueBooking(
+                clinic_id=clinic.id,
+                doctor_id=doctor.id,
+                slot_id=slot_today.id,
+                room_id=room.id,
+                room_name=room.room_name,
+                patient_id=patient.id,
+                booking_date=today,
+                slot_start_time=slot_today.start_time,
+                slot_end_time=slot_today.end_time,
+                slot_label=slot_today.label,
+                token_number=i,
+                token_code=f"T-{i:02d}",
+                queue_position=i,
+                patient_name=patient.full_name,
+                patient_phone=phone,
+                avg_consultation_minutes=15,
+                tentative_time=f"{9 + ((i - 1) * 15) // 60:02d}:{((i - 1) * 15) % 60:02d}",
+                recommended_arrival_time="08:50",
+                status="booked",
+            )
+            db.add(booking)
+            db.flush()
+            booking_ids.append(booking.id)
+
+        db.commit()
+
+        try:
+            # Queue action returns immediately even while external SMS/SMTP gateways are blocked.
+            clinic_queue_service.update_queue_token_action(
+                db,
+                clinic=clinic,
+                scoped_branch=None,
+                booking_id=str(booking_ids[0]),
+                action="start_consultation",
+            )
+
+            assert delivery_started.wait(timeout=2.0)
+            assert delivered_channels == []
+
+            # Deduplication state is already committed synchronously in the database.
+            with SessionLocal() as check_db:
+                b2 = check_db.get(QueueBooking, booking_ids[1])
+                b4 = check_db.get(QueueBooking, booking_ids[3])
+                b5 = check_db.get(QueueBooking, booking_ids[4])
+                assert b2 is not None and b2.turn_alerts_sent == "next"
+                assert b4 is not None and b4.turn_alerts_sent == "2"
+                assert b5 is not None and b5.turn_alerts_sent == "3"
+
+            # Re-evaluating milestones immediately produces no duplicate alerts.
+            duplicate_dispatch = clinic_queue_service.dispatch_turn_milestone_alerts(
+                db,
+                clinic=clinic,
+                doctor_id=doctor.id,
+                branch_id=None,
+                booking_date=today,
+                slot_start_time=slot_today.start_time,
+                slot_end_time=slot_today.end_time,
+            )
+            assert duplicate_dispatch == []
+
+            # Unblock external gateways and confirm background worker records CommunicationLogs.
+            release_delivery.set()
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
+            assert len(delivered_channels) == 6
+
+            with SessionLocal() as verify_db:
+                logs = verify_db.scalars(
+                    select(CommunicationLog).where(
+                        CommunicationLog.template_key.in_(["queue_turn_approaching", "queue_turn_next"]),
+                        CommunicationLog.recipient.in_(created_phones + created_emails),
+                    )
+                ).all()
+                assert len(logs) == 6
+                assert {log.channel for log in logs} == {"sms", "email"}
+                assert all(log.status == "sent" for log in logs)
+        finally:
+            release_delivery.set()
+            notification_jobs.wait_for_pending_notifications(timeout=5.0)
+            if prev_smtp is not None:
+                row = db.get(CommunicationChannelSetting, "smtp")
+                if row:
+                    row.enabled = prev_smtp
+            if prev_sms is not None:
+                row = db.get(CommunicationChannelSetting, "sms")
+                if row:
+                    row.enabled = prev_sms
+            for (ch, key), orig in orig_tpl_states.items():
+                tpl = db.scalar(
+                    select(CommunicationTemplate).where(
+                        CommunicationTemplate.channel == ch,
+                        CommunicationTemplate.template_key == key,
+                    )
+                )
+                if tpl is not None:
+                    tpl.is_active = orig
+            db.execute(
+                delete(CommunicationLog).where(
+                    CommunicationLog.recipient.in_(created_phones + created_emails)
+                )
+            )
+            if clinic_id is not None:
+                c = db.get(ClinicRegistration, clinic_id)
+                if c is not None:
+                    db.delete(c)
+            if patient_ids:
+                db.execute(delete(PatientAccount).where(PatientAccount.id.in_(patient_ids)))
+            db.commit()

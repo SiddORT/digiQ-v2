@@ -426,7 +426,9 @@ def dispatch_turn_milestone_alerts(
 
     now_utc = utcnow()
     portal_url = build_portal_url("/my-tokens")
-    pending: list[tuple[QueueBooking, str, str, int, dict]] = []
+    clinic_name = clinic.clinic_name
+    notifications: list[dict] = []
+    dispatched: list[dict] = []
 
     for waiting_ahead, w_booking in enumerate(waiting):
         milestone_spec = TURN_ALERT_BY_AHEAD_COUNT.get(waiting_ahead)
@@ -447,15 +449,7 @@ def dispatch_turn_milestone_alerts(
             queue_session=qs,
             now_dt=now_dt,
         )
-        pending.append((w_booking, milestone_code, template_key, waiting_ahead, metrics))
 
-    if not pending:
-        return []
-
-    db.commit()
-
-    dispatched: list[dict] = []
-    for w_booking, milestone_code, template_key, waiting_ahead, metrics in pending:
         linked_patient = w_booking.patient
         if linked_patient is None and w_booking.patient_id:
             linked_patient = db.get(PatientAccount, w_booking.patient_id)
@@ -468,23 +462,24 @@ def dispatch_turn_milestone_alerts(
         room_name = _resolve_booking_room_label(w_booking)
         est_time_display = metrics.get("liveEstimatedTimeDisplay") or format_hhmm_12h(w_booking.tentative_time)
 
-        result = dispatch_template_notifications(
-            db,
-            template_key=template_key,
-            owner_type="patient",
-            owner_name=w_booking.patient_name,
-            to_email=patient_email,
-            to_phone=w_booking.patient_phone,
-            variables={
-                "patient_name": w_booking.patient_name,
-                "token_code": w_booking.token_code,
-                "doctor_name": doctor_name,
-                "clinic_name": clinic.clinic_name,
-                "room_name": room_name,
-                "patients_ahead": str(waiting_ahead),
-                "tentative_time": est_time_display,
-                "portal_url": portal_url,
-            },
+        notifications.append(
+            {
+                "template_key": template_key,
+                "owner_type": "patient",
+                "owner_name": w_booking.patient_name,
+                "to_email": patient_email,
+                "to_phone": w_booking.patient_phone,
+                "variables": {
+                    "patient_name": w_booking.patient_name,
+                    "token_code": w_booking.token_code,
+                    "doctor_name": doctor_name,
+                    "clinic_name": clinic_name,
+                    "room_name": room_name,
+                    "patients_ahead": str(waiting_ahead),
+                    "tentative_time": est_time_display,
+                    "portal_url": portal_url,
+                },
+            }
         )
         dispatched.append(
             {
@@ -493,9 +488,18 @@ def dispatch_turn_milestone_alerts(
                 "milestone": milestone_code,
                 "templateKey": template_key,
                 "roomName": room_name,
-                "result": result,
             }
         )
+
+    if not notifications:
+        return []
+
+    db.commit()
+
+    # Only primitive values cross the thread boundary; deliveries own their sessions.
+    queued = enqueue_template_notifications(notifications)
+    for item in dispatched:
+        item["queued"] = queued
     return dispatched
 
 
