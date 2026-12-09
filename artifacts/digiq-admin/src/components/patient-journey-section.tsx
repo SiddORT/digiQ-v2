@@ -517,22 +517,21 @@ export function PatientJourneySection() {
       id="workflow"
       ref={sectionRef}
       data-testid="patient-journey-section"
-      className="scroll-mt-[72px] py-12 lg:flex lg:min-h-[min(calc(100svh-72px),680px)] lg:items-center lg:py-3"
+      className="section-journey-band relative w-full scroll-mt-[72px] overflow-hidden py-12 text-white sm:py-14 lg:flex lg:min-h-[min(calc(100svh-72px),680px)] lg:items-center lg:py-7 xl:py-9"
     >
-      <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="relative overflow-hidden rounded-[32px] border border-white/85 bg-gradient-to-br from-[#10235D] via-[#172C83] to-[#0A4D8C] p-6 text-white shadow-[0_30px_70px_-24px_rgba(16,35,93,0.45)] sm:p-8 lg:px-8 lg:py-6 xl:px-10 xl:py-7">
-          {/* Subtle ambient radial highlights */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -left-24 top-0 h-72 w-72 rounded-full bg-[#315CEB]/25 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 right-0 h-80 w-80 rounded-full bg-[#12BFD0]/20 blur-3xl"
-          />
+      {/* Full-bleed ambient radial highlights */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -left-24 top-0 h-80 w-80 rounded-full bg-[#315CEB]/25 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-24 right-0 h-96 w-96 rounded-full bg-[#12BFD0]/20 blur-3xl"
+      />
 
-          {/* Top Header Row */}
-          <div className="relative z-10 flex flex-col justify-between gap-3 lg:flex-row lg:items-end">
+      <div className="relative z-10 mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-10 xl:px-14">
+        {/* Top Header Row */}
+        <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-end">
             <div className="max-w-3xl">
               {/* Interactive Know · Plan · Arrive · Consult Keyword Trail */}
               <div
@@ -762,7 +761,6 @@ export function PatientJourneySection() {
               />
             </div>
           </div>
-        </div>
       </div>
     </section>
   );

@@ -240,37 +240,10 @@ export default function WebsiteHomePage() {
       };
 
   return (
-    <div className="relative min-h-[100dvh] w-full overflow-x-hidden bg-[#EEF5FF] text-[#172B4D]">
-      {/* Ambient Brand Gradient Canvas */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10"
-        style={{
-          background:
-            'radial-gradient(1100px 620px at 8% -8%, rgba(49, 92, 235, 0.20), transparent 60%), radial-gradient(960px 580px at 94% 4%, rgba(18, 191, 208, 0.22), transparent 58%), radial-gradient(820px 560px at 50% 52%, rgba(8, 125, 229, 0.10), transparent 62%), radial-gradient(900px 520px at 14% 96%, rgba(23, 44, 131, 0.12), transparent 62%), linear-gradient(160deg, #F3F8FF 0%, #EDF6FD 48%, #F4FBFC 100%)',
-        }}
-      />
-      {/* Subtle floating ambient orbs */}
-      {!prefersReducedMotion && (
-        <>
-          <motion.div
-            aria-hidden="true"
-            className="pointer-events-none fixed -left-24 top-28 -z-10 h-80 w-80 rounded-full bg-[#315CEB]/15 blur-3xl"
-            animate={{ y: [0, 26, 0], x: [0, 14, 0] }}
-            transition={{ duration: 12, repeat: Infinity, ease: 'easeInOut' }}
-          />
-          <motion.div
-            aria-hidden="true"
-            className="pointer-events-none fixed -right-24 top-64 -z-10 h-96 w-96 rounded-full bg-[#12BFD0]/18 blur-3xl"
-            animate={{ y: [0, -28, 0], x: [0, -16, 0] }}
-            transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
-          />
-        </>
-      )}
-
+    <div className="relative min-h-[100dvh] w-full overflow-x-clip bg-[#EEF5FF] text-[#172B4D]">
       {/* Sticky Glass Navbar */}
       <header className="sticky top-0 z-40 border-b border-white/75 bg-white/72 backdrop-blur-xl supports-[backdrop-filter]:bg-white/65">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-10 xl:px-14">
           <a href="#top" className="flex items-center gap-2.5" data-testid="link-website-logo">
             <DigiQLogo imgClassName="h-10 sm:h-11" />
           </a>
@@ -372,7 +345,7 @@ export default function WebsiteHomePage() {
             className="pointer-events-none absolute right-[-6%] top-12 h-80 w-[460px] rounded-full bg-[#BCEEF6]/45 blur-3xl"
           />
 
-          <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="relative mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10 xl:px-14">
             <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-10 xl:gap-12">
               {/* Left Column: Open Airy Value Proposition & Primary Actions */}
               <motion.div
@@ -450,8 +423,8 @@ export default function WebsiteHomePage() {
         </section>
 
         {/* Core Features Showcase */}
-        <section id="features" className="scroll-mt-20 py-16 lg:py-24">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <section id="features" className="section-features-band scroll-mt-20 py-16 lg:py-24">
+          <div className="mx-auto max-w-[1380px] px-4 sm:px-6 lg:px-10 xl:px-14">
             <motion.div {...fadeUp} className="mx-auto max-w-2xl text-center">
               <div className="text-[11.5px] font-bold uppercase tracking-[0.18em] text-[#087DE5]">
                 Built for Real Clinics
@@ -475,8 +448,8 @@ export default function WebsiteHomePage() {
         <RoadmapShowcase />
 
         {/* Live Pricing & Plans Section */}
-        <section id="pricing" className="scroll-mt-20 py-16 lg:py-24" data-testid="section-pricing">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <section id="pricing" className="section-pricing-band scroll-mt-20 py-16 lg:py-24" data-testid="section-pricing">
+          <div className="mx-auto max-w-[1380px] px-4 sm:px-6 lg:px-10 xl:px-14">
             <motion.div {...fadeUp} className="flex flex-col items-start justify-between gap-6 lg:flex-row lg:items-end">
               <div className="max-w-2xl">
                 <div className="text-[11.5px] font-bold uppercase tracking-[0.18em] text-[#087DE5]">
@@ -754,10 +727,10 @@ export default function WebsiteHomePage() {
         <section
           id="enquire"
           ref={enquirySectionRef}
-          className="scroll-mt-20 pb-24 pt-10"
+          className="section-enquiry-band scroll-mt-20 pb-24 pt-12 lg:pt-16"
           data-testid="section-enquiry"
         >
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-[1360px] px-4 sm:px-6 lg:px-10 xl:px-14">
             <div className="grid gap-8 lg:grid-cols-12">
               {/* Left Info Card */}
               <motion.div {...fadeUp} className="lg:col-span-5">
@@ -1114,7 +1087,7 @@ export default function WebsiteHomePage() {
 
       {/* Footer */}
       <footer className="border-t border-white/80 bg-white/75 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-6 px-4 py-8 sm:px-6 md:flex-row lg:px-8">
+        <div className="mx-auto flex max-w-[1440px] flex-col items-center justify-between gap-6 px-4 py-8 sm:px-6 md:flex-row lg:px-10 xl:px-14">
           <div className="flex flex-col items-center gap-2 md:items-start">
             <DigiQLogo imgClassName="h-9" />
             <p className="text-xs font-medium text-[#64748B]">

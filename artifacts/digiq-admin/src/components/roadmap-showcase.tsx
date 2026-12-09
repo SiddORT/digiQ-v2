@@ -195,7 +195,7 @@ export function RoadmapShowcase() {
     <section
       id="roadmap"
       data-testid="section-roadmap"
-      className="roadmap-daylight-band relative scroll-mt-20 overflow-hidden border-y border-[#C5DDF8]/80 py-8 sm:py-9 lg:py-11"
+      className="roadmap-daylight-band relative scroll-mt-20 overflow-hidden py-10 sm:py-12 lg:py-14"
     >
       {/* Soft atmospheric daylight cloud wisps matching the hero */}
       <div
@@ -207,7 +207,7 @@ export function RoadmapShowcase() {
         className="pointer-events-none absolute right-[-6%] top-10 h-64 w-[420px] rounded-full bg-[#BCEEF6]/45 blur-3xl"
       />
 
-      <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+      <div className="relative mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10 xl:px-14">
         {/* Compact Header Row with Inline Early Access CTA */}
         <motion.div
           {...fadeUp}
