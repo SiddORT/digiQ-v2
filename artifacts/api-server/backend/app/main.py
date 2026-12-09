@@ -24,6 +24,7 @@ from app.routers import (
     health,
     notifications,
     patient_booking,
+    reports,
     sessions,
     specializations,
     support_tickets,
@@ -135,3 +136,4 @@ app.include_router(doctor_portal.router, prefix=API_PREFIX)
 app.include_router(plans.router, prefix=API_PREFIX)
 app.include_router(patient_booking.router, prefix=API_PREFIX)
 app.include_router(support_tickets.router, prefix=API_PREFIX)
+app.include_router(reports.router, prefix=API_PREFIX)
