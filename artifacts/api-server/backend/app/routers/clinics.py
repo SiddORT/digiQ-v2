@@ -1,8 +1,11 @@
+import csv
+import io
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
@@ -356,6 +359,72 @@ def _safe_norm_phone(raw: str | None) -> str:
         return "".join(ch for ch in raw if ch.isdigit())
 
 
+_IST = timezone(timedelta(hours=5, minutes=30))
+_PHONE_OR_NUM_RE = re.compile(r"^[+-]?\d[\d\s\-().]*$")
+_TOKEN_STATUS_LABELS: dict[str, str] = {
+    "booked": "Booked",
+    "checked_in": "Arrived",
+    "in_consultation": "In Consultation",
+    "completed": "Completed",
+    "missed": "Missed",
+    "cancelled": "Cancelled",
+    "no_show": "No Show",
+}
+
+
+def _fmt_csv_dt(dt: datetime | None) -> str:
+    if dt is None:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(_IST).strftime("%Y-%m-%d %H:%M")
+
+
+def _fmt_csv_iso(iso_str: str | None) -> str:
+    if not iso_str:
+        return ""
+    try:
+        return _fmt_csv_dt(datetime.fromisoformat(iso_str))
+    except ValueError:
+        return iso_str
+
+
+def _csv_safe(value: object) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return ""
+    first = text[0]
+    if first in ("=", "@", "\t", "\r"):
+        return f"'{text}"
+    if first in ("+", "-") and not _PHONE_OR_NUM_RE.match(text):
+        return f"'{text}"
+    return text
+
+
+def _safe_filename_slug(slug: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", (slug or "clinic").strip()).strip("-")
+    return cleaned[:64] or "clinic"
+
+
+def _build_csv_response(headers: list[str], rows: list[list[object]], filename: str) -> Response:
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf, lineterminator="\r\n")
+    writer.writerow(headers)
+    for row in rows:
+        writer.writerow([_csv_safe(cell) for cell in row])
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @router.get("/{clinic_id}/details")
 def get_clinic_details(
     request: Request,
@@ -437,25 +506,21 @@ def get_clinic_details(
     }
 
 
-@router.get("/{clinic_id}/token-history")
-def get_clinic_token_history(
-    clinic_id: str,
-    doctorId: str | None = Query(default=None, max_length=64),
-    slotId: str | None = Query(default=None, max_length=64),
-    branchId: str | None = Query(default=None, max_length=64),
-    startDate: str | None = Query(default=None, max_length=10),
-    endDate: str | None = Query(default=None, max_length=10),
-    status: str | None = Query(default="all", max_length=32),
-    search: str | None = Query(default=None, max_length=160),
-    page: int = Query(default=1, ge=1),
-    pageSize: int = Query(default=50, ge=1, le=200),
-    _ctx: AuthContext = Depends(require_superadmin),
-    db: Session = Depends(get_db),
-) -> dict:
-    clinic = _get_clinic_or_404(db, clinic_id)
+def _query_clinic_token_history(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    doctor_id: str | None,
+    slot_id: str | None,
+    branch_id: str | None,
+    start_date: str | None,
+    end_date: str | None,
+    status: str | None,
+    search: str | None,
+) -> tuple[list[QueueBooking], date, date]:
     today = today_ist()
-    start_dt = _parse_optional_iso_date(startDate, today - timedelta(days=6), "Start date")
-    end_dt = _parse_optional_iso_date(endDate, today, "End date")
+    start_dt = _parse_optional_iso_date(start_date, today - timedelta(days=6), "Start date")
+    end_dt = _parse_optional_iso_date(end_date, today, "End date")
     if end_dt < start_dt:
         raise HTTPException(
             status_code=400,
@@ -467,9 +532,9 @@ def get_clinic_token_history(
             detail={"error": "Date range cannot exceed 366 days.", "code": "DATE_RANGE_TOO_LONG"},
         )
 
-    doctor_uuid = _parse_optional_uuid(doctorId, "doctor")
-    branch_uuid = _parse_optional_uuid(branchId, "branch")
-    slot_uuid = _parse_optional_uuid(slotId, "slot")
+    doctor_uuid = _parse_optional_uuid(doctor_id, "doctor")
+    branch_uuid = _parse_optional_uuid(branch_id, "branch")
+    slot_uuid = _parse_optional_uuid(slot_id, "slot")
 
     query = (
         select(QueueBooking)
@@ -520,6 +585,36 @@ def get_clinic_token_history(
             )
         ).all()
     )
+    return all_matching, start_dt, end_dt
+
+
+@router.get("/{clinic_id}/token-history")
+def get_clinic_token_history(
+    clinic_id: str,
+    doctorId: str | None = Query(default=None, max_length=64),
+    slotId: str | None = Query(default=None, max_length=64),
+    branchId: str | None = Query(default=None, max_length=64),
+    startDate: str | None = Query(default=None, max_length=10),
+    endDate: str | None = Query(default=None, max_length=10),
+    status: str | None = Query(default="all", max_length=32),
+    search: str | None = Query(default=None, max_length=160),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=50, ge=1, le=200),
+    _ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> dict:
+    clinic = _get_clinic_or_404(db, clinic_id)
+    all_matching, start_dt, end_dt = _query_clinic_token_history(
+        db,
+        clinic=clinic,
+        doctor_id=doctorId,
+        slot_id=slotId,
+        branch_id=branchId,
+        start_date=startDate,
+        end_date=endDate,
+        status=status,
+        search=search,
+    )
 
     total = len(all_matching)
     offset = (page - 1) * pageSize
@@ -545,18 +640,110 @@ def get_clinic_token_history(
     }
 
 
-@router.get("/{clinic_id}/patients")
-def list_clinic_patients(
+@router.get("/{clinic_id}/token-history/export")
+def export_clinic_token_history_csv(
     clinic_id: str,
+    doctorId: str | None = Query(default=None, max_length=64),
+    slotId: str | None = Query(default=None, max_length=64),
     branchId: str | None = Query(default=None, max_length=64),
+    startDate: str | None = Query(default=None, max_length=10),
+    endDate: str | None = Query(default=None, max_length=10),
+    status: str | None = Query(default="all", max_length=32),
     search: str | None = Query(default=None, max_length=160),
-    page: int = Query(default=1, ge=1),
-    pageSize: int = Query(default=25, ge=1, le=100),
     _ctx: AuthContext = Depends(require_superadmin),
     db: Session = Depends(get_db),
-) -> dict:
+) -> Response:
     clinic = _get_clinic_or_404(db, clinic_id)
-    branch_uuid = _parse_optional_uuid(branchId, "branch")
+    all_matching, start_dt, end_dt = _query_clinic_token_history(
+        db,
+        clinic=clinic,
+        doctor_id=doctorId,
+        slot_id=slotId,
+        branch_id=branchId,
+        start_date=startDate,
+        end_date=endDate,
+        status=status,
+        search=search,
+    )
+
+    headers = [
+        "Booking Date",
+        "Token Number",
+        "Token Code",
+        "Queue Position",
+        "Doctor",
+        "Specialization",
+        "Branch",
+        "Slot Window",
+        "Slot Label",
+        "Patient Name",
+        "Patient Phone",
+        "Patient Age",
+        "Patient Gender",
+        "Booking Source",
+        "Status",
+        "Estimated Time",
+        "Recommended Arrival",
+        "Booked At (IST)",
+        "Checked In At (IST)",
+        "Consultation Started At (IST)",
+        "Completed At (IST)",
+        "Cancelled At (IST)",
+        "Cancel Reason",
+        "Overbooked",
+        "Miss Count",
+        "Notes",
+    ]
+    rows: list[list[object]] = []
+    for b in all_matching:
+        slot_window = (
+            f"{format_hhmm_12h(b.slot_start_time)} - {format_hhmm_12h(b.slot_end_time)}"
+            if b.slot_start_time and b.slot_end_time
+            else ""
+        )
+        rows.append(
+            [
+                b.booking_date.isoformat(),
+                b.token_number,
+                b.token_code,
+                b.queue_position,
+                b.doctor.full_name if b.doctor else "Doctor",
+                b.doctor.specialization if b.doctor else "",
+                b.branch.branch_name if b.branch else "",
+                slot_window,
+                b.slot_label or "",
+                b.patient_name,
+                b.patient_phone,
+                b.patient_age if b.patient_age is not None else "",
+                b.patient_gender or "",
+                BOOKING_SOURCE_LABELS.get(b.booking_source, b.booking_source),
+                _TOKEN_STATUS_LABELS.get(b.status, b.status),
+                format_hhmm_12h(b.tentative_time),
+                format_hhmm_12h(b.recommended_arrival_time),
+                _fmt_csv_dt(b.created_at),
+                _fmt_csv_dt(b.checked_in_at),
+                _fmt_csv_dt(b.consultation_started_at),
+                _fmt_csv_dt(b.completed_at),
+                _fmt_csv_dt(b.cancelled_at),
+                b.cancel_reason or "",
+                "Yes" if b.is_overbooked else "No",
+                int(b.miss_count or 0),
+                b.notes or "",
+            ]
+        )
+
+    filename = f"{_safe_filename_slug(clinic.slug)}-token-history-{start_dt.isoformat()}-to-{end_dt.isoformat()}.csv"
+    return _build_csv_response(headers, rows, filename)
+
+
+def _query_clinic_patients(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch_id: str | None,
+    search: str | None,
+) -> list[dict]:
+    branch_uuid = _parse_optional_uuid(branch_id, "branch")
 
     query = (
         select(QueueBooking)
@@ -685,6 +872,26 @@ def list_clinic_patients(
         )
 
     items.sort(key=lambda x: x["lastBookedAt"] or "", reverse=True)
+    return items
+
+
+@router.get("/{clinic_id}/patients")
+def list_clinic_patients(
+    clinic_id: str,
+    branchId: str | None = Query(default=None, max_length=64),
+    search: str | None = Query(default=None, max_length=160),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=25, ge=1, le=100),
+    _ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> dict:
+    clinic = _get_clinic_or_404(db, clinic_id)
+    items = _query_clinic_patients(
+        db,
+        clinic=clinic,
+        branch_id=branchId,
+        search=search,
+    )
     total = len(items)
     offset = (page - 1) * pageSize
     return {
@@ -693,6 +900,71 @@ def list_clinic_patients(
         "page": page,
         "pageSize": pageSize,
     }
+
+
+@router.get("/{clinic_id}/patients/export")
+def export_clinic_patients_csv(
+    clinic_id: str,
+    branchId: str | None = Query(default=None, max_length=64),
+    search: str | None = Query(default=None, max_length=160),
+    _ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> Response:
+    clinic = _get_clinic_or_404(db, clinic_id)
+    items = _query_clinic_patients(
+        db,
+        clinic=clinic,
+        branch_id=branchId,
+        search=search,
+    )
+
+    headers = [
+        "Patient Name",
+        "Phone",
+        "Email",
+        "Age",
+        "Gender",
+        "Account Type",
+        "Account Status",
+        "First Booked (IST)",
+        "Last Booked (IST)",
+        "Last Booking Date",
+        "Last Login (IST)",
+        "Total Tokens",
+        "Completed Tokens",
+        "Active Tokens",
+        "Missed Tokens",
+        "Cancelled Tokens",
+        "Doctors Visited",
+        "Branches Visited",
+    ]
+    rows: list[list[object]] = []
+    for p in items:
+        rows.append(
+            [
+                p["fullName"],
+                p["phone"],
+                p["email"] or "",
+                p["age"] if p["age"] is not None else "",
+                p["gender"] or "",
+                "Registered" if p["hasAccount"] else "Guest",
+                p["accountStatus"] or "",
+                _fmt_csv_iso(p["firstBookedAt"]),
+                _fmt_csv_iso(p["lastBookedAt"]),
+                p["lastBookingDate"] or "",
+                _fmt_csv_iso(p["lastLoginAt"]),
+                p["totalBookings"],
+                p["completedBookings"],
+                p["activeBookings"],
+                p["missedBookings"],
+                p["cancelledBookings"],
+                "; ".join(p["doctorsVisited"]),
+                "; ".join(p["branchesVisited"]),
+            ]
+        )
+
+    filename = f"{_safe_filename_slug(clinic.slug)}-patients-{today_ist().isoformat()}.csv"
+    return _build_csv_response(headers, rows, filename)
 
 
 @router.get("/{clinic_id}/patients/{patient_key}")

@@ -9,9 +9,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   ExternalLink,
   History,
   ListOrdered,
+  Loader2,
   Mail,
   MapPin,
   Phone,
@@ -55,6 +57,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { useToast } from '@/hooks/use-toast';
 import {
   adminClinicDetailsApi,
   createAdminClinicQueueApi,
@@ -130,6 +133,7 @@ export default function ClinicDetailsPage() {
   const [, params] = useRoute('/clinics/:clinicId');
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const clinicId = params?.clinicId ?? '';
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('doctors');
@@ -158,6 +162,8 @@ export default function ClinicDetailsPage() {
   const [patientSearch, setPatientSearch] = useState<string>('');
   const [patientPage, setPatientPage] = useState<number>(1);
   const [selectedPatientKey, setSelectedPatientKey] = useState<string | null>(null);
+  const [exportingHistory, setExportingHistory] = useState<boolean>(false);
+  const [exportingPatients, setExportingPatients] = useState<boolean>(false);
 
   const queueApi = useMemo(() => createAdminClinicQueueApi(clinicId), [clinicId]);
   const unavailabilityApi = useMemo(() => createAdminDoctorUnavailabilityApi(clinicId), [clinicId]);
@@ -337,6 +343,65 @@ export default function ClinicDetailsPage() {
     setHistoryStartDate(start);
     setHistoryEndDate(end);
     setHistoryPage(1);
+  }
+
+  async function handleExportTokenHistory() {
+    if (!clinicId || exportingHistory) return;
+    setExportingHistory(true);
+    try {
+      const filename = await adminClinicDetailsApi.exportTokenHistoryCsv(
+        clinicId,
+        {
+          branchId: activeBranchId,
+          doctorId: historyDoctorId === 'all' ? null : historyDoctorId,
+          slotId: historySlotId === 'all' ? null : historySlotId,
+          startDate: historyStartDate,
+          endDate: historyEndDate,
+          status: historyStatus,
+          search: historySearch,
+        },
+        `${clinic?.slug || 'clinic'}-token-history-${historyStartDate}-to-${historyEndDate}.csv`,
+      );
+      toast({
+        title: 'Token history exported',
+        description: `Downloaded ${filename}.`,
+      });
+    } catch (err) {
+      toast({
+        title: 'Export failed',
+        description: err instanceof Error ? err.message : 'Unable to export token history CSV.',
+        variant: 'destructive',
+      });
+    } finally {
+      setExportingHistory(false);
+    }
+  }
+
+  async function handleExportPatients() {
+    if (!clinicId || exportingPatients) return;
+    setExportingPatients(true);
+    try {
+      const filename = await adminClinicDetailsApi.exportPatientsCsv(
+        clinicId,
+        {
+          branchId: activeBranchId,
+          search: patientSearch,
+        },
+        `${clinic?.slug || 'clinic'}-patients-${todayIso}.csv`,
+      );
+      toast({
+        title: 'Patients exported',
+        description: `Downloaded ${filename}.`,
+      });
+    } catch (err) {
+      toast({
+        title: 'Export failed',
+        description: err instanceof Error ? err.message : 'Unable to export patients CSV.',
+        variant: 'destructive',
+      });
+    } finally {
+      setExportingPatients(false);
+    }
   }
 
   if (detailsQuery.isLoading) {
@@ -902,33 +967,55 @@ export default function ClinicDetailsPage() {
           title="Per-Slot Token History"
           bodyClass="p-0"
           actions={
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => applyHistoryDatePreset(0)}
+                  className="h-7 rounded-lg px-2 text-[11px]"
+                >
+                  Today
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => applyHistoryDatePreset(6)}
+                  className="h-7 rounded-lg px-2 text-[11px]"
+                >
+                  7D
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => applyHistoryDatePreset(29)}
+                  className="h-7 rounded-lg px-2 text-[11px]"
+                >
+                  30D
+                </Button>
+              </div>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => applyHistoryDatePreset(0)}
-                className="h-7 rounded-lg px-2 text-[11px]"
+                onClick={handleExportTokenHistory}
+                disabled={
+                  exportingHistory ||
+                  historyQuery.isLoading ||
+                  (historyQuery.data?.total ?? 0) === 0
+                }
+                className="h-7 rounded-lg border-[#DCE6F7] px-2.5 text-[11px] font-semibold text-[#172C83] hover:bg-[#EEF4FF]"
+                data-testid="button-export-token-history-csv"
               >
-                Today
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => applyHistoryDatePreset(6)}
-                className="h-7 rounded-lg px-2 text-[11px]"
-              >
-                7D
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => applyHistoryDatePreset(29)}
-                className="h-7 rounded-lg px-2 text-[11px]"
-              >
-                30D
+                {exportingHistory ? (
+                  <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                ) : (
+                  <Download className="mr-1.5 h-3 w-3" />
+                )}
+                Export CSV
               </Button>
             </div>
           }
@@ -1212,30 +1299,52 @@ export default function ClinicDetailsPage() {
           title="Clinic Patients"
           bodyClass="p-0"
           actions={
-            <div className="relative w-64">
-              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#718096]" />
-              <Input
-                value={patientSearch}
-                onChange={(e) => {
-                  setPatientSearch(e.target.value);
-                  setPatientPage(1);
-                }}
-                placeholder="Search name, phone, email..."
-                className="h-8 rounded-lg bg-white pl-8 pr-7 text-xs"
-                data-testid="input-clinic-patient-search"
-              />
-              {patientSearch && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPatientSearch('');
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-64">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#718096]" />
+                <Input
+                  value={patientSearch}
+                  onChange={(e) => {
+                    setPatientSearch(e.target.value);
                     setPatientPage(1);
                   }}
-                  className="absolute right-2 top-2 text-[#718096] hover:text-[#172B4D]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
+                  placeholder="Search name, phone, email..."
+                  className="h-8 rounded-lg bg-white pl-8 pr-7 text-xs"
+                  data-testid="input-clinic-patient-search"
+                />
+                {patientSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPatientSearch('');
+                      setPatientPage(1);
+                    }}
+                    className="absolute right-2 top-2 text-[#718096] hover:text-[#172B4D]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleExportPatients}
+                disabled={
+                  exportingPatients ||
+                  patientsQuery.isLoading ||
+                  (patientsQuery.data?.total ?? 0) === 0
+                }
+                className="h-8 rounded-lg border-[#DCE6F7] px-2.5 text-xs font-semibold text-[#172C83] hover:bg-[#EEF4FF]"
+                data-testid="button-export-patients-csv"
+              >
+                {exportingPatients ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Export CSV
+              </Button>
             </div>
           }
         >

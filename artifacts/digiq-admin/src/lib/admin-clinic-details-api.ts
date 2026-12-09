@@ -61,6 +61,49 @@ async function adminRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+function extractFilenameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const match = header.match(/filename\*?=(?:UTF-8''|"?)([^";\r\n]+)"?/i);
+  if (!match || !match[1]) return fallback;
+  try {
+    return decodeURIComponent(match[1].replace(/^"|"$/g, ''));
+  } catch {
+    return match[1].replace(/^"|"$/g, '');
+  }
+}
+
+async function adminDownloadCsv(path: string, fallbackFilename: string): Promise<string> {
+  const res = await fetch(`${ADMIN_CLINICS_API}${path}`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const detail = data?.detail && typeof data.detail === 'object' ? data.detail : data;
+    const message =
+      detail?.error ||
+      data?.error ||
+      (typeof data?.detail === 'string' ? data.detail : null) ||
+      `Export failed (${res.status})`;
+    const code = detail?.code || data?.code;
+    throw new ClinicApiError(message, res.status, code, detail);
+  }
+  const blob = await res.blob();
+  const filename = extractFilenameFromDisposition(
+    res.headers.get('Content-Disposition'),
+    fallbackFilename,
+  );
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
+}
+
 export interface AdminClinicProfile extends ClinicProfile {
   phoneVerifiedAt: string | null;
   emailVerifiedAt: string | null;
@@ -253,6 +296,34 @@ export const adminClinicDetailsApi = {
     );
   },
 
+  exportTokenHistoryCsv(
+    clinicId: string,
+    params: {
+      doctorId?: string | null;
+      slotId?: string | null;
+      branchId?: string | null;
+      startDate?: string | null;
+      endDate?: string | null;
+      status?: string | null;
+      search?: string | null;
+    },
+    fallbackFilename = 'token-history.csv',
+  ): Promise<string> {
+    const qs = new URLSearchParams();
+    if (params.doctorId) qs.set('doctorId', params.doctorId);
+    if (params.slotId) qs.set('slotId', params.slotId);
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.startDate) qs.set('startDate', params.startDate);
+    if (params.endDate) qs.set('endDate', params.endDate);
+    if (params.status && params.status !== 'all') qs.set('status', params.status);
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    const query = qs.toString();
+    return adminDownloadCsv(
+      `/${encodeURIComponent(clinicId)}/token-history/export${query ? `?${query}` : ''}`,
+      fallbackFilename,
+    );
+  },
+
   listPatients(
     clinicId: string,
     params: {
@@ -270,6 +341,24 @@ export const adminClinicDetailsApi = {
     const query = qs.toString();
     return adminRequest<AdminClinicPatientsResponse>(
       `/${encodeURIComponent(clinicId)}/patients${query ? `?${query}` : ''}`,
+    );
+  },
+
+  exportPatientsCsv(
+    clinicId: string,
+    params: {
+      branchId?: string | null;
+      search?: string | null;
+    },
+    fallbackFilename = 'clinic-patients.csv',
+  ): Promise<string> {
+    const qs = new URLSearchParams();
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    const query = qs.toString();
+    return adminDownloadCsv(
+      `/${encodeURIComponent(clinicId)}/patients/export${query ? `?${query}` : ''}`,
+      fallbackFilename,
     );
   },
 
