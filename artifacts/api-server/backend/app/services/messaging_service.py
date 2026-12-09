@@ -1796,7 +1796,15 @@ DEFAULT_TEMPLATES = [
         "subject": None,
         "body": DEFAULT_CONSULTATION_COMPLETED_SMS_BODY,
         "dlt_template_id": "",
-        "variables": ["patient_name", "token_code", "doctor_name", "clinic_name", "portal_url"],
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "booking_date",
+            "arrival_time",
+            "portal_url",
+        ],
         "is_active": True,
     },
     # --- Expanded Catalog: Account Status & Support ---

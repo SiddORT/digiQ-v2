@@ -1109,6 +1109,7 @@ def update_queue_token_action(
                 "doctor_name": doctor_name,
                 "clinic_name": clinic.clinic_name,
                 "booking_date": booking.booking_date.isoformat(),
+                "arrival_time": format_hhmm_12h(booking.recommended_arrival_time),
                 "portal_url": portal_url,
             },
         )
