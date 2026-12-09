@@ -7,6 +7,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Copy,
   DoorOpen,
   ExternalLink,
   Filter,
@@ -18,6 +19,7 @@ import {
   Stethoscope,
   Ticket,
   TrendingUp,
+  Tv,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -60,6 +62,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
 import {
+  buildWaitingRoomDisplayUrls,
   clinicApi,
   ClinicApiError,
   type ClinicBranch,
@@ -274,6 +277,32 @@ export function ClinicDashboardView({
     [groupClinics],
   );
 
+  const tvBranchScope = isBranchSession && me.branch
+    ? me.branch.id
+    : showGroupFeatures && selectedBranchId !== 'all'
+      ? selectedBranchId
+      : null;
+
+  const tvDisplayUrls = useMemo(
+    () => buildWaitingRoomDisplayUrls(me.clinic.slug, tvBranchScope),
+    [me.clinic.slug, tvBranchScope],
+  );
+
+  async function handleCopyTvDisplayLink() {
+    try {
+      await navigator.clipboard.writeText(tvDisplayUrls.fullUrl);
+      toast({
+        title: 'Waiting Room Display link copied',
+        description: 'Open this URL on a waiting-room TV or lobby monitor.',
+      });
+    } catch {
+      toast({
+        title: 'Display link ready',
+        description: tvDisplayUrls.fullUrl,
+      });
+    }
+  }
+
   return (
     <div className="space-y-6" data-testid="clinic-dashboard-view">
       {/* Top Operational Toolbar & Group Branch Filter */}
@@ -331,6 +360,31 @@ export function ClinicDashboardView({
               </Select>
             </div>
           )}
+
+          <a
+            href={tvDisplayUrls.relativeHref}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#BFEAEF] bg-[#E8FAFC] px-3 text-xs font-bold text-[#0A7D8C] transition-colors hover:bg-[#D8F5F8]"
+            data-testid="link-dashboard-waiting-room-display"
+          >
+            <Tv className="h-3.5 w-3.5" />
+            Waiting Room Display
+            <ExternalLink className="h-3 w-3 opacity-80" />
+          </a>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleCopyTvDisplayLink}
+            title="Copy Waiting Room Display URL"
+            className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#172C83] hover:bg-white"
+            data-testid="button-dashboard-copy-tv-link"
+          >
+            <Copy className="mr-1.5 h-3.5 w-3.5" />
+            Copy TV Link
+          </Button>
 
           <Button
             type="button"

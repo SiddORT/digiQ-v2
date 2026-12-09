@@ -2009,3 +2009,319 @@ def list_clinic_active_opds(
         "currentTimeIst": current_hhmm,
         "opds": opds,
     }
+
+
+def get_public_waiting_room_display(
+    db: Session,
+    *,
+    slug: str,
+    branch_id_raw: str | None = None,
+) -> dict:
+    """Return a strictly PII-free, read-only snapshot of today's concurrent OPDs
+    for a clinic's public Waiting Room TV display.
+    """
+    normalized_slug = (slug or "").strip().lower()
+    if not normalized_slug:
+        raise ClinicQueueError("Clinic not found.", code="CLINIC_NOT_FOUND", status_code=404)
+
+    clinic = db.scalar(
+        select(ClinicRegistration).where(
+            ClinicRegistration.slug == normalized_slug,
+            ClinicRegistration.status == "active",
+        )
+    )
+    if clinic is None:
+        raise ClinicQueueError("Clinic not found.", code="CLINIC_NOT_FOUND", status_code=404)
+
+    today = today_ist()
+    today_dow = VALID_DAYS[today.weekday()]
+    current_hhmm = now_ist_hhmm()
+    is_group = clinic.clinic_type == "group"
+
+    all_branches = list(
+        db.scalars(
+            select(ClinicBranch)
+            .where(ClinicBranch.clinic_id == clinic.id, ClinicBranch.status == "active")
+            .order_by(ClinicBranch.is_primary.desc(), ClinicBranch.branch_name.asc())
+        ).all()
+    )
+    branches_by_id = {b.id: b for b in all_branches}
+
+    filter_branch: ClinicBranch | None = None
+    if branch_id_raw and branch_id_raw.strip() and branch_id_raw.strip().lower() != "all":
+        b_uuid = _parse_uuid(branch_id_raw, "branch")
+        filter_branch = branches_by_id.get(b_uuid)
+        if filter_branch is None:
+            raise ClinicQueueError(
+                "Selected clinic branch was not found.",
+                code="BRANCH_NOT_FOUND",
+                status_code=404,
+            )
+
+    all_doctors = list(
+        db.scalars(
+            select(ClinicDoctor)
+            .options(*_doctor_eager_options())
+            .where(
+                ClinicDoctor.clinic_id == clinic.id,
+                ClinicDoctor.status == "active",
+            )
+            .order_by(ClinicDoctor.full_name.asc())
+        )
+        .unique()
+        .all()
+    )
+
+    today_bookings = list(
+        db.scalars(
+            select(QueueBooking)
+            .options(joinedload(QueueBooking.room))
+            .where(
+                QueueBooking.clinic_id == clinic.id,
+                QueueBooking.booking_date == today,
+            )
+            .order_by(QueueBooking.queue_position.asc(), QueueBooking.token_number.asc())
+        ).all()
+    )
+    today_sessions = list(
+        db.scalars(
+            select(QueueSession)
+            .options(joinedload(QueueSession.room))
+            .where(
+                QueueSession.clinic_id == clinic.id,
+                QueueSession.queue_date == today,
+            )
+        ).all()
+    )
+
+    bookings_by_key: dict[tuple[uuid.UUID, uuid.UUID | None, str, str], list[QueueBooking]] = {}
+    for b in today_bookings:
+        bookings_by_key.setdefault(
+            (b.doctor_id, b.branch_id, b.slot_start_time, b.slot_end_time), []
+        ).append(b)
+
+    sessions_by_key: dict[tuple[uuid.UUID, uuid.UUID | None, str, str], QueueSession] = {
+        (qs.doctor_id, qs.branch_id, qs.slot_start_time, qs.slot_end_time): qs
+        for qs in today_sessions
+    }
+
+    opds: list[dict] = []
+
+    def _append_display_opd(doc: ClinicDoctor, branch_obj: ClinicBranch | None, slot: ClinicDoctorSlot) -> None:
+        b_id = branch_obj.id if branch_obj is not None else None
+        slot_bookings = bookings_by_key.get((doc.id, b_id, slot.start_time, slot.end_time), [])
+        sess = sessions_by_key.get((doc.id, b_id, slot.start_time, slot.end_time))
+        sess_status = sess.status if sess else "active"
+
+        is_unavail = False
+        unavail_reason: str | None = None
+        for u in doc.unavailabilities or []:
+            if u.unavailable_date != today:
+                continue
+            if b_id is not None:
+                if u.branch_id is not None and u.branch_id != b_id:
+                    continue
+            elif u.branch_id is not None:
+                continue
+            if u.is_full_day or u.slot_id == slot.id or (
+                u.slot_start_time == slot.start_time and u.slot_end_time == slot.end_time
+            ):
+                is_unavail = True
+                unavail_reason = u.reason
+                break
+
+        in_consult = [b for b in slot_bookings if b.status == "in_consultation"]
+        waiting = sorted(
+            [b for b in slot_bookings if b.status in WAITING_STATUSES],
+            key=lambda b: (b.queue_position, b.token_number),
+        )
+        arrived_count = sum(1 for b in waiting if b.status == "checked_in")
+        completed_count = sum(1 for b in slot_bookings if b.status == "completed")
+        win_state = _slot_window_state_for_date(
+            slot.start_time,
+            slot.end_time,
+            target_date=today,
+            today=today,
+            current_hhmm=current_hhmm,
+        )
+        cur = in_consult[0] if in_consult else None
+        room_obj = slot.room or (sess.room if sess else None)
+
+        if is_unavail:
+            display_status = "unavailable"
+            status_reason = unavail_reason
+        elif sess_status in ("stopped", "ended"):
+            display_status = "ended"
+            status_reason = sess.status_reason if sess else None
+        elif sess_status == "paused":
+            display_status = "paused"
+            status_reason = sess.status_reason if sess else None
+        elif cur is not None:
+            display_status = "serving"
+            status_reason = None
+        elif win_state == "ended" and len(waiting) == 0:
+            display_status = "ended"
+            status_reason = None
+        elif win_state == "upcoming" and sess is None:
+            display_status = "not_started"
+            status_reason = None
+        else:
+            display_status = "active"
+            status_reason = None
+
+        status_priority = {
+            "serving": 0,
+            "active": 1,
+            "paused": 2,
+            "not_started": 3,
+            "ended": 4,
+            "unavailable": 5,
+        }[display_status]
+
+        opds.append(
+            {
+                "key": f"{doc.id}:{b_id or 'main'}:{slot.id}",
+                "slotId": str(slot.id),
+                "doctorId": str(doc.id),
+                "doctorName": doc.full_name,
+                "specialization": doc.specialization,
+                "qualification": doc.qualification,
+                "branchId": str(b_id) if b_id else None,
+                "branchName": branch_obj.branch_name if branch_obj else None,
+                "room": (
+                    {
+                        "id": str(room_obj.id),
+                        "roomName": room_obj.room_name,
+                        "roomCode": room_obj.room_code,
+                        "floorOrWing": room_obj.floor_or_wing,
+                    }
+                    if room_obj
+                    else None
+                ),
+                "roomName": room_obj.room_name if room_obj else None,
+                "roomCode": room_obj.room_code if room_obj else None,
+                "floorOrWing": room_obj.floor_or_wing if room_obj else None,
+                "startTime": slot.start_time,
+                "endTime": slot.end_time,
+                "timeRangeDisplay": f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}",
+                "label": slot.label,
+                "windowState": win_state,
+                "sessionStatus": sess_status,
+                "displayStatus": display_status,
+                "statusReason": status_reason,
+                "nowServing": (
+                    {
+                        "tokenCode": cur.token_code,
+                        "tokenNumber": cur.token_number,
+                    }
+                    if cur
+                    else None
+                ),
+                "nextUp": [
+                    {
+                        "tokenCode": b.token_code,
+                        "tokenNumber": b.token_number,
+                        "arrived": b.status == "checked_in",
+                        "isMissedRequeued": b.status == "missed",
+                    }
+                    for b in waiting[:5]
+                ],
+                "waitingCount": len(waiting),
+                "arrivedCount": arrived_count,
+                "completedCount": completed_count,
+                "_sortKey": (
+                    status_priority,
+                    (room_obj.room_name.lower() if room_obj and room_obj.room_name else "zzz"),
+                    slot.start_time,
+                    doc.full_name.lower(),
+                ),
+            }
+        )
+
+    for doc in all_doctors:
+        if is_group:
+            if filter_branch is not None:
+                mapped_ids = {
+                    m.branch_id for m in (doc.branch_mappings or []) if m.status == "active"
+                }
+                if filter_branch.id not in mapped_ids and doc.branch_id != filter_branch.id:
+                    continue
+                target_branches = [filter_branch]
+            else:
+                mapped_ids = {
+                    m.branch_id for m in (doc.branch_mappings or []) if m.status == "active"
+                }
+                if doc.branch_id:
+                    mapped_ids.add(doc.branch_id)
+                target_branches = [
+                    branches_by_id[bid]
+                    for bid in mapped_ids
+                    if bid in branches_by_id
+                ]
+                target_branches.sort(key=lambda b: (not b.is_primary, b.branch_name))
+            for br in target_branches:
+                day_slots = sorted(
+                    [s for s in (doc.slots or []) if s.branch_id == br.id and s.day_of_week == today_dow],
+                    key=lambda s: (s.start_time, s.display_order),
+                )
+                for slot in day_slots:
+                    _append_display_opd(doc, br, slot)
+        else:
+            day_slots = sorted(
+                [s for s in (doc.slots or []) if s.branch_id is None and s.day_of_week == today_dow],
+                key=lambda s: (s.start_time, s.display_order),
+            )
+            for slot in day_slots:
+                _append_display_opd(doc, None, slot)
+
+    opds.sort(key=lambda item: item["_sortKey"])
+    for item in opds:
+        item.pop("_sortKey", None)
+
+    return {
+        "clinic": {
+            "clinicName": clinic.clinic_name,
+            "slug": clinic.slug,
+            "clinicType": clinic.clinic_type,
+            "city": clinic.city,
+            "state": clinic.state,
+        },
+        "selectedBranch": (
+            {
+                "id": str(filter_branch.id),
+                "branchName": filter_branch.branch_name,
+                "branchCode": filter_branch.branch_code,
+                "city": filter_branch.city,
+            }
+            if filter_branch
+            else None
+        ),
+        "branches": [
+            {
+                "id": str(b.id),
+                "branchName": b.branch_name,
+                "branchCode": b.branch_code,
+                "city": b.city,
+                "isPrimary": bool(b.is_primary),
+            }
+            for b in all_branches
+        ],
+        "date": today.isoformat(),
+        "dayOfWeek": today_dow,
+        "currentTimeIst": current_hhmm,
+        "serverTimestamp": _iso(utcnow()),
+        "refreshIntervalSeconds": 5,
+        "summary": {
+            "totalOpds": len(opds),
+            "liveOpds": sum(1 for o in opds if o["displayStatus"] in ("serving", "active", "paused")),
+            "servingCount": sum(1 for o in opds if o["displayStatus"] == "serving"),
+            "pausedCount": sum(1 for o in opds if o["displayStatus"] == "paused"),
+            "notStartedCount": sum(1 for o in opds if o["displayStatus"] == "not_started"),
+            "totalWaiting": sum(
+                o["waitingCount"]
+                for o in opds
+                if o["displayStatus"] not in ("ended", "unavailable")
+            ),
+        },
+        "opds": opds,
+    }

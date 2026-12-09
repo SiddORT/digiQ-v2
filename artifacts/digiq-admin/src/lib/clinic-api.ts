@@ -381,6 +381,106 @@ export interface PublicDoctorResponse {
   upcomingDays: PublicDoctorUpcomingDay[];
 }
 
+export type WaitingRoomDisplayStatus =
+  | 'serving'
+  | 'active'
+  | 'paused'
+  | 'not_started'
+  | 'ended'
+  | 'unavailable';
+
+export interface WaitingRoomDisplayOpd {
+  key: string;
+  slotId: string;
+  doctorId: string;
+  doctorName: string;
+  specialization: string;
+  qualification: string | null;
+  branchId: string | null;
+  branchName: string | null;
+  room: {
+    id: string;
+    roomName: string;
+    roomCode: string | null;
+    floorOrWing: string | null;
+  } | null;
+  roomName: string | null;
+  roomCode: string | null;
+  floorOrWing: string | null;
+  startTime: string;
+  endTime: string;
+  timeRangeDisplay: string;
+  label: string | null;
+  windowState: 'live' | 'upcoming' | 'ended';
+  sessionStatus: QueueSessionStatus;
+  displayStatus: WaitingRoomDisplayStatus;
+  statusReason: string | null;
+  nowServing: {
+    tokenCode: string;
+    tokenNumber: number;
+  } | null;
+  nextUp: Array<{
+    tokenCode: string;
+    tokenNumber: number;
+    arrived: boolean;
+    isMissedRequeued: boolean;
+  }>;
+  waitingCount: number;
+  arrivedCount: number;
+  completedCount: number;
+}
+
+export interface WaitingRoomDisplayResponse {
+  clinic: {
+    clinicName: string;
+    slug: string;
+    clinicType: ClinicType;
+    city: string | null;
+    state: string | null;
+  };
+  selectedBranch: {
+    id: string;
+    branchName: string;
+    branchCode: string | null;
+    city: string | null;
+  } | null;
+  branches: Array<{
+    id: string;
+    branchName: string;
+    branchCode: string | null;
+    city: string | null;
+    isPrimary: boolean;
+  }>;
+  date: string;
+  dayOfWeek: DayOfWeek;
+  currentTimeIst: string;
+  serverTimestamp: string | null;
+  refreshIntervalSeconds: number;
+  summary: {
+    totalOpds: number;
+    liveOpds: number;
+    servingCount: number;
+    pausedCount: number;
+    notStartedCount: number;
+    totalWaiting: number;
+  };
+  opds: WaitingRoomDisplayOpd[];
+}
+
+export function buildWaitingRoomDisplayUrls(
+  slug: string,
+  branchId?: string | null,
+): { relativeHref: string; fullUrl: string; displayPath: string } {
+  const cleanBase = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
+  const qs =
+    branchId && branchId !== 'all' ? `?branch=${encodeURIComponent(branchId)}` : '';
+  const displayPath = `/c/${encodeURIComponent(slug)}/display${qs}`;
+  const relativeHref = `${cleanBase}${displayPath}`;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const fullUrl = origin ? `${origin}${relativeHref}` : relativeHref;
+  return { relativeHref, fullUrl, displayPath };
+}
+
 export interface DoctorQrResponse {
   clinicName: string;
   slug: string;
@@ -995,6 +1095,19 @@ export const clinicApi = {
     const qs = branchId ? `?branch=${encodeURIComponent(branchId)}` : '';
     return clinicFetch<PublicDoctorResponse>(
       `/public/${encodeURIComponent(slug)}/doctors/${encodeURIComponent(doctorId)}${qs}`,
+    );
+  },
+
+  getPublicWaitingRoomDisplay: (
+    slug: string,
+    branchId?: string | null,
+    signal?: AbortSignal,
+  ) => {
+    const qs =
+      branchId && branchId !== 'all' ? `?branch=${encodeURIComponent(branchId)}` : '';
+    return clinicFetch<WaitingRoomDisplayResponse>(
+      `/public/${encodeURIComponent(slug)}/display${qs}`,
+      { signal },
     );
   },
 

@@ -1,0 +1,363 @@
+"""Backend tests for the public Waiting Room TV Display endpoint
+(GET /api/clinic-portal/public/{slug}/display).
+"""
+
+import json
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.database import SessionLocal
+from app.main import app
+from app.models import ClinicBranch, ClinicRegistration
+from app.security import hash_password
+from app.services import notification_service
+from app.services.patient_booking_service import VALID_DAYS, today_ist
+
+TEST_SLUG_PREFIX = "test-waiting-tv-"
+
+
+def _cleanup_test_clinics() -> None:
+    with SessionLocal() as db:
+        clinics = db.scalars(
+            select(ClinicRegistration).where(ClinicRegistration.slug.like(f"{TEST_SLUG_PREFIX}%"))
+        ).all()
+        for c in clinics:
+            db.delete(c)
+        db.commit()
+
+
+@pytest.fixture(autouse=True)
+def isolate_and_cleanup(monkeypatch):
+    monkeypatch.setattr(
+        notification_service,
+        "dispatch_template_notifications",
+        lambda *args, **kwargs: None,
+    )
+    _cleanup_test_clinics()
+    yield
+    _cleanup_test_clinics()
+
+
+def _create_logged_in_clinic(*, clinic_type: str = "individual", token_prefix: str = "TVH"):
+    suffix = uuid.uuid4().hex[:8]
+    phone = f"+9194{uuid.uuid4().int % 100000000:08d}"
+    email = f"tv-clinic-{suffix}@example.com"
+    slug = f"{TEST_SLUG_PREFIX}{suffix}"
+    password = "TestPassword@123"
+
+    with SessionLocal() as db:
+        clinic = ClinicRegistration(
+            phone=phone,
+            email=email,
+            clinic_name=f"Beacon Health {suffix}",
+            slug=slug,
+            token_prefix=token_prefix,
+            clinic_type=clinic_type,
+            password_hash=hash_password(password),
+            city="Pune",
+            state="Maharashtra",
+            country="India",
+            pincode="411001",
+            address_line_1="FC Road",
+            status="active",
+        )
+        db.add(clinic)
+        db.commit()
+        clinic_id = str(clinic.id)
+
+    client = TestClient(app)
+    login_res = client.post(
+        "/api/clinic-portal/auth/login",
+        json={"identifier": phone, "password": password, "rememberMe": False},
+    )
+    assert login_res.status_code == 200, login_res.text
+    client.headers.update({"X-CSRF-Token": login_res.json()["csrfToken"]})
+    return client, {"id": clinic_id, "slug": slug, "phone": phone, "email": email}
+
+
+def test_public_waiting_room_display_concurrent_opds_and_privacy():
+    client, clinic = _create_logged_in_clinic(token_prefix="BCN")
+    today = today_ist()
+    today_iso = today.isoformat()
+    today_dow = VALID_DAYS[today.weekday()]
+
+    # Create two OPD rooms
+    r1 = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "OPD Room 101", "roomCode": "R101", "floorOrWing": "Ground Floor"},
+    ).json()["room"]
+    r2 = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "OPD Room 102", "roomCode": "R102", "floorOrWing": "First Floor"},
+    ).json()["room"]
+
+    # Create two active doctors running concurrent OPDs today (00:01 - 23:59 so always live)
+    d1_res = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Meera Kulkarni",
+            "tokenPrefix": "MK",
+            "specialization": "Cardiology",
+            "qualification": "MD, DM",
+            "phone": "+919811112222",
+            "email": "meera.private@example.com",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": today_dow,
+                    "startTime": "00:01",
+                    "endTime": "23:59",
+                    "label": "Full Day OPD",
+                    "roomId": r1["id"],
+                }
+            ],
+        },
+    )
+    assert d1_res.status_code == 201, d1_res.text
+    d1 = d1_res.json()["doctor"]
+    d1_slot_id = d1["slots"][0]["id"]
+
+    d2_res = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Rajesh Nair",
+            "tokenPrefix": "RN",
+            "specialization": "Pediatrics",
+            "qualification": "MD",
+            "phone": "+919833334444",
+            "email": "rajesh.private@example.com",
+            "avgConsultationMinutes": 10,
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": today_dow,
+                    "startTime": "00:01",
+                    "endTime": "23:59",
+                    "label": "Pediatric OPD",
+                    "roomId": r2["id"],
+                }
+            ],
+        },
+    )
+    assert d2_res.status_code == 201, d2_res.text
+    d2 = d2_res.json()["doctor"]
+    d2_slot_id = d2["slots"][0]["id"]
+
+    # Issue 3 manual tokens for Dr. Meera and start consultation on token 1
+    p1_name = "Aarav Deshmukh"
+    p1_phone = "9876543210"
+    p2_name = "Priya Joshi"
+    p2_phone = "9876543211"
+    p3_name = "Rohan Patil"
+    p3_phone = "9876543212"
+
+    t1 = client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": d1["id"],
+            "bookingDate": today_iso,
+            "slotId": d1_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": p1_name,
+            "patientPhone": p1_phone,
+            "notes": "Sensitive clinical note",
+            "markArrived": True,
+        },
+    ).json()["token"]
+    t2 = client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": d1["id"],
+            "bookingDate": today_iso,
+            "slotId": d1_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": p2_name,
+            "patientPhone": p2_phone,
+            "markArrived": True,
+        },
+    ).json()["token"]
+    t3 = client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": d1["id"],
+            "bookingDate": today_iso,
+            "slotId": d1_slot_id,
+            "bookingSource": "phone",
+            "patientName": p3_name,
+            "patientPhone": p3_phone,
+            "markArrived": False,
+        },
+    ).json()["token"]
+
+    start_res = client.post(
+        f"/api/clinic-portal/queue/tokens/{t1['id']}/action",
+        json={"action": "start_consultation"},
+    )
+    assert start_res.status_code == 200, start_res.text
+
+    # Pause Dr. Rajesh's session
+    pause_res = client.post(
+        "/api/clinic-portal/queue/session/status",
+        json={
+            "doctorId": d2["id"],
+            "bookingDate": today_iso,
+            "slotId": d2_slot_id,
+            "action": "pause",
+            "reason": "Doctor attending urgent ward call",
+        },
+    )
+    assert pause_res.status_code == 200, pause_res.text
+
+    # Call public display endpoint using a completely unauthenticated client
+    public_client = TestClient(app)
+    res = public_client.get(f"/api/clinic-portal/public/{clinic['slug']}/display")
+    assert res.status_code == 200, res.text
+    assert "no-store" in res.headers.get("cache-control", "")
+
+    data = res.json()
+    assert data["clinic"]["slug"] == clinic["slug"]
+    assert data["date"] == today_iso
+    assert data["refreshIntervalSeconds"] == 5
+    assert data["summary"]["totalOpds"] == 2
+    assert data["summary"]["servingCount"] == 1
+    assert data["summary"]["pausedCount"] == 1
+    assert data["summary"]["totalWaiting"] == 2
+
+    opds = data["opds"]
+    assert len(opds) == 2
+
+    # Serving OPD comes first
+    first = opds[0]
+    assert first["doctorName"] == "Dr. Meera Kulkarni"
+    assert first["roomName"] == "OPD Room 101"
+    assert first["floorOrWing"] == "Ground Floor"
+    assert first["displayStatus"] == "serving"
+    assert first["nowServing"]["tokenCode"] == t1["tokenCode"]
+    assert [n["tokenCode"] for n in first["nextUp"]] == [t2["tokenCode"], t3["tokenCode"]]
+    assert first["nextUp"][0]["arrived"] is True
+    assert first["nextUp"][1]["arrived"] is False
+    assert first["waitingCount"] == 2
+    assert first["arrivedCount"] == 1
+
+    # Paused OPD comes second
+    second = opds[1]
+    assert second["doctorName"] == "Dr. Rajesh Nair"
+    assert second["roomName"] == "OPD Room 102"
+    assert second["displayStatus"] == "paused"
+    assert second["statusReason"] == "Doctor attending urgent ward call"
+    assert second["nowServing"] is None
+
+    # Strict PII check: no patient names, phones, notes, or clinic/doctor contact info
+    raw_json = json.dumps(data)
+    for sensitive in (
+        p1_name,
+        p1_phone,
+        p2_name,
+        p2_phone,
+        p3_name,
+        p3_phone,
+        "Sensitive clinical note",
+        clinic["phone"],
+        clinic["email"],
+        "9811112222",
+        "meera.private@example.com",
+        "9833334444",
+        "rajesh.private@example.com",
+    ):
+        assert sensitive not in raw_json, f"PII leaked into public TV display payload: {sensitive}"
+
+
+def test_public_waiting_room_display_branch_filtering_and_404s():
+    client, clinic = _create_logged_in_clinic(clinic_type="group", token_prefix="GRP")
+    today_dow = VALID_DAYS[today_ist().weekday()]
+
+    b1 = client.post(
+        "/api/clinic-portal/branches",
+        json={
+            "branchName": "Kothrud Branch",
+            "branchCode": "KTH",
+            "pincode": "411038",
+            "country": "India",
+            "state": "Maharashtra",
+            "city": "Pune",
+            "addressLine1": "Paud Road",
+            "isPrimary": True,
+            "status": "active",
+        },
+    ).json()["branch"]
+    b2 = client.post(
+        "/api/clinic-portal/branches",
+        json={
+            "branchName": "Baner Branch",
+            "branchCode": "BNR",
+            "pincode": "411045",
+            "country": "India",
+            "state": "Maharashtra",
+            "city": "Pune",
+            "addressLine1": "Baner Road",
+            "isPrimary": False,
+            "status": "active",
+        },
+    ).json()["branch"]
+
+    doc_res = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Sneha Gokhale",
+            "specialization": "Dermatology",
+            "status": "active",
+            "branchMappings": [
+                {
+                    "branchId": b1["id"],
+                    "status": "active",
+                    "slots": [
+                        {"dayOfWeek": today_dow, "startTime": "00:01", "endTime": "23:59", "label": "Kothrud OPD"}
+                    ],
+                },
+                {
+                    "branchId": b2["id"],
+                    "status": "active",
+                    "slots": [
+                        {"dayOfWeek": today_dow, "startTime": "00:01", "endTime": "23:59", "label": "Baner OPD"}
+                    ],
+                },
+            ],
+        },
+    )
+    assert doc_res.status_code == 201, doc_res.text
+
+    public_client = TestClient(app)
+
+    # All branches
+    all_res = public_client.get(f"/api/clinic-portal/public/{clinic['slug']}/display")
+    assert all_res.status_code == 200
+    all_data = all_res.json()
+    assert len(all_data["opds"]) == 2
+    assert len(all_data["branches"]) == 2
+    assert all_data["selectedBranch"] is None
+
+    # Filtered to Kothrud branch
+    b1_res = public_client.get(
+        f"/api/clinic-portal/public/{clinic['slug']}/display?branch={b1['id']}"
+    )
+    assert b1_res.status_code == 200
+    b1_data = b1_res.json()
+    assert b1_data["selectedBranch"]["id"] == b1["id"]
+    assert len(b1_data["opds"]) == 1
+    assert b1_data["opds"][0]["branchName"] == "Kothrud Branch"
+
+    # Unknown clinic returns 404
+    not_found = public_client.get("/api/clinic-portal/public/nonexistent-clinic-xyz/display")
+    assert not_found.status_code == 404
+    assert not_found.json()["code"] == "CLINIC_NOT_FOUND"
+
+    # Unknown branch returns 404
+    bad_branch = public_client.get(
+        f"/api/clinic-portal/public/{clinic['slug']}/display?branch={uuid.uuid4()}"
+    )
+    assert bad_branch.status_code == 404
+    assert bad_branch.json()["code"] == "BRANCH_NOT_FOUND"

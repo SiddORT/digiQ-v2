@@ -34,6 +34,7 @@ import DoctorActivatePage from '@/pages/doctor-activate';
 import DoctorPortalPage from '@/pages/doctor-portal';
 import PublicClinicPage from '@/pages/public-clinic';
 import PublicDoctorPage from '@/pages/public-doctor';
+import WaitingRoomDisplayPage from '@/pages/waiting-room-display';
 import PatientTokensPage from '@/pages/patient-tokens';
 
 import ClinicsPage from '@/pages/clinics';
@@ -130,6 +131,7 @@ function Router() {
         <Route path="/doctor-activate" component={DoctorActivatePage} />
         <Route path="/doctor-portal/:section" component={DoctorPortalPage} />
         <Route path="/doctor-portal" component={DoctorPortalPage} />
+        <Route path="/c/:slug/display" component={WaitingRoomDisplayPage} />
         <Route path="/c/:slug/doctors/:doctorId" component={PublicDoctorPage} />
         <Route path="/c/:slug" component={PublicClinicPage} />
         <Route path="/register-clinic" component={RegisterClinicPage} />

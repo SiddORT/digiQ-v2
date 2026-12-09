@@ -12,6 +12,7 @@ import {
   QrCode,
   Sparkles,
   Stethoscope,
+  Tv,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -25,7 +26,12 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
-import type { ClinicBranch, ClinicDoctor, ClinicProfile } from '@/lib/clinic-api';
+import {
+  buildWaitingRoomDisplayUrls,
+  type ClinicBranch,
+  type ClinicDoctor,
+  type ClinicProfile,
+} from '@/lib/clinic-api';
 import { slugifyFilename } from '@/lib/schedule-utils';
 import { DigiQMark } from '@/components/brand-logo';
 
@@ -183,6 +189,7 @@ export function ClinicQrCard({
   );
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
+  const [copiedTv, setCopiedTv] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
@@ -1011,6 +1018,87 @@ export function ClinicQrCard({
             </a>
           </div>
         </div>
+
+        {/* Waiting Room TV Display Launch & Share Card */}
+        {!lockedDoctor && (() => {
+          const tvBranchId = lockedBranch
+            ? lockedBranch.id
+            : clinic.clinicType === 'group' && selectedBranchId !== 'all'
+              ? selectedBranchId
+              : null;
+          const tvUrls = buildWaitingRoomDisplayUrls(clinic.slug, tvBranchId);
+          return (
+            <div
+              className="rounded-2xl border border-[#BFEAEF] bg-gradient-to-br from-[#F2FCFD] via-white to-[#EEF5FF] p-4 shadow-xs"
+              data-testid="qr-waiting-room-display-card"
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#172C83] to-[#087DE5] text-white shadow-sm">
+                  <Tv className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-sm font-extrabold text-[#172B4D]">
+                      Waiting Room TV Display
+                    </h4>
+                    <span className="rounded-full bg-[#E8FAFC] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#0A7D8C]">
+                      No Login Required
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs leading-relaxed text-[#4A5975]">
+                    Open this live, auto-updating screen on your waiting-area TV to show Now Serving and Next Up tokens for all concurrent OPDs.
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Input
+                      readOnly
+                      value={tvUrls.fullUrl}
+                      className="h-9 flex-1 min-w-[180px] rounded-xl border-[#DCE6F7] bg-white font-mono text-xs text-[#172B4D]"
+                      data-testid="input-qr-tv-display-url"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(tvUrls.fullUrl);
+                          setCopiedTv(true);
+                          window.setTimeout(() => setCopiedTv(false), 2000);
+                        } catch {
+                          // fallback ignored
+                        }
+                      }}
+                      className="h-9 rounded-xl border-[#D8E2F2] bg-white text-xs font-semibold text-[#172C83]"
+                      data-testid="button-qr-copy-tv-link"
+                    >
+                      {copiedTv ? (
+                        <>
+                          <Check className="mr-1.5 h-3.5 w-3.5 text-emerald-600" />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="mr-1.5 h-3.5 w-3.5" />
+                          Copy Link
+                        </>
+                      )}
+                    </Button>
+                    <a
+                      href={tvUrls.relativeHref}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-3.5 text-xs font-bold text-white shadow-xs transition-opacity hover:opacity-95"
+                      data-testid="link-qr-open-tv-display"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Open TV Display
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Helpful Tip Card */}
         {!lockedDoctor && (

@@ -8,7 +8,9 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Copy,
   DoorOpen,
+  ExternalLink,
   Footprints,
   ListOrdered,
   Loader2,
@@ -23,6 +25,7 @@ import {
   Stethoscope,
   StopCircle,
   Ticket,
+  Tv,
   UserCheck,
   UserPlus,
   UserX,
@@ -51,6 +54,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import {
+  buildWaitingRoomDisplayUrls,
   clinicApi,
   ClinicApiError,
   type ActiveOpdItem,
@@ -721,6 +725,27 @@ export function ClinicQueueWorkspace({
   const sessionMeta = SESSION_META[sessionStatus];
   const isQueueClosed = sessionStatus === 'stopped' || sessionStatus === 'ended';
 
+  const tvBranchScope = isGroup ? (lockedBranchId || selectedBranchId || null) : null;
+  const tvDisplayUrls = useMemo(
+    () => buildWaitingRoomDisplayUrls(me.clinic.slug, tvBranchScope),
+    [me.clinic.slug, tvBranchScope],
+  );
+
+  async function handleCopyTvLink() {
+    try {
+      await navigator.clipboard.writeText(tvDisplayUrls.fullUrl);
+      toast({
+        title: 'Waiting Room Display link copied',
+        description: 'Open this link on any waiting-room TV or monitor.',
+      });
+    } catch {
+      toast({
+        title: 'Display link ready',
+        description: tvDisplayUrls.fullUrl,
+      });
+    }
+  }
+
   return (
     <div className="space-y-5" data-testid="clinic-queue-workspace">
       {/* Persistent One-Click Active OPDs Switcher Bar */}
@@ -826,6 +851,32 @@ export function ClinicQueueWorkspace({
         bodyClass="p-5"
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {showActiveOpdsBar && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCopyTvLink}
+                  className="h-9 rounded-xl border-[#DCE6F7] bg-white/85 text-xs font-semibold text-[#172C83] hover:bg-white"
+                  data-testid="button-queue-copy-tv-link"
+                >
+                  <Copy className="mr-1.5 h-3.5 w-3.5" />
+                  Copy TV Link
+                </Button>
+                <a
+                  href={tvDisplayUrls.relativeHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#BFEAEF] bg-[#E8FAFC] px-3 text-xs font-bold text-[#0A7D8C] transition-colors hover:bg-[#D8F5F8]"
+                  data-testid="link-queue-waiting-room-display"
+                >
+                  <Tv className="h-3.5 w-3.5" />
+                  Waiting Room Display
+                  <ExternalLink className="h-3 w-3 opacity-80" />
+                </a>
+              </>
+            )}
             <Button
               type="button"
               variant="outline"

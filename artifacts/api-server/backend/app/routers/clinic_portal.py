@@ -47,6 +47,10 @@ from app.services.clinic_auth_service import (
     authenticate_clinic,
 )
 from app.services.clinic_dashboard_service import get_clinic_dashboard
+from app.services.clinic_queue_service import (
+    ClinicQueueError,
+    get_public_waiting_room_display,
+)
 from app.services.clinic_reports_service import (
     export_branch_comparison_csv,
     export_doctor_performance_csv,
@@ -3813,6 +3817,21 @@ def get_public_clinic_profile(
         "branches": [_serialize_branch(b) for b in branches],
         "doctors": [_serialize_public_doctor(d) for d in doctors],
     }
+
+
+@router.get("/public/{slug}/display")
+def get_public_clinic_waiting_room_display(
+    slug: str,
+    branch: str | None = Query(default=None, max_length=64),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        return get_public_waiting_room_display(db, slug=slug, branch_id_raw=branch)
+    except ClinicQueueError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"error": exc.message, "code": exc.code, **exc.extra},
+        )
 
 
 @router.get("/public/{slug}/doctors/{doctor_id}")

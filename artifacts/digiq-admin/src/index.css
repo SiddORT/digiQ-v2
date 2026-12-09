@@ -699,3 +699,41 @@ html {
   border-bottom-color: rgba(214, 230, 248, 0.65);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.45), rgba(246, 250, 255, 0.25));
 }
+
+/* Waiting Room TV Display — subtle high-contrast highlight when a new token is called */
+@keyframes tv-token-highlight-pulse {
+  0% {
+    box-shadow:
+      0 0 0 0 rgba(18, 191, 208, 0.72),
+      0 22px 48px -14px rgba(18, 191, 208, 0.55);
+    transform: scale(1.012);
+  }
+  35% {
+    box-shadow:
+      0 0 0 12px rgba(18, 191, 208, 0),
+      0 26px 54px -14px rgba(49, 92, 235, 0.55);
+    transform: scale(1);
+  }
+  70% {
+    box-shadow:
+      0 0 0 0 rgba(18, 191, 208, 0.55),
+      0 22px 48px -14px rgba(18, 191, 208, 0.45);
+    transform: scale(1.006);
+  }
+  100% {
+    box-shadow:
+      0 0 0 10px rgba(18, 191, 208, 0),
+      0 20px 44px -16px rgba(10, 25, 74, 0.4);
+    transform: scale(1);
+  }
+}
+
+.tv-token-called-card {
+  animation: tv-token-highlight-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tv-token-called-card {
+    animation: none;
+  }
+}
