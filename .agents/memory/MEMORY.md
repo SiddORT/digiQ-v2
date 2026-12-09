@@ -1,0 +1,2 @@
+- [Messaging test isolation](messaging-test-isolation.md) — lifecycle tests can reach configured external gateways unless transports are isolated.
+- [Future notification events](future-notification-events.md) — templates for nonexistent workflows stay configurable but cannot be newly activated.

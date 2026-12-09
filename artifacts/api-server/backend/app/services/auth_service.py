@@ -23,6 +23,11 @@ from app.security import (
 from app.services.audit_service import record_audit_log
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import DeliveryResult, send_template_email
+from app.services.notification_service import (
+    build_portal_url,
+    dispatch_template_notifications,
+    format_ist_timestamp,
+)
 from app.services.rbac_service import is_superadmin
 from app.services.session_service import create_session, revoke_all_sessions
 
@@ -476,7 +481,8 @@ def change_password(
         raise AuthError(" ".join(strength_errors), status_code=400, code="WEAK_PASSWORD")
 
     user.password_hash = hash_password(new_password)
-    user.updated_at = utcnow()
+    changed_now = utcnow()
+    user.updated_at = changed_now
     record_audit_log(
         db,
         action="PASSWORD_CHANGED",
@@ -487,6 +493,20 @@ def change_password(
         user_agent=metadata.user_agent,
     )
     db.commit()
+
+    dispatch_template_notifications(
+        db,
+        template_key="admin_password_changed",
+        owner_type="admin",
+        owner_name=user.name,
+        to_email=user.email,
+        send_sms=False,
+        variables={
+            "admin_name": user.name,
+            "changed_at": format_ist_timestamp(changed_now),
+            "login_url": build_portal_url("/login"),
+        },
+    )
 
 
 def create_admin_email_token(
@@ -795,6 +815,20 @@ def complete_admin_password_reset(
         user_agent=metadata.user_agent,
     )
     db.commit()
+
+    dispatch_template_notifications(
+        db,
+        template_key="admin_password_changed",
+        owner_type="admin",
+        owner_name=user.name,
+        to_email=user.email,
+        send_sms=False,
+        variables={
+            "admin_name": user.name,
+            "changed_at": format_ist_timestamp(now),
+            "login_url": build_portal_url("/login"),
+        },
+    )
     return {
         "message": "Your password has been reset successfully. All existing sessions were signed out.",
         "revokedCount": revoked_count,

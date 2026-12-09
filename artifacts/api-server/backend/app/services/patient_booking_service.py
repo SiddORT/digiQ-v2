@@ -37,6 +37,9 @@ from app.security import (
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import send_template_sms
 from app.services.notification_service import (
+    BOOKING_SOURCE_LABELS,
+    build_portal_url,
+    dispatch_template_notifications,
     notify_clinic_appointment_booked,
     notify_clinic_appointment_cancelled,
 )
@@ -526,6 +529,7 @@ def verify_patient_login_otp(
     clean_name = (full_name or "").strip()
     clean_email = normalize_email(email)
 
+    created_new_patient = False
     if patient is None:
         if len(clean_name) < 2:
             raise PatientBookingError(
@@ -542,6 +546,7 @@ def verify_patient_login_otp(
         )
         db.add(patient)
         db.flush()
+        created_new_patient = True
     else:
         if patient.status != "active":
             raise PatientBookingError(
@@ -570,6 +575,20 @@ def verify_patient_login_otp(
     db.commit()
     db.refresh(patient)
     db.refresh(session)
+
+    if created_new_patient:
+        dispatch_template_notifications(
+            db,
+            template_key="patient_registration_welcome",
+            owner_type="patient",
+            owner_name=patient.full_name,
+            to_email=patient.email,
+            to_phone=patient.phone,
+            variables={
+                "patient_name": patient.full_name,
+                "portal_url": build_portal_url("/my-tokens"),
+            },
+        )
     return patient, session, raw_token
 
 
@@ -1472,6 +1491,69 @@ def create_slot_booking(
         remaining_spots_after_booking=remaining_after,
         queue_session=queue_session,
     )
+
+    slot_time_display = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
+    branch_label = selected_branch.branch_name if selected_branch else "Main Clinic"
+    patient_email = provisioned_patient.email if provisioned_patient else clean_email
+
+    if account_created and provisioned_patient is not None:
+        dispatch_template_notifications(
+            db,
+            template_key="patient_registration_welcome",
+            owner_type="patient",
+            owner_name=provisioned_patient.full_name,
+            to_email=provisioned_patient.email,
+            to_phone=provisioned_patient.phone,
+            variables={
+                "patient_name": provisioned_patient.full_name,
+                "portal_url": build_portal_url("/my-tokens"),
+            },
+        )
+
+    dispatch_template_notifications(
+        db,
+        template_key="appointment_booked_patient",
+        owner_type="patient",
+        owner_name=booking.patient_name,
+        to_email=patient_email,
+        to_phone=booking.patient_phone,
+        variables={
+            "patient_name": booking.patient_name,
+            "token_code": booking.token_code,
+            "doctor_name": doctor.full_name,
+            "clinic_name": clinic.clinic_name,
+            "branch_name": branch_label,
+            "booking_date": booking.booking_date.isoformat(),
+            "slot_time": slot_time_display,
+            "tentative_time": format_hhmm_12h(booking.tentative_time),
+            "arrival_time": format_hhmm_12h(booking.recommended_arrival_time),
+            "portal_url": build_portal_url("/my-tokens"),
+        },
+    )
+
+    clinic_notify_email = (selected_branch.email if selected_branch and selected_branch.email else None) or clinic.email
+    clinic_notify_phone = (selected_branch.phone if selected_branch and selected_branch.phone else None) or clinic.phone
+    dispatch_template_notifications(
+        db,
+        template_key="appointment_booked_clinic",
+        owner_type="clinic",
+        owner_name=clinic.clinic_name,
+        to_email=clinic_notify_email,
+        to_phone=clinic_notify_phone,
+        variables={
+            "clinic_name": clinic.clinic_name,
+            "branch_name": branch_label,
+            "doctor_name": doctor.full_name,
+            "patient_name": booking.patient_name,
+            "patient_phone": booking.patient_phone,
+            "token_code": booking.token_code,
+            "booking_date": booking.booking_date.isoformat(),
+            "slot_time": slot_time_display,
+            "booking_source": BOOKING_SOURCE_LABELS.get(booking.booking_source, "Online Booking"),
+            "portal_url": build_portal_url("/clinic-portal/queue"),
+        },
+    )
+
     return serialized, provisioned_patient, created_session, created_raw_token, account_created
 
 
@@ -1699,6 +1781,33 @@ def cancel_patient_booking(
     )
     db.commit()
     db.refresh(booking)
+
+    clinic_obj = booking.clinic
+    branch_obj = booking.branch
+    if clinic_obj is not None:
+        clinic_email = (branch_obj.email if branch_obj and branch_obj.email else None) or clinic_obj.email
+        clinic_phone = (branch_obj.phone if branch_obj and branch_obj.phone else None) or clinic_obj.phone
+        slot_time_display = f"{format_hhmm_12h(booking.slot_start_time)} – {format_hhmm_12h(booking.slot_end_time)}"
+        dispatch_template_notifications(
+            db,
+            template_key="appointment_cancelled_by_patient",
+            owner_type="clinic",
+            owner_name=clinic_obj.clinic_name,
+            to_email=clinic_email,
+            to_phone=clinic_phone,
+            variables={
+                "clinic_name": clinic_obj.clinic_name,
+                "branch_name": branch_obj.branch_name if branch_obj else "Main Clinic",
+                "doctor_name": booking.doctor.full_name if booking.doctor else "Doctor",
+                "patient_name": booking.patient_name,
+                "patient_phone": booking.patient_phone,
+                "token_code": booking.token_code,
+                "booking_date": booking.booking_date.isoformat(),
+                "slot_time": slot_time_display,
+                "reason": booking.cancel_reason or "Cancelled by patient",
+                "portal_url": build_portal_url("/clinic-portal/queue"),
+            },
+        )
     return serialize_booking(booking)
 
 

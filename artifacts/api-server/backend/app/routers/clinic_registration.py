@@ -22,7 +22,10 @@ from app.security import (
     validate_password_strength,
 )
 from app.services.messaging_service import send_template_email, send_template_sms
-from app.services.notification_service import notify_super_admin_clinic_registered
+from app.services.notification_service import (
+    dispatch_template_notifications,
+    notify_super_admin_clinic_registered,
+)
 
 logger = logging.getLogger("digiq.clinic_registration")
 
@@ -583,10 +586,10 @@ def complete_clinic_registration(
     db.commit()
     db.refresh(clinic)
 
+    login_url = _build_login_url(request)
     welcome_email_sent = False
     welcome_email_note: str | None = None
     if clinic.email:
-        login_url = _build_login_url(request)
         email_res = send_template_email(
             db,
             template_key="clinic_registration_welcome",
@@ -600,6 +603,20 @@ def complete_clinic_registration(
         welcome_email_sent = email_res.sent
         if not email_res.sent:
             welcome_email_note = email_res.reason
+
+    dispatch_template_notifications(
+        db,
+        template_key="clinic_registration_welcome",
+        owner_type="clinic",
+        owner_name=clinic.clinic_name,
+        to_phone=clinic.phone,
+        send_email=False,
+        variables={
+            "clinic_name": clinic.clinic_name,
+            "clinic_slug": clinic.slug,
+            "login_url": login_url,
+        },
+    )
 
     return {
         "clinic": {

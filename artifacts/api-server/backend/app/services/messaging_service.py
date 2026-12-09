@@ -15,6 +15,23 @@ from app.models import CommunicationChannelSetting, CommunicationTemplate
 
 logger = logging.getLogger("digiq.messaging")
 
+# These catalog entries are configurable in advance, but have no event producer yet.
+FUTURE_TEMPLATE_EVENTS = {
+    "clinic_registration_approved": "Clinic registration has no separate approval workflow yet.",
+    "appointment_reminder": "Scheduled appointment reminders are not available yet.",
+    "appointment_rescheduled": "Patient appointment rescheduling is not available yet.",
+    "queue_turn_approaching": "Automatic approaching-turn notifications are not available yet.",
+    "doctor_login_otp": "Doctor sign-in currently uses a password, not a login OTP.",
+    "doctor_password_reset_link": "Doctor password reset currently uses mobile OTP, not an email reset link.",
+}
+
+
+def template_event_unavailable_reason(channel: str, template_key: str) -> str | None:
+    if channel == "sms" and template_key == "admin_password_changed":
+        return "Admin accounts do not have a mobile recipient for password-change SMS."
+    return FUTURE_TEMPLATE_EVENTS.get(template_key)
+
+
 DEFAULT_CLINIC_REG_EMAIL_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -527,6 +544,487 @@ DEFAULT_ADMIN_PASSWORD_RESET_EMAIL_HTML = """<!DOCTYPE html>
 </body>
 </html>"""
 
+def _branded_email_html(
+    *,
+    title: str,
+    header_title: str,
+    header_subtitle: str,
+    body_html: str,
+) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{title}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">{header_title}</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">{header_subtitle}</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              {body_html}
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+
+DEFAULT_ADMIN_PASSWORD_CHANGED_EMAIL_HTML = _branded_email_html(
+    title="DigiQ Admin Password Changed",
+    header_title="DigiQ Admin",
+    header_subtitle="Security Confirmation",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{admin_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your <strong>DigiQ Admin</strong> account password was successfully updated on <strong>{{changed_at}}</strong>.
+              </p>
+              <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13px;line-height:1.6;color:#172B4D;">
+                If you made this change, no further action is needed. If you did not authorize this update, contact your Super Admin immediately.
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Sign In to DigiQ Admin</a>
+              </div>""",
+)
+
+DEFAULT_CLINIC_PASSWORD_CHANGED_EMAIL_HTML = _branded_email_html(
+    title="DigiQ Clinic Password Changed",
+    header_title="DigiQ Doctors",
+    header_subtitle="Clinic Account Security",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                The password for your <strong>DigiQ Clinic Portal</strong> account was updated on <strong>{{changed_at}}</strong>. All prior active sessions have been signed out for your protection.
+              </p>
+              <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13px;line-height:1.6;color:#172B4D;">
+                If you did not request this password change, please reset your password immediately or contact DigiQ Support.
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Sign In to Clinic Portal</a>
+              </div>""",
+)
+
+DEFAULT_DOCTOR_PASSWORD_RESET_LINK_EMAIL_HTML = _branded_email_html(
+    title="Reset Your DigiQ Doctor Portal Password",
+    header_title="DigiQ Doctor Portal",
+    header_subtitle="Password Reset Request",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+              <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#4A5975;">
+                We received a request to reset your <strong>DigiQ Doctor Portal</strong> password. Click the button below to choose a new password.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{reset_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Reset Doctor Password</a>
+              </div>
+              <div style="margin:0 0 18px;padding:14px 16px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:12.5px;line-height:1.6;color:#334155;">
+                This reset link is valid for <strong>{{expiry_minutes}} minutes</strong> and can only be used once.
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                If the button above does not work, copy and paste this link: {{reset_url}}
+              </p>""",
+)
+
+DEFAULT_DOCTOR_PASSWORD_CHANGED_EMAIL_HTML = _branded_email_html(
+    title="DigiQ Doctor Portal Password Changed",
+    header_title="DigiQ Doctor Portal",
+    header_subtitle="Security Confirmation",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your <strong>DigiQ Doctor Portal</strong> password was updated on <strong>{{changed_at}}</strong>. All previous active sessions have been signed out.
+              </p>
+              <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13px;line-height:1.6;color:#172B4D;">
+                If you did not make this change, reset your password right away or contact DigiQ Support.
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Sign In to Doctor Portal</a>
+              </div>""",
+)
+
+DEFAULT_CLINIC_APPROVED_EMAIL_HTML = _branded_email_html(
+    title="Your DigiQ Clinic Account Is Approved",
+    header_title="DigiQ Doctors",
+    header_subtitle="Clinic Registration Approved",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Great news! Your clinic registration on <strong>DigiQ</strong> (portal handle <strong>{{clinic_slug}}</strong>) has been approved and is ready to accept patient bookings.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Open Clinic Portal</a>
+              </div>""",
+)
+
+DEFAULT_DOCTOR_ACTIVATION_WELCOME_EMAIL_HTML = _branded_email_html(
+    title="Welcome to DigiQ Doctor Portal",
+    header_title="DigiQ Doctor Portal",
+    header_subtitle="Account Activated",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your <strong>DigiQ Doctor Portal</strong> account is now active and linked with <strong>{{clinic_name}}</strong>. You can now manage live OPD queues, consultation slots, unavailabilities, and patient lists from one place.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Open Doctor Portal</a>
+              </div>""",
+)
+
+DEFAULT_DOCTOR_CLINIC_LINKED_EMAIL_HTML = _branded_email_html(
+    title="New Clinic Invitation on DigiQ",
+    header_title="DigiQ Doctor Portal",
+    header_subtitle="Multi-Clinic Invitation",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                <strong>{{clinic_name}}</strong> has added you as a consulting doctor on <strong>DigiQ</strong>. Sign in to your Doctor Portal to review and accept this clinic invitation.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Review Invitation</a>
+              </div>""",
+)
+
+DEFAULT_PATIENT_WELCOME_EMAIL_HTML = _branded_email_html(
+    title="Welcome to DigiQ Patient Portal",
+    header_title="DigiQ Doctors",
+    header_subtitle="Patient Account Ready",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Welcome to <strong>DigiQ</strong>! Your Patient Portal account is ready. Track live OPD queue tokens, view recommended arrival times, and manage upcoming clinic visits effortlessly.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Open My Tokens</a>
+              </div>""",
+)
+
+DEFAULT_APPOINTMENT_BOOKED_PATIENT_EMAIL_HTML = _branded_email_html(
+    title="Appointment Confirmed — Token {{token_code}}",
+    header_title="DigiQ Doctors",
+    header_subtitle="Appointment Confirmed · {{token_code}}",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your appointment token with <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> is confirmed.
+              </p>
+              <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#315CEB;margin-bottom:10px;">Token Details</div>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13.5px;color:#172B4D;">
+                  <tr><td style="padding:4px 0;color:#4A5975;width:140px;">Token Number:</td><td style="padding:4px 0;font-weight:800;color:#10235D;">{{token_code}}</td></tr>
+                  <tr><td style="padding:4px 0;color:#4A5975;">Doctor:</td><td style="padding:4px 0;font-weight:700;">Dr. {{doctor_name}}</td></tr>
+                  <tr><td style="padding:4px 0;color:#4A5975;">Clinic / Branch:</td><td style="padding:4px 0;font-weight:700;">{{clinic_name}} ({{branch_name}})</td></tr>
+                  <tr><td style="padding:4px 0;color:#4A5975;">Date &amp; Slot:</td><td style="padding:4px 0;font-weight:700;">{{booking_date}} · {{slot_time}}</td></tr>
+                  <tr><td style="padding:4px 0;color:#4A5975;">Tentative Turn:</td><td style="padding:4px 0;font-weight:700;">{{tentative_time}} (Arrive by {{arrival_time}})</td></tr>
+                </table>
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Track Live Queue</a>
+              </div>""",
+)
+
+DEFAULT_APPOINTMENT_BOOKED_CLINIC_EMAIL_HTML = _branded_email_html(
+    title="New Appointment Booked — Token {{token_code}}",
+    header_title="DigiQ Clinic Operations",
+    header_subtitle="New Booking · {{token_code}}",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong> team,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                A new <strong>{{booking_source}}</strong> appointment has been booked for <strong>Dr. {{doctor_name}}</strong>.
+              </p>
+              <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13.5px;color:#172B4D;">
+                  <tr><td style="padding:4px 0;color:#4A5975;width:130px;">Token:</td><td style="padding:4px 0;font-weight:800;color:#10235D;">{{token_code}}</td></tr>
+                  <tr><td style="padding:4px 0;color:#4A5975;">Patient:</td><td style="padding:4px 0;font-weight:700;">{{patient_name}} ({{patient_phone}})</td></tr>
+                  <tr><td style="padding:4px 0;color:#4A5975;">Doctor:</td><td style="padding:4px 0;font-weight:700;">Dr. {{doctor_name}}</td></tr>
+                  <tr><td style="padding:4px 0;color:#4A5975;">Branch:</td><td style="padding:4px 0;font-weight:700;">{{branch_name}}</td></tr>
+                  <tr><td style="padding:4px 0;color:#4A5975;">Date &amp; Slot:</td><td style="padding:4px 0;font-weight:700;">{{booking_date}} · {{slot_time}}</td></tr>
+                </table>
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Open Live OPD Queue</a>
+              </div>""",
+)
+
+DEFAULT_APPOINTMENT_RESCHEDULED_EMAIL_HTML = _branded_email_html(
+    title="Appointment Rescheduled — Token {{token_code}}",
+    header_title="DigiQ Doctors",
+    header_subtitle="Appointment Rescheduled",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your appointment with <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> has been rescheduled.
+              </p>
+              <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13.5px;line-height:1.7;color:#172B4D;">
+                <strong>New Token:</strong> {{token_code}}<br/>
+                <strong>Date &amp; Slot:</strong> {{booking_date}} · {{slot_time}}<br/>
+                <strong>Tentative Time:</strong> {{tentative_time}}
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Updated Token</a>
+              </div>""",
+)
+
+DEFAULT_APPOINTMENT_CANCELLED_BY_PATIENT_EMAIL_HTML = _branded_email_html(
+    title="Patient Cancelled Token {{token_code}}",
+    header_title="DigiQ Clinic Operations",
+    header_subtitle="Appointment Cancelled by Patient",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong> team,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                <strong>{{patient_name}}</strong> ({{patient_phone}}) cancelled Token <strong>{{token_code}}</strong> with <strong>Dr. {{doctor_name}}</strong> for {{booking_date}} ({{slot_time}}).
+              </p>
+              <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#FEF2F2;border:1px solid #FECACA;font-size:13px;line-height:1.6;color:#991B1B;">
+                <strong>Branch:</strong> {{branch_name}}<br/>
+                <strong>Reason:</strong> {{reason}}
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Clinic Queue</a>
+              </div>""",
+)
+
+DEFAULT_APPOINTMENT_CANCELLED_BY_CLINIC_EMAIL_HTML = _branded_email_html(
+    title="Appointment Cancelled — Token {{token_code}}",
+    header_title="DigiQ Doctors",
+    header_subtitle="Appointment Cancelled",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your Token <strong>{{token_code}}</strong> with <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> ({{branch_name}}) on {{booking_date}} ({{slot_time}}) has been cancelled.
+              </p>
+              <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#FEF2F2;border:1px solid #FECACA;font-size:13px;line-height:1.6;color:#991B1B;">
+                <strong>Reason:</strong> {{reason}}
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View My Tokens</a>
+              </div>""",
+)
+
+DEFAULT_APPOINTMENT_REMINDER_EMAIL_HTML = _branded_email_html(
+    title="Appointment Reminder — Token {{token_code}}",
+    header_title="DigiQ Doctors",
+    header_subtitle="Upcoming Appointment Reminder",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                This is a reminder for your upcoming appointment with <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong>.
+              </p>
+              <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13.5px;line-height:1.7;color:#172B4D;">
+                <strong>Token:</strong> {{token_code}}<br/>
+                <strong>Date &amp; Slot:</strong> {{booking_date}} · {{slot_time}}<br/>
+                <strong>Recommended Arrival:</strong> {{arrival_time}}
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Check Live Queue Status</a>
+              </div>""",
+)
+
+DEFAULT_TOKEN_MISSED_EMAIL_HTML = _branded_email_html(
+    title="Queue Turn Missed — Token {{token_code}}",
+    header_title="DigiQ Doctors",
+    header_subtitle="OPD Queue Update",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your turn for Token <strong>{{token_code}}</strong> with <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> was marked as missed (miss #{{miss_count}}).
+              </p>
+              <div style="margin:0 0 24px;padding:16px 20px;border-radius:14px;background-color:#FFFBEB;border:1px solid #FDE68A;font-size:13.5px;line-height:1.65;color:#92400E;">
+                You have been repositioned to waiting position <strong>#{{queue_position}}</strong> (tentative time <strong>{{tentative_time}}</strong>). Please check in at the clinic desk to avoid automatic cancellation on a second miss.
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Live Queue</a>
+              </div>""",
+)
+
+DEFAULT_OPD_SESSION_STATUS_EMAIL_HTML = _branded_email_html(
+    title="OPD Queue Update — {{session_status}}",
+    header_title="DigiQ Doctors",
+    header_subtitle="OPD Session {{session_status}}",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                The OPD queue for <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> ({{booking_date}}, {{slot_time}}) has been updated to <strong>{{session_status}}</strong>.
+              </p>
+              <div style="margin:0 0 24px;padding:16px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13.5px;line-height:1.65;color:#172B4D;">
+                <strong>Your Token:</strong> {{token_code}}<br/>
+                <strong>Clinic Note:</strong> {{reason}}
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Check Live Queue</a>
+              </div>""",
+)
+
+DEFAULT_CONSULTATION_COMPLETED_EMAIL_HTML = _branded_email_html(
+    title="Consultation Completed — Token {{token_code}}",
+    header_title="DigiQ Doctors",
+    header_subtitle="Visit Completed",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Thank you for visiting <strong>{{clinic_name}}</strong>. Your consultation (Token <strong>{{token_code}}</strong>) with <strong>Dr. {{doctor_name}}</strong> on {{booking_date}} is marked complete.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Visit History</a>
+              </div>""",
+)
+
+DEFAULT_CLINIC_ACTIVATED_EMAIL_HTML = _branded_email_html(
+    title="Your DigiQ Clinic Account Is Active",
+    header_title="DigiQ Doctors",
+    header_subtitle="Account Activated",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your clinic account (<strong>{{clinic_slug}}</strong>) on <strong>DigiQ</strong> is now <strong>Active</strong>. You can sign in to manage doctors, schedules, and live OPD queues.
+              </p>
+              <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#ECFDF5;border:1px solid #A7F3D0;font-size:13px;line-height:1.6;color:#065F46;">
+                <strong>Note:</strong> {{reason}}
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Sign In to Clinic Portal</a>
+              </div>""",
+)
+
+DEFAULT_CLINIC_SUSPENDED_EMAIL_HTML = _branded_email_html(
+    title="DigiQ Clinic Account Status Update — {{status_label}}",
+    header_title="DigiQ Doctors",
+    header_subtitle="Account Status Notice",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your clinic account status on <strong>DigiQ</strong> has been updated to <strong>{{status_label}}</strong>. Clinic Portal sign-in and public queue bookings may be restricted until reactivated.
+              </p>
+              <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#FEF2F2;border:1px solid #FECACA;font-size:13px;line-height:1.6;color:#991B1B;">
+                <strong>Reason:</strong> {{reason}}
+              </div>
+              <p style="margin:0;font-size:13px;line-height:1.6;color:#4A5975;">
+                If you believe this was in error or need assistance, please contact DigiQ Support at {{support_url}}.
+              </p>""",
+)
+
+DEFAULT_DOCTOR_STATUS_CHANGED_EMAIL_HTML = _branded_email_html(
+    title="Doctor Profile Status Updated — {{status_label}}",
+    header_title="DigiQ Doctor Portal",
+    header_subtitle="Profile Status Update",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your doctor profile at <strong>{{clinic_name}}</strong> has been marked as <strong>{{status_label}}</strong> on DigiQ.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Open Doctor Portal</a>
+              </div>""",
+)
+
+DEFAULT_SUPPORT_TICKET_CREATED_EMAIL_HTML = _branded_email_html(
+    title="Support Ticket {{ticket_number}} Received",
+    header_title="DigiQ Support",
+    header_subtitle="Ticket Received · {{ticket_number}}",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{recipient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                We have received your support ticket <strong>{{ticket_number}}</strong> ({{category_label}}): <strong>{{ticket_subject}}</strong>. Our team will review it and reply shortly.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Support Ticket</a>
+              </div>""",
+)
+
+# Concise DLT-ready SMS bodies for the expanded catalog
+DEFAULT_ADMIN_PASSWORD_CHANGED_SMS_BODY = (
+    "DigiQ Security: Password for your Admin account ({{admin_name}}) was changed on {{changed_at}}. "
+    "If you did not do this, contact your Super Admin immediately."
+)
+DEFAULT_CLINIC_PASSWORD_CHANGED_SMS_BODY = (
+    "DigiQ Security: Password for {{clinic_name}} Clinic Portal was changed on {{changed_at}}. "
+    "If you did not do this, reset your password immediately. - DigiQ"
+)
+DEFAULT_DOCTOR_LOGIN_OTP_SMS_BODY = (
+    "Your DigiQ Doctor Portal login OTP for Dr. {{doctor_name}} is {{otp}}. "
+    "Valid for {{expiry_minutes}} minutes. Do not share this code. - DigiQ Doctors"
+)
+DEFAULT_DOCTOR_PASSWORD_CHANGED_SMS_BODY = (
+    "DigiQ Security: Your Doctor Portal password (Dr. {{doctor_name}}) was changed on {{changed_at}}. "
+    "If you did not do this, contact DigiQ Support immediately."
+)
+DEFAULT_CLINIC_WELCOME_SMS_BODY = (
+    "Welcome to DigiQ, {{clinic_name}}! Your clinic portal ({{clinic_slug}}) is ready. "
+    "Sign in at {{login_url}} to add doctors and generate QR codes. - DigiQ Doctors"
+)
+DEFAULT_CLINIC_APPROVED_SMS_BODY = (
+    "Congratulations {{clinic_name}}! Your DigiQ clinic registration is approved. "
+    "Sign in at {{login_url}} to start accepting patient tokens. - DigiQ Doctors"
+)
+DEFAULT_BRANCH_CREDENTIALS_SMS_BODY = (
+    "DigiQ Clinic Access for {{branch_name}} ({{group_name}}): Clinic ID {{clinic_login_id}}, "
+    "Password {{password}}. Sign in at {{login_url}} - DigiQ Doctors"
+)
+DEFAULT_DOCTOR_ACTIVATION_WELCOME_SMS_BODY = (
+    "Welcome Dr. {{doctor_name}}! Your DigiQ Doctor Portal is active and linked to {{clinic_name}}. "
+    "Sign in at {{login_url}} - DigiQ Doctors"
+)
+DEFAULT_PATIENT_WELCOME_SMS_BODY = (
+    "Welcome to DigiQ, {{patient_name}}! Track your live OPD queue tokens anytime at {{portal_url}} - DigiQ Doctors"
+)
+DEFAULT_APPOINTMENT_BOOKED_PATIENT_SMS_BODY = (
+    "Confirmed: Token {{token_code}} for {{patient_name}} with Dr. {{doctor_name}} at {{clinic_name}} "
+    "on {{booking_date}} ({{slot_time}}). Arrive by {{arrival_time}}. - DigiQ"
+)
+DEFAULT_APPOINTMENT_BOOKED_CLINIC_SMS_BODY = (
+    "New {{booking_source}} booking: Token {{token_code}} for {{patient_name}} ({{patient_phone}}) "
+    "with Dr. {{doctor_name}} on {{booking_date}} ({{slot_time}}). - DigiQ"
+)
+DEFAULT_APPOINTMENT_RESCHEDULED_SMS_BODY = (
+    "Rescheduled: Token {{token_code}} for {{patient_name}} with Dr. {{doctor_name}} at {{clinic_name}} "
+    "is now on {{booking_date}} ({{slot_time}}), est. {{tentative_time}}. - DigiQ"
+)
+DEFAULT_APPOINTMENT_CANCELLED_BY_PATIENT_SMS_BODY = (
+    "Cancelled by patient: Token {{token_code}} ({{patient_name}}) with Dr. {{doctor_name}} "
+    "on {{booking_date}} ({{slot_time}}) has been cancelled. - DigiQ"
+)
+DEFAULT_APPOINTMENT_CANCELLED_BY_CLINIC_SMS_BODY = (
+    "Appointment cancelled: Token {{token_code}} with Dr. {{doctor_name}} at {{clinic_name}} "
+    "on {{booking_date}} ({{slot_time}}) was cancelled. Reason: {{reason}} - DigiQ"
+)
+DEFAULT_APPOINTMENT_REMINDER_SMS_BODY = (
+    "Reminder: Token {{token_code}} with Dr. {{doctor_name}} at {{clinic_name}} on {{booking_date}} "
+    "({{slot_time}}). Recommended arrival: {{arrival_time}}. - DigiQ"
+)
+DEFAULT_QUEUE_TURN_APPROACHING_SMS_BODY = (
+    "Almost your turn! Token {{token_code}} for Dr. {{doctor_name}} at {{clinic_name}} has "
+    "{{patients_ahead}} ahead. Est. time: {{tentative_time}}. - DigiQ"
+)
+DEFAULT_TOKEN_CALLED_SMS_BODY = (
+    "Your turn now! Token {{token_code}} ({{patient_name}}) is called by Dr. {{doctor_name}} "
+    "at {{clinic_name}}. Please proceed to the consultation room. - DigiQ"
+)
+DEFAULT_TOKEN_MISSED_SMS_BODY = (
+    "Missed turn #{{miss_count}} for Token {{token_code}} with Dr. {{doctor_name}} at {{clinic_name}}. "
+    "Moved to pos #{{queue_position}} (est. {{tentative_time}}). Check in at desk. - DigiQ"
+)
+DEFAULT_TOKEN_LATE_INSERTED_SMS_BODY = (
+    "Queue updated: Token {{token_code}} with Dr. {{doctor_name}} at {{clinic_name}} was reinserted "
+    "at pos #{{queue_position}} (est. {{tentative_time}}). - DigiQ"
+)
+DEFAULT_OPD_SESSION_STATUS_SMS_BODY = (
+    "OPD Update ({{clinic_name}}): Dr. {{doctor_name}}'s {{slot_time}} queue on {{booking_date}} "
+    "is {{session_status}}. Token {{token_code}}. Note: {{reason}} - DigiQ"
+)
+DEFAULT_CONSULTATION_COMPLETED_SMS_BODY = (
+    "Thank you {{patient_name}}! Your consultation (Token {{token_code}}) with Dr. {{doctor_name}} "
+    "at {{clinic_name}} is complete. View history: {{portal_url}} - DigiQ"
+)
+DEFAULT_CLINIC_ACTIVATED_SMS_BODY = (
+    "DigiQ Update: Your clinic account {{clinic_name}} is now Active. "
+    "Sign in at {{login_url}} to manage doctors and live OPD queues. - DigiQ"
+)
+DEFAULT_CLINIC_SUSPENDED_SMS_BODY = (
+    "DigiQ Notice: Your clinic account {{clinic_name}} status changed to {{status_label}}. "
+    "Reason: {{reason}}. Contact DigiQ Support for help."
+)
+DEFAULT_DOCTOR_STATUS_CHANGED_SMS_BODY = (
+    "DigiQ Update: Dr. {{doctor_name}}, your profile at {{clinic_name}} is now {{status_label}}. "
+    "Check details at {{login_url}} - DigiQ"
+)
+DEFAULT_SUPPORT_TICKET_CREATED_SMS_BODY = (
+    "DigiQ Support: Ticket {{ticket_number}} ({{ticket_subject}}) has been received. "
+    "Our team will respond shortly. - DigiQ"
+)
+
 DEFAULT_TEMPLATES = [
     {
         "channel": "email",
@@ -743,6 +1241,662 @@ DEFAULT_TEMPLATES = [
         "dlt_template_id": None,
         "variables": ["admin_name", "reset_url", "expiry_minutes"],
     },
+    # --- Expanded Catalog: Auth & Security ---
+    {
+        "channel": "email",
+        "template_key": "admin_password_changed",
+        "name": "Admin Password Changed Alert",
+        "description": "Security confirmation sent to an Admin user after their password is updated or reset.",
+        "subject": "Your DigiQ Admin password was changed",
+        "body": DEFAULT_ADMIN_PASSWORD_CHANGED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["admin_name", "changed_at", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "admin_password_changed",
+        "name": "Admin Password Changed Alert",
+        "description": "Security SMS alert sent to an Admin user after their password is changed.",
+        "subject": None,
+        "body": DEFAULT_ADMIN_PASSWORD_CHANGED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["admin_name", "changed_at"],
+        "is_active": False,
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_password_changed",
+        "name": "Clinic Password Changed Alert",
+        "description": "Security confirmation sent to a clinic's email after their Clinic Portal password is changed or reset.",
+        "subject": "Your DigiQ Clinic Portal password was changed",
+        "body": DEFAULT_CLINIC_PASSWORD_CHANGED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["clinic_name", "changed_at", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "clinic_password_changed",
+        "name": "Clinic Password Changed Alert",
+        "description": "Security SMS alert sent to a clinic's mobile number after their password is changed or reset.",
+        "subject": None,
+        "body": DEFAULT_CLINIC_PASSWORD_CHANGED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["clinic_name", "changed_at"],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "doctor_login_otp",
+        "name": "Doctor Login OTP",
+        "description": "DLT-ready SMS with a 6-digit OTP for Doctor Portal mobile OTP sign-in.",
+        "subject": None,
+        "body": DEFAULT_DOCTOR_LOGIN_OTP_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["doctor_name", "otp", "expiry_minutes"],
+        "is_active": False,
+    },
+    {
+        "channel": "email",
+        "template_key": "doctor_password_reset_link",
+        "name": "Doctor Password Reset Link",
+        "description": "Sent to a doctor's email with a one-time link to reset their Doctor Portal password.",
+        "subject": "Reset your DigiQ Doctor Portal password",
+        "body": DEFAULT_DOCTOR_PASSWORD_RESET_LINK_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["doctor_name", "reset_url", "expiry_minutes"],
+        "is_active": False,
+    },
+    {
+        "channel": "email",
+        "template_key": "doctor_password_changed",
+        "name": "Doctor Password Changed Alert",
+        "description": "Security confirmation sent to a doctor's email after their Doctor Portal password is updated or reset.",
+        "subject": "Your DigiQ Doctor Portal password was changed",
+        "body": DEFAULT_DOCTOR_PASSWORD_CHANGED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["doctor_name", "changed_at", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "doctor_password_changed",
+        "name": "Doctor Password Changed Alert",
+        "description": "Security SMS alert sent to a doctor's mobile number after their Doctor Portal password is changed or reset.",
+        "subject": None,
+        "body": DEFAULT_DOCTOR_PASSWORD_CHANGED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["doctor_name", "changed_at"],
+        "is_active": True,
+    },
+    # --- Expanded Catalog: Registration & Onboarding ---
+    {
+        "channel": "sms",
+        "template_key": "clinic_registration_welcome",
+        "name": "Clinic Registration Welcome",
+        "description": "Welcome SMS sent to a clinic's mobile number upon completing registration.",
+        "subject": None,
+        "body": DEFAULT_CLINIC_WELCOME_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["clinic_name", "clinic_slug", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_registration_approved",
+        "name": "Clinic Registration Approved",
+        "description": "Sent to a clinic's email when their registration is approved by Super Admin.",
+        "subject": "Your DigiQ clinic registration is approved — {{clinic_name}}",
+        "body": DEFAULT_CLINIC_APPROVED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["clinic_name", "clinic_slug", "login_url"],
+        "is_active": False,
+    },
+    {
+        "channel": "sms",
+        "template_key": "clinic_registration_approved",
+        "name": "Clinic Registration Approved",
+        "description": "SMS sent to a clinic's mobile number when their registration is approved by Super Admin.",
+        "subject": None,
+        "body": DEFAULT_CLINIC_APPROVED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["clinic_name", "login_url"],
+        "is_active": False,
+    },
+    {
+        "channel": "sms",
+        "template_key": "clinic_branch_login_credentials",
+        "name": "Branch Login Credentials",
+        "description": "SMS sent to a clinic branch's mobile number with its Clinic ID, password, and login link.",
+        "subject": None,
+        "body": DEFAULT_BRANCH_CREDENTIALS_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["group_name", "branch_name", "clinic_login_id", "password", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "doctor_activation_welcome",
+        "name": "Doctor Activation Welcome",
+        "description": "Sent to a doctor's email after they verify OTP and activate their Doctor Portal account.",
+        "subject": "Welcome to DigiQ Doctor Portal, Dr. {{doctor_name}}",
+        "body": DEFAULT_DOCTOR_ACTIVATION_WELCOME_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["doctor_name", "clinic_name", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "doctor_activation_welcome",
+        "name": "Doctor Activation Welcome",
+        "description": "Welcome SMS sent to a doctor after activating their Doctor Portal account.",
+        "subject": None,
+        "body": DEFAULT_DOCTOR_ACTIVATION_WELCOME_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["doctor_name", "clinic_name", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "doctor_clinic_linked_invite",
+        "name": "Doctor New Clinic Invitation",
+        "description": "Sent to an existing active Doctor Portal user's email when another clinic invites them to join.",
+        "subject": "{{clinic_name}} invited you to join on DigiQ",
+        "body": DEFAULT_DOCTOR_CLINIC_LINKED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["doctor_name", "clinic_name", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "patient_registration_welcome",
+        "name": "Patient Registration Welcome",
+        "description": "Welcome email sent to a patient when their DigiQ Patient Portal account is first created.",
+        "subject": "Welcome to DigiQ, {{patient_name}}!",
+        "body": DEFAULT_PATIENT_WELCOME_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["patient_name", "portal_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "patient_registration_welcome",
+        "name": "Patient Registration Welcome",
+        "description": "Welcome SMS sent to a patient when their DigiQ Patient Portal account is first created.",
+        "subject": None,
+        "body": DEFAULT_PATIENT_WELCOME_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["patient_name", "portal_url"],
+        "is_active": True,
+    },
+    # --- Expanded Catalog: Appointments, Tokens & OPD Queue ---
+    {
+        "channel": "email",
+        "template_key": "appointment_booked_patient",
+        "name": "Appointment Booked (Patient)",
+        "description": "Booking confirmation email sent to a patient with token number, slot timing, and arrival time.",
+        "subject": "Appointment Confirmed — Token {{token_code}} with Dr. {{doctor_name}}",
+        "body": DEFAULT_APPOINTMENT_BOOKED_PATIENT_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "branch_name",
+            "booking_date",
+            "slot_time",
+            "tentative_time",
+            "arrival_time",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "appointment_booked_patient",
+        "name": "Appointment Booked (Patient)",
+        "description": "Booking confirmation SMS sent to a patient with token code, doctor, slot, and arrival time.",
+        "subject": None,
+        "body": DEFAULT_APPOINTMENT_BOOKED_PATIENT_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "booking_date",
+            "slot_time",
+            "arrival_time",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "appointment_booked_clinic",
+        "name": "Appointment Booked Alert (Clinic)",
+        "description": "Alert email sent to a clinic when a new online or manual appointment token is booked.",
+        "subject": "New Appointment — Token {{token_code}} ({{patient_name}})",
+        "body": DEFAULT_APPOINTMENT_BOOKED_CLINIC_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "clinic_name",
+            "branch_name",
+            "doctor_name",
+            "patient_name",
+            "patient_phone",
+            "token_code",
+            "booking_date",
+            "slot_time",
+            "booking_source",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "appointment_booked_clinic",
+        "name": "Appointment Booked Alert (Clinic)",
+        "description": "Alert SMS sent to a clinic when a new patient appointment token is booked.",
+        "subject": None,
+        "body": DEFAULT_APPOINTMENT_BOOKED_CLINIC_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": [
+            "booking_source",
+            "token_code",
+            "patient_name",
+            "patient_phone",
+            "doctor_name",
+            "booking_date",
+            "slot_time",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "appointment_rescheduled",
+        "name": "Appointment Rescheduled",
+        "description": "Sent to a patient when their appointment token is moved to a new date or time slot.",
+        "subject": "Appointment Rescheduled — Token {{token_code}} ({{booking_date}})",
+        "body": DEFAULT_APPOINTMENT_RESCHEDULED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "booking_date",
+            "slot_time",
+            "tentative_time",
+            "portal_url",
+        ],
+        "is_active": False,
+    },
+    {
+        "channel": "sms",
+        "template_key": "appointment_rescheduled",
+        "name": "Appointment Rescheduled",
+        "description": "SMS sent to a patient when their appointment is rescheduled to a new slot.",
+        "subject": None,
+        "body": DEFAULT_APPOINTMENT_RESCHEDULED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "booking_date",
+            "slot_time",
+            "tentative_time",
+        ],
+        "is_active": False,
+    },
+    {
+        "channel": "email",
+        "template_key": "appointment_cancelled_by_patient",
+        "name": "Appointment Cancelled by Patient",
+        "description": "Alert email sent to a clinic when a patient cancels their booked appointment token.",
+        "subject": "Patient Cancelled Token {{token_code}} — {{patient_name}}",
+        "body": DEFAULT_APPOINTMENT_CANCELLED_BY_PATIENT_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "clinic_name",
+            "branch_name",
+            "doctor_name",
+            "patient_name",
+            "patient_phone",
+            "token_code",
+            "booking_date",
+            "slot_time",
+            "reason",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "appointment_cancelled_by_patient",
+        "name": "Appointment Cancelled by Patient",
+        "description": "Alert SMS sent to a clinic when a patient cancels their booked appointment token.",
+        "subject": None,
+        "body": DEFAULT_APPOINTMENT_CANCELLED_BY_PATIENT_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["token_code", "patient_name", "doctor_name", "booking_date", "slot_time"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "appointment_cancelled_by_clinic",
+        "name": "Appointment Cancelled by Clinic",
+        "description": "Notification email sent to a patient when clinic staff cancels their appointment or it auto-cancels.",
+        "subject": "Appointment Cancelled — Token {{token_code}} at {{clinic_name}}",
+        "body": DEFAULT_APPOINTMENT_CANCELLED_BY_CLINIC_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "branch_name",
+            "booking_date",
+            "slot_time",
+            "reason",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "appointment_cancelled_by_clinic",
+        "name": "Appointment Cancelled by Clinic",
+        "description": "Notification SMS sent to a patient when clinic staff cancels their token or it auto-cancels.",
+        "subject": None,
+        "body": DEFAULT_APPOINTMENT_CANCELLED_BY_CLINIC_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": [
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "booking_date",
+            "slot_time",
+            "reason",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "appointment_reminder",
+        "name": "Appointment Reminder",
+        "description": "Pre-visit reminder email sent to patients ahead of their scheduled appointment slot.",
+        "subject": "Reminder: Token {{token_code}} with Dr. {{doctor_name}} on {{booking_date}}",
+        "body": DEFAULT_APPOINTMENT_REMINDER_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "booking_date",
+            "slot_time",
+            "arrival_time",
+            "portal_url",
+        ],
+        "is_active": False,
+    },
+    {
+        "channel": "sms",
+        "template_key": "appointment_reminder",
+        "name": "Appointment Reminder",
+        "description": "Pre-visit reminder SMS sent to patients ahead of their scheduled appointment slot.",
+        "subject": None,
+        "body": DEFAULT_APPOINTMENT_REMINDER_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": [
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "booking_date",
+            "slot_time",
+            "arrival_time",
+        ],
+        "is_active": False,
+    },
+    {
+        "channel": "sms",
+        "template_key": "queue_turn_approaching",
+        "name": "Queue Turn Approaching",
+        "description": "SMS alert sent to a waiting patient when only a few tokens remain ahead of their turn.",
+        "subject": None,
+        "body": DEFAULT_QUEUE_TURN_APPROACHING_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": [
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "patients_ahead",
+            "tentative_time",
+        ],
+        "is_active": False,
+    },
+    {
+        "channel": "sms",
+        "template_key": "token_called",
+        "name": "Queue Token Called",
+        "description": "SMS sent to a patient when their token is called into consultation.",
+        "subject": None,
+        "body": DEFAULT_TOKEN_CALLED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["token_code", "patient_name", "doctor_name", "clinic_name"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "token_missed",
+        "name": "Queue Token Missed",
+        "description": "Email sent to a patient when their queue turn is marked missed and repositioned.",
+        "subject": "Queue Turn Missed — Token {{token_code}} at {{clinic_name}}",
+        "body": DEFAULT_TOKEN_MISSED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "miss_count",
+            "queue_position",
+            "tentative_time",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "token_missed",
+        "name": "Queue Token Missed",
+        "description": "SMS sent to a patient when their queue turn is marked missed and moved back.",
+        "subject": None,
+        "body": DEFAULT_TOKEN_MISSED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": [
+            "miss_count",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "queue_position",
+            "tentative_time",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "token_late_inserted",
+        "name": "Queue Token Late Inserted",
+        "description": "SMS sent to a late-arriving patient when staff reinserts their token into the waiting queue.",
+        "subject": None,
+        "body": DEFAULT_TOKEN_LATE_INSERTED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["token_code", "doctor_name", "clinic_name", "queue_position", "tentative_time"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "opd_session_status_changed",
+        "name": "OPD Session Paused / Stopped / Resumed",
+        "description": "Email sent to waiting patients when an OPD queue session is paused, resumed, stopped, or ended.",
+        "subject": "OPD Queue {{session_status}} — Dr. {{doctor_name}} ({{clinic_name}})",
+        "body": DEFAULT_OPD_SESSION_STATUS_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "booking_date",
+            "slot_time",
+            "session_status",
+            "reason",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "opd_session_status_changed",
+        "name": "OPD Session Paused / Stopped / Resumed",
+        "description": "SMS sent to waiting patients when an OPD queue session is paused, resumed, stopped, or ended.",
+        "subject": None,
+        "body": DEFAULT_OPD_SESSION_STATUS_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": [
+            "clinic_name",
+            "doctor_name",
+            "slot_time",
+            "booking_date",
+            "session_status",
+            "token_code",
+            "reason",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "consultation_completed",
+        "name": "Consultation Completed",
+        "description": "Follow-up email sent to a patient when their consultation is marked completed.",
+        "subject": "Consultation Completed — Token {{token_code}} at {{clinic_name}}",
+        "body": DEFAULT_CONSULTATION_COMPLETED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "booking_date",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "consultation_completed",
+        "name": "Consultation Completed",
+        "description": "Follow-up SMS sent to a patient when their consultation is marked completed.",
+        "subject": None,
+        "body": DEFAULT_CONSULTATION_COMPLETED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["patient_name", "token_code", "doctor_name", "clinic_name", "portal_url"],
+        "is_active": True,
+    },
+    # --- Expanded Catalog: Account Status & Support ---
+    {
+        "channel": "email",
+        "template_key": "clinic_account_activated",
+        "name": "Clinic Account Activated",
+        "description": "Sent to a clinic's email when Super Admin activates or reactivates their account.",
+        "subject": "Your DigiQ Clinic Account Is Active — {{clinic_name}}",
+        "body": DEFAULT_CLINIC_ACTIVATED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["clinic_name", "clinic_slug", "reason", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "clinic_account_activated",
+        "name": "Clinic Account Activated",
+        "description": "SMS sent to a clinic's mobile number when Super Admin activates or reactivates their account.",
+        "subject": None,
+        "body": DEFAULT_CLINIC_ACTIVATED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["clinic_name", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_account_suspended",
+        "name": "Clinic Account Suspended / Deactivated",
+        "description": "Sent to a clinic's email when Super Admin suspends or places their account on hold.",
+        "subject": "DigiQ Clinic Account Status Update — {{status_label}}",
+        "body": DEFAULT_CLINIC_SUSPENDED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["clinic_name", "status_label", "reason", "support_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "clinic_account_suspended",
+        "name": "Clinic Account Suspended / Deactivated",
+        "description": "SMS sent to a clinic's mobile number when Super Admin suspends or places their account on hold.",
+        "subject": None,
+        "body": DEFAULT_CLINIC_SUSPENDED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["clinic_name", "status_label", "reason"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "doctor_status_changed",
+        "name": "Doctor Status Changed",
+        "description": "Sent to a doctor's email when their active/inactive status is changed by a clinic or Super Admin.",
+        "subject": "Doctor Profile Marked {{status_label}} — {{clinic_name}}",
+        "body": DEFAULT_DOCTOR_STATUS_CHANGED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["doctor_name", "clinic_name", "status_label", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "doctor_status_changed",
+        "name": "Doctor Status Changed",
+        "description": "SMS sent to a doctor's mobile number when their active/inactive status changes.",
+        "subject": None,
+        "body": DEFAULT_DOCTOR_STATUS_CHANGED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["doctor_name", "clinic_name", "status_label", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "support_ticket_created",
+        "name": "Support Ticket Created Acknowledgement",
+        "description": "Confirmation email sent to a patient or clinic right after they raise a new support ticket.",
+        "subject": "Support Ticket {{ticket_number}} Received — {{ticket_subject}}",
+        "body": DEFAULT_SUPPORT_TICKET_CREATED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["recipient_name", "ticket_number", "ticket_subject", "category_label", "portal_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "support_ticket_created",
+        "name": "Support Ticket Created Acknowledgement",
+        "description": "Confirmation SMS sent to a patient or clinic right after they raise a new support ticket.",
+        "subject": None,
+        "body": DEFAULT_SUPPORT_TICKET_CREATED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": ["ticket_number", "ticket_subject"],
+        "is_active": True,
+    },
 ]
 
 SAMPLE_TEMPLATE_DATA: dict[str, str] = {
@@ -755,12 +1909,29 @@ SAMPLE_TEMPLATE_DATA: dict[str, str] = {
     "login_url": "https://app.digi-q.in/clinic-login",
     "reset_url": "https://app.digi-q.in/admin/reset-password?token=sample-reset-token",
     "setup_url": "https://app.digi-q.in/admin/set-password?token=sample-invite-token",
+    "support_url": "https://app.digi-q.in/clinic-portal/support",
     "admin_name": "Priya Nair",
     "role_name": "Clinic Manager",
     "invited_by_name": "DigiQ Super Admin",
     "expiry_hours": "48",
     "otp": "482916",
-    "expiry_minutes": "30",
+    "expiry_minutes": "10",
+    "changed_at": "09 Dec 2026, 11:30 AM IST",
+    "doctor_name": "Ananya Sharma",
+    "patient_name": "Aarav Mehta",
+    "patient_phone": "+919876543210",
+    "token_code": "T-04",
+    "booking_date": "2026-12-10",
+    "slot_time": "10:00 AM – 12:00 PM",
+    "tentative_time": "10:45 AM",
+    "arrival_time": "10:35 AM",
+    "booking_source": "QR Patient Booking",
+    "queue_position": "5",
+    "patients_ahead": "2",
+    "miss_count": "1",
+    "session_status": "Paused",
+    "status_label": "Suspended",
+    "reason": "Doctor called for an urgent hospital round",
     "recipient_name": "Aarav Mehta",
     "responder_name": "DigiQ Support",
     "ticket_number": "TKT-8X4P2M",
@@ -818,7 +1989,7 @@ def ensure_default_templates(db: Session) -> None:
                     body=spec["body"],
                     dlt_template_id=spec["dlt_template_id"],
                     variables_json=json.dumps(spec["variables"]),
-                    is_active=True,
+                    is_active=bool(spec.get("is_active", True)),
                 )
             )
             created_any = True

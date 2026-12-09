@@ -26,6 +26,11 @@ from app.security import (
     verify_password,
 )
 from app.services.messaging_service import send_template_email, send_template_sms
+from app.services.notification_service import (
+    build_portal_url,
+    dispatch_template_notifications,
+    format_ist_timestamp,
+)
 
 logger = logging.getLogger("digiq.clinic_auth")
 
@@ -1229,6 +1234,20 @@ def complete_clinic_password_reset(
     # Revoke all active clinic sessions on password reset
     revoke_all_clinic_sessions(db, clinic_id=clinic.id, now=now)
     db.commit()
+
+    dispatch_template_notifications(
+        db,
+        template_key="clinic_password_changed",
+        owner_type="clinic",
+        owner_name=clinic.clinic_name,
+        to_email=clinic.email,
+        to_phone=clinic.phone,
+        variables={
+            "clinic_name": clinic.clinic_name,
+            "changed_at": format_ist_timestamp(now),
+            "login_url": build_portal_url("/clinic-login"),
+        },
+    )
 
     return {
         "message": "Your clinic password has been reset. You can now sign in with your new password.",

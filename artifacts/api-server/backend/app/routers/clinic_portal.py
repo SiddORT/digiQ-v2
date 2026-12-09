@@ -49,6 +49,8 @@ from app.services.clinic_dashboard_service import get_clinic_dashboard
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import send_template_email
 from app.services.notification_service import (
+    build_portal_url,
+    dispatch_template_notifications,
     notify_super_admin_branch_added,
     notify_super_admin_doctor_added,
 )
@@ -1769,9 +1771,26 @@ def update_clinic_doctor_status(
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
         )
 
+    prev_status = doctor.status
     doctor.status = payload.status
     doctor.updated_at = utcnow()
     db.commit()
+
+    if prev_status != payload.status:
+        dispatch_template_notifications(
+            db,
+            template_key="doctor_status_changed",
+            owner_type="doctor",
+            owner_name=doctor.full_name,
+            to_email=doctor.email,
+            to_phone=doctor.phone,
+            variables={
+                "doctor_name": doctor.full_name,
+                "clinic_name": ctx.clinic.clinic_name,
+                "status_label": "Active" if doctor.status == "active" else "Inactive",
+                "login_url": build_portal_url("/doctor-login"),
+            },
+        )
 
     refreshed = db.scalar(
         select(ClinicDoctor)
@@ -2782,6 +2801,28 @@ def configure_branch_credentials(
 
     db.commit()
     db.refresh(branch)
+
+    if plain_password and branch.phone:
+        login_url = f"{_build_public_origin(request)}/clinic-login"
+        dispatch_template_notifications(
+            db,
+            template_key="clinic_branch_login_credentials",
+            owner_type="clinic",
+            owner_name=f"{ctx.clinic.clinic_name} — {branch.branch_name}",
+            to_phone=branch.phone,
+            send_email=False,
+            redacted_preview=(
+                f"Individual clinic login credentials SMS for {branch.branch_name} "
+                f"(Clinic ID: {raw_login_id}). Password redacted."
+            ),
+            variables={
+                "group_name": ctx.clinic.clinic_name,
+                "branch_name": branch.branch_name,
+                "clinic_login_id": raw_login_id,
+                "password": plain_password,
+                "login_url": login_url,
+            },
+        )
 
     doc_count = db.scalar(
         select(func.count(func.distinct(ClinicDoctorBranchMapping.doctor_id))).where(

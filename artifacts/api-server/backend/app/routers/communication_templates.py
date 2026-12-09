@@ -28,6 +28,7 @@ from app.services.messaging_service import (
     render_template_text,
     send_raw_email,
     strip_html,
+    template_event_unavailable_reason,
 )
 
 router = APIRouter(prefix="/communication-templates", tags=["communication-templates"])
@@ -52,6 +53,22 @@ class UpdateTemplatePayload(BaseModel):
     body: str = Field(default="", max_length=50000)
     dltTemplateId: str | None = Field(default=None, max_length=128)
     isActive: bool = True
+
+
+class UpdateTemplateStatusPayload(BaseModel):
+    isActive: bool
+
+
+def _require_available_event(template: CommunicationTemplate) -> None:
+    reason = template_event_unavailable_reason(template.channel, template.template_key)
+    if reason:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": f"{reason} You can still edit, preview, and test this template.",
+                "code": "TEMPLATE_EVENT_UNAVAILABLE",
+            },
+        )
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -84,6 +101,8 @@ def _serialize(t: CommunicationTemplate) -> dict:
         "dltTemplateId": t.dlt_template_id or "",
         "variables": _parse_vars(t.variables_json),
         "isActive": bool(t.is_active),
+        "eventAvailable": template_event_unavailable_reason(t.channel, t.template_key) is None,
+        "eventUnavailableReason": template_event_unavailable_reason(t.channel, t.template_key),
         "createdAt": _iso(t.created_at),
         "updatedAt": _iso(t.updated_at),
     }
@@ -179,6 +198,9 @@ def update_template(
             detail={"error": "Email subject is required.", "code": "VALIDATION_ERROR"},
         )
 
+    if payload.isActive and not template.is_active:
+        _require_available_event(template)
+
     template.name = payload.name.strip()
     if payload.description is not None:
         template.description = payload.description.strip()
@@ -203,6 +225,67 @@ def update_template(
     db.commit()
     db.refresh(template)
     return {"message": f"{template.channel.upper()} template saved.", "template": _serialize(template)}
+
+
+@router.patch("/{template_id}/status")
+def toggle_template_status(
+    template_id: str,
+    payload: UpdateTemplateStatusPayload,
+    ctx: AuthContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        tid = uuid.UUID(template_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Invalid template ID.", "code": "VALIDATION_ERROR"},
+        )
+
+    template = db.get(CommunicationTemplate, tid)
+    if not template:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Template not found.", "code": "NOT_FOUND"},
+        )
+
+    module_key = "email_templates" if template.channel == "email" else "sms_templates"
+    if not (ctx.can(module_key, "status") or ctx.can(module_key, "edit")):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": f"You do not have permission to change status for {module_key.replace('_', ' ')}.",
+                "code": "PERMISSION_DENIED",
+            },
+        )
+
+    new_active = bool(payload.isActive)
+    if new_active:
+        _require_available_event(template)
+    template.is_active = new_active
+    template.updated_by_id = ctx.user.id
+    template.updated_at = datetime.now(timezone.utc)
+
+    state_word = "Activated" if new_active else "Deactivated"
+    record_audit_log(
+        db,
+        action="COMMUNICATION_TEMPLATE_STATUS_UPDATED",
+        status="success",
+        description=f"{state_word} {template.channel.upper()} template '{template.name}' ({template.template_key}).",
+        admin_user_id=ctx.user.id,
+        ip_address=ctx.metadata.ip_address,
+        user_agent=ctx.metadata.user_agent,
+    )
+    db.commit()
+    db.refresh(template)
+    return {
+        "message": (
+            f"'{template.name}' activated — will fire on its triggering event."
+            if new_active
+            else f"'{template.name}' deactivated — will not fire until reactivated."
+        ),
+        "template": _serialize(template),
+    }
 
 
 class TestEmailPayload(BaseModel):

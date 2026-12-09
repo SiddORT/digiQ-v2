@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useRoute } from 'wouter';
 import {
   Mail, Save, Monitor, Smartphone, ShieldCheck, Code2, Sparkles, Type, Send, CheckCircle2,
-  ArrowLeft, Search, Building2, User, Pencil, LayoutGrid, List,
+  ArrowLeft, Search, Building2, Stethoscope, User, Pencil, LayoutGrid, List,
 } from 'lucide-react';
 import { PageHeader, Panel, StatusPill, ErrorState, EmptyState } from '@/components/kit';
 import { Input } from '@/components/ui/input';
@@ -22,69 +22,30 @@ import {
   triggerUnauthorized,
 } from '@/lib/auth';
 import { cn } from '@/lib/utils';
+import {
+  type AudienceFilter,
+  type AudienceRole,
+  type CommunicationTemplateItem,
+  type StatusFilter,
+  COMMUNICATION_TEMPLATES_API,
+  audiencePillTone,
+  inferTemplateAudience,
+  renderTemplateWithSample,
+  toggleTemplateStatusRequest,
+} from '@/lib/template-catalog';
 
 import { useAdminPermission } from '@/components/app-shell';
 
-export interface EmailTemplateItem {
-  id: string;
-  channel: 'email' | 'sms';
-  templateKey: string;
-  name: string;
-  description: string;
-  subject: string;
-  body: string;
-  dltTemplateId: string;
-  variables: string[];
-  isActive: boolean;
-  updatedAt: string | null;
-}
+export type EmailTemplateItem = CommunicationTemplateItem;
 
-type AudienceFilter = 'all' | 'clinic' | 'patient' | 'admin';
-type AudienceRole = 'clinic' | 'patient' | 'admin';
-
-const API_BASE = `${import.meta.env.BASE_URL}api/communication-templates`;
+const API_BASE = COMMUNICATION_TEMPLATES_API;
 const QUERY_KEY = ['communication-templates', 'email'] as const;
-
-const SAMPLE_VALUES: Record<string, string> = {
-  clinic_name: 'Apex Care Clinic',
-  clinic_slug: 'apex-care-clinic',
-  clinic_code: 'DIGIQ-0042',
-  group_name: 'Apex Care Group',
-  branch_name: 'Indiranagar Flagship Clinic',
-  clinic_login_id: 'APEX-IND-01',
-  password: 'Clinic@2026!',
-  owner_name: 'Dr. Ananya Sharma',
-  login_url: 'https://app.digi-q.in/clinic-login',
-  reset_url: 'https://app.digi-q.in/clinic-reset-password?token=sample-reset-token',
-  otp: '482916',
-  expiry_minutes: '10',
-};
-
-function inferAudience(t: Pick<EmailTemplateItem, 'templateKey' | 'name' | 'description'>): AudienceRole {
-  const hay = `${t.templateKey} ${t.name} ${t.description}`.toLowerCase();
-  if (hay.includes('patient') || hay.includes('appointment') || hay.includes('booking') || hay.includes('token') || hay.includes('queue')) {
-    return 'patient';
-  }
-  if (hay.includes('admin') || hay.includes('superadmin') || hay.includes('security') || hay.includes('session')) {
-    return 'admin';
-  }
-  return 'clinic';
-}
-
-function audienceTone(role: AudienceRole): 'info' | 'teal' | 'navy' {
-  if (role === 'clinic') return 'info';
-  if (role === 'patient') return 'teal';
-  return 'navy';
-}
 
 function AudienceIcon({ role, className = 'h-3 w-3' }: { role: AudienceRole; className?: string }) {
   if (role === 'clinic') return <Building2 className={className} />;
+  if (role === 'doctor') return <Stethoscope className={className} />;
   if (role === 'patient') return <User className={className} />;
   return <ShieldCheck className={className} />;
-}
-
-function renderWithSample(text: string): string {
-  return text.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => SAMPLE_VALUES[key] ?? `{{${key}}}`);
 }
 
 function sanitizeEmailPreviewHtml(html: string): string {
@@ -317,9 +278,9 @@ function EmailTemplateEditorView({
     });
   };
 
-  const role = inferAudience(template);
-  const renderedSubject = renderWithSample(form.subject);
-  const renderedHtml = renderWithSample(form.htmlBody);
+  const role = inferTemplateAudience(template);
+  const renderedSubject = renderTemplateWithSample(form.subject);
+  const renderedHtml = renderTemplateWithSample(form.htmlBody);
   const safePreviewHtml = sanitizeEmailPreviewHtml(renderedHtml);
 
   return (
@@ -396,9 +357,10 @@ function EmailTemplateEditorView({
                   </button>
                 </div>
                 <label className="flex cursor-pointer items-center gap-2 text-[12.5px] font-semibold text-[#172B4D]">
-                  <span className="hidden sm:inline">{form.isActive ? 'Active' : 'Inactive'}</span>
+                  <span className="hidden sm:inline">{!template.eventAvailable ? 'Future event' : form.isActive ? 'Active' : 'Inactive'}</span>
                   <Switch
                     checked={form.isActive}
+                    disabled={!(canEditEmailTpl || canStatusEmailTpl) || (!template.eventAvailable && !form.isActive)}
                     onCheckedChange={(v) => setForm((p) => ({ ...p, isActive: v }))}
                     data-testid="switch-email-template-active"
                   />
@@ -532,7 +494,7 @@ function EmailTemplateEditorView({
         <div className="xl:col-span-6">
           <Panel
             title="Live Email Preview"
-            subtitle="Sample values: Apex Care Clinic · OTP 482916 · 10 min"
+            subtitle="Rendered with realistic sample values"
             actions={
               <div className="inline-flex rounded-lg border border-[#DCE6F7] bg-[#F4F7FC] p-0.5">
                 <button
@@ -589,20 +551,60 @@ function EmailTemplateEditorView({
 }
 
 export default function EmailTemplatesPage() {
+  const qc = useQueryClient();
   const [, setLocation] = useLocation();
   const [matchedEdit, params] = useRoute('/email-templates/:id');
   const editingId = matchedEdit ? params?.id : null;
 
   const { toast } = useToast();
+  const { can } = useAdminPermission();
+  const canToggleStatus = can('email_templates', 'status') || can('email_templates', 'edit');
   const [audienceFilter, setAudienceFilter] = useState<AudienceFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'cards' | 'list'>('cards');
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [testDraft, setTestDraft] = useState<{ id: string; name: string; subject: string; body: string } | null>(null);
   const [testEmail, setTestEmail] = useState('');
 
   const { data: templates = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: QUERY_KEY,
     queryFn: fetchEmailTemplates,
+  });
+
+  const toggleStatusMutation = useMutation({
+    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
+      toggleTemplateStatusRequest(id, isActive),
+    onMutate: ({ id }) => {
+      setTogglingId(id);
+    },
+    onSuccess: (res) => {
+      if (res.template) {
+        qc.setQueryData<EmailTemplateItem[]>(QUERY_KEY, (prev) =>
+          (prev || []).map((item) => (item.id === res.template!.id ? res.template! : item)),
+        );
+      } else {
+        qc.invalidateQueries({ queryKey: QUERY_KEY });
+      }
+      toast({
+        title: res.template?.isActive ? 'Email template activated' : 'Email template deactivated',
+        description: res.message || 'Event delivery status updated.',
+      });
+    },
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      toast({
+        title: 'Could not update status',
+        description: errorMessage(e, 'Failed to update email template status.'),
+        variant: 'destructive',
+      });
+    },
+    onSettled: () => {
+      setTogglingId(null);
+    },
   });
 
   const testMutation = useMutation({
@@ -640,17 +642,29 @@ export default function EmailTemplatesPage() {
   };
 
   const counts = useMemo(() => {
-    const c = { all: templates.length, clinic: 0, patient: 0, admin: 0 };
+    const c = { all: templates.length, clinic: 0, doctor: 0, patient: 0, admin: 0 };
     for (const t of templates) {
-      c[inferAudience(t)] += 1;
+      c[inferTemplateAudience(t)] += 1;
     }
     return c;
+  }, [templates]);
+
+  const statusCounts = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    for (const t of templates) {
+      if (t.isActive) active += 1;
+      else inactive += 1;
+    }
+    return { all: templates.length, active, inactive };
   }, [templates]);
 
   const filteredTemplates = useMemo(() => {
     const q = search.trim().toLowerCase();
     return templates.filter((t) => {
-      if (audienceFilter !== 'all' && inferAudience(t) !== audienceFilter) return false;
+      if (audienceFilter !== 'all' && inferTemplateAudience(t) !== audienceFilter) return false;
+      if (statusFilter === 'active' && !t.isActive) return false;
+      if (statusFilter === 'inactive' && t.isActive) return false;
       if (!q) return true;
       return (
         t.name.toLowerCase().includes(q) ||
@@ -659,7 +673,7 @@ export default function EmailTemplatesPage() {
         t.description.toLowerCase().includes(q)
       );
     });
-  }, [templates, audienceFilter, search]);
+  }, [templates, audienceFilter, statusFilter, search]);
 
   const editingTemplate = editingId ? templates.find((t) => t.id === editingId) ?? null : null;
 
@@ -706,16 +720,17 @@ export default function EmailTemplatesPage() {
           <PageHeader
             eyebrow="Communications"
             title="Email Templates"
-            description="Browse transactional email templates by audience (Clinic, Patient, or Admin), then open any template to edit and preview side by side."
+            description="Browse transactional email templates by audience (Clinic, Doctor, Patient, or Admin), toggle event delivery on or off, and edit side by side."
           />
 
           {/* Filter & View Bar */}
-          <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-[#E2EAF6] bg-white/85 p-3.5 shadow-[0_8px_24px_-16px_rgba(16,35,93,0.14)] backdrop-blur-sm lg:flex-row lg:items-center lg:justify-between">
+          <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-[#E2EAF6] bg-white/85 p-3.5 shadow-[0_8px_24px_-16px_rgba(16,35,93,0.14)] backdrop-blur-sm xl:flex-row xl:items-center xl:justify-between">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { key: 'all', label: 'All', count: counts.all },
                   { key: 'clinic', label: 'Clinic', count: counts.clinic },
+                  { key: 'doctor', label: 'Doctor', count: counts.doctor },
                   { key: 'patient', label: 'Patient', count: counts.patient },
                   { key: 'admin', label: 'Admin', count: counts.admin },
                 ] as { key: AudienceFilter; label: string; count: number }[]
@@ -750,7 +765,30 @@ export default function EmailTemplatesPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative min-w-[220px] flex-1 sm:w-64 sm:flex-none">
+              <div className="inline-flex rounded-xl border border-[#DCE6F7] bg-[#F4F7FC] p-0.5">
+                {(
+                  [
+                    { key: 'all', label: `All (${statusCounts.all})` },
+                    { key: 'active', label: `Active (${statusCounts.active})` },
+                    { key: 'inactive', label: `Inactive (${statusCounts.inactive})` },
+                  ] as { key: StatusFilter; label: string }[]
+                ).map((st) => (
+                  <button
+                    key={st.key}
+                    type="button"
+                    onClick={() => setStatusFilter(st.key)}
+                    data-testid={`filter-email-status-${st.key}`}
+                    className={cn(
+                      'rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all',
+                      statusFilter === st.key ? 'bg-white text-[#172C83] shadow-sm' : 'text-[#64748B] hover:text-[#172B4D]',
+                    )}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative min-w-[200px] flex-1 sm:w-56 sm:flex-none">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
                 <Input
                   value={search}
@@ -808,17 +846,14 @@ export default function EmailTemplatesPage() {
             <Panel>
               <EmptyState
                 title="No email templates match"
-                description={
-                  audienceFilter !== 'all'
-                    ? `No ${audienceFilter} email templates have been added yet.`
-                    : 'Try clearing your search filter.'
-                }
+                description="Try adjusting your audience, status, or search filters."
               />
             </Panel>
           ) : viewMode === 'cards' ? (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" data-testid="grid-email-template-cards">
               {filteredTemplates.map((t) => {
-                const role = inferAudience(t);
+                const role = inferTemplateAudience(t);
+                const isCardToggling = togglingId === t.id;
                 return (
                   <div
                     key={t.id}
@@ -831,7 +866,7 @@ export default function EmailTemplatesPage() {
                           <Mail className="h-5 w-5" />
                         </span>
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
-                          <StatusPill tone={audienceTone(role)} dot={false}>
+                          <StatusPill tone={audiencePillTone(role)} dot={false}>
                             <AudienceIcon role={role} />
                             {role}
                           </StatusPill>
@@ -849,6 +884,7 @@ export default function EmailTemplatesPage() {
                           {t.description}
                         </p>
                       )}
+                      {!t.eventAvailable && <p className="mt-2 text-xs text-amber-700">{t.eventUnavailableReason} Edit, preview, and test are available.</p>}
 
                       <div className="mt-3 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3 py-2">
                         <div className="text-[10px] font-semibold uppercase tracking-wider text-[#718096]">Subject</div>
@@ -874,11 +910,39 @@ export default function EmailTemplatesPage() {
                       )}
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#EEF2FA] pt-3.5">
-                      <span className="text-[11px] text-[#718096]">
-                        {t.updatedAt ? `Updated ${fmtDateTime(t.updatedAt)}` : 'Default template'}
-                      </span>
-                      <div className="flex items-center gap-1.5">
+                    <div className="mt-4 space-y-3 border-t border-[#EEF2FA] pt-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-[#718096]">
+                          {t.updatedAt ? `Updated ${fmtDateTime(t.updatedAt)}` : 'Default template'}
+                        </span>
+                        <label
+                          className={cn(
+                            'inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition-colors',
+                            !t.eventAvailable ? t.eventUnavailableReason || 'Future event'
+                              : t.isActive
+                              ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800'
+                              : 'border-[#E2EAF6] bg-[#F8FAFE] text-[#64748B]',
+                            canToggleStatus ? 'cursor-pointer' : 'cursor-not-allowed opacity-70',
+                          )}
+                          title={
+                            t.isActive
+                              ? 'Active — Email will send when this event occurs'
+                              : 'Inactive — Email delivery is paused for this event'
+                          }
+                        >
+                          <span>{!t.eventAvailable ? 'Future event' : t.isActive ? 'Fires on event' : 'Paused'}</span>
+                          <Switch
+                            checked={t.isActive}
+                            disabled={!canToggleStatus || isCardToggling || (!t.eventAvailable && !t.isActive)}
+                            onCheckedChange={(checked) =>
+                              toggleStatusMutation.mutate({ id: t.id, isActive: checked })
+                            }
+                            data-testid={`toggle-email-active-${t.templateKey}`}
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex items-center justify-end gap-1.5">
                         <Button
                           type="button"
                           size="sm"
@@ -916,10 +980,11 @@ export default function EmailTemplatesPage() {
           ) : (
             <div className="grid gap-3" data-testid="list-email-templates">
               {filteredTemplates.map((t) => {
-                const role = inferAudience(t);
+                const role = inferTemplateAudience(t);
+                const isRowToggling = togglingId === t.id;
                 return (
                   <Panel key={t.id} bodyClass="p-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                       <div className="flex min-w-0 items-start gap-3">
                         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#EAF3FF] text-[#315CEB]">
                           <Mail className="h-5 w-5" />
@@ -927,7 +992,7 @@ export default function EmailTemplatesPage() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="text-[14.5px] font-bold text-[#172B4D]">{t.name}</h3>
-                            <StatusPill tone={audienceTone(role)} dot={false}>
+                            <StatusPill tone={audiencePillTone(role)} dot={false}>
                               <AudienceIcon role={role} />
                               {role}
                             </StatusPill>
@@ -941,9 +1006,29 @@ export default function EmailTemplatesPage() {
                           <div className="mt-1 truncate text-[12.5px] text-[#5A6B89]">
                             <strong className="font-semibold text-[#172B4D]">Subject:</strong> {t.subject}
                           </div>
+                          {!t.eventAvailable && <p className="mt-1 text-xs text-amber-700">{t.eventUnavailableReason} Edit, preview, and test are available.</p>}
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <label
+                          className={cn(
+                            'inline-flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11.5px] font-semibold transition-colors',
+                            t.isActive
+                              ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800'
+                              : 'border-[#E2EAF6] bg-[#F8FAFE] text-[#64748B]',
+                            canToggleStatus ? 'cursor-pointer' : 'cursor-not-allowed opacity-70',
+                          )}
+                        >
+                          <span>{!t.eventAvailable ? 'Future event' : t.isActive ? 'Fires on event' : 'Paused'}</span>
+                          <Switch
+                            checked={t.isActive}
+                            disabled={!canToggleStatus || isRowToggling || (!t.eventAvailable && !t.isActive)}
+                            onCheckedChange={(checked) =>
+                              toggleStatusMutation.mutate({ id: t.id, isActive: checked })
+                            }
+                            data-testid={`toggle-email-active-${t.templateKey}`}
+                          />
+                        </label>
                         <Button
                           type="button"
                           size="sm"
@@ -984,7 +1069,7 @@ export default function EmailTemplatesPage() {
             </div>
             <DialogTitle className="text-[#172B4D]">Send Test Email</DialogTitle>
             <DialogDescription>
-              Sends {testDraft?.name || 'this template'} with sample data (OTP 482916) using your configured SMTP settings.
+              Sends {testDraft?.name || 'this template'} with realistic sample data using your configured SMTP settings.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSendTest} className="space-y-4">

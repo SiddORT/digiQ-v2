@@ -3,7 +3,7 @@ import logging
 import math
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import func, or_, select, update
@@ -25,6 +25,7 @@ from app.services.messaging_service import (
     render_template_text,
     send_template_email,
     send_template_sms,
+    strip_html,
 )
 
 logger = logging.getLogger("digiq.notifications")
@@ -398,6 +399,215 @@ def _build_portal_url(link_target: str) -> str:
             origin = "https://app.digi-q.in"
     path = link_target if link_target.startswith("/") else f"/{link_target}"
     return f"{origin.rstrip('/')}{path}"
+
+
+def build_portal_url(link_target: str) -> str:
+    return _build_portal_url(link_target)
+
+
+def format_ist_timestamp(dt: datetime | None = None) -> str:
+    ts = dt or utcnow()
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    ist_dt = ts.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    return ist_dt.strftime("%d %b %Y, %I:%M %p IST")
+
+
+def dispatch_template_notifications(
+    db: Session,
+    *,
+    template_key: str,
+    owner_type: str,
+    owner_name: str,
+    to_email: str | None = None,
+    to_phone: str | None = None,
+    variables: dict[str, Any] | None = None,
+    email_variables: dict[str, Any] | None = None,
+    sms_variables: dict[str, Any] | None = None,
+    send_email: bool = True,
+    send_sms: bool = True,
+    redacted_preview: str | None = None,
+    commit: bool = True,
+) -> dict[str, dict[str, Any]]:
+    """
+    Dispatch active-gated Email and/or SMS notifications using configured CommunicationTemplates.
+
+    - Checks both CommunicationChannelSetting.enabled and CommunicationTemplate.is_active.
+    - Skips inactive templates or disabled channels cleanly without raising or logging noise.
+    - Records every attempted delivery (sent or failed) in CommunicationLog.
+    - Never raises exceptions so underlying workflows cannot fail due to messaging gateways.
+    """
+    summary: dict[str, dict[str, Any]] = {
+        "email": {"attempted": False, "sent": False, "skipped": True, "reason": None},
+        "sms": {"attempted": False, "sent": False, "skipped": True, "reason": None},
+    }
+
+    clean_email = (to_email or "").strip() if send_email else ""
+    clean_phone = (to_phone or "").strip() if send_sms else ""
+    if not clean_email and not clean_phone:
+        return summary
+
+    clean_owner = (owner_name or "").strip() or owner_type.title()
+    base_vars = {k: str(v) for k, v in (variables or {}).items() if v is not None}
+    merged_email_vars = {**base_vars, **{k: str(v) for k, v in (email_variables or {}).items() if v is not None}}
+    merged_sms_vars = {**base_vars, **{k: str(v) for k, v in (sms_variables or {}).items() if v is not None}}
+
+    try:
+        ensure_default_templates(db)
+    except Exception:
+        logger.exception("Failed to ensure default templates before dispatching %s", template_key)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return summary
+
+    logged_any = False
+
+    if clean_email:
+        smtp_row = db.get(CommunicationChannelSetting, "smtp")
+        email_tpl = (
+            db.query(CommunicationTemplate)
+            .filter(
+                CommunicationTemplate.channel == "email",
+                CommunicationTemplate.template_key == template_key,
+            )
+            .first()
+        )
+        if email_tpl is None or not email_tpl.is_active:
+            summary["email"]["reason"] = "Email template is not active."
+        elif smtp_row is None or not smtp_row.enabled:
+            summary["email"]["reason"] = "SMTP channel is disabled."
+        else:
+            rendered_subject = render_template_text(email_tpl.subject or "", merged_email_vars)
+            rendered_html = render_template_text(email_tpl.body or "", merged_email_vars)
+            preview = redacted_preview or strip_html(rendered_html)[:400]
+            try:
+                delivery = send_template_email(
+                    db,
+                    template_key=template_key,
+                    to_email=clean_email,
+                    variables=merged_email_vars,
+                )
+                summary["email"] = {
+                    "attempted": bool(delivery.attempted),
+                    "sent": bool(delivery.sent),
+                    "skipped": False,
+                    "reason": delivery.reason,
+                }
+                record_communication_log(
+                    db,
+                    channel="email",
+                    recipient=clean_email,
+                    owner_name=clean_owner,
+                    owner_type=owner_type,
+                    template_key=template_key,
+                    subject=rendered_subject,
+                    message_preview=preview,
+                    provider="smtp",
+                    status="sent" if delivery.sent else "failed",
+                    error_message=None if delivery.sent else (delivery.reason or "Email delivery failed."),
+                )
+                logged_any = True
+            except Exception as exc:
+                logger.warning("Failed to dispatch email template %s to %s: %s", template_key, clean_email, exc)
+                summary["email"] = {
+                    "attempted": True,
+                    "sent": False,
+                    "skipped": False,
+                    "reason": str(exc),
+                }
+                record_communication_log(
+                    db,
+                    channel="email",
+                    recipient=clean_email,
+                    owner_name=clean_owner,
+                    owner_type=owner_type,
+                    template_key=template_key,
+                    subject=rendered_subject,
+                    message_preview=preview,
+                    provider="smtp",
+                    status="failed",
+                    error_message=str(exc),
+                )
+                logged_any = True
+
+    if clean_phone:
+        sms_row = db.get(CommunicationChannelSetting, "sms")
+        sms_tpl = (
+            db.query(CommunicationTemplate)
+            .filter(
+                CommunicationTemplate.channel == "sms",
+                CommunicationTemplate.template_key == template_key,
+            )
+            .first()
+        )
+        if sms_tpl is None or not sms_tpl.is_active:
+            summary["sms"]["reason"] = "SMS template is not active."
+        elif sms_row is None or not sms_row.enabled:
+            summary["sms"]["reason"] = "SMS channel is disabled."
+        else:
+            rendered_sms = render_template_text(sms_tpl.body or "", merged_sms_vars)
+            preview = redacted_preview or rendered_sms[:400]
+            try:
+                delivery = send_template_sms(
+                    db,
+                    template_key=template_key,
+                    to_phone=clean_phone,
+                    variables=merged_sms_vars,
+                )
+                summary["sms"] = {
+                    "attempted": bool(delivery.attempted),
+                    "sent": bool(delivery.sent),
+                    "skipped": False,
+                    "reason": delivery.reason,
+                }
+                record_communication_log(
+                    db,
+                    channel="sms",
+                    recipient=clean_phone,
+                    owner_name=clean_owner,
+                    owner_type=owner_type,
+                    template_key=template_key,
+                    message_preview=preview,
+                    provider="KIT API",
+                    status="sent" if delivery.sent else "failed",
+                    error_message=None if delivery.sent else (delivery.reason or "SMS delivery failed."),
+                )
+                logged_any = True
+            except Exception as exc:
+                logger.warning("Failed to dispatch SMS template %s to %s: %s", template_key, clean_phone, exc)
+                summary["sms"] = {
+                    "attempted": True,
+                    "sent": False,
+                    "skipped": False,
+                    "reason": str(exc),
+                }
+                record_communication_log(
+                    db,
+                    channel="sms",
+                    recipient=clean_phone,
+                    owner_name=clean_owner,
+                    owner_type=owner_type,
+                    template_key=template_key,
+                    message_preview=preview,
+                    provider="KIT API",
+                    status="failed",
+                    error_message=str(exc),
+                )
+                logged_any = True
+
+    if logged_any and commit:
+        try:
+            db.commit()
+        except Exception:
+            logger.exception("Failed to commit communication logs for %s", template_key)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+
+    return summary
 
 
 def send_support_ticket_external_alerts(

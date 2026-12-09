@@ -716,13 +716,14 @@ def test_support_ticket_email_and_sms_alerts_respect_settings_and_log(monkeypatc
             == 200
         )
 
-        assert len(sent_emails) == 2
+        assert len(sent_emails) == 3
         assert [e["template_key"] for e in sent_emails] == [
+            "support_ticket_created",
             "support_ticket_replied",
             "support_ticket_resolved",
         ]
         assert all(e["to_email"] == "meera@digiq-test.in" for e in sent_emails)
-        assert len(sent_sms) == 2
+        assert len(sent_sms) == 3
         assert all(s["to_phone"] == patient_with_email.phone for s in sent_sms)
 
         # 2. Phone-only patient -> System ticket: Super Admin replies & resolves -> SMS only (no email)
@@ -753,9 +754,10 @@ def test_support_ticket_email_and_sms_alerts_respect_settings_and_log(monkeypatc
             == 200
         )
 
-        assert len(sent_emails) == 2  # No email sent for phone-only patient
-        assert len(sent_sms) == 4
-        assert [s["to_phone"] for s in sent_sms[2:]] == [
+        assert len(sent_emails) == 3  # No email sent for phone-only patient
+        assert len(sent_sms) == 6
+        assert [s["to_phone"] for s in sent_sms[3:]] == [
+            patient_phone_only.phone,
             patient_phone_only.phone,
             patient_phone_only.phone,
         ]
@@ -787,13 +789,14 @@ def test_support_ticket_email_and_sms_alerts_respect_settings_and_log(monkeypatc
             == 200
         )
 
-        assert len(sent_emails) == 4
-        assert [e["to_email"] for e in sent_emails[2:]] == [
+        assert len(sent_emails) == 6
+        assert [e["to_email"] for e in sent_emails[3:]] == [
+            "koramangala@digiq-test.in",
             "koramangala@digiq-test.in",
             "koramangala@digiq-test.in",
         ]
-        assert len(sent_sms) == 6
-        assert [s["to_phone"] for s in sent_sms[4:]] == [clinic.phone, clinic.phone]
+        assert len(sent_sms) == 9
+        assert [s["to_phone"] for s in sent_sms[6:]] == [clinic.phone, clinic.phone, clinic.phone]
 
         # Verify Communication Logs via Super Admin API
         logs_res = a_client.get("/api/communication-logs?pageSize=50")

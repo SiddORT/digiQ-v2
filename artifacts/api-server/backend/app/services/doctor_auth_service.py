@@ -34,6 +34,11 @@ from app.security import (
 )
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import send_template_email, send_template_sms
+from app.services.notification_service import (
+    build_portal_url,
+    dispatch_template_notifications,
+    format_ist_timestamp,
+)
 
 logger = logging.getLogger("digiq.doctor_auth")
 
@@ -393,6 +398,40 @@ def invite_doctor_to_portal(
             status="sent" if sms_result.sent else ("failed" if sms_result.attempted else "queued"),
             error_message=None if sms_result.sent else sms_result.reason,
         )
+
+        email_result_dict = {"attempted": False, "sent": False, "reason": None}
+        target_email = (clinic_doctor.email or account.email or "").strip()
+        if target_email:
+            email_result = send_template_email(
+                db,
+                template_key="doctor_clinic_linked_invite",
+                to_email=target_email,
+                variables={
+                    "doctor_name": clinic_doctor.full_name,
+                    "clinic_name": clinic_name,
+                    "login_url": login_url_base,
+                },
+            )
+            if email_result.attempted or email_result.sent:
+                record_communication_log(
+                    db,
+                    channel="email",
+                    recipient=target_email,
+                    owner_name=clinic_doctor.full_name,
+                    owner_type="doctor",
+                    template_key="doctor_clinic_linked_invite",
+                    subject=f"{clinic_name} invited you to join on DigiQ",
+                    message_preview=f"Clinic invitation email from {clinic_name}",
+                    provider="smtp",
+                    status="sent" if email_result.sent else "failed",
+                    error_message=None if email_result.sent else email_result.reason,
+                )
+            email_result_dict = {
+                "attempted": email_result.attempted,
+                "sent": email_result.sent,
+                "reason": email_result.reason,
+            }
+
         db.commit()
 
         return {
@@ -409,7 +448,7 @@ def invite_doctor_to_portal(
                     "sent": sms_result.sent,
                     "reason": sms_result.reason,
                 },
-                "email": {"attempted": False, "sent": False, "reason": None},
+                "email": email_result_dict,
             },
             "message": (
                 f"Dr. {clinic_doctor.full_name} is already linked and active at {clinic_name}."
@@ -926,6 +965,26 @@ def complete_doctor_invite_activation(
     db.commit()
     db.refresh(account)
 
+    clinic_name = (
+        invite_challenge.clinic_doctor.clinic.clinic_name
+        if (invite_challenge.clinic_doctor and invite_challenge.clinic_doctor.clinic)
+        else "DigiQ Clinic"
+    )
+    target_email = account.email or (invite_challenge.clinic_doctor.email if invite_challenge.clinic_doctor else None)
+    dispatch_template_notifications(
+        db,
+        template_key="doctor_activation_welcome",
+        owner_type="doctor",
+        owner_name=account.full_name,
+        to_email=target_email,
+        to_phone=account.phone,
+        variables={
+            "doctor_name": account.full_name,
+            "clinic_name": clinic_name,
+            "login_url": build_portal_url("/doctor-login"),
+        },
+    )
+
     return DoctorLoginResult(
         account=account,
         session=session,
@@ -1320,6 +1379,20 @@ def complete_doctor_password_reset(
 
     revoke_all_doctor_sessions(db, doctor_account_id=account.id, now=now)
     db.commit()
+
+    dispatch_template_notifications(
+        db,
+        template_key="doctor_password_changed",
+        owner_type="doctor",
+        owner_name=account.full_name,
+        to_email=account.email,
+        to_phone=account.phone,
+        variables={
+            "doctor_name": account.full_name,
+            "changed_at": format_ist_timestamp(now),
+            "login_url": build_portal_url("/doctor-login"),
+        },
+    )
 
     return {
         "message": "Your Doctor Portal password has been reset. Please sign in with your new password."

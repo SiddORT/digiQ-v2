@@ -12,12 +12,16 @@ from app.models import (
     ClinicDoctorSlot,
     ClinicDoctorUnavailability,
     ClinicRegistration,
+    PatientAccount,
     QueueBooking,
     QueueSession,
     utcnow,
 )
 from app.routers.clinic_registration import normalize_phone
+from app.services.notification_jobs import enqueue_template_notifications
 from app.services.notification_service import (
+    build_portal_url,
+    dispatch_template_notifications,
     notify_clinic_appointment_booked,
     notify_clinic_appointment_cancelled,
 )
@@ -776,6 +780,53 @@ def create_manual_queue_token(
     db.commit()
     db.refresh(booking)
 
+    linked_patient = db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
+    patient_email = linked_patient.email if linked_patient else None
+    slot_time_display = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
+    branch_label = _branch.branch_name if _branch else "Main Clinic"
+    dispatch_template_notifications(
+        db,
+        template_key="appointment_booked_patient",
+        owner_type="patient",
+        owner_name=booking.patient_name,
+        to_email=patient_email,
+        to_phone=booking.patient_phone,
+        variables={
+            "patient_name": booking.patient_name,
+            "token_code": booking.token_code,
+            "doctor_name": doctor.full_name,
+            "clinic_name": clinic.clinic_name,
+            "branch_name": branch_label,
+            "booking_date": booking.booking_date.isoformat(),
+            "slot_time": slot_time_display,
+            "tentative_time": format_hhmm_12h(booking.tentative_time),
+            "arrival_time": format_hhmm_12h(booking.recommended_arrival_time),
+            "portal_url": build_portal_url("/my-tokens"),
+        },
+    )
+    clinic_notify_email = (_branch.email if _branch and _branch.email else None) or clinic.email
+    clinic_notify_phone = (_branch.phone if _branch and _branch.phone else None) or clinic.phone
+    dispatch_template_notifications(
+        db,
+        template_key="appointment_booked_clinic",
+        owner_type="clinic",
+        owner_name=clinic.clinic_name,
+        to_email=clinic_notify_email,
+        to_phone=clinic_notify_phone,
+        variables={
+            "clinic_name": clinic.clinic_name,
+            "branch_name": branch_label,
+            "doctor_name": doctor.full_name,
+            "patient_name": booking.patient_name,
+            "patient_phone": booking.patient_phone,
+            "token_code": booking.token_code,
+            "booking_date": booking.booking_date.isoformat(),
+            "slot_time": slot_time_display,
+            "booking_source": BOOKING_SOURCE_LABELS.get(booking.booking_source, "Manual Booking"),
+            "portal_url": build_portal_url("/clinic-portal/queue"),
+        },
+    )
+
     waiting_pos = next((i for i, b in enumerate(ordered_waiting, start=1) if b.id == booking.id), None)
     return serialize_clinic_queue_token(booking, waiting_position=waiting_pos)
 
@@ -1015,6 +1066,130 @@ def update_queue_token_action(
         key=lambda b: (b.queue_position, b.token_number),
     )
     waiting_pos = next((i for i, b in enumerate(refreshed_waiting, start=1) if b.id == booking.id), None)
+
+    # Dispatch active-gated patient notifications for queue token transitions
+    linked_patient = (
+        db.get(PatientAccount, booking.patient_id)
+        if booking.patient_id
+        else db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
+    )
+    patient_email = linked_patient.email if linked_patient else None
+    doctor_name = booking.doctor.full_name if booking.doctor else "Doctor"
+    branch_label = booking.branch.branch_name if booking.branch else "Main Clinic"
+    slot_time_display = f"{format_hhmm_12h(booking.slot_start_time)} – {format_hhmm_12h(booking.slot_end_time)}"
+    portal_url = build_portal_url("/my-tokens")
+
+    if action == "start_consultation":
+        dispatch_template_notifications(
+            db,
+            template_key="token_called",
+            owner_type="patient",
+            owner_name=booking.patient_name,
+            to_phone=booking.patient_phone,
+            send_email=False,
+            variables={
+                "patient_name": booking.patient_name,
+                "token_code": booking.token_code,
+                "doctor_name": doctor_name,
+                "clinic_name": clinic.clinic_name,
+                "branch_name": branch_label,
+            },
+        )
+    elif action == "complete":
+        dispatch_template_notifications(
+            db,
+            template_key="consultation_completed",
+            owner_type="patient",
+            owner_name=booking.patient_name,
+            to_email=patient_email,
+            to_phone=booking.patient_phone,
+            variables={
+                "patient_name": booking.patient_name,
+                "token_code": booking.token_code,
+                "doctor_name": doctor_name,
+                "clinic_name": clinic.clinic_name,
+                "booking_date": booking.booking_date.isoformat(),
+                "portal_url": portal_url,
+            },
+        )
+    elif action == "missed":
+        if booking.status == "cancelled":
+            dispatch_template_notifications(
+                db,
+                template_key="appointment_cancelled_by_clinic",
+                owner_type="patient",
+                owner_name=booking.patient_name,
+                to_email=patient_email,
+                to_phone=booking.patient_phone,
+                variables={
+                    "patient_name": booking.patient_name,
+                    "token_code": booking.token_code,
+                    "doctor_name": doctor_name,
+                    "clinic_name": clinic.clinic_name,
+                    "branch_name": branch_label,
+                    "booking_date": booking.booking_date.isoformat(),
+                    "slot_time": slot_time_display,
+                    "reason": booking.cancel_reason or "Auto-cancelled after 2nd missed turn",
+                    "portal_url": portal_url,
+                },
+            )
+        else:
+            dispatch_template_notifications(
+                db,
+                template_key="token_missed",
+                owner_type="patient",
+                owner_name=booking.patient_name,
+                to_email=patient_email,
+                to_phone=booking.patient_phone,
+                variables={
+                    "patient_name": booking.patient_name,
+                    "token_code": booking.token_code,
+                    "doctor_name": doctor_name,
+                    "clinic_name": clinic.clinic_name,
+                    "miss_count": str(booking.miss_count or 1),
+                    "queue_position": str(waiting_pos or booking.queue_position),
+                    "tentative_time": format_hhmm_12h(booking.tentative_time),
+                    "portal_url": portal_url,
+                },
+            )
+    elif action == "late_insert":
+        dispatch_template_notifications(
+            db,
+            template_key="token_late_inserted",
+            owner_type="patient",
+            owner_name=booking.patient_name,
+            to_phone=booking.patient_phone,
+            send_email=False,
+            variables={
+                "patient_name": booking.patient_name,
+                "token_code": booking.token_code,
+                "doctor_name": doctor_name,
+                "clinic_name": clinic.clinic_name,
+                "queue_position": str(waiting_pos or booking.queue_position),
+                "tentative_time": format_hhmm_12h(booking.tentative_time),
+            },
+        )
+    elif action == "cancel":
+        dispatch_template_notifications(
+            db,
+            template_key="appointment_cancelled_by_clinic",
+            owner_type="patient",
+            owner_name=booking.patient_name,
+            to_email=patient_email,
+            to_phone=booking.patient_phone,
+            variables={
+                "patient_name": booking.patient_name,
+                "token_code": booking.token_code,
+                "doctor_name": doctor_name,
+                "clinic_name": clinic.clinic_name,
+                "branch_name": branch_label,
+                "booking_date": booking.booking_date.isoformat(),
+                "slot_time": slot_time_display,
+                "reason": booking.cancel_reason or "Cancelled by clinic staff",
+                "portal_url": portal_url,
+            },
+        )
+
     return {
         "token": serialize_clinic_queue_token(booking, waiting_position=waiting_pos),
         "message": message,
@@ -1102,6 +1277,7 @@ def update_queue_session_status(
             status_code=409,
         )
 
+    previous_status = session.status
     if action == "pause":
         session.status = "paused"
         session.status_reason = clean_reason
@@ -1126,6 +1302,58 @@ def update_queue_session_status(
     session.updated_at = now
     db.commit()
     db.refresh(session)
+
+    # Repeated controls are idempotent: do not notify again for the same state.
+    if previous_status == session.status:
+        return {"session": serialize_queue_session(session), "message": message}
+
+    # Notify active waiting patients about OPD session status change
+    status_label_map = {
+        "paused": "Paused",
+        "active": "Resumed",
+        "stopped": "Stopped",
+        "ended": "Ended",
+    }
+    session_status_label = status_label_map.get(session.status, session.status.title())
+    slot_bookings = _fetch_slot_bookings(
+        db,
+        doctor_id=doctor.id,
+        branch_id=scope_branch_id,
+        booking_date=target_date,
+        slot_start_time=slot.start_time,
+        slot_end_time=slot.end_time,
+    )
+    waiting_patients = [b for b in slot_bookings if b.status in WAITING_STATUSES]
+    slot_time_display = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
+    portal_url = build_portal_url("/my-tokens")
+    notifications = []
+    for wb in waiting_patients:
+        linked_patient = (
+            db.get(PatientAccount, wb.patient_id)
+            if wb.patient_id
+            else db.scalar(select(PatientAccount).where(PatientAccount.phone == wb.patient_phone))
+        )
+        notifications.append(dict(
+            template_key="opd_session_status_changed",
+            owner_type="patient",
+            owner_name=wb.patient_name,
+            to_email=linked_patient.email if linked_patient else None,
+            to_phone=wb.patient_phone,
+            variables={
+                "patient_name": wb.patient_name,
+                "token_code": wb.token_code,
+                "doctor_name": doctor.full_name,
+                "clinic_name": clinic.clinic_name,
+                "booking_date": target_date.isoformat(),
+                "slot_time": slot_time_display,
+                "session_status": session_status_label,
+                "reason": clean_reason or f"Queue {session_status_label.lower()} by clinic",
+                "portal_url": portal_url,
+            },
+        ))
+
+    # Only primitive values cross the thread boundary; deliveries own their sessions.
+    enqueue_template_notifications(notifications)
 
     return {
         "session": serialize_queue_session(session),

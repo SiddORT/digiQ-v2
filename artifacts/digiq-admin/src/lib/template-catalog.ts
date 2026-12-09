@@ -1,0 +1,125 @@
+import { adminFetchJson } from '@/lib/auth';
+
+export type AudienceRole = 'clinic' | 'doctor' | 'patient' | 'admin';
+export type AudienceFilter = 'all' | AudienceRole;
+export type StatusFilter = 'all' | 'active' | 'inactive';
+
+export interface CommunicationTemplateItem {
+  id: string;
+  channel: 'email' | 'sms';
+  templateKey: string;
+  name: string;
+  description: string;
+  subject: string;
+  body: string;
+  dltTemplateId: string;
+  variables: string[];
+  isActive: boolean;
+  eventAvailable: boolean;
+  eventUnavailableReason: string | null;
+  updatedAt: string | null;
+}
+
+export const COMMUNICATION_TEMPLATES_API = `${import.meta.env.BASE_URL}api/communication-templates`;
+
+export const SAMPLE_TEMPLATE_VALUES: Record<string, string> = {
+  clinic_name: 'Apex Care Clinic',
+  clinic_slug: 'apex-care-clinic',
+  clinic_code: 'DIGIQ-0042',
+  group_name: 'Apex Care Group',
+  branch_name: 'Indiranagar Flagship Clinic',
+  clinic_login_id: 'APEX-IND-01',
+  password: 'Clinic@2026!',
+  owner_name: 'Dr. Ananya Sharma',
+  login_url: 'https://app.digi-q.in/clinic-login',
+  reset_url: 'https://app.digi-q.in/clinic-reset-password?token=sample-reset-token',
+  setup_url: 'https://app.digi-q.in/doctor-activate?token=sample-invite-token',
+  support_url: 'https://app.digi-q.in/clinic-portal/support',
+  portal_url: 'https://app.digi-q.in/my-tokens',
+  admin_name: 'Priya Nair',
+  role_name: 'Clinic Manager',
+  invited_by_name: 'DigiQ Super Admin',
+  expiry_hours: '48',
+  otp: '482916',
+  expiry_minutes: '10',
+  changed_at: '09 Dec 2026, 11:30 AM IST',
+  doctor_name: 'Ananya Sharma',
+  patient_name: 'Aarav Mehta',
+  patient_phone: '+919876543210',
+  token_code: 'T-04',
+  booking_date: '2026-12-10',
+  slot_time: '10:00 AM – 12:00 PM',
+  tentative_time: '10:45 AM',
+  arrival_time: '10:35 AM',
+  booking_source: 'QR Patient Booking',
+  queue_position: '5',
+  patients_ahead: '2',
+  miss_count: '1',
+  session_status: 'Paused',
+  status_label: 'Suspended',
+  reason: 'Doctor called for an urgent hospital round',
+  recipient_name: 'Aarav Mehta',
+  responder_name: 'DigiQ Support',
+  ticket_number: 'TKT-8X4P2M',
+  ticket_subject: 'Appointment slot confirmation issue',
+  category_label: 'Booking / Token Issue',
+  reply_preview: 'We have reviewed your slot booking and updated your queue token.',
+};
+
+export function renderTemplateWithSample(text: string): string {
+  return text.replace(
+    /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
+    (_, key: string) => SAMPLE_TEMPLATE_VALUES[key] ?? `{{${key}}}`,
+  );
+}
+
+export function inferTemplateAudience(
+  t: Pick<CommunicationTemplateItem, 'templateKey' | 'name' | 'description'>,
+): AudienceRole {
+  const key = (t.templateKey || '').toLowerCase();
+  if (key.startsWith('admin_')) return 'admin';
+  if (key.startsWith('doctor_')) return 'doctor';
+  if (
+    key.startsWith('clinic_') ||
+    key === 'appointment_booked_clinic' ||
+    key === 'appointment_cancelled_by_patient'
+  ) {
+    return 'clinic';
+  }
+  if (
+    key.startsWith('patient_') ||
+    key.startsWith('appointment_') ||
+    key.startsWith('token_') ||
+    key.startsWith('queue_') ||
+    key.startsWith('opd_') ||
+    key === 'consultation_completed'
+  ) {
+    return 'patient';
+  }
+  const hay = `${key} ${t.name} ${t.description}`.toLowerCase();
+  if (hay.includes('doctor')) return 'doctor';
+  if (hay.includes('admin') || hay.includes('superadmin')) return 'admin';
+  if (hay.includes('patient') || hay.includes('token') || hay.includes('queue')) return 'patient';
+  return 'clinic';
+}
+
+export function audiencePillTone(role: AudienceRole): 'info' | 'teal' | 'navy' | 'warning' {
+  if (role === 'clinic') return 'info';
+  if (role === 'doctor') return 'warning';
+  if (role === 'patient') return 'teal';
+  return 'navy';
+}
+
+export async function toggleTemplateStatusRequest(
+  id: string,
+  isActive: boolean,
+): Promise<{ message?: string; template?: CommunicationTemplateItem }> {
+  return adminFetchJson<{ message?: string; template?: CommunicationTemplateItem }>(
+    `${COMMUNICATION_TEMPLATES_API}/${id}/status`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive }),
+    },
+    'Failed to update template status.',
+  );
+}
