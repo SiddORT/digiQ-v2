@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearch } from 'wouter';
 import {
   ArrowLeft,
@@ -8,17 +8,26 @@ import {
   CalendarOff,
   CalendarPlus,
   CheckCircle2,
+  ChevronDown,
   Clock,
+  Filter,
   IndianRupee,
   Loader2,
   MapPin,
   Phone,
   QrCode,
+  RotateCcw,
+  Search,
   Stethoscope,
+  X,
 } from 'lucide-react';
 import { PublicBookingHero, PublicBookingShell } from '@/components/public-booking-shell';
 import { Button } from '@/components/ui/button';
-import { clinicApi, type PublicClinicResponse } from '@/lib/clinic-api';
+import {
+  clinicApi,
+  type PublicClinicResponse,
+  type PublicDoctorSummary,
+} from '@/lib/clinic-api';
 import { patientApi, type PatientAccount } from '@/lib/patient-api';
 import {
   formatIsoDateShort,
@@ -28,6 +37,11 @@ import {
 import { cn } from '@/lib/utils';
 
 const CLINIC_BOOKING_HERO_BG = `${import.meta.env.BASE_URL}guest-booking-bg.jpg`;
+
+function isDoctorAvailableToday(doc: PublicDoctorSummary): boolean {
+  const status = doc.todayAvailability?.status;
+  return status === 'available' || status === 'partial_unavailable';
+}
 
 export default function PublicClinicPage() {
   const params = useParams<{ slug: string }>();
@@ -39,6 +53,9 @@ export default function PublicClinicPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [patient, setPatient] = useState<PatientAccount | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedSpecialization, setSelectedSpecialization] = useState<string>('all');
+  const [availableTodayOnly, setAvailableTodayOnly] = useState(false);
 
   useEffect(() => {
     patientApi
@@ -71,6 +88,71 @@ export default function PublicClinicPage() {
   const isGroupClinic = data?.clinic.clinicType === 'group' && (data?.branches.length ?? 0) > 0;
   const activeBranch = data?.branches.find((b) => b.id === selectedBranchId) ?? null;
   const needsBranchSelection = isGroupClinic && !selectedBranchId;
+
+  const specializations = useMemo(() => {
+    if (!data?.doctors?.length) return [];
+    const unique = new Set<string>();
+    for (const doc of data.doctors) {
+      const spec = doc.specialization?.trim();
+      if (spec) unique.add(spec);
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b));
+  }, [data?.doctors]);
+
+  useEffect(() => {
+    if (
+      selectedSpecialization !== 'all' &&
+      !specializations.some((spec) => spec.toLowerCase() === selectedSpecialization.toLowerCase())
+    ) {
+      setSelectedSpecialization('all');
+    }
+  }, [specializations, selectedSpecialization]);
+
+  const availableTodayCount = useMemo(() => {
+    if (!data?.doctors?.length) return 0;
+    return data.doctors.filter(isDoctorAvailableToday).length;
+  }, [data?.doctors]);
+
+  const filteredDoctors = useMemo(() => {
+    if (!data?.doctors?.length) return [];
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    const normalizedSpec = selectedSpecialization.toLowerCase();
+    return data.doctors.filter((doc) => {
+      if (availableTodayOnly && !isDoctorAvailableToday(doc)) {
+        return false;
+      }
+      if (
+        selectedSpecialization !== 'all' &&
+        (doc.specialization?.trim().toLowerCase() ?? '') !== normalizedSpec
+      ) {
+        return false;
+      }
+      if (normalizedQuery) {
+        const haystack = [
+          doc.fullName,
+          doc.specialization,
+          doc.qualification,
+          doc.bio,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(normalizedQuery)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [data?.doctors, searchQuery, selectedSpecialization, availableTodayOnly]);
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 || selectedSpecialization !== 'all' || availableTodayOnly;
+
+  const resetDoctorFilters = () => {
+    setSearchQuery('');
+    setSelectedSpecialization('all');
+    setAvailableTodayOnly(false);
+  };
 
   const addressParts = activeBranch
     ? [
@@ -308,19 +390,140 @@ export default function PublicClinicPage() {
                         : 'Select a Doctor to Book'}
                     </h2>
                   </div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#CBEFF3] bg-white/85 px-3 py-1 text-xs font-bold text-[#0A6C7A] shadow-2xs backdrop-blur-sm">
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#CBEFF3] bg-white/85 px-3 py-1 text-xs font-bold text-[#0A6C7A] shadow-2xs backdrop-blur-sm"
+                    data-testid="public-clinic-doctor-count"
+                  >
                     <Stethoscope className="h-3.5 w-3.5 text-[#087DE5]" />
-                    {data.doctors.length} {data.doctors.length === 1 ? 'doctor' : 'doctors'}
+                    {hasActiveFilters
+                      ? `${filteredDoctors.length} of ${data.doctors.length} ${data.doctors.length === 1 ? 'doctor' : 'doctors'}`
+                      : `${data.doctors.length} ${data.doctors.length === 1 ? 'doctor' : 'doctors'}`}
                   </span>
                 </div>
+
+                {data.doctors.length > 1 && (
+                  <div
+                    className="portal-glass-panel rounded-[20px] p-3.5 sm:p-4"
+                    data-testid="public-clinic-doctor-filters"
+                  >
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                      <div className="relative min-w-0 flex-1">
+                        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0A7D8C]" />
+                        <input
+                          type="search"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search doctor or specialization..."
+                          aria-label="Search doctors by name or specialization"
+                          className="w-full rounded-xl border border-[#CBEFF3] bg-white/85 py-2 pl-9 pr-8 text-xs font-medium text-[#172B4D] placeholder:text-[#6B8594] shadow-2xs backdrop-blur-sm transition-colors focus:border-[#12BFD0] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#12BFD0]/25"
+                          data-testid="input-public-clinic-doctor-search"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            aria-label="Clear search"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-[#6B8594] transition-colors hover:bg-[#E8FAFC] hover:text-[#0A6C7A]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                        <div className="relative min-w-[170px] flex-1 sm:w-52 sm:flex-initial">
+                          <Filter className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0A7D8C]" />
+                          <select
+                            value={selectedSpecialization}
+                            onChange={(e) => setSelectedSpecialization(e.target.value)}
+                            aria-label="Filter by specialization"
+                            className="w-full appearance-none rounded-xl border border-[#CBEFF3] bg-white/85 py-2 pl-8 pr-8 text-xs font-semibold text-[#172B4D] shadow-2xs backdrop-blur-sm transition-colors focus:border-[#12BFD0] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#12BFD0]/25"
+                            data-testid="select-public-clinic-specialization"
+                          >
+                            <option value="all">All Specializations</option>
+                            {specializations.map((spec) => (
+                              <option key={spec} value={spec}>
+                                {spec}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#0A7D8C]" />
+                        </div>
+
+                        <button
+                          type="button"
+                          aria-pressed={availableTodayOnly}
+                          onClick={() => setAvailableTodayOnly((prev) => !prev)}
+                          className={cn(
+                            'inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-all',
+                            availableTodayOnly
+                              ? 'border-[#12BFD0] bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-white shadow-[0_8px_18px_-10px_rgba(8,125,229,0.7)]'
+                              : 'border-[#CBEFF3] bg-white/85 text-[#0A6C7A] shadow-2xs hover:border-[#12BFD0] hover:bg-[#EFFBFC]',
+                          )}
+                          data-testid="button-public-clinic-available-today"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Available Today</span>
+                          <span
+                            className={cn(
+                              'rounded-full px-1.5 py-0.5 text-[10px] font-bold',
+                              availableTodayOnly
+                                ? 'bg-white/20 text-white'
+                                : 'bg-[#E6F8FA] text-[#0A6C7A]',
+                            )}
+                          >
+                            {availableTodayCount}
+                          </span>
+                        </button>
+
+                        {hasActiveFilters && (
+                          <button
+                            type="button"
+                            onClick={resetDoctorFilters}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#CBEFF3] bg-[#EFFBFC]/90 px-2.5 py-2 text-xs font-semibold text-[#0A6C7A] transition-colors hover:border-[#12BFD0] hover:bg-white"
+                            data-testid="button-public-clinic-clear-filters"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            <span>Reset</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {data.doctors.length === 0 ? (
                   <div className="portal-glass-panel rounded-[24px] p-8 text-center text-sm text-[#5F6F86]">
                     No active doctors are mapped to this clinic yet.
                   </div>
+                ) : filteredDoctors.length === 0 ? (
+                  <div
+                    className="portal-glass-panel rounded-[24px] p-8 text-center"
+                    data-testid="public-clinic-doctors-empty-filter"
+                  >
+                    <div className="mx-auto grid h-11 w-11 place-items-center rounded-2xl bg-[#E8FAFC] text-[#0A7D8C] ring-1 ring-[#CBEFF3]">
+                      <Search className="h-5 w-5" />
+                    </div>
+                    <h3 className="mt-3 text-sm font-extrabold text-[#172B4D]">
+                      No matching doctors found
+                    </h3>
+                    <p className="mt-1 text-xs text-[#5F6F86]">
+                      Try clearing your search or adjusting the specialization and availability
+                      filters.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={resetDoctorFilters}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-3.5 py-2 text-xs font-bold text-white shadow-[0_8px_18px_-10px_rgba(8,125,229,0.7)] transition-opacity hover:opacity-95"
+                      data-testid="button-public-clinic-reset-filters"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Reset Filters
+                    </button>
+                  </div>
                 ) : (
                   <div className="grid gap-4 sm:grid-cols-2">
-                    {data.doctors.map((doc) => {
+                    {filteredDoctors.map((doc) => {
                       const slotWindows = summarizeUniqueSlotWindows(doc.slots || []);
                       const nextUnavail = doc.upcomingUnavailabilities?.[0] ?? null;
                       const bookingHref =
