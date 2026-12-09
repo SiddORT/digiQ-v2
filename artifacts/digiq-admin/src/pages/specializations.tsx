@@ -44,7 +44,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
-import { fmtDateTime } from '@/lib/auth';
+import { errorMessage, fmtDateTime, isUnauthorized, triggerUnauthorized } from '@/lib/auth';
 
 export type SpecializationStatus = 'active' | 'inactive';
 
@@ -78,6 +78,62 @@ function readCsrfCookie(): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
+interface SpecializationApiError extends Error {
+  status?: number;
+  data?: { error?: string; code?: string } | null;
+}
+
+function buildApiError(
+  status: number,
+  body: Record<string, unknown> | null,
+  fallback: string,
+): SpecializationApiError {
+  const detail =
+    body && typeof body.detail === 'object' && body.detail !== null
+      ? (body.detail as Record<string, unknown>)
+      : null;
+  const parsedError =
+    (typeof body?.error === 'string' && body.error) ||
+    (typeof detail?.error === 'string' && detail.error) ||
+    (typeof body?.detail === 'string' && body.detail) ||
+    fallback;
+  const parsedCode =
+    (typeof body?.code === 'string' && body.code) ||
+    (typeof detail?.code === 'string' && detail.code) ||
+    undefined;
+
+  const err = new Error(parsedError) as SpecializationApiError;
+  err.status = status;
+  err.data = { error: parsedError, ...(parsedCode ? { code: parsedCode } : {}) };
+  return err;
+}
+
+async function requestJson<T>(
+  url: string,
+  init: RequestInit,
+  fallbackError: string,
+): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch {
+    throw new Error(
+      'Unable to reach the server. Please check your connection and try again.',
+    );
+  }
+
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    throw buildApiError(res.status, body, fallbackError);
+  }
+
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new Error(fallbackError);
+  }
+}
+
 async function fetchSpecializations(params: {
   status: string;
   search: string;
@@ -90,12 +146,11 @@ async function fetchSpecializations(params: {
   qs.set('pageSize', String(params.pageSize));
   if (params.search.trim()) qs.set('search', params.search.trim());
 
-  const res = await fetch(`${API_BASE}?${qs.toString()}`, { credentials: 'include' });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || 'Failed to load specializations.');
-  }
-  return res.json();
+  return requestJson<SpecializationListResponse>(
+    `${API_BASE}?${qs.toString()}`,
+    { credentials: 'include' },
+    'Failed to load specializations.',
+  );
 }
 
 async function saveSpecialization(
@@ -104,24 +159,23 @@ async function saveSpecialization(
 ): Promise<{ specialization: SpecializationItem; message: string }> {
   const csrf = readCsrfCookie();
   const url = id ? `${API_BASE}/${id}` : API_BASE;
-  const res = await fetch(url, {
-    method: id ? 'PUT' : 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+  return requestJson<{ specialization: SpecializationItem; message: string }>(
+    url,
+    {
+      method: id ? 'PUT' : 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+      },
+      body: JSON.stringify({
+        name: payload.name.trim(),
+        description: payload.description.trim() || null,
+        status: payload.status,
+      }),
     },
-    body: JSON.stringify({
-      name: payload.name.trim(),
-      description: payload.description.trim() || null,
-      status: payload.status,
-    }),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.error || 'Failed to save specialization.');
-  }
-  return body;
+    'Failed to save specialization.',
+  );
 }
 
 async function patchSpecializationStatus(
@@ -129,20 +183,19 @@ async function patchSpecializationStatus(
   status: SpecializationStatus,
 ): Promise<{ specialization: SpecializationItem; message: string }> {
   const csrf = readCsrfCookie();
-  const res = await fetch(`${API_BASE}/${id}/status`, {
-    method: 'PATCH',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+  return requestJson<{ specialization: SpecializationItem; message: string }>(
+    `${API_BASE}/${id}/status`,
+    {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+      },
+      body: JSON.stringify({ status }),
     },
-    body: JSON.stringify({ status }),
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.error || 'Failed to update specialization status.');
-  }
-  return body;
+    'Failed to update specialization status.',
+  );
 }
 
 function statusTone(status: SpecializationStatus): Tone {
@@ -191,8 +244,12 @@ export default function SpecializationsPage() {
         description: res.message,
       });
     },
-    onError: (e: Error) => {
-      setFormError(e.message);
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      setFormError(errorMessage(e, 'Failed to save specialization.'));
     },
   });
 
@@ -207,10 +264,14 @@ export default function SpecializationsPage() {
         description: res.message,
       });
     },
-    onError: (e: Error) => {
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
       toast({
         title: 'Could not update status',
-        description: e.message,
+        description: errorMessage(e, 'Failed to update specialization status.'),
         variant: 'destructive',
       });
     },
@@ -401,7 +462,7 @@ export default function SpecializationsPage() {
           <TableSkeleton rows={6} cols={5} />
         ) : isError ? (
           <ErrorState
-            message={(error as Error)?.message || 'Failed to load specializations.'}
+            message={errorMessage(error, 'Failed to load specializations.')}
             onRetry={() => refetch()}
           />
         ) : !data || data.items.length === 0 ? (
