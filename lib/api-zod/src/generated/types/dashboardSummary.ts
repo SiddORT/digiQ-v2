@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AuditLogItem } from './auditLogItem';
+import type { DashboardOperationsSummary } from './dashboardOperationsSummary';
 import type { LoginAttemptItem } from './loginAttemptItem';
 import type { SecurityPolicy } from './securityPolicy';
 
@@ -23,4 +24,5 @@ export interface DashboardSummary {
   securityPolicy: SecurityPolicy;
   recentAuditLogs: AuditLogItem[];
   recentLoginAttempts: LoginAttemptItem[];
+  operations: DashboardOperationsSummary;
 }

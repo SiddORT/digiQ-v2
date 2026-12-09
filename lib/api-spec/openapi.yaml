@@ -724,6 +724,200 @@ components:
         - sessionAbsoluteTimeoutHours
         - rateLimitPerMinute
 
+    DashboardTokenTrendPoint:
+      type: object
+      properties:
+        date:
+          type: string
+        label:
+          type: string
+        total:
+          type: integer
+        completed:
+          type: integer
+        active:
+          type: integer
+        cancelledOrMissed:
+          type: integer
+      required:
+        - date
+        - label
+        - total
+        - completed
+        - active
+        - cancelledOrMissed
+
+    DashboardBookingChannelItem:
+      type: object
+      properties:
+        channel:
+          type: string
+          enum: [qr, portal, walk_in, phone]
+        label:
+          type: string
+        count:
+          type: integer
+        sharePct:
+          type: number
+      required:
+        - channel
+        - label
+        - count
+        - sharePct
+
+    DashboardTopClinicItem:
+      type: object
+      properties:
+        clinicId:
+          type: string
+        clinicName:
+          type: string
+        city:
+          type: ["string", "null"]
+        clinicType:
+          type: string
+        status:
+          type: string
+        tokensToday:
+          type: integer
+        completedToday:
+          type: integer
+        inConsultationToday:
+          type: integer
+        waitingToday:
+          type: integer
+      required:
+        - clinicId
+        - clinicName
+        - clinicType
+        - status
+        - tokensToday
+        - completedToday
+        - inConsultationToday
+        - waitingToday
+
+    DashboardPendingClinicItem:
+      type: object
+      properties:
+        clinicId:
+          type: string
+        clinicName:
+          type: string
+        city:
+          type: ["string", "null"]
+        state:
+          type: ["string", "null"]
+        clinicType:
+          type: string
+        phone:
+          type: string
+        createdAt:
+          type: string
+      required:
+        - clinicId
+        - clinicName
+        - clinicType
+        - phone
+        - createdAt
+
+    DashboardOperationsSummary:
+      type: object
+      properties:
+        scopeType:
+          type: string
+          enum: [all, pincode, city, custom]
+        isScoped:
+          type: boolean
+        asOfDate:
+          type: string
+        totalClinics:
+          type: integer
+        activeClinics:
+          type: integer
+        pendingClinics:
+          type: integer
+        suspendedClinics:
+          type: integer
+        individualClinics:
+          type: integer
+        groupClinics:
+          type: integer
+        totalDoctors:
+          type: integer
+        activeDoctors:
+          type: integer
+        portalAdoptedDoctors:
+          type: integer
+        portalAdoptionRate:
+          type: number
+        tokensTodayTotal:
+          type: integer
+        tokensTodayCompleted:
+          type: integer
+        tokensTodayInConsultation:
+          type: integer
+        tokensTodayWaiting:
+          type: integer
+        tokensTodayCancelledOrMissed:
+          type: integer
+        openSupportTickets:
+          type: integer
+        unrepliedSupportTickets:
+          type: integer
+        repliedSupportTickets:
+          type: integer
+        totalSupportTickets:
+          type: integer
+        tokensLast14DaysTotal:
+          type: integer
+        tokensLast14DaysCompleted:
+          type: integer
+        tokenTrend14d:
+          type: array
+          items:
+            $ref: "#/components/schemas/DashboardTokenTrendPoint"
+        bookingChannelMix:
+          type: array
+          items:
+            $ref: "#/components/schemas/DashboardBookingChannelItem"
+        topActiveClinicsToday:
+          type: array
+          items:
+            $ref: "#/components/schemas/DashboardTopClinicItem"
+        pendingApprovalClinics:
+          type: array
+          items:
+            $ref: "#/components/schemas/DashboardPendingClinicItem"
+      required:
+        - scopeType
+        - isScoped
+        - asOfDate
+        - totalClinics
+        - activeClinics
+        - pendingClinics
+        - suspendedClinics
+        - individualClinics
+        - groupClinics
+        - totalDoctors
+        - activeDoctors
+        - portalAdoptedDoctors
+        - portalAdoptionRate
+        - tokensTodayTotal
+        - tokensTodayCompleted
+        - tokensTodayInConsultation
+        - tokensTodayWaiting
+        - tokensTodayCancelledOrMissed
+        - openSupportTickets
+        - unrepliedSupportTickets
+        - repliedSupportTickets
+        - totalSupportTickets
+        - tokensLast14DaysTotal
+        - tokensLast14DaysCompleted
+        - tokenTrend14d
+        - bookingChannelMix
+        - topActiveClinicsToday
+        - pendingApprovalClinics
+
     DashboardSummary:
       type: object
       properties:
@@ -755,6 +949,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/LoginAttemptItem"
+        operations:
+          $ref: "#/components/schemas/DashboardOperationsSummary"
       required:
         - activeSessionsCount
         - totalLoginsToday
@@ -767,6 +963,7 @@ components:
         - securityPolicy
         - recentAuditLogs
         - recentLoginAttempts
+        - operations
 
     AdminUserListResponse:
       type: object

@@ -169,7 +169,67 @@ export const GetDashboardSummaryResponse = zod.object({
   "failureReason": zod.string().nullish(),
   "isSuspicious": zod.boolean(),
   "createdAt": zod.string()
+})),
+  "operations": zod.object({
+  "scopeType": zod.enum(['all', 'pincode', 'city', 'custom']),
+  "isScoped": zod.boolean(),
+  "asOfDate": zod.string(),
+  "totalClinics": zod.int(),
+  "activeClinics": zod.int(),
+  "pendingClinics": zod.int(),
+  "suspendedClinics": zod.int(),
+  "individualClinics": zod.int(),
+  "groupClinics": zod.int(),
+  "totalDoctors": zod.int(),
+  "activeDoctors": zod.int(),
+  "portalAdoptedDoctors": zod.int(),
+  "portalAdoptionRate": zod.number(),
+  "tokensTodayTotal": zod.int(),
+  "tokensTodayCompleted": zod.int(),
+  "tokensTodayInConsultation": zod.int(),
+  "tokensTodayWaiting": zod.int(),
+  "tokensTodayCancelledOrMissed": zod.int(),
+  "openSupportTickets": zod.int(),
+  "unrepliedSupportTickets": zod.int(),
+  "repliedSupportTickets": zod.int(),
+  "totalSupportTickets": zod.int(),
+  "tokensLast14DaysTotal": zod.int(),
+  "tokensLast14DaysCompleted": zod.int(),
+  "tokenTrend14d": zod.array(zod.object({
+  "date": zod.string(),
+  "label": zod.string(),
+  "total": zod.int(),
+  "completed": zod.int(),
+  "active": zod.int(),
+  "cancelledOrMissed": zod.int()
+})),
+  "bookingChannelMix": zod.array(zod.object({
+  "channel": zod.enum(['qr', 'portal', 'walk_in', 'phone']),
+  "label": zod.string(),
+  "count": zod.int(),
+  "sharePct": zod.number()
+})),
+  "topActiveClinicsToday": zod.array(zod.object({
+  "clinicId": zod.string(),
+  "clinicName": zod.string(),
+  "city": zod.string().nullish(),
+  "clinicType": zod.string(),
+  "status": zod.string(),
+  "tokensToday": zod.int(),
+  "completedToday": zod.int(),
+  "inConsultationToday": zod.int(),
+  "waitingToday": zod.int()
+})),
+  "pendingApprovalClinics": zod.array(zod.object({
+  "clinicId": zod.string(),
+  "clinicName": zod.string(),
+  "city": zod.string().nullish(),
+  "state": zod.string().nullish(),
+  "clinicType": zod.string(),
+  "phone": zod.string(),
+  "createdAt": zod.string()
 }))
+})
 })
 
 

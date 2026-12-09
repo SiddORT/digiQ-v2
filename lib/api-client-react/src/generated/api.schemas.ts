@@ -176,6 +176,98 @@ export interface SecurityPolicy {
   rateLimitPerMinute: number;
 }
 
+export interface DashboardTokenTrendPoint {
+  date: string;
+  label: string;
+  total: number;
+  completed: number;
+  active: number;
+  cancelledOrMissed: number;
+}
+
+export type DashboardBookingChannelItemChannel = typeof DashboardBookingChannelItemChannel[keyof typeof DashboardBookingChannelItemChannel];
+
+
+export const DashboardBookingChannelItemChannel = {
+  qr: 'qr',
+  portal: 'portal',
+  walk_in: 'walk_in',
+  phone: 'phone',
+} as const;
+
+export interface DashboardBookingChannelItem {
+  channel: DashboardBookingChannelItemChannel;
+  label: string;
+  count: number;
+  sharePct: number;
+}
+
+export interface DashboardTopClinicItem {
+  clinicId: string;
+  clinicName: string;
+  /** @nullable */
+  city?: string | null;
+  clinicType: string;
+  status: string;
+  tokensToday: number;
+  completedToday: number;
+  inConsultationToday: number;
+  waitingToday: number;
+}
+
+export interface DashboardPendingClinicItem {
+  clinicId: string;
+  clinicName: string;
+  /** @nullable */
+  city?: string | null;
+  /** @nullable */
+  state?: string | null;
+  clinicType: string;
+  phone: string;
+  createdAt: string;
+}
+
+export type DashboardOperationsSummaryScopeType = typeof DashboardOperationsSummaryScopeType[keyof typeof DashboardOperationsSummaryScopeType];
+
+
+export const DashboardOperationsSummaryScopeType = {
+  all: 'all',
+  pincode: 'pincode',
+  city: 'city',
+  custom: 'custom',
+} as const;
+
+export interface DashboardOperationsSummary {
+  scopeType: DashboardOperationsSummaryScopeType;
+  isScoped: boolean;
+  asOfDate: string;
+  totalClinics: number;
+  activeClinics: number;
+  pendingClinics: number;
+  suspendedClinics: number;
+  individualClinics: number;
+  groupClinics: number;
+  totalDoctors: number;
+  activeDoctors: number;
+  portalAdoptedDoctors: number;
+  portalAdoptionRate: number;
+  tokensTodayTotal: number;
+  tokensTodayCompleted: number;
+  tokensTodayInConsultation: number;
+  tokensTodayWaiting: number;
+  tokensTodayCancelledOrMissed: number;
+  openSupportTickets: number;
+  unrepliedSupportTickets: number;
+  repliedSupportTickets: number;
+  totalSupportTickets: number;
+  tokensLast14DaysTotal: number;
+  tokensLast14DaysCompleted: number;
+  tokenTrend14d: DashboardTokenTrendPoint[];
+  bookingChannelMix: DashboardBookingChannelItem[];
+  topActiveClinicsToday: DashboardTopClinicItem[];
+  pendingApprovalClinics: DashboardPendingClinicItem[];
+}
+
 export interface DashboardSummary {
   activeSessionsCount: number;
   totalLoginsToday: number;
@@ -190,6 +282,7 @@ export interface DashboardSummary {
   securityPolicy: SecurityPolicy;
   recentAuditLogs: AuditLogItem[];
   recentLoginAttempts: LoginAttemptItem[];
+  operations: DashboardOperationsSummary;
 }
 
 export interface AdminUserListResponse {

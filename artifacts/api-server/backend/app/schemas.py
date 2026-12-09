@@ -158,6 +158,75 @@ class SecurityPolicy(CamelModel):
     rateLimitPerMinute: int
 
 
+class DashboardTokenTrendPoint(CamelModel):
+    date: str
+    label: str
+    total: int
+    completed: int
+    active: int
+    cancelledOrMissed: int
+
+
+class DashboardBookingChannelItem(CamelModel):
+    channel: Literal["qr", "portal", "walk_in", "phone"]
+    label: str
+    count: int
+    sharePct: float
+
+
+class DashboardTopClinicItem(CamelModel):
+    clinicId: str
+    clinicName: str
+    city: str | None = None
+    clinicType: str
+    status: str
+    tokensToday: int
+    completedToday: int
+    inConsultationToday: int
+    waitingToday: int
+
+
+class DashboardPendingClinicItem(CamelModel):
+    clinicId: str
+    clinicName: str
+    city: str | None = None
+    state: str | None = None
+    clinicType: str
+    phone: str
+    createdAt: str
+
+
+class DashboardOperationsSummary(CamelModel):
+    scopeType: Literal["all", "pincode", "city", "custom"] = "all"
+    isScoped: bool = False
+    asOfDate: str
+    totalClinics: int
+    activeClinics: int
+    pendingClinics: int
+    suspendedClinics: int
+    individualClinics: int
+    groupClinics: int
+    totalDoctors: int
+    activeDoctors: int
+    portalAdoptedDoctors: int
+    portalAdoptionRate: float
+    tokensTodayTotal: int
+    tokensTodayCompleted: int
+    tokensTodayInConsultation: int
+    tokensTodayWaiting: int
+    tokensTodayCancelledOrMissed: int
+    openSupportTickets: int
+    unrepliedSupportTickets: int
+    repliedSupportTickets: int
+    totalSupportTickets: int
+    tokensLast14DaysTotal: int
+    tokensLast14DaysCompleted: int
+    tokenTrend14d: list[DashboardTokenTrendPoint]
+    bookingChannelMix: list[DashboardBookingChannelItem]
+    topActiveClinicsToday: list[DashboardTopClinicItem]
+    pendingApprovalClinics: list[DashboardPendingClinicItem]
+
+
 class DashboardSummary(CamelModel):
     activeSessionsCount: int
     totalLoginsToday: int
@@ -171,6 +240,7 @@ class DashboardSummary(CamelModel):
     securityPolicy: SecurityPolicy
     recentAuditLogs: list[AuditLogItem]
     recentLoginAttempts: list[LoginAttemptItem]
+    operations: DashboardOperationsSummary
 
 
 class AdminUserListResponse(CamelModel):
