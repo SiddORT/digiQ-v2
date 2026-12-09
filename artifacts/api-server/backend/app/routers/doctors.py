@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
+from app.dependencies import AuthContext, require_permission
 from app.models import ClinicDoctor, ClinicRegistration, DoctorSpecialization, utcnow
 from app.routers.doctor_auth import build_doctor_portal_urls
 from app.services.audit_service import record_audit_log
@@ -18,6 +18,7 @@ from app.services.doctor_auth_service import (
     auto_link_doctor_if_active_account,
     invite_doctor_to_portal,
 )
+from app.services.rbac_service import get_scoped_clinic_ids, is_clinic_in_scope
 
 router = APIRouter(prefix="/doctors", tags=["doctors"])
 
@@ -208,10 +209,30 @@ def list_admin_doctors(
     search: str | None = Query(default=None, max_length=160),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=25, ge=1, le=100),
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("doctors", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
-    query = db.query(ClinicDoctor).options(
+    scoped_ids = get_scoped_clinic_ids(db, ctx.user)
+    if scoped_ids is not None and not scoped_ids:
+        return {
+            "items": [],
+            "total": 0,
+            "page": page,
+            "pageSize": pageSize,
+            "summary": {
+                "total": 0,
+                "active": 0,
+                "inactive": 0,
+                "assignedToClinic": 0,
+                "unassignedClinic": 0,
+            },
+        }
+
+    base_query = db.query(ClinicDoctor)
+    if scoped_ids is not None:
+        base_query = base_query.filter(ClinicDoctor.clinic_id.in_(scoped_ids))
+
+    query = base_query.options(
         joinedload(ClinicDoctor.clinic),
         joinedload(ClinicDoctor.branch),
         joinedload(ClinicDoctor.specialization_ref),
@@ -230,6 +251,11 @@ def list_admin_doctors(
             query = query.filter(ClinicDoctor.clinic_id.is_(None))
         else:
             clinic_uuid = _parse_uuid(clinicId.strip(), "clinic")
+            if scoped_ids is not None and clinic_uuid not in scoped_ids:
+                raise HTTPException(
+                    status_code=403,
+                    detail={"error": "This clinic is outside your assigned clinic scope.", "code": "CLINIC_OUT_OF_SCOPE"},
+                )
             query = query.filter(ClinicDoctor.clinic_id == clinic_uuid)
 
     if search and search.strip():
@@ -252,21 +278,21 @@ def list_admin_doctors(
         .all()
     )
 
-    total_all = db.query(func.count(ClinicDoctor.id)).scalar() or 0
+    total_all = base_query.with_entities(func.count(ClinicDoctor.id)).scalar() or 0
     total_active = (
-        db.query(func.count(ClinicDoctor.id))
+        base_query.with_entities(func.count(ClinicDoctor.id))
         .filter(ClinicDoctor.status == "active")
         .scalar()
         or 0
     )
     total_inactive = (
-        db.query(func.count(ClinicDoctor.id))
+        base_query.with_entities(func.count(ClinicDoctor.id))
         .filter(ClinicDoctor.status == "inactive")
         .scalar()
         or 0
     )
     total_assigned = (
-        db.query(func.count(ClinicDoctor.id))
+        base_query.with_entities(func.count(ClinicDoctor.id))
         .filter(ClinicDoctor.clinic_id.is_not(None))
         .scalar()
         or 0
@@ -290,7 +316,7 @@ def list_admin_doctors(
 @router.post("", status_code=201)
 def create_admin_doctor(
     payload: AdminDoctorInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("doctors", "add")),
     db: Session = Depends(get_db),
 ) -> dict:
     full_name = payload.fullName.strip()
@@ -308,6 +334,11 @@ def create_admin_doctor(
     )
     spec = _resolve_specialization(db, payload.specializationId)
     clinic = _resolve_clinic(db, payload.clinicId)
+    if not is_clinic_in_scope(db, ctx.user, clinic.id if clinic else None):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "Selected clinic is outside your assigned clinic scope.", "code": "CLINIC_OUT_OF_SCOPE"},
+        )
 
     doctor = ClinicDoctor(
         clinic_id=clinic.id if clinic else None,
@@ -362,7 +393,7 @@ def create_admin_doctor(
 def update_admin_doctor(
     doctor_id: str,
     payload: AdminDoctorInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("doctors", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
     parsed_id = _parse_uuid(doctor_id, "doctor")
@@ -379,6 +410,11 @@ def update_admin_doctor(
         raise HTTPException(
             status_code=404,
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
+        )
+    if not is_clinic_in_scope(db, ctx.user, doctor.clinic_id):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "This doctor belongs to a clinic outside your assigned scope.", "code": "CLINIC_OUT_OF_SCOPE"},
         )
 
     full_name = payload.fullName.strip()
@@ -400,6 +436,11 @@ def update_admin_doctor(
         allow_inactive_id=doctor.specialization_id,
     )
     clinic = _resolve_clinic(db, payload.clinicId)
+    if not is_clinic_in_scope(db, ctx.user, clinic.id if clinic else None):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "Selected clinic is outside your assigned clinic scope.", "code": "CLINIC_OUT_OF_SCOPE"},
+        )
 
     prev_clinic_id = doctor.clinic_id
     doctor.full_name = full_name
@@ -451,7 +492,7 @@ def update_admin_doctor(
 def invite_admin_doctor_portal(
     request: Request,
     doctor_id: str,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("doctors", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
     parsed_id = _parse_uuid(doctor_id, "doctor")
@@ -469,6 +510,13 @@ def invite_admin_doctor_portal(
         raise HTTPException(
             status_code=404,
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
+        )
+    if not ctx.is_superadmin and (
+        doctor.clinic_id is None or not is_clinic_in_scope(db, ctx.user, doctor.clinic_id)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "This doctor is outside your assigned clinic scope.", "code": "CLINIC_OUT_OF_SCOPE"},
         )
 
     setup_url_base, login_url_base = build_doctor_portal_urls(request)
@@ -518,7 +566,7 @@ def invite_admin_doctor_portal(
 def update_admin_doctor_status(
     doctor_id: str,
     payload: DoctorStatusPayload,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("doctors", "status")),
     db: Session = Depends(get_db),
 ) -> dict:
     parsed_id = _parse_uuid(doctor_id, "doctor")
@@ -535,6 +583,11 @@ def update_admin_doctor_status(
         raise HTTPException(
             status_code=404,
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
+        )
+    if not is_clinic_in_scope(db, ctx.user, doctor.clinic_id):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "This doctor belongs to a clinic outside your assigned scope.", "code": "CLINIC_OUT_OF_SCOPE"},
         )
 
     prev_status = doctor.status

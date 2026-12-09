@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
+from app.dependencies import AuthContext, require_permission
 from app.models import AdminAuditLog, AdminLoginAttempt, AdminSession, utcnow
 from app.schemas import DashboardSummary, SecurityPolicy
 from app.services.audit_service import serialize_audit_log, serialize_login_attempt
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 @router.get("/summary", response_model=DashboardSummary)
 def get_dashboard_summary(
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("dashboard", "view")),
     db: Session = Depends(get_db),
 ) -> DashboardSummary:
     sync_expired_sessions(db, ctx.user.id)

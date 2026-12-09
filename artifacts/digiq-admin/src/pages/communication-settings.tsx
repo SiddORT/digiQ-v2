@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
+import { useAdminPermission } from '@/components/app-shell';
 import { fmtDateTime } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
@@ -146,6 +147,8 @@ export default function CommunicationSettingsPage() {
   const [tab, setTab] = useState<ChannelKey>('sms');
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { can } = useAdminPermission();
+  const canEditCommSettings = can('communication_settings', 'edit');
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: QUERY_KEY,
@@ -368,7 +371,7 @@ export default function CommunicationSettingsPage() {
                   <span>{sms.enabled ? 'Active' : 'Enable SMS'}</span>
                   <Switch
                     checked={sms.enabled}
-                    disabled={saveMutation.isPending}
+                    disabled={saveMutation.isPending || !canEditCommSettings}
                     onCheckedChange={(v) => {
                       setSms((p) => ({ ...p, enabled: v }));
                       saveMutation.mutate({
@@ -486,7 +489,7 @@ export default function CommunicationSettingsPage() {
                   </span>
                   <Button
                     type="submit"
-                    disabled={saveMutation.isPending}
+                    disabled={saveMutation.isPending || !canEditCommSettings}
                     className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
                     data-testid="button-save-sms"
                   >
@@ -507,7 +510,7 @@ export default function CommunicationSettingsPage() {
                   <span>{waba.enabled ? 'Active' : 'Enable WABA'}</span>
                   <Switch
                     checked={waba.enabled}
-                    disabled={saveMutation.isPending}
+                    disabled={saveMutation.isPending || !canEditCommSettings}
                     onCheckedChange={(v) => {
                       setWaba((p) => ({ ...p, enabled: v }));
                       saveMutation.mutate({
@@ -628,7 +631,7 @@ export default function CommunicationSettingsPage() {
                   </span>
                   <Button
                     type="submit"
-                    disabled={saveMutation.isPending}
+                    disabled={saveMutation.isPending || !canEditCommSettings}
                     className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
                     data-testid="button-save-waba"
                   >
@@ -649,7 +652,7 @@ export default function CommunicationSettingsPage() {
                   <span>{smtp.enabled ? 'Active' : 'Enable SMTP'}</span>
                   <Switch
                     checked={smtp.enabled}
-                    disabled={saveMutation.isPending}
+                    disabled={saveMutation.isPending || !canEditCommSettings}
                     onCheckedChange={(v) => {
                       setSmtp((p) => ({ ...p, enabled: v }));
                       saveMutation.mutate({
@@ -790,7 +793,7 @@ export default function CommunicationSettingsPage() {
                   </span>
                   <Button
                     type="submit"
-                    disabled={saveMutation.isPending}
+                    disabled={saveMutation.isPending || !canEditCommSettings}
                     className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
                     data-testid="button-save-smtp"
                   >

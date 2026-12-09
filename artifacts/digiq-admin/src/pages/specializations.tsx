@@ -52,6 +52,8 @@ import {
   triggerUnauthorized,
 } from '@/lib/auth';
 
+import { useAdminPermission } from '@/components/app-shell';
+
 export type SpecializationStatus = 'active' | 'inactive';
 
 export interface SpecializationItem {
@@ -137,6 +139,10 @@ function statusTone(status: SpecializationStatus): Tone {
 export default function SpecializationsPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { can } = useAdminPermission();
+  const canAddSpec = can('specializations', 'add');
+  const canEditSpec = can('specializations', 'edit');
+  const canStatusSpec = can('specializations', 'status');
 
   const [statusFilter, setStatusFilter] = useState<'all' | SpecializationStatus>('all');
   const [search, setSearch] = useState('');
@@ -267,15 +273,17 @@ export default function SpecializationsPage() {
               <RotateCw className={`mr-1.5 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
               Refresh
             </Button>
-            <Button
-              type="button"
-              onClick={openCreateModal}
-              className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
-              data-testid="button-add-specialization"
-            >
-              <Plus className="mr-1.5 h-4 w-4" />
-              Add Specialization
-            </Button>
+            {canAddSpec && (
+              <Button
+                type="button"
+                onClick={openCreateModal}
+                className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
+                data-testid="button-add-specialization"
+              >
+                <Plus className="mr-1.5 h-4 w-4" />
+                Add Specialization
+              </Button>
+            )}
           </>
         }
       />
@@ -450,47 +458,51 @@ export default function SpecializationsPage() {
                       </td>
                       <td className="whitespace-nowrap px-4 py-3.5 text-right">
                         <div className="inline-flex items-center gap-1.5">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => openEditModal(spec)}
-                            className="h-8 rounded-lg px-2.5 text-xs"
-                            data-testid={`button-edit-specialization-${spec.id}`}
-                          >
-                            <Pencil className="mr-1 h-3.5 w-3.5" />
-                            Edit
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={toggleStatusMutation.isPending}
-                            onClick={() =>
-                              toggleStatusMutation.mutate({
-                                id: spec.id,
-                                nextStatus: spec.status === 'active' ? 'inactive' : 'active',
-                              })
-                            }
-                            className={`h-8 rounded-lg px-2.5 text-xs ${
-                              spec.status === 'active'
-                                ? 'text-amber-700 hover:bg-amber-50 hover:text-amber-800'
-                                : 'text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800'
-                            }`}
-                            data-testid={`button-toggle-specialization-${spec.id}`}
-                          >
-                            {spec.status === 'active' ? (
-                              <>
-                                <PauseCircle className="mr-1 h-3.5 w-3.5" />
-                                Deactivate
-                              </>
-                            ) : (
-                              <>
-                                <PlayCircle className="mr-1 h-3.5 w-3.5" />
-                                Activate
-                              </>
-                            )}
-                          </Button>
+                          {canEditSpec && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openEditModal(spec)}
+                              className="h-8 rounded-lg px-2.5 text-xs"
+                              data-testid={`button-edit-specialization-${spec.id}`}
+                            >
+                              <Pencil className="mr-1 h-3.5 w-3.5" />
+                              Edit
+                            </Button>
+                          )}
+                          {canStatusSpec && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={toggleStatusMutation.isPending}
+                              onClick={() =>
+                                toggleStatusMutation.mutate({
+                                  id: spec.id,
+                                  nextStatus: spec.status === 'active' ? 'inactive' : 'active',
+                                })
+                              }
+                              className={`h-8 rounded-lg px-2.5 text-xs ${
+                                spec.status === 'active'
+                                  ? 'text-amber-700 hover:bg-amber-50 hover:text-amber-800'
+                                  : 'text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800'
+                              }`}
+                              data-testid={`button-toggle-specialization-${spec.id}`}
+                            >
+                              {spec.status === 'active' ? (
+                                <>
+                                  <PauseCircle className="mr-1 h-3.5 w-3.5" />
+                                  Deactivate
+                                </>
+                              ) : (
+                                <>
+                                  <PlayCircle className="mr-1 h-3.5 w-3.5" />
+                                  Activate
+                                </>
+                              )}
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>

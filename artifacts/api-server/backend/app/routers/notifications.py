@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
+from app.dependencies import AuthContext, require_permission
 from app.routers.clinic_portal import ClinicAuthContext, require_clinic_session
 from app.routers.patient_booking import PatientAuthContext, require_patient_session
 from app.services.notification_service import (
@@ -48,7 +48,7 @@ def admin_list_notifications(
     search: str | None = Query(default=None, max_length=120),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=20, ge=1, le=100),
-    _ctx: AuthContext = Depends(require_superadmin),
+    _ctx: AuthContext = Depends(require_permission("notifications", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
     return list_notifications(
@@ -64,7 +64,7 @@ def admin_list_notifications(
 
 @router.get("/admin/notifications/unread-count")
 def admin_unread_count(
-    _ctx: AuthContext = Depends(require_superadmin),
+    _ctx: AuthContext = Depends(require_permission("notifications", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
     return {
@@ -79,7 +79,7 @@ def admin_unread_count(
 def admin_set_notification_read(
     notification_id: str,
     payload: NotificationReadStatePayload,
-    _ctx: AuthContext = Depends(require_superadmin),
+    _ctx: AuthContext = Depends(require_permission("notifications", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
     parsed_id = _parse_notification_uuid(notification_id)
@@ -102,7 +102,7 @@ def admin_set_notification_read(
 
 @router.post("/admin/notifications/mark-all-read")
 def admin_mark_all_read(
-    _ctx: AuthContext = Depends(require_superadmin),
+    _ctx: AuthContext = Depends(require_permission("notifications", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
     updated_count = mark_all_notifications_read(

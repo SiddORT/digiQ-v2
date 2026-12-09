@@ -42,6 +42,7 @@ import {
   type QueueWorkspaceInitialSelection,
 } from '@/components/clinic-queue-workspace';
 import { DoctorUnavailabilityDialog } from '@/components/doctor-unavailability-dialog';
+import { useAdminPermission } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -134,6 +135,9 @@ export default function ClinicDetailsPage() {
   const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { can } = useAdminPermission();
+  const canEditClinic = can('clinics', 'edit');
+  const canDownloadClinic = can('clinics', 'download');
   const clinicId = params?.clinicId ?? '';
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('doctors');
@@ -831,17 +835,19 @@ export default function ClinicDetailsPage() {
                           <QrCode className="mr-1 h-3 w-3" />
                           QR
                         </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setUnavailDoctor(doctor)}
-                          className="h-7 rounded-lg border-rose-200 px-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
-                          data-testid={`button-doctor-unavail-${doctor.id}`}
-                        >
-                          <CalendarOff className="mr-1 h-3 w-3" />
-                          Unavailability{unavails.length > 0 ? ` (${unavails.length})` : ''}
-                        </Button>
+                        {canEditClinic && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setUnavailDoctor(doctor)}
+                            className="h-7 rounded-lg border-rose-200 px-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                            data-testid={`button-doctor-unavail-${doctor.id}`}
+                          >
+                            <CalendarOff className="mr-1 h-3 w-3" />
+                            Unavailability{unavails.length > 0 ? ` (${unavails.length})` : ''}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="outline"
@@ -928,7 +934,7 @@ export default function ClinicDetailsPage() {
                               {u.reason ? ` (${u.reason})` : ''}
                             </span>
                           ))}
-                          {unavails.length > 5 && (
+                          {unavails.length > 5 && canEditClinic && (
                             <button
                               type="button"
                               onClick={() => setUnavailDoctor(doctor)}
@@ -997,26 +1003,28 @@ export default function ClinicDetailsPage() {
                   30D
                 </Button>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleExportTokenHistory}
-                disabled={
-                  exportingHistory ||
-                  historyQuery.isLoading ||
-                  (historyQuery.data?.total ?? 0) === 0
-                }
-                className="h-7 rounded-lg border-[#DCE6F7] px-2.5 text-[11px] font-semibold text-[#172C83] hover:bg-[#EEF4FF]"
-                data-testid="button-export-token-history-csv"
-              >
-                {exportingHistory ? (
-                  <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
-                ) : (
-                  <Download className="mr-1.5 h-3 w-3" />
-                )}
-                Export CSV
-              </Button>
+              {canDownloadClinic && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleExportTokenHistory}
+                  disabled={
+                    exportingHistory ||
+                    historyQuery.isLoading ||
+                    (historyQuery.data?.total ?? 0) === 0
+                  }
+                  className="h-7 rounded-lg border-[#DCE6F7] px-2.5 text-[11px] font-semibold text-[#172C83] hover:bg-[#EEF4FF]"
+                  data-testid="button-export-token-history-csv"
+                >
+                  {exportingHistory ? (
+                    <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />
+                  ) : (
+                    <Download className="mr-1.5 h-3 w-3" />
+                  )}
+                  Export CSV
+                </Button>
+              )}
             </div>
           }
         >
@@ -1325,26 +1333,28 @@ export default function ClinicDetailsPage() {
                   </button>
                 )}
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleExportPatients}
-                disabled={
-                  exportingPatients ||
-                  patientsQuery.isLoading ||
-                  (patientsQuery.data?.total ?? 0) === 0
-                }
-                className="h-8 rounded-lg border-[#DCE6F7] px-2.5 text-xs font-semibold text-[#172C83] hover:bg-[#EEF4FF]"
-                data-testid="button-export-patients-csv"
-              >
-                {exportingPatients ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Download className="mr-1.5 h-3.5 w-3.5" />
-                )}
-                Export CSV
-              </Button>
+              {canDownloadClinic && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleExportPatients}
+                  disabled={
+                    exportingPatients ||
+                    patientsQuery.isLoading ||
+                    (patientsQuery.data?.total ?? 0) === 0
+                  }
+                  className="h-8 rounded-lg border-[#DCE6F7] px-2.5 text-xs font-semibold text-[#172C83] hover:bg-[#EEF4FF]"
+                  data-testid="button-export-patients-csv"
+                >
+                  {exportingPatients ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  Export CSV
+                </Button>
+              )}
             </div>
           }
         >

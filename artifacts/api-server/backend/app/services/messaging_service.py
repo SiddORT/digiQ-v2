@@ -427,6 +427,106 @@ DEFAULT_BRANCH_CREDENTIALS_EMAIL_HTML = """<!DOCTYPE html>
 </body>
 </html>"""
 
+DEFAULT_ADMIN_USER_INVITE_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>You're Invited to DigiQ Admin</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Admin</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Administrator Account Invitation</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{admin_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                <strong>{{invited_by_name}}</strong> has invited you to join the <strong>DigiQ Admin</strong> portal with the role <strong>{{role_name}}</strong>. Click the button below to set your password and activate your account.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{setup_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Set Password &amp; Activate Account</a>
+              </div>
+              <div style="margin:0 0 20px;padding:14px 16px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:12.5px;line-height:1.6;color:#334155;">
+                This invitation link is valid for <strong>{{expiry_hours}} hours</strong> and can only be used once. If the link expires, ask your administrator to resend your invite.
+              </div>
+              <p style="margin:0 0 10px;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                If the button above does not work, copy and paste this link into your browser: {{setup_url}}
+              </p>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;">
+                If you were not expecting this invitation, you can safely ignore this email.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+DEFAULT_ADMIN_PASSWORD_RESET_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reset Your DigiQ Admin Password</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Admin</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Password Reset Request</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{admin_name}}</strong>,</p>
+              <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#4A5975;">
+                We received a request to reset the password for your <strong>DigiQ Admin</strong> account. Click the button below to choose a new password.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{reset_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Reset Admin Password</a>
+              </div>
+              <div style="margin:0 0 20px;padding:14px 16px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:12.5px;line-height:1.6;color:#334155;">
+                This password reset link is valid for <strong>{{expiry_minutes}} minutes</strong> and can only be used once. Completing a reset will sign out all existing admin sessions for your protection.
+              </div>
+              <p style="margin:0 0 10px;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                If the button above does not work, copy and paste this link into your browser: {{reset_url}}
+              </p>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;">
+                If you did not request a password reset, you can safely ignore this email — your password will remain unchanged.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
 DEFAULT_TEMPLATES = [
     {
         "channel": "email",
@@ -623,6 +723,26 @@ DEFAULT_TEMPLATES = [
         "dlt_template_id": "",
         "variables": ["doctor_name", "otp", "expiry_minutes"],
     },
+    {
+        "channel": "email",
+        "template_key": "admin_user_invite",
+        "name": "Admin User Invite",
+        "description": "Sent to a newly invited DigiQ Admin user with a one-time link to set their password and activate their account.",
+        "subject": "You're invited to DigiQ Admin — Set your password",
+        "body": DEFAULT_ADMIN_USER_INVITE_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["admin_name", "role_name", "invited_by_name", "setup_url", "expiry_hours"],
+    },
+    {
+        "channel": "email",
+        "template_key": "admin_password_reset",
+        "name": "Admin Password Reset",
+        "description": "Sent to a DigiQ Admin user with a time-limited one-time link to reset their password.",
+        "subject": "Reset your DigiQ Admin password",
+        "body": DEFAULT_ADMIN_PASSWORD_RESET_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["admin_name", "reset_url", "expiry_minutes"],
+    },
 ]
 
 SAMPLE_TEMPLATE_DATA: dict[str, str] = {
@@ -633,9 +753,14 @@ SAMPLE_TEMPLATE_DATA: dict[str, str] = {
     "clinic_login_id": "APEX-IND-01",
     "password": "Clinic@2026!",
     "login_url": "https://app.digi-q.in/clinic-login",
-    "reset_url": "https://app.digi-q.in/clinic-reset-password?token=sample-reset-token",
+    "reset_url": "https://app.digi-q.in/admin/reset-password?token=sample-reset-token",
+    "setup_url": "https://app.digi-q.in/admin/set-password?token=sample-invite-token",
+    "admin_name": "Priya Nair",
+    "role_name": "Clinic Manager",
+    "invited_by_name": "DigiQ Super Admin",
+    "expiry_hours": "48",
     "otp": "482916",
-    "expiry_minutes": "10",
+    "expiry_minutes": "30",
     "recipient_name": "Aarav Mehta",
     "responder_name": "DigiQ Support",
     "ticket_number": "TKT-8X4P2M",

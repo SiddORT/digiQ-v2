@@ -9,6 +9,7 @@ import {
 } from '@/components/notification-inbox';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
+import { useAdminPermission } from '@/components/app-shell';
 import {
   fetchNotifications,
   markAllNotificationsRead,
@@ -33,6 +34,8 @@ export default function NotificationsPage() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { can } = useAdminPermission();
+  const canEditNotifications = can('notifications', 'edit');
 
   const [statusFilter, setStatusFilter] = useState<NotificationStatusFilter>('all');
   const [eventType, setEventType] = useState<string>('all');
@@ -141,17 +144,19 @@ export default function NotificationsPage() {
             />
             Refresh
           </Button>
-          <Button
-            type="button"
-            size="sm"
-            disabled={unreadCount === 0 || markAllMutation.isPending}
-            onClick={() => markAllMutation.mutate()}
-            className="h-8 rounded-lg bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-3 text-xs font-semibold text-white"
-            data-testid="button-admin-notifications-mark-all"
-          >
-            <CheckCheck className="mr-1.5 h-3.5 w-3.5" />
-            Mark all read
-          </Button>
+          {canEditNotifications && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={unreadCount === 0 || markAllMutation.isPending}
+              onClick={() => markAllMutation.mutate()}
+              className="h-8 rounded-lg bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-3 text-xs font-semibold text-white"
+              data-testid="button-admin-notifications-mark-all"
+            >
+              <CheckCheck className="mr-1.5 h-3.5 w-3.5" />
+              Mark all read
+            </Button>
+          )}
         </div>
       </div>
 

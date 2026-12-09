@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useGetDashboardSummary, useChangeAdminPassword } from '@workspace/api-client-react';
 import { KeyRound, Power, Lock, Timer, Hourglass, MonitorSmartphone, Gauge, CheckCircle2 } from 'lucide-react';
 import { PageHeader, Panel, ErrorState } from '@/components/kit';
-import { ConfirmDialog, useAdmin, useSignOut } from '@/components/app-shell';
+import { ConfirmDialog, useAdmin, useAdminPermission, useSignOut } from '@/components/app-shell';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -12,7 +12,11 @@ import { useToast } from '@/hooks/use-toast';
 
 export default function SettingsPage() {
   const admin = useAdmin();
-  const { data, isLoading, isError, error, refetch } = useGetDashboardSummary();
+  const { can } = useAdminPermission();
+  const canEditSettings = can('settings', 'edit');
+  const { data, isLoading, isError, error, refetch } = useGetDashboardSummary({
+    query: { enabled: can('dashboard', 'view') },
+  });
   const change = useChangeAdminPassword();
   const signOut = useSignOut();
   const { toast } = useToast();
@@ -76,7 +80,7 @@ export default function SettingsPage() {
               <div className="space-y-1.5"><Label htmlFor="conf">Confirm new password</Label><Input id="conf" type="password" autoComplete="new-password" required value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} className="h-10 rounded-xl" data-testid="input-confirm-password" /></div>
               {(localErr || change.isError) && <div className="rounded-lg bg-rose-50 px-3 py-2 text-[13px] text-rose-700" data-testid="status-password-error">{localErr ?? errorMessage(change.error)}</div>}
               {change.isSuccess && !localErr && <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-[13px] text-emerald-700"><CheckCircle2 className="h-4 w-4" />{change.data.message}</div>}
-              <Button type="submit" disabled={change.isPending} className="w-full rounded-xl bg-[#172C83] hover:bg-[#10235D]" data-testid="button-change-password"><KeyRound className="mr-1.5 h-4 w-4" />{change.isPending ? 'Updating…' : 'Update password'}</Button>
+              <Button type="submit" disabled={change.isPending || !canEditSettings} className="w-full rounded-xl bg-[#172C83] hover:bg-[#10235D]" data-testid="button-change-password"><KeyRound className="mr-1.5 h-4 w-4" />{change.isPending ? 'Updating…' : 'Update password'}</Button>
             </form>
           </Panel>
           <Panel title="Emergency sign-out" bodyClass="p-5">

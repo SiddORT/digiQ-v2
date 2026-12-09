@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
+from app.dependencies import AuthContext, require_permission
 from app.schemas import ActionMessageResponse, SessionListResponse
 from app.security import is_secure_request
 from app.services.session_service import list_user_sessions, revoke_session
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 @router.get("", response_model=SessionListResponse)
 def list_sessions(
     status: str | None = Query(default=None, pattern="^(all|active|revoked|expired)$"),
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("sessions", "view")),
     db: Session = Depends(get_db),
 ) -> SessionListResponse:
     return list_user_sessions(
@@ -31,7 +31,7 @@ def revoke_selected_session(
     session_id: str,
     request: Request,
     response: Response,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("sessions", "status")),
     db: Session = Depends(get_db),
 ) -> ActionMessageResponse:
     try:

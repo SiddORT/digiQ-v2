@@ -106,7 +106,12 @@ def validate_session_token(db: Session, raw_token: str) -> tuple[AdminSession, A
         return None
 
     user = session.admin_user
-    if user is None or user.status != "active" or user.role_id != 1 or not user.role or user.role.role_name != "superadmin":
+    if (
+        user is None
+        or user.status != "active"
+        or user.role is None
+        or user.role.status != "active"
+    ):
         return None
 
     session.last_activity_at = now

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
+from app.dependencies import AuthContext, require_permission
 from app.models import CommunicationChannelSetting
 from app.services.audit_service import record_audit_log
 
@@ -128,7 +128,7 @@ def _serialize_smtp(row: CommunicationChannelSetting | None) -> dict:
 
 @router.get("")
 def get_communication_settings(
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("communication_settings", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
     rows = {
@@ -145,7 +145,7 @@ def get_communication_settings(
 @router.put("/sms")
 def update_sms_settings(
     payload: SmsSettingsPayload,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("communication_settings", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
     row = db.get(CommunicationChannelSetting, "sms")
@@ -205,7 +205,7 @@ def update_sms_settings(
 @router.put("/waba")
 def update_waba_settings(
     payload: WabaSettingsPayload,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("communication_settings", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
     row = db.get(CommunicationChannelSetting, "waba")
@@ -258,7 +258,7 @@ def update_waba_settings(
 @router.put("/smtp")
 def update_smtp_settings(
     payload: SmtpSettingsPayload,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("communication_settings", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
     if payload.enabled and not payload.host.strip():

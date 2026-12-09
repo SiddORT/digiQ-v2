@@ -60,6 +60,8 @@ import {
   triggerUnauthorized,
 } from '@/lib/auth';
 
+import { useAdminPermission } from '@/components/app-shell';
+
 export type ClinicStatus = 'active' | 'pending' | 'suspended';
 export type ClinicType = 'individual' | 'group';
 
@@ -178,6 +180,8 @@ export default function ClinicsPage() {
   const [, setLocation] = useLocation();
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { can } = useAdminPermission();
+  const canChangeClinicStatus = can('clinics', 'status');
 
   const [clinicType, setClinicType] = useState<'all' | ClinicType>('all');
   const [status, setStatus] = useState<'all' | ClinicStatus>('all');
@@ -538,30 +542,32 @@ export default function ClinicsPage() {
 
                         <td className="whitespace-nowrap px-4 py-3.5 text-right">
                           <div className="inline-flex items-center justify-end gap-1.5">
-                            {clinic.status === 'active' ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => openStatusChange(clinic, 'suspended')}
-                                className="h-8 rounded-lg border-rose-200 px-2.5 text-xs text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                                data-testid={`button-suspend-clinic-${clinic.id}`}
-                              >
-                                <PauseCircle className="mr-1 h-3.5 w-3.5" />
-                                Suspend
-                              </Button>
-                            ) : (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => openStatusChange(clinic, 'active')}
-                                className="h-8 rounded-lg border-emerald-200 px-2.5 text-xs text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
-                                data-testid={`button-activate-clinic-${clinic.id}`}
-                              >
-                                <PlayCircle className="mr-1 h-3.5 w-3.5" />
-                                Activate
-                              </Button>
+                            {canChangeClinicStatus && (
+                              clinic.status === 'active' ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => openStatusChange(clinic, 'suspended')}
+                                  className="h-8 rounded-lg border-rose-200 px-2.5 text-xs text-rose-700 hover:bg-rose-50 hover:text-rose-800"
+                                  data-testid={`button-suspend-clinic-${clinic.id}`}
+                                >
+                                  <PauseCircle className="mr-1 h-3.5 w-3.5" />
+                                  Suspend
+                                </Button>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => openStatusChange(clinic, 'active')}
+                                  className="h-8 rounded-lg border-emerald-200 px-2.5 text-xs text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                                  data-testid={`button-activate-clinic-${clinic.id}`}
+                                >
+                                  <PlayCircle className="mr-1 h-3.5 w-3.5" />
+                                  Activate
+                                </Button>
+                              )
                             )}
                             <Button
                               type="button"
@@ -700,7 +706,7 @@ export default function ClinicsPage() {
                   Status Controls
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {selectedClinic.status !== 'active' && (
+                  {canChangeClinicStatus && selectedClinic.status !== 'active' && (
                     <Button
                       type="button"
                       size="sm"
@@ -712,7 +718,7 @@ export default function ClinicsPage() {
                       Activate Clinic
                     </Button>
                   )}
-                  {selectedClinic.status !== 'pending' && (
+                  {canChangeClinicStatus && selectedClinic.status !== 'pending' && (
                     <Button
                       type="button"
                       size="sm"
@@ -725,7 +731,7 @@ export default function ClinicsPage() {
                       Mark Pending
                     </Button>
                   )}
-                  {selectedClinic.status !== 'suspended' && (
+                  {canChangeClinicStatus && selectedClinic.status !== 'suspended' && (
                     <Button
                       type="button"
                       size="sm"

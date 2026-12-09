@@ -1,24 +1,37 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
+import uuid
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
-from app.models import AdminLoginAttempt, AdminSession, AdminUser, utcnow
+from app.models import AdminEmailToken, AdminLoginAttempt, AdminSession, AdminUser, utcnow
 from app.schemas import AdminUserSchema
 from app.security import (
     ClientMetadata,
+    SlidingWindowRateLimiter,
+    generate_session_token,
     hash_password,
+    hash_session_token,
     login_rate_limiter,
     password_needs_rehash,
     validate_password_strength,
     verify_password,
 )
 from app.services.audit_service import record_audit_log
-from app.services.session_service import create_session
+from app.services.communication_log_service import record_communication_log
+from app.services.messaging_service import DeliveryResult, send_template_email
+from app.services.rbac_service import is_superadmin
+from app.services.session_service import create_session, revoke_all_sessions
 
 # Pre-computed dummy Argon2id hash to equalize timing on unknown email lookups
 _DUMMY_HASH = hash_password("DigiQ#TimingEqualizer!99281726")
+
+ADMIN_INVITE_EXPIRY_HOURS = 48
+ADMIN_PASSWORD_RESET_EXPIRY_MINUTES = 30
+admin_password_reset_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60)
 
 
 class AuthError(Exception):
@@ -62,7 +75,10 @@ def serialize_admin_user(user: AdminUser) -> AdminUserSchema:
         email=user.email,
         roleId=user.role_id,
         roleName=user.role.role_name if user.role else "unknown",
+        roleStatus=user.role.status if user.role else "inactive",
+        isSuperAdmin=is_superadmin(user),
         status=user.status,
+        invitedAt=_iso(user.invited_at),
         createdAt=_iso(user.created_at) or "",
         updatedAt=_iso(user.updated_at) or "",
         lastLoginAt=_iso(user.last_login_at),
@@ -235,7 +251,36 @@ def authenticate_superadmin(
         user.locked_until = None
         user.failed_login_count = 0
 
-    # 4. Reject inactive or suspended accounts
+    # 4. Reject invited, inactive, or suspended accounts
+    if user.status == "invited" or not user.password_hash:
+        db.add(
+            AdminLoginAttempt(
+                admin_user_id=user.id,
+                email=normalized_email,
+                ip_address=metadata.ip_address,
+                browser=metadata.browser,
+                operating_system=metadata.operating_system,
+                success=False,
+                failure_reason="account_invited",
+                is_suspicious=False,
+            )
+        )
+        record_audit_log(
+            db,
+            action="UNAUTHORIZED_ACCESS",
+            status="warning",
+            admin_user_id=user.id,
+            description=f"Rejected login for pending invited account {user.email}.",
+            ip_address=metadata.ip_address,
+            user_agent=metadata.user_agent,
+        )
+        db.commit()
+        raise AuthError(
+            "Your account is awaiting activation. Please use the invitation link sent to your email to set your password.",
+            status_code=403,
+            code="ACCOUNT_INVITED",
+        )
+
     if user.status != "active":
         db.add(
             AdminLoginAttempt(
@@ -265,8 +310,8 @@ def authenticate_superadmin(
             code="ACCOUNT_INACTIVE",
         )
 
-    # 5. Enforce Role ID 1 (superadmin) exclusively
-    if user.role_id != 1 or not user.role or user.role.role_name != "superadmin":
+    # 5. Enforce valid active role
+    if not user.role or user.role.status != "active":
         db.add(
             AdminLoginAttempt(
                 admin_user_id=user.id,
@@ -275,7 +320,7 @@ def authenticate_superadmin(
                 browser=metadata.browser,
                 operating_system=metadata.operating_system,
                 success=False,
-                failure_reason="unauthorized_role",
+                failure_reason="role_inactive",
                 is_suspicious=True,
             )
         )
@@ -284,15 +329,15 @@ def authenticate_superadmin(
             action="UNAUTHORIZED_ACCESS",
             status="failure",
             admin_user_id=user.id,
-            description=f"Rejected Super Admin portal login for non-superadmin account {user.email} (role_id={user.role_id}).",
+            description=f"Rejected admin login for {user.email}: assigned role (role_id={user.role_id}) is inactive.",
             ip_address=metadata.ip_address,
             user_agent=metadata.user_agent,
         )
         db.commit()
         raise AuthError(
-            "Access restricted to authorized Super Admin accounts.",
+            "Your assigned role is currently inactive. Contact a Super Admin.",
             status_code=403,
-            code="UNAUTHORIZED_ROLE",
+            code="ROLE_INACTIVE",
         )
 
     # 6. Verify Argon2id password
@@ -437,8 +482,320 @@ def change_password(
         action="PASSWORD_CHANGED",
         status="success",
         admin_user_id=user.id,
-        description=f"Super Admin {user.email} updated account password using Argon2id.",
+        description=f"Admin user {user.email} updated account password using Argon2id.",
         ip_address=metadata.ip_address,
         user_agent=metadata.user_agent,
     )
     db.commit()
+
+
+def create_admin_email_token(
+    db: Session,
+    *,
+    admin_user: AdminUser,
+    purpose: str,
+    expires_delta: timedelta,
+    created_by_id: uuid.UUID | None = None,
+) -> tuple[AdminEmailToken, str]:
+    now = utcnow()
+    # Invalidate any prior unused tokens for the same user and purpose
+    existing = db.scalars(
+        select(AdminEmailToken).where(
+            AdminEmailToken.admin_user_id == admin_user.id,
+            AdminEmailToken.purpose == purpose,
+            AdminEmailToken.used_at.is_(None),
+        )
+    ).all()
+    for tok in existing:
+        tok.used_at = now
+
+    raw_token = generate_session_token()
+    token_hash = hash_session_token(raw_token)
+    row = AdminEmailToken(
+        admin_user_id=admin_user.id,
+        purpose=purpose,
+        token_hash=token_hash,
+        expires_at=now + expires_delta,
+        created_by_id=created_by_id,
+        created_at=now,
+    )
+    db.add(row)
+    db.flush()
+    return row, raw_token
+
+
+def send_admin_invite_email(
+    db: Session,
+    *,
+    invited_user: AdminUser,
+    invited_by: AdminUser,
+    role_name: str,
+    setup_url_base: str,
+) -> tuple[DeliveryResult, str]:
+    _, raw_token = create_admin_email_token(
+        db,
+        admin_user=invited_user,
+        purpose="invite",
+        expires_delta=timedelta(hours=ADMIN_INVITE_EXPIRY_HOURS),
+        created_by_id=invited_by.id,
+    )
+    setup_url = f"{setup_url_base}?{urlencode({'token': raw_token})}"
+    variables = {
+        "admin_name": invited_user.name,
+        "role_name": role_name,
+        "invited_by_name": invited_by.name,
+        "setup_url": setup_url,
+        "expiry_hours": str(ADMIN_INVITE_EXPIRY_HOURS),
+    }
+    result = send_template_email(
+        db,
+        template_key="admin_user_invite",
+        to_email=invited_user.email,
+        variables=variables,
+    )
+    record_communication_log(
+        db,
+        channel="email",
+        recipient=invited_user.email,
+        owner_name=invited_user.name,
+        owner_type="admin",
+        template_key="admin_user_invite",
+        subject="You're invited to DigiQ Admin — Set your password",
+        message_preview=f"Admin invitation sent to {invited_user.email} for role {role_name}.",
+        provider="smtp",
+        status="sent" if result.sent else "failed",
+        error_message=None if result.sent else (result.reason or "SMTP delivery failed"),
+    )
+    return result, setup_url
+
+
+def request_admin_password_reset_email(
+    db: Session,
+    *,
+    email: str,
+    reset_url_base: str,
+    metadata: ClientMetadata,
+) -> dict:
+    normalized_email = email.strip().lower()
+    ip_ok, ip_retry = admin_password_reset_rate_limiter.check_and_record(f"ip:{metadata.ip_address}")
+    email_ok, email_retry = admin_password_reset_rate_limiter.check_and_record(f"email:{normalized_email}")
+    if not ip_ok or not email_ok:
+        retry_after = max(ip_retry, email_retry)
+        raise AuthError(
+            f"Too many password reset requests. Please try again in {retry_after} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=retry_after,
+        )
+
+    user = db.scalar(
+        select(AdminUser)
+        .options(joinedload(AdminUser.role))
+        .where(func.lower(AdminUser.email) == normalized_email)
+    )
+
+    if user is None or user.status != "active" or not user.role or user.role.status != "active":
+        record_audit_log(
+            db,
+            action="PASSWORD_RESET_REQUESTED",
+            status="warning" if user else "failure",
+            admin_user_id=user.id if user else None,
+            description=(
+                f"Password reset requested for ineligible admin account {user.email} (status={user.status})."
+                if user
+                else f"Password reset requested for unrecognized email {normalized_email}."
+            ),
+            ip_address=metadata.ip_address,
+            user_agent=metadata.user_agent,
+        )
+        db.commit()
+        return {
+            "message": "If an active administrator account matches that email, a password reset link has been sent."
+        }
+
+    _, raw_token = create_admin_email_token(
+        db,
+        admin_user=user,
+        purpose="password_reset",
+        expires_delta=timedelta(minutes=ADMIN_PASSWORD_RESET_EXPIRY_MINUTES),
+    )
+    reset_url = f"{reset_url_base}?{urlencode({'token': raw_token})}"
+    variables = {
+        "admin_name": user.name,
+        "reset_url": reset_url,
+        "expiry_minutes": str(ADMIN_PASSWORD_RESET_EXPIRY_MINUTES),
+    }
+    result = send_template_email(
+        db,
+        template_key="admin_password_reset",
+        to_email=user.email,
+        variables=variables,
+    )
+    record_communication_log(
+        db,
+        channel="email",
+        recipient=user.email,
+        owner_name=user.name,
+        owner_type="admin",
+        template_key="admin_password_reset",
+        subject="Reset your DigiQ Admin password",
+        message_preview=f"Admin password reset link requested for {user.email}.",
+        provider="smtp",
+        status="sent" if result.sent else "failed",
+        error_message=None if result.sent else (result.reason or "SMTP delivery failed"),
+    )
+    record_audit_log(
+        db,
+        action="PASSWORD_RESET_REQUESTED",
+        status="success" if result.sent else "warning",
+        admin_user_id=user.id,
+        description=(
+            f"Password reset email sent to {user.email}."
+            if result.sent
+            else f"Password reset token generated for {user.email}, but email delivery failed: {result.reason}."
+        ),
+        ip_address=metadata.ip_address,
+        user_agent=metadata.user_agent,
+    )
+    db.commit()
+    return {
+        "message": "If an active administrator account matches that email, a password reset link has been sent."
+    }
+
+
+def _lookup_valid_email_token(
+    db: Session, *, raw_token: str, expected_purpose: str | None = None
+) -> tuple[AdminEmailToken, AdminUser]:
+    clean_token = (raw_token or "").strip()
+    if not clean_token:
+        raise AuthError("Token is missing or invalid.", status_code=400, code="TOKEN_INVALID")
+
+    token_hash = hash_session_token(clean_token)
+    row = db.scalar(
+        select(AdminEmailToken)
+        .options(joinedload(AdminEmailToken.admin_user).joinedload(AdminUser.role))
+        .where(AdminEmailToken.token_hash == token_hash)
+    )
+    if row is None:
+        raise AuthError("This link is invalid or has already expired.", status_code=400, code="TOKEN_INVALID")
+
+    if expected_purpose and row.purpose != expected_purpose:
+        raise AuthError("This link is not valid for this action.", status_code=400, code="TOKEN_PURPOSE_MISMATCH")
+
+    if row.used_at is not None:
+        raise AuthError("This link has already been used.", status_code=400, code="TOKEN_USED")
+
+    expires_at = row.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= utcnow():
+        raise AuthError("This link has expired. Please request a new one.", status_code=400, code="TOKEN_EXPIRED")
+
+    user = row.admin_user
+    if user is None:
+        raise AuthError("Associated administrator account not found.", status_code=404, code="USER_NOT_FOUND")
+
+    if row.purpose == "invite" and user.status not in ("invited",):
+        raise AuthError("This invitation is no longer active.", status_code=400, code="INVITE_INACTIVE")
+
+    if row.purpose == "password_reset" and user.status != "active":
+        raise AuthError("This administrator account is not active.", status_code=403, code="ACCOUNT_INACTIVE")
+
+    return row, user
+
+
+def validate_admin_email_token(
+    db: Session, *, raw_token: str, expected_purpose: str | None = None
+) -> dict:
+    row, user = _lookup_valid_email_token(
+        db, raw_token=raw_token, expected_purpose=expected_purpose
+    )
+    return {
+        "valid": True,
+        "purpose": row.purpose,
+        "name": user.name,
+        "email": user.email,
+        "roleName": user.role.role_name if user.role else "Admin",
+        "expiresAt": _iso(row.expires_at),
+    }
+
+
+def complete_admin_invite_password(
+    db: Session,
+    *,
+    raw_token: str,
+    password: str,
+    confirm_password: str,
+    metadata: ClientMetadata,
+) -> dict:
+    if password != confirm_password:
+        raise AuthError("Passwords do not match.", status_code=400, code="PASSWORD_MISMATCH")
+
+    strength_errors = validate_password_strength(password)
+    if strength_errors:
+        raise AuthError(" ".join(strength_errors), status_code=400, code="WEAK_PASSWORD")
+
+    row, user = _lookup_valid_email_token(
+        db, raw_token=raw_token, expected_purpose="invite"
+    )
+    now = utcnow()
+    user.password_hash = hash_password(password)
+    user.status = "active"
+    user.failed_login_count = 0
+    user.locked_until = None
+    user.updated_at = now
+    row.used_at = now
+
+    record_audit_log(
+        db,
+        action="ADMIN_INVITE_ACTIVATED",
+        status="success",
+        admin_user_id=user.id,
+        description=f"Invited admin user {user.email} set password and activated account.",
+        ip_address=metadata.ip_address,
+        user_agent=metadata.user_agent,
+    )
+    db.commit()
+    return {"message": "Your password has been set and your account is now active. You can sign in now."}
+
+
+def complete_admin_password_reset(
+    db: Session,
+    *,
+    raw_token: str,
+    password: str,
+    confirm_password: str,
+    metadata: ClientMetadata,
+) -> dict:
+    if password != confirm_password:
+        raise AuthError("Passwords do not match.", status_code=400, code="PASSWORD_MISMATCH")
+
+    strength_errors = validate_password_strength(password)
+    if strength_errors:
+        raise AuthError(" ".join(strength_errors), status_code=400, code="WEAK_PASSWORD")
+
+    row, user = _lookup_valid_email_token(
+        db, raw_token=raw_token, expected_purpose="password_reset"
+    )
+    now = utcnow()
+    user.password_hash = hash_password(password)
+    user.failed_login_count = 0
+    user.locked_until = None
+    user.updated_at = now
+    row.used_at = now
+
+    revoked_count = revoke_all_sessions(db, user_id=user.id, metadata=metadata)
+    record_audit_log(
+        db,
+        action="PASSWORD_RESET_COMPLETED",
+        status="success",
+        admin_user_id=user.id,
+        description=f"Admin user {user.email} completed email password reset ({revoked_count} active session(s) revoked).",
+        ip_address=metadata.ip_address,
+        user_agent=metadata.user_agent,
+    )
+    db.commit()
+    return {
+        "message": "Your password has been reset successfully. All existing sessions were signed out.",
+        "revokedCount": revoked_count,
+    }

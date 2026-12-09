@@ -40,11 +40,23 @@ class ChangePasswordInput(CamelModel):
     newPassword: str = Field(min_length=12, max_length=256)
 
 
+class AdminClinicScopeSchema(CamelModel):
+    scopeType: Literal["all", "pincode", "city", "custom"] = "all"
+    values: list[str] = Field(default_factory=list)
+    clinicIds: list[str] = Field(default_factory=list)
+
+
 class AdminRoleSchema(CamelModel):
     id: int
     roleName: str
     description: str | None = None
+    status: str = "active"
+    isSystem: bool = False
+    clinicScope: AdminClinicScopeSchema = Field(default_factory=AdminClinicScopeSchema)
+    permissions: dict[str, dict[str, bool]] = Field(default_factory=dict)
+    userCount: int = 0
     createdAt: str
+    updatedAt: str | None = None
 
 
 class AdminUserSchema(CamelModel):
@@ -53,7 +65,10 @@ class AdminUserSchema(CamelModel):
     email: str
     roleId: int
     roleName: str
+    roleStatus: str = "active"
+    isSuperAdmin: bool = False
     status: str
+    invitedAt: str | None = None
     createdAt: str
     updatedAt: str
     lastLoginAt: str | None = None
@@ -71,6 +86,9 @@ class CurrentAdminResponse(CamelModel):
     currentSessionId: str
     csrfToken: str
     sessionExpiresAt: str
+    isSuperAdmin: bool = False
+    permissions: dict[str, dict[str, bool]] = Field(default_factory=dict)
+    clinicScope: AdminClinicScopeSchema = Field(default_factory=AdminClinicScopeSchema)
 
 
 class AdminSessionItem(CamelModel):

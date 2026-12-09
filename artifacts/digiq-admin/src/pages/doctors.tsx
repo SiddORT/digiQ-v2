@@ -64,6 +64,8 @@ import {
 import type { SpecializationItem } from '@/pages/specializations';
 import type { ClinicRegistrationItem } from '@/pages/clinics';
 
+import { useAdminPermission } from '@/components/app-shell';
+
 export type DoctorStatus = 'active' | 'inactive';
 export type DayOfWeek = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
 
@@ -213,6 +215,12 @@ async function patchDoctorStatus(
   );
 }
 
+function readCsrfCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)digiq_csrf_token=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 async function inviteAdminDoctor(id: string): Promise<{
   doctor: AdminDoctorItem;
   portalLinkStatus: PortalLinkStatus;
@@ -266,6 +274,10 @@ function formatDaysSummary(days: DayOfWeek[]): string {
 export default function DoctorsPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { can } = useAdminPermission();
+  const canAddDoctor = can('doctors', 'add');
+  const canEditDoctor = can('doctors', 'edit');
+  const canChangeDoctorStatus = can('doctors', 'status');
 
   const [statusFilter, setStatusFilter] = useState<'all' | DoctorStatus>('all');
   const [specializationFilter, setSpecializationFilter] = useState<string>('all');
@@ -539,15 +551,17 @@ export default function DoctorsPage() {
               <RotateCw className={`mr-1.5 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
               Refresh
             </Button>
-            <Button
-              type="button"
-              onClick={openCreateModal}
-              className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
-              data-testid="button-add-doctor"
-            >
-              <Plus className="mr-1.5 h-4 w-4" />
-              Add Doctor
-            </Button>
+            {canAddDoctor && (
+              <Button
+                type="button"
+                onClick={openCreateModal}
+                className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
+                data-testid="button-add-doctor"
+              >
+                <Plus className="mr-1.5 h-4 w-4" />
+                Add Doctor
+              </Button>
+            )}
           </>
         }
       />
@@ -830,7 +844,7 @@ export default function DoctorsPage() {
 
                       <td className="whitespace-nowrap px-4 py-3.5 text-right">
                         <div className="inline-flex items-center gap-1.5">
-                          {doc.portalLinkStatus !== 'accepted' && (
+                          {canEditDoctor && doc.portalLinkStatus !== 'accepted' && (
                             <Button
                               type="button"
                               size="sm"
@@ -850,47 +864,51 @@ export default function DoctorsPage() {
                                 : 'Invite'}
                             </Button>
                           )}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => openEditModal(doc)}
-                            className="h-8 rounded-lg px-2.5 text-xs"
-                            data-testid={`button-edit-doctor-${doc.id}`}
-                          >
-                            <Pencil className="mr-1 h-3.5 w-3.5" />
-                            Edit
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={toggleStatusMutation.isPending}
-                            onClick={() =>
-                              toggleStatusMutation.mutate({
-                                id: doc.id,
-                                nextStatus: doc.status === 'active' ? 'inactive' : 'active',
-                              })
-                            }
-                            className={`h-8 rounded-lg px-2.5 text-xs ${
-                              doc.status === 'active'
-                                ? 'text-amber-700 hover:bg-amber-50 hover:text-amber-800'
-                                : 'text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800'
-                            }`}
-                            data-testid={`button-toggle-doctor-${doc.id}`}
-                          >
-                            {doc.status === 'active' ? (
-                              <>
-                                <PauseCircle className="mr-1 h-3.5 w-3.5" />
-                                Deactivate
-                              </>
-                            ) : (
-                              <>
-                                <PlayCircle className="mr-1 h-3.5 w-3.5" />
-                                Activate
-                              </>
-                            )}
-                          </Button>
+                          {canEditDoctor && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openEditModal(doc)}
+                              className="h-8 rounded-lg px-2.5 text-xs"
+                              data-testid={`button-edit-doctor-${doc.id}`}
+                            >
+                              <Pencil className="mr-1 h-3.5 w-3.5" />
+                              Edit
+                            </Button>
+                          )}
+                          {canChangeDoctorStatus && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={toggleStatusMutation.isPending}
+                              onClick={() =>
+                                toggleStatusMutation.mutate({
+                                  id: doc.id,
+                                  nextStatus: doc.status === 'active' ? 'inactive' : 'active',
+                                })
+                              }
+                              className={`h-8 rounded-lg px-2.5 text-xs ${
+                                doc.status === 'active'
+                                  ? 'text-amber-700 hover:bg-amber-50 hover:text-amber-800'
+                                  : 'text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800'
+                              }`}
+                              data-testid={`button-toggle-doctor-${doc.id}`}
+                            >
+                              {doc.status === 'active' ? (
+                                <>
+                                  <PauseCircle className="mr-1 h-3.5 w-3.5" />
+                                  Deactivate
+                                </>
+                              ) : (
+                                <>
+                                  <PlayCircle className="mr-1 h-3.5 w-3.5" />
+                                  Activate
+                                </>
+                              )}
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>

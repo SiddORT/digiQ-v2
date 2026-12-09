@@ -1,15 +1,17 @@
 from datetime import timezone
-from fastapi import APIRouter, Depends, Request, Response
+from urllib.parse import urlparse
+
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
-from app.models import AdminUser
+from app.dependencies import AuthContext, require_admin, require_permission
 from app.schemas import (
     ActionMessageResponse,
+    AdminClinicScopeSchema,
     AuthResponse,
     ChangePasswordInput,
     CurrentAdminResponse,
@@ -17,16 +19,64 @@ from app.schemas import (
     LoginInput,
 )
 from app.security import extract_client_metadata, is_secure_request
-from app.services.audit_service import record_audit_log
 from app.services.auth_service import (
     AuthError,
     authenticate_superadmin,
     change_password,
+    complete_admin_invite_password,
+    complete_admin_password_reset,
+    request_admin_password_reset_email,
     serialize_admin_user,
+    validate_admin_email_token,
 )
+from app.services.rbac_service import resolve_role_clinic_scope
 from app.services.session_service import revoke_all_sessions, revoke_session
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+class AdminTokenPasswordInput(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+    password: str = Field(..., min_length=1, max_length=256)
+    confirmPassword: str = Field(..., min_length=1, max_length=256)
+
+
+def _normalize_origin(raw: str) -> str | None:
+    parsed = urlparse((raw or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    if parsed.path not in ("", "/") or parsed.params or parsed.query or parsed.fragment:
+        return None
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+
+
+def build_admin_frontend_url(request: Request, path: str) -> str:
+    allowed = {
+        norm
+        for o in settings.allowed_origins
+        if (norm := _normalize_origin(o)) is not None
+    }
+    candidates: list[str] = []
+    origin_hdr = (request.headers.get("origin") or "").strip()
+    if origin_hdr:
+        candidates.append(origin_hdr)
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip().lower()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if proto in ("http", "https") and host:
+        candidates.append(f"{proto}://{host}")
+
+    clean_path = path if path.startswith("/") else f"/{path}"
+    for candidate in candidates:
+        norm = _normalize_origin(candidate)
+        if norm and norm in allowed:
+            return f"{norm}{clean_path}"
+
+    for o in settings.allowed_origins:
+        norm = _normalize_origin(o)
+        if norm and norm.startswith("https://"):
+            return f"{norm}{clean_path}"
+
+    return f"https://app.digi-q.in{clean_path}"
 
 
 def _set_auth_cookies(
@@ -81,6 +131,19 @@ def _clear_auth_cookies(response: Response, request: Request) -> None:
     )
 
 
+def _auth_error_json(exc: AuthError) -> JSONResponse:
+    body = {
+        "error": exc.message,
+        "code": exc.code,
+        "lockedUntil": exc.locked_until,
+        "retryAfterSeconds": exc.retry_after_seconds,
+    }
+    headers = {}
+    if exc.retry_after_seconds:
+        headers["Retry-After"] = str(exc.retry_after_seconds)
+    return JSONResponse(status_code=exc.status_code, content=body, headers=headers)
+
+
 @router.post("/login", response_model=AuthResponse)
 def login_admin(
     payload: LoginInput,
@@ -98,16 +161,7 @@ def login_admin(
             metadata=metadata,
         )
     except AuthError as exc:
-        body = {
-            "error": exc.message,
-            "code": exc.code,
-            "lockedUntil": exc.locked_until,
-            "retryAfterSeconds": exc.retry_after_seconds,
-        }
-        headers = {}
-        if exc.retry_after_seconds:
-            headers["Retry-After"] = str(exc.retry_after_seconds)
-        return JSONResponse(status_code=exc.status_code, content=body, headers=headers)
+        return _auth_error_json(exc)
 
     _set_auth_cookies(
         response,
@@ -126,15 +180,26 @@ def login_admin(
 
 
 @router.get("/me", response_model=CurrentAdminResponse)
-def get_current_admin(ctx: AuthContext = Depends(require_superadmin)) -> CurrentAdminResponse:
+def get_current_admin(
+    ctx: AuthContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> CurrentAdminResponse:
     expires_at = ctx.session.expires_at
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
+    scope_dict = (
+        resolve_role_clinic_scope(db, ctx.user.role)
+        if ctx.user.role
+        else {"scopeType": "all", "values": [], "clinicIds": []}
+    )
     return CurrentAdminResponse(
         user=serialize_admin_user(ctx.user),
         currentSessionId=str(ctx.session.id),
         csrfToken=ctx.session.csrf_token,
         sessionExpiresAt=expires_at.isoformat(),
+        isSuperAdmin=ctx.is_superadmin,
+        permissions=ctx.permissions,
+        clinicScope=AdminClinicScopeSchema(**scope_dict),
     )
 
 
@@ -142,7 +207,7 @@ def get_current_admin(ctx: AuthContext = Depends(require_superadmin)) -> Current
 def logout_current_device(
     request: Request,
     response: Response,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ActionMessageResponse:
     revoke_session(
@@ -164,7 +229,7 @@ def logout_current_device(
 def logout_all_devices(
     request: Request,
     response: Response,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ActionMessageResponse:
     revoked_count = revoke_all_sessions(db, user_id=ctx.user.id, metadata=ctx.metadata)
@@ -180,40 +245,82 @@ def request_password_reset(
     payload: ForgotPasswordInput,
     request: Request,
     db: Session = Depends(get_db),
-) -> ActionMessageResponse:
+) -> ActionMessageResponse | JSONResponse:
     metadata = extract_client_metadata(request)
-    normalized_email = str(payload.email).strip().lower()
-    user = db.scalar(select(AdminUser).where(func.lower(AdminUser.email) == normalized_email))
-
-    # Never reveal whether an email exists; log securely when an admin account matches
-    record_audit_log(
-        db,
-        action="PASSWORD_RESET_REQUESTED",
-        status="warning" if user else "failure",
-        admin_user_id=user.id if user else None,
-        description=(
-            f"Password reset requested for Super Admin account {user.email}. "
-            "Super Admin credentials must be rotated via secure backend CLI provisioning."
-            if user
-            else f"Password reset requested for unrecognized email {normalized_email}."
-        ),
-        ip_address=metadata.ip_address,
-        user_agent=metadata.user_agent,
-    )
-    db.commit()
-
-    return ActionMessageResponse(
-        message=(
-            "If an authorized Super Admin account matches that email, the security event has been "
-            "logged. Complete password rotation using the backend provisioning CLI."
+    reset_url_base = build_admin_frontend_url(request, "/admin/reset-password")
+    try:
+        res = request_admin_password_reset_email(
+            db,
+            email=str(payload.email),
+            reset_url_base=reset_url_base,
+            metadata=metadata,
         )
+    except AuthError as exc:
+        return _auth_error_json(exc)
+    return ActionMessageResponse(message=res["message"])
+
+
+@router.get("/token/validate")
+def validate_email_token(
+    token: str = Query(..., min_length=1, max_length=256),
+    purpose: str | None = Query(default=None, pattern="^(invite|password_reset)$"),
+    db: Session = Depends(get_db),
+):
+    try:
+        return validate_admin_email_token(db, raw_token=token, expected_purpose=purpose)
+    except AuthError as exc:
+        return _auth_error_json(exc)
+
+
+@router.post("/set-password", response_model=ActionMessageResponse)
+def set_invited_admin_password(
+    payload: AdminTokenPasswordInput,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> ActionMessageResponse | JSONResponse:
+    metadata = extract_client_metadata(request)
+    try:
+        res = complete_admin_invite_password(
+            db,
+            raw_token=payload.token,
+            password=payload.password,
+            confirm_password=payload.confirmPassword,
+            metadata=metadata,
+        )
+    except AuthError as exc:
+        return _auth_error_json(exc)
+    return ActionMessageResponse(message=res["message"])
+
+
+@router.post("/reset-password", response_model=ActionMessageResponse)
+def reset_admin_password(
+    payload: AdminTokenPasswordInput,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> ActionMessageResponse | JSONResponse:
+    metadata = extract_client_metadata(request)
+    try:
+        res = complete_admin_password_reset(
+            db,
+            raw_token=payload.token,
+            password=payload.password,
+            confirm_password=payload.confirmPassword,
+            metadata=metadata,
+        )
+    except AuthError as exc:
+        return _auth_error_json(exc)
+    _clear_auth_cookies(response, request)
+    return ActionMessageResponse(
+        message=res["message"],
+        revokedCount=res.get("revokedCount"),
     )
 
 
 @router.post("/change-password", response_model=ActionMessageResponse)
 def change_admin_password(
     payload: ChangePasswordInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("settings", "edit")),
     db: Session = Depends(get_db),
 ) -> ActionMessageResponse | JSONResponse:
     try:

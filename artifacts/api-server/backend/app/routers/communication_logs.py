@@ -6,7 +6,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
+from app.dependencies import AuthContext, require_permission
 from app.models import CommunicationLog
 
 router = APIRouter(prefix="/communication-logs", tags=["communication-logs"])
@@ -66,7 +66,7 @@ def list_communication_logs(
     dateTo: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=25, ge=1, le=100),
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("communication_logs", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
     dt_from = _parse_iso_dt(dateFrom, "dateFrom")

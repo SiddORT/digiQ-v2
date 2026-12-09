@@ -44,9 +44,13 @@ import SupportTicketsPage from '@/pages/support-tickets';
 
 import PlansPage from '@/pages/plans';
 
+import { AdminResetPasswordPage, AdminSetPasswordPage } from '@/pages/admin-password-token';
+
 const PUBLIC_PATHS = new Set([
   '/',
   '/admin',
+  '/admin/set-password',
+  '/admin/reset-password',
   '/login',
   '/patient-login',
   '/my-tokens',
@@ -100,6 +104,8 @@ function Router() {
       <Switch>
         <Route path="/" component={PortalHomePage} />
         <Route path="/admin" component={LoginPage} />
+        <Route path="/admin/set-password" component={AdminSetPasswordPage} />
+        <Route path="/admin/reset-password" component={AdminResetPasswordPage} />
         <Route path="/login">{() => <Redirect to="/admin" />}</Route>
         <Route path="/patient-login" component={PatientLoginPage} />
         <Route path="/my-tokens/:section" component={PatientTokensPage} />
@@ -129,7 +135,8 @@ function Router() {
               <Route path="/specializations" component={SpecializationsPage} />
               <Route path="/sessions" component={SessionsPage} />
               <Route path="/audit-logs" component={AuditLogsPage} />
-              <Route path="/admin-users" component={AdminUsersPage} />
+              <Route path="/admin-users">{() => <AdminUsersPage />}</Route>
+              <Route path="/role-master">{() => <AdminUsersPage defaultTab="roles" />}</Route>
               <Route path="/settings" component={SettingsPage} />
               <Route path="/communication-settings" component={CommunicationSettingsPage} />
               <Route path="/email-templates" component={EmailTemplatesPage} />

@@ -23,6 +23,8 @@ import {
 } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
+import { useAdminPermission } from '@/components/app-shell';
+
 export interface EmailTemplateItem {
   id: string;
   channel: 'email' | 'sms';
@@ -229,6 +231,9 @@ function EmailTemplateEditorView({
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { can } = useAdminPermission();
+  const canEditEmailTpl = can('email_templates', 'edit');
+  const canStatusEmailTpl = can('email_templates', 'status');
   const [editorMode, setEditorMode] = useState<'textual' | 'html'>('textual');
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [form, setForm] = useState({
@@ -487,32 +492,36 @@ function EmailTemplateEditorView({
                   Logged to audit trail on save.
                 </span>
                 <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() =>
-                      onOpenTest({
-                        id: template.id,
-                        name: form.name || template.name,
-                        subject: form.subject,
-                        body: form.htmlBody,
-                      })
-                    }
-                    className="rounded-xl"
-                    data-testid="button-test-email-inline"
-                  >
-                    <Send className="mr-1.5 h-4 w-4" />
-                    Send Test
-                  </Button>
-                  <Button
-                    type="submit"
-                    disabled={saveMutation.isPending}
-                    className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
-                    data-testid="button-save-email-template"
-                  >
-                    <Save className="mr-1.5 h-4 w-4" />
-                    {saveMutation.isPending ? 'Saving…' : 'Save Template'}
-                  </Button>
+                  {canEditEmailTpl && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() =>
+                        onOpenTest({
+                          id: template.id,
+                          name: form.name || template.name,
+                          subject: form.subject,
+                          body: form.htmlBody,
+                        })
+                      }
+                      className="rounded-xl"
+                      data-testid="button-test-email-inline"
+                    >
+                      <Send className="mr-1.5 h-4 w-4" />
+                      Send Test
+                    </Button>
+                  )}
+                  {(canEditEmailTpl || canStatusEmailTpl) && (
+                    <Button
+                      type="submit"
+                      disabled={saveMutation.isPending}
+                      className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
+                      data-testid="button-save-email-template"
+                    >
+                      <Save className="mr-1.5 h-4 w-4" />
+                      {saveMutation.isPending ? 'Saving…' : 'Save Template'}
+                    </Button>
+                  )}
                 </div>
               </div>
             </form>

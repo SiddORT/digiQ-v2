@@ -12,6 +12,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { PageHeader, Panel, StatCard } from '@/components/kit';
+import { useAdminPermission } from '@/components/app-shell';
 import {
   SupportEmptySelection,
   SupportTicketThread,
@@ -46,6 +47,9 @@ const EMPTY_SUMMARY: AdminTicketSummaryCounts = {
 };
 
 export default function SupportTicketsPage() {
+  const { can } = useAdminPermission();
+  const canReplyTickets = can('support_tickets', 'edit');
+  const canResolveTickets = can('support_tickets', 'status');
   const [meta, setMeta] = useState<AdminSupportMetaResponse | null>(null);
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [summary, setSummary] = useState<AdminTicketSummaryCounts>(EMPTY_SUMMARY);
@@ -396,6 +400,8 @@ export default function SupportTicketsPage() {
               onResolve={handleResolve}
               sendingReply={sendingReply}
               resolving={resolving}
+              canReply={canReplyTickets}
+              canResolve={canResolveTickets}
             />
           ) : (
             <SupportEmptySelection label="Select a patient or clinic system ticket to read the full thread, reply, or mark it resolved." />

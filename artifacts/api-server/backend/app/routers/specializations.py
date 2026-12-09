@@ -8,7 +8,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
+from app.dependencies import AuthContext, require_any_permission, require_permission
 from app.models import ClinicDoctor, DoctorSpecialization, utcnow
 from app.services.audit_service import record_audit_log
 
@@ -80,7 +80,7 @@ def list_specializations(
     search: str | None = Query(default=None, max_length=120),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=50, ge=1, le=200),
-    _ctx: AuthContext = Depends(require_superadmin),
+    _ctx: AuthContext = Depends(require_any_permission(("specializations", "view"), ("doctors", "view"))),
     db: Session = Depends(get_db),
 ) -> dict:
     query = db.query(DoctorSpecialization)
@@ -136,7 +136,7 @@ def list_specializations(
 @router.post("", status_code=201)
 def create_specialization(
     payload: SpecializationInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("specializations", "add")),
     db: Session = Depends(get_db),
 ) -> dict:
     name = payload.name.strip()
@@ -189,7 +189,7 @@ def create_specialization(
 def update_specialization(
     specialization_id: str,
     payload: SpecializationInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("specializations", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
     parsed_id = _parse_uuid(specialization_id)
@@ -262,7 +262,7 @@ def update_specialization(
 def update_specialization_status(
     specialization_id: str,
     payload: SpecializationStatusPayload,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("specializations", "status")),
     db: Session = Depends(get_db),
 ) -> dict:
     parsed_id = _parse_uuid(specialization_id)

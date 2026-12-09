@@ -20,6 +20,8 @@ import {
   triggerUnauthorized,
 } from '@/lib/auth';
 
+import { useAdminPermission } from '@/components/app-shell';
+
 export interface SmsTemplateItem {
   id: string;
   channel: 'email' | 'sms';
@@ -128,6 +130,9 @@ function SmsPhonePreview({ body, dltTemplateId }: { body: string; dltTemplateId:
 export default function SmsTemplatesPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const { can } = useAdminPermission();
+  const canEditSmsTpl = can('sms_templates', 'edit');
+  const canStatusSmsTpl = can('sms_templates', 'status');
 
   const { data: templates = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: QUERY_KEY,
@@ -348,35 +353,39 @@ export default function SmsTemplatesPage() {
                     Saved to PostgreSQL and logged to the audit trail.
                   </span>
                   <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() =>
-                        setTestTarget({
-                          id: editing.id,
-                          name: form.name,
-                          body: form.body,
-                          dltTemplateId: form.dltTemplateId,
-                        })
-                      }
-                      className="rounded-xl"
-                      data-testid="button-test-sms-inline"
-                    >
-                      <Send className="mr-1.5 h-4 w-4" />
-                      Send Test
-                    </Button>
+                    {canEditSmsTpl && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() =>
+                          setTestTarget({
+                            id: editing.id,
+                            name: form.name,
+                            body: form.body,
+                            dltTemplateId: form.dltTemplateId,
+                          })
+                        }
+                        className="rounded-xl"
+                        data-testid="button-test-sms-inline"
+                      >
+                        <Send className="mr-1.5 h-4 w-4" />
+                        Send Test
+                      </Button>
+                    )}
                     <Button type="button" variant="outline" onClick={() => setEditing(null)} className="rounded-xl">
                       Cancel
                     </Button>
-                    <Button
-                      type="submit"
-                      disabled={saveMutation.isPending}
-                      className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
-                      data-testid="button-save-sms-template"
-                    >
-                      <Save className="mr-1.5 h-4 w-4" />
-                      {saveMutation.isPending ? 'Saving…' : 'Save Template'}
-                    </Button>
+                    {(canEditSmsTpl || canStatusSmsTpl) && (
+                      <Button
+                        type="submit"
+                        disabled={saveMutation.isPending}
+                        className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
+                        data-testid="button-save-sms-template"
+                      >
+                        <Save className="mr-1.5 h-4 w-4" />
+                        {saveMutation.isPending ? 'Saving…' : 'Save Template'}
+                      </Button>
+                    )}
                   </div>
                 </div>
               </form>

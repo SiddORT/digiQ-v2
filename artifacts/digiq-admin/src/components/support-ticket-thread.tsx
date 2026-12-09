@@ -67,6 +67,8 @@ interface SupportTicketThreadProps {
   onResolve: () => Promise<void>;
   sendingReply?: boolean;
   resolving?: boolean;
+  canReply?: boolean;
+  canResolve?: boolean;
 }
 
 export function SupportTicketThread({
@@ -76,6 +78,8 @@ export function SupportTicketThread({
   onResolve,
   sendingReply = false,
   resolving = false,
+  canReply = true,
+  canResolve = true,
 }: SupportTicketThreadProps) {
   const [replyText, setReplyText] = useState('');
   const [replyError, setReplyError] = useState<string | null>(null);
@@ -156,7 +160,7 @@ export function SupportTicketThread({
             </div>
           </div>
 
-          {!isResolved && (
+          {!isResolved && canResolve && (
             <Button
               type="button"
               size="sm"
@@ -284,7 +288,7 @@ export function SupportTicketThread({
       </div>
 
       {/* Reply Composer */}
-      {!isResolved && (
+      {!isResolved && canReply && (
         <form
           onSubmit={handleSubmit}
           className="border-t border-[#E6ECF7] bg-[#F8FAFE] px-5 py-3.5"

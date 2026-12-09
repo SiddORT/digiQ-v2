@@ -6,9 +6,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
+from app.dependencies import AuthContext, require_permission
 from app.routers.clinic_portal import ClinicAuthContext, require_clinic_session
 from app.routers.patient_booking import PatientAuthContext, require_patient_session
+from app.services.rbac_service import get_scoped_clinic_ids
 from app.services.support_ticket_service import (
     SupportTicketError,
     create_clinic_system_ticket,
@@ -301,7 +302,7 @@ def clinic_resolve_ticket(
 
 @router.get("/admin/support/meta")
 def admin_support_meta(
-    _ctx: AuthContext = Depends(require_superadmin),
+    _ctx: AuthContext = Depends(require_permission("support_tickets", "view")),
 ) -> dict:
     catalog = get_category_catalog()
     return {
@@ -320,9 +321,10 @@ def admin_list_tickets(
     search: str | None = Query(default=None, max_length=120),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=20, ge=1, le=100),
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("support_tickets", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
+    scoped_ids = get_scoped_clinic_ids(db, ctx.user)
     return list_admin_system_tickets(
         db,
         source=source,
@@ -331,17 +333,21 @@ def admin_list_tickets(
         search=search,
         page=page,
         page_size=pageSize,
+        scoped_clinic_ids=scoped_ids,
     )
 
 
 @router.get("/admin/support/tickets/{ticket_id}")
 def admin_get_ticket(
     ticket_id: str,
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("support_tickets", "view")),
     db: Session = Depends(get_db),
 ):
     try:
-        ticket = get_admin_ticket_detail(db, ticket_id_raw=ticket_id)
+        scoped_ids = get_scoped_clinic_ids(db, ctx.user)
+        ticket = get_admin_ticket_detail(
+            db, ticket_id_raw=ticket_id, scoped_clinic_ids=scoped_ids
+        )
         return {"ticket": ticket}
     except SupportTicketError as exc:
         return _error_response(exc)
@@ -351,15 +357,17 @@ def admin_get_ticket(
 def admin_reply_ticket(
     ticket_id: str,
     payload: TicketReplyInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("support_tickets", "edit")),
     db: Session = Depends(get_db),
 ):
     try:
+        scoped_ids = get_scoped_clinic_ids(db, ctx.user)
         ticket = reply_admin_ticket(
             db,
             admin_user=ctx.user,
             ticket_id_raw=ticket_id,
             message=payload.message,
+            scoped_clinic_ids=scoped_ids,
         )
         return {"ticket": ticket, "message": "Reply posted."}
     except SupportTicketError as exc:
@@ -369,14 +377,16 @@ def admin_reply_ticket(
 @router.post("/admin/support/tickets/{ticket_id}/resolve")
 def admin_resolve_ticket(
     ticket_id: str,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("support_tickets", "status")),
     db: Session = Depends(get_db),
 ):
     try:
+        scoped_ids = get_scoped_clinic_ids(db, ctx.user)
         ticket = resolve_admin_ticket(
             db,
             admin_user=ctx.user,
             ticket_id_raw=ticket_id,
+            scoped_clinic_ids=scoped_ids,
         )
         return {"ticket": ticket, "message": "Ticket marked as resolved."}
     except SupportTicketError as exc:

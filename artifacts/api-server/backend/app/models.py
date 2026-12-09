@@ -26,21 +26,99 @@ def utcnow() -> datetime:
 
 class AdminRole(Base):
     __tablename__ = "admin_roles"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'inactive')", name="ck_admin_roles_status"),
+        CheckConstraint(
+            "clinic_scope_type IN ('all', 'pincode', 'city', 'custom')",
+            name="ck_admin_roles_clinic_scope_type",
+        ),
+    )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     role_name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="active", server_default="active")
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    clinic_scope_type: Mapped[str] = mapped_column(String(32), nullable=False, default="all", server_default="all")
+    clinic_scope_values_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    users: Mapped[list["AdminUser"]] = relationship("AdminUser", back_populates="role")
+    permissions: Mapped[list["AdminRolePermission"]] = relationship(
+        "AdminRolePermission", back_populates="role", cascade="all, delete-orphan"
+    )
+    scoped_clinics: Mapped[list["AdminRoleClinic"]] = relationship(
+        "AdminRoleClinic", back_populates="role", cascade="all, delete-orphan"
+    )
+
+
+class AdminRolePermission(Base):
+    __tablename__ = "admin_role_permissions"
+    __table_args__ = (
+        UniqueConstraint("role_id", "module_key", name="uq_admin_role_permissions_role_module"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    role_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("admin_roles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    module_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    can_view: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    can_add: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    can_edit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    can_status: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    can_download: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    role: Mapped["AdminRole"] = relationship("AdminRole", back_populates="permissions")
+
+
+class AdminRoleClinic(Base):
+    __tablename__ = "admin_role_clinics"
+    __table_args__ = (
+        UniqueConstraint("role_id", "clinic_id", name="uq_admin_role_clinics_role_clinic"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    role_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("admin_roles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
     )
 
-    users: Mapped[list["AdminUser"]] = relationship("AdminUser", back_populates="role")
+    role: Mapped["AdminRole"] = relationship("AdminRole", back_populates="scoped_clinics")
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
 
 
 class AdminUser(Base):
     __tablename__ = "admin_users"
     __table_args__ = (
-        CheckConstraint("status IN ('active', 'inactive', 'suspended')", name="ck_admin_users_status"),
+        CheckConstraint(
+            "status IN ('active', 'inactive', 'suspended', 'invited')",
+            name="ck_admin_users_status",
+        ),
         Index(
             "uq_admin_users_single_superadmin",
             "role_id",
@@ -52,11 +130,15 @@ class AdminUser(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
-    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     role_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("admin_roles.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active", server_default="active")
+    invited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    invited_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True
+    )
     failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -75,11 +157,47 @@ class AdminUser(Base):
     sessions: Mapped[list["AdminSession"]] = relationship(
         "AdminSession", back_populates="admin_user", cascade="all, delete-orphan"
     )
+    email_tokens: Mapped[list["AdminEmailToken"]] = relationship(
+        "AdminEmailToken",
+        back_populates="admin_user",
+        foreign_keys="[AdminEmailToken.admin_user_id]",
+        cascade="all, delete-orphan",
+    )
     login_attempts: Mapped[list["AdminLoginAttempt"]] = relationship(
         "AdminLoginAttempt", back_populates="admin_user"
     )
     audit_logs: Mapped[list["AdminAuditLog"]] = relationship(
         "AdminAuditLog", back_populates="admin_user"
+    )
+
+
+class AdminEmailToken(Base):
+    __tablename__ = "admin_email_tokens"
+    __table_args__ = (
+        CheckConstraint(
+            "purpose IN ('invite', 'password_reset')",
+            name="ck_admin_email_tokens_purpose",
+        ),
+        Index("ix_admin_email_tokens_user_purpose", "admin_user_id", "purpose"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    admin_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("admin_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+
+    admin_user: Mapped["AdminUser"] = relationship(
+        "AdminUser", back_populates="email_tokens", foreign_keys=[admin_user_id]
     )
 
 

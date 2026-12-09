@@ -11,7 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
+from app.dependencies import AuthContext, require_any_permission, require_permission
 from app.models import (
     ClinicBranch,
     ClinicDoctor,
@@ -56,6 +56,7 @@ from app.services.patient_booking_service import (
     format_hhmm_12h,
     today_ist,
 )
+from app.services.rbac_service import get_scoped_clinic_ids, is_clinic_in_scope
 
 router = APIRouter(prefix="/clinics", tags=["clinics"])
 
@@ -112,10 +113,30 @@ def list_clinics(
     search: str | None = Query(default=None, max_length=160),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=25, ge=1, le=100),
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_any_permission(("clinics", "view"), ("doctors", "view"))),
     db: Session = Depends(get_db),
 ) -> dict:
-    query = db.query(ClinicRegistration)
+    scoped_ids = get_scoped_clinic_ids(db, ctx.user)
+    base_query = db.query(ClinicRegistration)
+    if scoped_ids is not None:
+        if not scoped_ids:
+            return {
+                "items": [],
+                "total": 0,
+                "page": page,
+                "pageSize": pageSize,
+                "summary": {
+                    "total": 0,
+                    "active": 0,
+                    "pending": 0,
+                    "suspended": 0,
+                    "individual": 0,
+                    "group": 0,
+                },
+            }
+        base_query = base_query.filter(ClinicRegistration.id.in_(scoped_ids))
+
+    query = base_query
 
     if clinicType != "all":
         query = query.filter(ClinicRegistration.clinic_type == clinicType)
@@ -143,33 +164,33 @@ def list_clinics(
         .all()
     )
 
-    total_all = db.query(func.count(ClinicRegistration.id)).scalar() or 0
+    total_all = base_query.with_entities(func.count(ClinicRegistration.id)).scalar() or 0
     total_active = (
-        db.query(func.count(ClinicRegistration.id))
+        base_query.with_entities(func.count(ClinicRegistration.id))
         .filter(ClinicRegistration.status == "active")
         .scalar()
         or 0
     )
     total_pending = (
-        db.query(func.count(ClinicRegistration.id))
+        base_query.with_entities(func.count(ClinicRegistration.id))
         .filter(ClinicRegistration.status == "pending")
         .scalar()
         or 0
     )
     total_suspended = (
-        db.query(func.count(ClinicRegistration.id))
+        base_query.with_entities(func.count(ClinicRegistration.id))
         .filter(ClinicRegistration.status == "suspended")
         .scalar()
         or 0
     )
     total_individual = (
-        db.query(func.count(ClinicRegistration.id))
+        base_query.with_entities(func.count(ClinicRegistration.id))
         .filter(ClinicRegistration.clinic_type == "individual")
         .scalar()
         or 0
     )
     total_group = (
-        db.query(func.count(ClinicRegistration.id))
+        base_query.with_entities(func.count(ClinicRegistration.id))
         .filter(ClinicRegistration.clinic_type == "group")
         .scalar()
         or 0
@@ -194,10 +215,15 @@ def list_clinics(
 @router.get("/{clinic_id}")
 def get_clinic(
     clinic_id: str,
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
     parsed_id = _parse_clinic_uuid(clinic_id)
+    if not is_clinic_in_scope(db, ctx.user, parsed_id):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "This clinic is outside your assigned clinic scope.", "code": "CLINIC_OUT_OF_SCOPE"},
+        )
     clinic = db.get(ClinicRegistration, parsed_id)
     if clinic is None:
         raise HTTPException(
@@ -211,10 +237,15 @@ def get_clinic(
 def update_clinic_status(
     clinic_id: str,
     payload: ClinicStatusUpdatePayload,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "status")),
     db: Session = Depends(get_db),
 ) -> dict:
     parsed_id = _parse_clinic_uuid(clinic_id)
+    if not is_clinic_in_scope(db, ctx.user, parsed_id):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "This clinic is outside your assigned clinic scope.", "code": "CLINIC_OUT_OF_SCOPE"},
+        )
     clinic = db.get(ClinicRegistration, parsed_id)
     if clinic is None:
         raise HTTPException(
@@ -263,13 +294,25 @@ def update_clinic_status(
     }
 
 
-def _get_clinic_or_404(db: Session, clinic_id: str) -> ClinicRegistration:
+def _get_clinic_or_404(
+    db: Session,
+    clinic_id: str,
+    ctx: AuthContext | None = None,
+) -> ClinicRegistration:
     parsed_id = _parse_clinic_uuid(clinic_id)
     clinic = db.get(ClinicRegistration, parsed_id)
     if clinic is None:
         raise HTTPException(
             status_code=404,
             detail={"error": "Clinic registration not found.", "code": "CLINIC_NOT_FOUND"},
+        )
+    if ctx is not None and not ctx.is_superadmin and not is_clinic_in_scope(db, ctx.user, clinic.id):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "This clinic is outside your assigned clinic scope.",
+                "code": "CLINIC_OUT_OF_SCOPE",
+            },
         )
     return clinic
 
@@ -429,10 +472,10 @@ def _build_csv_response(headers: list[str], rows: list[list[object]], filename: 
 def get_clinic_details(
     request: Request,
     clinic_id: str,
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
 
     branches = list(
         db.scalars(
@@ -600,10 +643,10 @@ def get_clinic_token_history(
     search: str | None = Query(default=None, max_length=160),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=50, ge=1, le=200),
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     all_matching, start_dt, end_dt = _query_clinic_token_history(
         db,
         clinic=clinic,
@@ -650,10 +693,10 @@ def export_clinic_token_history_csv(
     endDate: str | None = Query(default=None, max_length=10),
     status: str | None = Query(default="all", max_length=32),
     search: str | None = Query(default=None, max_length=160),
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "download")),
     db: Session = Depends(get_db),
 ) -> Response:
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     all_matching, start_dt, end_dt = _query_clinic_token_history(
         db,
         clinic=clinic,
@@ -882,10 +925,10 @@ def list_clinic_patients(
     search: str | None = Query(default=None, max_length=160),
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=25, ge=1, le=100),
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     items = _query_clinic_patients(
         db,
         clinic=clinic,
@@ -907,10 +950,10 @@ def export_clinic_patients_csv(
     clinic_id: str,
     branchId: str | None = Query(default=None, max_length=64),
     search: str | None = Query(default=None, max_length=160),
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "download")),
     db: Session = Depends(get_db),
 ) -> Response:
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     items = _query_clinic_patients(
         db,
         clinic=clinic,
@@ -972,10 +1015,10 @@ def get_clinic_patient_360(
     clinic_id: str,
     patient_key: str,
     branchId: str | None = Query(default=None, max_length=64),
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     branch_uuid = _parse_optional_uuid(branchId, "branch")
 
     account: PatientAccount | None = None
@@ -1128,10 +1171,10 @@ def admin_get_clinic_slot_queue(
     date: str | None = Query(default=None, max_length=10),
     slotId: str | None = Query(default=None, max_length=64),
     branchId: str | None = Query(default=None, max_length=64),
-    _ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
     db: Session = Depends(get_db),
 ):
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     try:
         return get_clinic_slot_queue(
             db,
@@ -1150,10 +1193,10 @@ def admin_get_clinic_slot_queue(
 def admin_create_manual_token(
     clinic_id: str,
     payload: ManualTokenCreateInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
     db: Session = Depends(get_db),
 ):
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     try:
         token = create_manual_queue_token(
             db,
@@ -1199,10 +1242,10 @@ def admin_token_action(
     clinic_id: str,
     booking_id: str,
     payload: TokenActionInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
     db: Session = Depends(get_db),
 ):
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     try:
         res = update_queue_token_action(
             db,
@@ -1235,10 +1278,10 @@ def admin_token_action(
 def admin_update_queue_session_status(
     clinic_id: str,
     payload: QueueSessionStatusInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
     db: Session = Depends(get_db),
 ):
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     try:
         res = update_queue_session_status(
             db,
@@ -1280,10 +1323,10 @@ def admin_create_doctor_unavailability(
     clinic_id: str,
     doctor_id: str,
     payload: DoctorUnavailabilityInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     res = create_doctor_unavailability_for_clinic(
         request,
         doctor_id,
@@ -1314,10 +1357,10 @@ def admin_delete_doctor_unavailability(
     clinic_id: str,
     doctor_id: str,
     unavailability_id: str,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     res = delete_doctor_unavailability_for_clinic(
         request,
         doctor_id,
@@ -1348,10 +1391,10 @@ def admin_bulk_delete_doctor_unavailabilities(
     clinic_id: str,
     doctor_id: str,
     payload: DoctorUnavailabilityBulkDeleteInput,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
-    clinic = _get_clinic_or_404(db, clinic_id)
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
     res = bulk_delete_doctor_unavailabilities_for_clinic(
         request,
         doctor_id,

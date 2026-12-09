@@ -7,7 +7,7 @@ import {
 } from '@workspace/api-client-react';
 import { Monitor, Smartphone, LogOut, Power, MonitorSmartphone } from 'lucide-react';
 import { PageHeader, Panel, StatusPill, ErrorState, EmptyState, TableSkeleton, th, td } from '@/components/kit';
-import { ConfirmDialog, useSignOut } from '@/components/app-shell';
+import { ConfirmDialog, useAdminPermission, useSignOut } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import { errorMessage, fmtDateTime, fmtRelative } from '@/lib/auth';
 import { useToast } from '@/hooks/use-toast';
@@ -24,6 +24,8 @@ export default function SessionsPage() {
   const { data, isLoading, isError, error, refetch } = useListSessions(params, { query: { queryKey: getListSessionsQueryKey(params) } });
   const revoke = useRevokeSession();
   const signOut = useSignOut();
+  const { can } = useAdminPermission();
+  const canRevokeSession = can('sessions', 'status');
   const [target, setTarget] = useState<AdminSessionItem | null>(null);
   const [confirm, setConfirm] = useState<null | 'current' | 'all'>(null);
 
@@ -96,7 +98,7 @@ export default function SessionsPage() {
                       <td className={`${td} whitespace-nowrap text-[#718096]`}>{s.revokedAt ? `Revoked ${fmtRelative(s.revokedAt)}` : fmtDateTime(s.expiresAt)}</td>
                       <td className={td}><StatusPill tone={s.status} testId={`status-session-${s.id}`}>{s.status}</StatusPill></td>
                       <td className={`${td} text-right`}>
-                        {s.status === 'active' ? (
+                        {s.status === 'active' && canRevokeSession ? (
                           <Button size="sm" variant="outline" className="rounded-lg border-rose-200 text-rose-600 hover:bg-rose-50 hover:text-rose-700" onClick={() => setTarget(s)} data-testid={`button-revoke-${s.id}`}>Logout device</Button>
                         ) : <span className="text-[12px] text-[#A0AEC0]">—</span>}
                       </td>

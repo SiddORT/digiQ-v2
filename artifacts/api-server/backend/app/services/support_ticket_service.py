@@ -1009,6 +1009,16 @@ def resolve_clinic_ticket(
 # Super Admin Support Operations (all system-targeted tickets)
 # ---------------------------------------------------------------------------
 
+def _ticket_in_clinic_scope(ticket: SupportTicket, scoped_clinic_ids: set[uuid.UUID] | None) -> bool:
+    if scoped_clinic_ids is None:
+        return True
+    if ticket.requester_clinic_id is not None and ticket.requester_clinic_id in scoped_clinic_ids:
+        return True
+    if ticket.target_clinic_id is not None and ticket.target_clinic_id in scoped_clinic_ids:
+        return True
+    return False
+
+
 def list_admin_system_tickets(
     db: Session,
     *,
@@ -1018,6 +1028,7 @@ def list_admin_system_tickets(
     search: str | None = None,
     page: int = 1,
     page_size: int = 20,
+    scoped_clinic_ids: set[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
     page = max(1, page)
     page_size = max(1, min(page_size, 100))
@@ -1027,6 +1038,9 @@ def list_admin_system_tickets(
         .where(SupportTicket.target_type == "system")
         .order_by(SupportTicket.updated_at.desc(), SupportTicket.created_at.desc())
     ).all()
+
+    if scoped_clinic_ids is not None:
+        base_rows = [t for t in base_rows if _ticket_in_clinic_scope(t, scoped_clinic_ids)]
 
     summary = {
         "total": len(base_rows),
@@ -1057,7 +1071,12 @@ def list_admin_system_tickets(
     }
 
 
-def _get_admin_system_ticket_or_404(db: Session, *, ticket_id_raw: str) -> SupportTicket:
+def _get_admin_system_ticket_or_404(
+    db: Session,
+    *,
+    ticket_id_raw: str,
+    scoped_clinic_ids: set[uuid.UUID] | None = None,
+) -> SupportTicket:
     ticket_uuid = _parse_uuid(ticket_id_raw, field_name="ticketId")
     ticket = db.scalar(
         _ticket_query_with_relations().where(
@@ -1067,11 +1086,24 @@ def _get_admin_system_ticket_or_404(db: Session, *, ticket_id_raw: str) -> Suppo
     )
     if ticket is None:
         raise SupportTicketError("Support ticket not found.", status_code=404, code="TICKET_NOT_FOUND")
+    if not _ticket_in_clinic_scope(ticket, scoped_clinic_ids):
+        raise SupportTicketError(
+            "This support ticket belongs to a clinic outside your assigned scope.",
+            status_code=403,
+            code="CLINIC_OUT_OF_SCOPE",
+        )
     return ticket
 
 
-def get_admin_ticket_detail(db: Session, *, ticket_id_raw: str) -> dict[str, Any]:
-    ticket = _get_admin_system_ticket_or_404(db, ticket_id_raw=ticket_id_raw)
+def get_admin_ticket_detail(
+    db: Session,
+    *,
+    ticket_id_raw: str,
+    scoped_clinic_ids: set[uuid.UUID] | None = None,
+) -> dict[str, Any]:
+    ticket = _get_admin_system_ticket_or_404(
+        db, ticket_id_raw=ticket_id_raw, scoped_clinic_ids=scoped_clinic_ids
+    )
     return serialize_ticket(ticket, include_replies=True)
 
 
@@ -1081,8 +1113,11 @@ def reply_admin_ticket(
     admin_user: AdminUser,
     ticket_id_raw: str,
     message: str,
+    scoped_clinic_ids: set[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
-    ticket = _get_admin_system_ticket_or_404(db, ticket_id_raw=ticket_id_raw)
+    ticket = _get_admin_system_ticket_or_404(
+        db, ticket_id_raw=ticket_id_raw, scoped_clinic_ids=scoped_clinic_ids
+    )
     if ticket.status == "resolved":
         raise SupportTicketError(
             "This ticket is already resolved and cannot accept new replies.",
@@ -1180,8 +1215,11 @@ def resolve_admin_ticket(
     *,
     admin_user: AdminUser,
     ticket_id_raw: str,
+    scoped_clinic_ids: set[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
-    ticket = _get_admin_system_ticket_or_404(db, ticket_id_raw=ticket_id_raw)
+    ticket = _get_admin_system_ticket_or_404(
+        db, ticket_id_raw=ticket_id_raw, scoped_clinic_ids=scoped_clinic_ids
+    )
     if ticket.status == "resolved":
         return serialize_ticket(ticket, include_replies=True)
 

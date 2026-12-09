@@ -11,7 +11,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import AuthContext, require_superadmin
+from app.dependencies import AuthContext, require_admin, require_permission
 from app.models import CommunicationChannelSetting, CommunicationTemplate
 from app.services.audit_service import record_audit_log
 from app.services.communication_log_service import record_communication_log
@@ -92,13 +92,37 @@ def _serialize(t: CommunicationTemplate) -> dict:
 @router.get("")
 def list_templates(
     channel: Literal["email", "sms"] | None = Query(default=None),
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> dict:
+    can_email = ctx.can("email_templates", "view")
+    can_sms = ctx.can("sms_templates", "view")
+    if channel == "email" and not can_email:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "You do not have permission to view email templates.", "code": "PERMISSION_DENIED"},
+        )
+    if channel == "sms" and not can_sms:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "You do not have permission to view SMS templates.", "code": "PERMISSION_DENIED"},
+        )
+    if channel is None and not (can_email or can_sms):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "You do not have permission to view communication templates.", "code": "PERMISSION_DENIED"},
+        )
     ensure_default_templates(db)
     query = db.query(CommunicationTemplate)
     if channel:
         query = query.filter(CommunicationTemplate.channel == channel)
+    else:
+        allowed_channels = []
+        if can_email:
+            allowed_channels.append("email")
+        if can_sms:
+            allowed_channels.append("sms")
+        query = query.filter(CommunicationTemplate.channel.in_(allowed_channels))
     items = query.order_by(CommunicationTemplate.created_at.asc()).all()
     return {"items": [_serialize(item) for item in items]}
 
@@ -107,7 +131,7 @@ def list_templates(
 def update_template(
     template_id: str,
     payload: UpdateTemplatePayload,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> dict:
     try:
@@ -123,6 +147,30 @@ def update_template(
         raise HTTPException(
             status_code=404,
             detail={"error": "Template not found.", "code": "NOT_FOUND"},
+        )
+
+    module_key = "email_templates" if template.channel == "email" else "sms_templates"
+    status_changed = bool(template.is_active) != bool(payload.isActive)
+    content_changed = (
+        (payload.name.strip() != (template.name or ""))
+        or ((payload.subject or "").strip() != (template.subject or ""))
+        or (payload.body != (template.body or ""))
+        or ((payload.dltTemplateId or "").strip() != (template.dlt_template_id or ""))
+    )
+    if content_changed and not ctx.can(module_key, "edit"):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": f"You do not have permission to edit {module_key.replace('_', ' ')}.", "code": "PERMISSION_DENIED"},
+        )
+    if status_changed and not (ctx.can(module_key, "status") or ctx.can(module_key, "edit")):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": f"You do not have permission to change status for {module_key.replace('_', ' ')}.", "code": "PERMISSION_DENIED"},
+        )
+    if not content_changed and not status_changed and not ctx.can(module_key, "edit"):
+        raise HTTPException(
+            status_code=403,
+            detail={"error": f"You do not have permission to edit {module_key.replace('_', ' ')}.", "code": "PERMISSION_DENIED"},
         )
 
     if template.channel == "email" and not (payload.subject or "").strip():
@@ -167,7 +215,7 @@ class TestEmailPayload(BaseModel):
 def send_test_email(
     template_id: str,
     payload: TestEmailPayload,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("email_templates", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
     try:
@@ -288,7 +336,7 @@ DEFAULT_KIT_SMS_URL = "https://api.keepintouch.life/kitversion01/api/DripMaster/
 def send_test_sms(
     template_id: str,
     payload: TestSmsPayload,
-    ctx: AuthContext = Depends(require_superadmin),
+    ctx: AuthContext = Depends(require_permission("sms_templates", "edit")),
     db: Session = Depends(get_db),
 ) -> dict:
     try:
