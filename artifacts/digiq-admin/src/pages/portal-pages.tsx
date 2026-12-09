@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
 import {
   Activity,
@@ -23,11 +23,12 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Stethoscope,
   Ticket,
   UserRound,
+  X,
 } from 'lucide-react';
-import { DigiQLogo } from '@/components/brand-logo';
 import { PortalSplitLayout } from '@/components/portal-split-layout';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -53,60 +54,9 @@ import {
 } from '@/pages/clinic-reset-password';
 import { patientApi, type PatientAccount, type PublicClinicListItem } from '@/lib/patient-api';
 
-const BG_SRC = `${import.meta.env.BASE_URL}login-bg.jpg`;
 const CLINIC_BG_SRC = `${import.meta.env.BASE_URL}clinic-login-bg.jpg`;
 const PATIENT_BG_SRC = `${import.meta.env.BASE_URL}patient-login-bg.jpg`;
-
-function PortalCardLayout({
-  badge,
-  title,
-  subtitle,
-  children,
-  footer,
-}: {
-  badge: string;
-  title: string;
-  subtitle: string;
-  children: ReactNode;
-  footer?: ReactNode;
-}) {
-  return (
-    <div className="portal-glass-scope portal-glass-canvas-teal relative min-h-[100dvh] w-full overflow-x-hidden">
-      <div className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-lg flex-col items-center justify-center px-4 py-8 sm:px-6">
-        <div className="mb-4 w-full">
-          <Link
-            href="/portals"
-            className="portal-glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-[#172C83] transition-colors hover:bg-white"
-            data-testid="link-back-portals"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            All portals
-          </Link>
-        </div>
-
-        <div className="portal-glass-panel rise w-full rounded-[24px] p-6 sm:p-8">
-          <div className="mb-6 flex flex-col items-center text-center">
-            <DigiQLogo imgClassName="h-20 sm:h-22" />
-            <div className="mt-4 h-px w-full bg-gradient-to-r from-transparent via-[#CFE3FA] to-transparent" />
-            <span className="mt-4 rounded-full border border-[#BFEAEF] bg-[#E8FAFC]/90 px-3 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#0A6C7A]">
-              {badge}
-            </span>
-            <h1 className="mt-2.5 text-xl font-extrabold tracking-tight text-[#172B4D]">{title}</h1>
-            <p className="mt-1 text-[13px] text-[#5F6F86]">{subtitle}</p>
-          </div>
-
-          {children}
-
-          {footer && <div className="mt-6 border-t border-white/75 pt-4 text-center text-[12px] text-[#5F6F86]">{footer}</div>}
-        </div>
-
-        <p className="mt-5 text-center text-[11px] font-medium text-[#64748B]">
-          DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
-        </p>
-      </div>
-    </div>
-  );
-}
+const GUEST_BOOKING_BG_SRC = `${import.meta.env.BASE_URL}guest-booking-bg.jpg`;
 
 export function PatientLoginPage() {
   const [, setLocation] = useLocation();
@@ -1693,48 +1643,106 @@ export function GuestBookingPage() {
   }, [searchQuery]);
 
   return (
-    <PortalCardLayout
+    <PortalSplitLayout
+      orientation="photo-left"
+      theme="teal"
+      imageSrc={GUEST_BOOKING_BG_SRC}
+      imageAlt="Calm sunlit patient lounge for express clinic booking"
+      imageClassName="object-[42%_26%] lg:object-[42%_34%]"
+      backHref="/"
+      backLabel="Back to home"
+      backTestId="link-back-home"
+      cardClassName="max-w-[520px]"
       badge="Express Booking"
-      title="Patient Guest Booking"
-      subtitle="Select a DigiQ clinic to pick your doctor, view live 30-day slot availability, and generate your queue token via mobile OTP."
+      badgeIcon={<CalendarPlus className="h-3 w-3" />}
+      title="Book as Patient"
+      subtitle="Select a DigiQ clinic to choose your doctor, check live 30-day slot availability, and generate your queue token via mobile OTP."
+      mobileHeroBadge={
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/30 bg-[#063647]/55 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md">
+          <span className="live-dot h-2 w-2 rounded-full bg-[#2DD4BF]" />
+          <span>No Account Needed</span>
+        </div>
+      }
+      photoHighlight={
+        <div className="max-w-md space-y-4">
+          <div className="inline-flex items-center gap-3.5 rounded-2xl border border-white/35 bg-white/95 px-4 py-3 text-[#172B4D] shadow-[0_18px_40px_-14px_rgba(6,54,71,0.55)] backdrop-blur-md">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#087DE5] to-[#12BFD0] text-white shadow-xs">
+              <QrCode className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0A7D8C]">
+                <span className="live-dot h-2 w-2 rounded-full bg-[#10B981]" />
+                Express Queue Token
+              </div>
+              <div className="mt-0.5 text-[13.5px] font-bold text-[#172B4D]">
+                Pick Clinic · Choose Doctor · Instant OTP
+              </div>
+              <div className="text-[11.5px] text-[#5F6F86]">
+                Real-time slots across clinics — no signup required
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[22px] font-bold leading-snug tracking-tight text-white drop-shadow-xs">
+            Skip the waiting room. Arrive right on time.
+          </p>
+
+          <div className="flex flex-wrap gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-[#063647]/65 px-3 py-1.5 text-[11.5px] font-semibold text-white/95 backdrop-blur-md">
+              <Clock className="h-3.5 w-3.5 text-[#5EEAD4]" />
+              30-Day Live Slots
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-[#063647]/65 px-3 py-1.5 text-[11.5px] font-semibold text-white/95 backdrop-blur-md">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#5EEAD4]" />
+              Mobile OTP Verified
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-[#063647]/65 px-3 py-1.5 text-[11.5px] font-semibold text-white/95 backdrop-blur-md">
+              <Ticket className="h-3.5 w-3.5 text-[#5EEAD4]" />
+              Instant Token
+            </span>
+          </div>
+        </div>
+      }
       footer={
         signedInPatient ? (
-          <span>
+          <div className="text-center lg:text-left">
             Signed in as <strong className="text-[#172B4D]">{signedInPatient.fullName}</strong> ·{' '}
             <Link href="/my-tokens" className="font-semibold text-[#0A7D8C] hover:text-[#172C83]">
               Open My Appointments
             </Link>
-          </span>
+          </div>
         ) : (
-          <span>
+          <div className="text-center lg:text-left">
             Have a patient account?{' '}
-            <Link href="/patient-login" className="font-semibold text-[#315CEB] hover:text-[#172C83]">
+            <Link href="/patient-login" className="font-semibold text-[#0A7D8C] hover:text-[#172C83]">
               Sign in as Patient
             </Link>
-          </span>
+          </div>
         )
       }
     >
       <div className="space-y-4">
         {signedInPatient && (
           <div
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3.5 py-3 text-left"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#BFEAEF] bg-gradient-to-r from-[#EFFBFC] to-[#F3FAFF] px-4 py-3 text-left shadow-2xs"
             data-testid="guest-booking-signed-in-banner"
           >
             <div className="flex items-start gap-2.5">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0A7D8C]" />
+              <div className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-white text-[#0A7D8C] shadow-xs ring-1 ring-[#CBEFF3]">
+                <ShieldCheck className="h-4 w-4" />
+              </div>
               <div className="text-xs">
                 <div className="font-bold text-[#103948]">
                   Welcome back, {signedInPatient.fullName}
                 </div>
-                <div className="text-[11px] text-[#4E6E78]">
+                <div className="mt-0.5 text-[11px] text-[#4E6E78]">
                   {signedInPatient.phone} · Instant 1-tap booking active
                 </div>
               </div>
             </div>
             <Link
               href="/my-tokens"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-opacity hover:opacity-95"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-3.5 py-2 text-xs font-bold text-white shadow-[0_8px_18px_-10px_rgba(8,125,229,0.7)] transition-opacity hover:opacity-95"
               data-testid="link-guest-booking-my-appointments"
             >
               <Ticket className="h-3.5 w-3.5" />
@@ -1742,20 +1750,50 @@ export function GuestBookingPage() {
             </Link>
           </div>
         )}
+
         <div className="space-y-1.5">
-          <Label htmlFor="guest-clinic-search" className="text-[13px] font-semibold text-[#172B4D]">
-            Find a clinic by name or city
-          </Label>
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="guest-clinic-search" className="text-[13px] font-semibold text-[#172B4D]">
+              Find a clinic by name or city
+            </Label>
+            <span
+              className="inline-flex items-center gap-1 rounded-full border border-[#CBEFF3] bg-[#EFFBFC] px-2.5 py-0.5 text-[11px] font-semibold text-[#0A6C7A]"
+              data-testid="guest-clinic-count"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Searching
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3 w-3" />
+                  {clinics.length} {clinics.length === 1 ? 'clinic' : 'clinics'}
+                </>
+              )}
+            </span>
+          </div>
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B8594]" />
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5B7D8C]" />
             <Input
               id="guest-clinic-search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search clinic name, city, or handle..."
-              className="h-10 rounded-xl border-[#D8E2F2] bg-white pl-10"
+              className="h-11 rounded-xl border-[#CBE4EA] bg-white/95 pl-10 pr-9 shadow-2xs focus-visible:border-[#12BFD0] focus-visible:ring-[#12BFD0]/25"
               data-testid="input-guest-clinic"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear clinic search"
+                className="absolute right-2.5 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full text-[#6B8594] transition-colors hover:bg-[#E8F6F8] hover:text-[#103948]"
+                data-testid="button-clear-clinic-search"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -1766,55 +1804,94 @@ export function GuestBookingPage() {
         )}
 
         {loading ? (
-          <div className="flex items-center justify-center py-8 text-xs text-[#718096]">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#087DE5]" />
-            Loading live clinics...
+          <div className="space-y-2.5 py-1" aria-label="Loading live clinics">
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-[#DCEEF2] bg-white/80 p-3.5"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <div className="h-10 w-10 shrink-0 animate-pulse rounded-xl bg-[#E4F4F7]" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="h-3.5 w-40 animate-pulse rounded-md bg-[#E4F4F7]" />
+                    <div className="h-2.5 w-28 animate-pulse rounded-md bg-[#EEF7F9]" />
+                  </div>
+                </div>
+                <div className="h-8 w-16 shrink-0 animate-pulse rounded-xl bg-[#E4F4F7]" />
+              </div>
+            ))}
           </div>
         ) : clinics.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#D8E2F2] bg-[#F8FAFE] p-6 text-center text-xs text-[#718096]">
-            No active clinics matched your search. You can also scan a clinic or doctor QR code directly.
+          <div className="rounded-2xl border border-dashed border-[#BFE4EC] bg-[#F5FCFD] px-5 py-7 text-center">
+            <div className="mx-auto mb-2.5 grid h-10 w-10 place-items-center rounded-2xl bg-white text-[#0A7D8C] shadow-xs ring-1 ring-[#D3F0F4]">
+              <Search className="h-4 w-4" />
+            </div>
+            <p className="text-[13px] font-bold text-[#172B4D]">No matching clinics found</p>
+            <p className="mt-1 text-xs leading-relaxed text-[#5F6F86]">
+              {searchQuery
+                ? `We couldn't find an active clinic matching "${searchQuery}". Try another name or city.`
+                : 'No active clinics are listed right now. You can also scan a clinic or doctor QR code directly.'}
+            </p>
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-[#BFEAEF] bg-white px-3 py-1.5 text-xs font-semibold text-[#0A7D8C] transition-colors hover:bg-[#EFFBFC]"
+              >
+                <X className="h-3.5 w-3.5" />
+                Clear search
+              </button>
+            )}
           </div>
         ) : (
-          <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1" data-testid="guest-clinic-list">
+          <div className="max-h-[340px] space-y-2.5 overflow-y-auto pr-1" data-testid="guest-clinic-list">
             {clinics.map((clinic) => (
               <Link
                 key={clinic.id}
                 href={`/c/${clinic.slug}`}
-                className="group flex items-center justify-between gap-3 rounded-xl border border-[#DCE6F7] bg-white p-3.5 transition-all hover:border-[#315CEB] hover:bg-[#F4F8FF]"
+                className="group flex items-center justify-between gap-3 rounded-2xl border border-[#D4EBF0] bg-white/95 p-3.5 shadow-2xs transition-all hover:border-[#12BFD0] hover:bg-[#F3FCFD] hover:shadow-[0_10px_24px_-16px_rgba(8,125,229,0.45)]"
                 data-testid={`guest-clinic-item-${clinic.slug}`}
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <Building2 className="h-4 w-4 shrink-0 text-[#172C83]" />
-                    <span className="truncate text-sm font-bold text-[#172B4D] group-hover:text-[#315CEB]">
-                      {clinic.clinicName}
-                    </span>
-                    {clinic.clinicType === 'group' && (
-                      <span className="rounded-full bg-[#EAF3FF] px-2 py-0.5 text-[10px] font-bold text-[#172C83]">
-                        {clinic.activeBranchCount} branches
-                      </span>
-                    )}
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#E6F8FA] to-[#EAF3FF] text-[#0A6C7A] ring-1 ring-[#D1EEF3] transition-colors group-hover:from-[#087DE5] group-hover:to-[#12BFD0] group-hover:text-white group-hover:ring-transparent">
+                    <Building2 className="h-4.5 w-4.5" />
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#5F6F86]">
-                    {clinic.city && (
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="h-3 w-3" />
-                        {clinic.city}
-                        {clinic.state ? `, ${clinic.state}` : ''}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-[14px] font-bold text-[#172B4D] group-hover:text-[#087DE5]">
+                        {clinic.clinicName}
                       </span>
-                    )}
-                    <span>· {clinic.activeDoctorCount} active doctors</span>
+                      {clinic.clinicType === 'group' && (
+                        <span className="rounded-full border border-[#CBEFF3] bg-[#E8FAFC] px-2 py-0.5 text-[10px] font-bold text-[#0A6C7A]">
+                          {clinic.activeBranchCount} branches
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px] text-[#5F6F86]">
+                      {clinic.city && (
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3 w-3 text-[#0A7D8C]" />
+                          {clinic.city}
+                          {clinic.state ? `, ${clinic.state}` : ''}
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1">
+                        <Stethoscope className="h-3 w-3 text-[#087DE5]" />
+                        {clinic.activeDoctorCount}{' '}
+                        {clinic.activeDoctorCount === 1 ? 'active doctor' : 'active doctors'}
+                      </span>
+                    </div>
                   </div>
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#EAF3FF] px-2.5 py-1 text-xs font-bold text-[#172C83] group-hover:bg-[#315CEB] group-hover:text-white">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#E8FAFC] px-3 py-1.5 text-xs font-bold text-[#0A6C7A] ring-1 ring-[#CBEFF3] transition-all group-hover:bg-gradient-to-r group-hover:from-[#087DE5] group-hover:to-[#12BFD0] group-hover:text-white group-hover:ring-transparent">
                   Book
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                 </span>
               </Link>
             ))}
           </div>
         )}
       </div>
-    </PortalCardLayout>
+    </PortalSplitLayout>
   );
 }

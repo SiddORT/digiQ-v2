@@ -19,6 +19,10 @@ interface PortalSplitLayoutProps {
   subtitle: string;
   photoHighlight?: ReactNode;
   mobileHeroBadge?: ReactNode;
+  backHref?: string;
+  backLabel?: string;
+  backTestId?: string;
+  cardClassName?: string;
   children: ReactNode;
   footer?: ReactNode;
 }
@@ -35,6 +39,10 @@ export function PortalSplitLayout({
   subtitle,
   photoHighlight,
   mobileHeroBadge,
+  backHref = '/portals',
+  backLabel = 'All portals',
+  backTestId = 'link-back-portals',
+  cardClassName,
   children,
   footer,
 }: PortalSplitLayoutProps) {
@@ -44,15 +52,15 @@ export function PortalSplitLayout({
   return (
     <div
       className={cn(
-        'portal-glass-scope relative flex min-h-[100dvh] w-full flex-col overflow-x-hidden lg:grid lg:grid-cols-2',
+        'portal-glass-scope relative flex min-h-[100dvh] w-full flex-col overflow-x-clip lg:grid lg:grid-cols-2',
         isRoyal ? 'portal-glass-canvas' : 'portal-glass-canvas-teal',
       )}
     >
-      {/* Back to all portals — single accessible link positioned cleanly across mobile hero and desktop split */}
+      {/* Back navigation pill — single accessible link positioned cleanly across mobile hero and desktop split */}
       <div className="absolute left-4 top-4 z-30 sm:left-6 sm:top-6 lg:left-8 lg:top-7">
         <Link
-          href="/portals"
-          data-testid="link-back-portals"
+          href={backHref}
+          data-testid={backTestId}
           className={cn(
             'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] font-semibold backdrop-blur-md transition-colors',
             isFormLeft
@@ -61,15 +69,15 @@ export function PortalSplitLayout({
           )}
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          All portals
+          {backLabel}
         </Link>
       </div>
 
-      {/* Photography panel — curved top hero banner on mobile, full-height 50% column on desktop */}
+      {/* Photography panel — curved top hero banner on mobile, sticky full-viewport 50% column on desktop */}
       <aside
         aria-label={imageAlt || `${badge} visual`}
         className={cn(
-          'relative h-56 w-full shrink-0 overflow-hidden rounded-b-[2rem] sm:h-64 lg:h-auto lg:min-h-[100dvh] lg:rounded-none',
+          'relative h-56 w-full shrink-0 overflow-hidden rounded-b-[2rem] sm:h-64 lg:sticky lg:top-0 lg:h-[100dvh] lg:rounded-none',
           isFormLeft ? 'lg:order-2' : 'lg:order-1',
           isRoyal ? 'bg-[#0F2157]' : 'bg-[#0A4D5E]',
         )}
@@ -109,16 +117,17 @@ export function PortalSplitLayout({
         )}
       </aside>
 
-      {/* Sign-in form panel — frosted glass card over soft ambient gradient */}
+      {/* Form panel — frosted glass card over soft ambient gradient */}
       <main
         className={cn(
-          'relative z-20 -mt-10 flex flex-1 flex-col items-center px-4 pb-10 sm:px-6 lg:mt-0 lg:justify-center lg:px-10 lg:pb-12 lg:pt-16 xl:px-14',
+          'relative z-20 -mt-10 flex flex-1 flex-col items-center px-4 pb-10 sm:px-6 lg:mt-0 lg:px-10 lg:pb-12 lg:pt-16 xl:px-14',
           isFormLeft ? 'lg:order-1' : 'lg:order-2',
         )}
       >
         <div
           className={cn(
-            'portal-glass-panel rise w-full max-w-[460px] rounded-[24px] p-6 sm:p-8',
+            'portal-glass-panel rise w-full rounded-[24px] p-6 sm:p-8 lg:my-auto',
+            cardClassName ?? 'max-w-[460px]',
             isRoyal ? 'border-white/90' : 'border-white/90',
           )}
         >

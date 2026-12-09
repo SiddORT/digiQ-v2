@@ -2,25 +2,26 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'wouter';
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowRight,
   Building2,
+  CalendarCheck2,
   Check,
   CheckCircle2,
   Eye,
   EyeOff,
   Globe,
-  KeyRound,
   Loader2,
   Lock,
   Mail,
   MapPin,
   Network,
   Phone,
+  QrCode,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
 } from 'lucide-react';
-import { DigiQLogo } from '@/components/brand-logo';
+import { PortalSplitLayout } from '@/components/portal-split-layout';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -33,7 +34,7 @@ import {
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 
-const BG_SRC = `${import.meta.env.BASE_URL}login-bg.jpg`;
+const REGISTER_BG_SRC = `${import.meta.env.BASE_URL}register-clinic-bg.jpg`;
 const API_BASE = `${import.meta.env.BASE_URL}api/clinic-registration`;
 
 type ClinicType = 'individual' | 'group';
@@ -475,830 +476,930 @@ export function RegisterClinicPage() {
     setStep1Error(null);
   }
 
-  return (
-    <div className="portal-glass-scope portal-glass-canvas relative min-h-[100dvh] w-full overflow-x-hidden">
-      <div className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-xl flex-col items-center justify-center px-4 py-8 sm:px-6">
-        <div className="mb-4 w-full">
-          <Link
-            href="/portals"
-            className="portal-glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-[#172C83] transition-colors hover:bg-white"
-            data-testid="link-back-portals"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            All portals
-          </Link>
-        </div>
+  const metPasswordCount =
+    passwordRules.filter((r) => r.met).length + (passwordsMatch ? 1 : 0);
 
-        <div className="portal-glass-panel rise w-full rounded-[24px] p-6 sm:p-8">
-          <div className="mb-5 flex flex-col items-center text-center">
-            <DigiQLogo imgClassName="h-20 sm:h-22" />
-            <div className="mt-4 h-px w-full bg-gradient-to-r from-transparent via-[#CFE3FA] to-transparent" />
-            <span className="mt-4 rounded-full border border-[#D0E2FC] bg-[#EDF4FF]/90 px-3 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#172C83]">
-              Clinic Onboarding
-            </span>
-            <h1 className="mt-2.5 text-xl font-extrabold tracking-tight text-[#172B4D]">
-              {step === 3 ? 'Welcome to DigiQ' : 'Register Your Clinic'}
-            </h1>
-            <p className="mt-1 text-[13px] text-[#5F6F86]">
-              {step === 1 && 'Verify your mobile number (and optional email) with a one-time passcode.'}
-              {step === 2 && 'Set up your clinic identity, location details, and account password.'}
-              {step === 3 && 'Your clinic account is active and ready for onboarding.'}
+  return (
+    <PortalSplitLayout
+      orientation="form-left"
+      theme="royal"
+      imageSrc={REGISTER_BG_SRC}
+      imageAlt="Modern sunlit clinic reception desk during DigiQ onboarding"
+      imageClassName="object-[55%_22%] lg:object-[50%_26%]"
+      backHref="/"
+      backLabel="Back to home"
+      backTestId="link-back-home"
+      cardClassName="max-w-[540px]"
+      badge="Clinic Onboarding"
+      badgeIcon={<Building2 className="h-3 w-3" />}
+      title={step === 3 ? 'Welcome to DigiQ' : 'Register Your Clinic'}
+      subtitle={
+        step === 1
+          ? 'Verify your mobile number (and optional email) with a 6-digit OTP to start your clinic setup.'
+          : step === 2
+            ? 'Configure your clinic identity, practice type, location details, and account password.'
+            : 'Your clinic account is active and ready for doctor setup and QR check-ins.'
+      }
+      mobileHeroBadge={
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#0B1B4D]/55 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8]" />
+          <span>2-Step Setup · Live in 5 mins</span>
+        </div>
+      }
+      photoHighlight={
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[#93C5FD]">
+              <span className="h-2 w-2 rounded-full bg-[#38BDF8]" />
+              Fast-Track Clinic Onboarding
+            </div>
+            <p className="max-w-md text-[22px] font-bold leading-snug tracking-tight text-white">
+              Launch your digital OPD queue in under 5 minutes.
             </p>
           </div>
 
-          {/* Stepper Indicator */}
-          {step !== 3 && (
-            <div className="mb-6 flex items-center justify-center gap-2" data-testid="registration-stepper">
-              <div className="flex items-center gap-2">
-                <span
-                  className={cn(
-                    'flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold',
-                    step > 1
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-[#172C83] text-white',
-                  )}
-                >
-                  {step > 1 ? <Check className="h-3.5 w-3.5" /> : '1'}
-                </span>
-                <span className={cn('text-xs font-semibold', step === 1 ? 'text-[#172B4D]' : 'text-emerald-700')}>
-                  Verify Contact
-                </span>
+          <div className="grid grid-cols-3 gap-2.5 rounded-2xl border border-white/15 bg-[#0A1847]/72 p-2.5 shadow-[0_16px_40px_-12px_rgba(7,18,56,0.65)] backdrop-blur-md">
+            <div className="rounded-xl bg-white/[0.08] px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-white">
+                <QrCode className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
+                <span>Instant QR</span>
               </div>
-              <div className={cn('h-px w-10', step > 1 ? 'bg-emerald-400' : 'bg-[#D8E2F2]')} />
-              <div className="flex items-center gap-2">
-                <span
-                  className={cn(
-                    'flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold',
-                    step === 2
-                      ? 'bg-[#172C83] text-white'
-                      : 'bg-[#EAF0FA] text-[#718096]',
-                  )}
-                >
-                  2
-                </span>
-                <span className={cn('text-xs font-semibold', step === 2 ? 'text-[#172B4D]' : 'text-[#718096]')}>
-                  Clinic Details
-                </span>
+              <p className="mt-0.5 text-[11px] leading-snug text-white/75">
+                Print-ready desk &amp; doctor posters
+              </p>
+            </div>
+            <div className="rounded-xl bg-white/[0.08] px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-white">
+                <CalendarCheck2 className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
+                <span>30-Day Slots</span>
               </div>
+              <p className="mt-0.5 text-[11px] leading-snug text-white/75">
+                Live OPD &amp; token scheduling
+              </p>
             </div>
-          )}
-
-          {/* STEP 1: Contact & OTP Verification */}
-          {step === 1 && (
-            <div className="space-y-4">
-              {step1Error && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-800"
-                  data-testid="error-step-1"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                  <span>{step1Error}</span>
-                </div>
-              )}
-
-              {!otpSent ? (
-                <form onSubmit={handleSendOtp} className="space-y-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="reg-phone" className="text-[13px] font-semibold text-[#172B4D]">
-                      Mobile number <span className="text-red-500">*</span>
-                    </Label>
-                    <div className="relative">
-                      <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
-                      <Input
-                        id="reg-phone"
-                        type="tel"
-                        required
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="+91 98765 43210"
-                        className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10"
-                        data-testid="input-reg-phone"
-                      />
-                    </div>
-                    <p className="text-[11px] text-[#718096]">
-                      Required. We will send a 6-digit verification OTP via SMS.
-                    </p>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="reg-email" className="text-[13px] font-semibold text-[#172B4D]">
-                      Email address <span className="font-normal text-[#718096]">(optional)</span>
-                    </Label>
-                    <div className="relative">
-                      <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
-                      <Input
-                        id="reg-email"
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="admin@clinic.in"
-                        className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10"
-                        data-testid="input-reg-email"
-                      />
-                    </div>
-                    <p className="text-[11px] text-[#718096]">
-                      If provided, the same OTP and your DigiQ welcome email will be sent here.
-                    </p>
-                  </div>
-
-                  <Button
-                    type="submit"
-                    disabled={sendingOtp}
-                    className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white hover:opacity-95"
-                    data-testid="button-send-otp"
-                  >
-                    {sendingOtp ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Sending OTP...
-                      </>
-                    ) : (
-                      <>
-                        Send Verification OTP
-                        <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-                      </>
-                    )}
-                  </Button>
-                </form>
-              ) : (
-                <form onSubmit={handleVerifyOtp} className="space-y-4">
-                  <div className="rounded-xl border border-[#D8E5FA] bg-[#F4F8FF] p-3.5 text-[13px] text-[#172B4D]">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-[#172C83]">{otpInfo?.message}</p>
-                        <p className="mt-1 text-xs text-[#4A5975]">
-                          Mobile: <span className="font-medium text-[#172B4D]">{normalizedPhone}</span>
-                          {normalizedEmail && (
-                            <>
-                              {' · '}Email: <span className="font-medium text-[#172B4D]">{normalizedEmail}</span>
-                            </>
-                          )}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleChangeContact}
-                        className="shrink-0 text-xs font-semibold text-[#315CEB] hover:text-[#172C83]"
-                        data-testid="button-change-contact"
-                      >
-                        Edit
-                      </button>
-                    </div>
-
-                    {otpInfo?.devOtp && (
-                      <div
-                        className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
-                        data-testid="dev-otp-banner"
-                      >
-                        <span className="font-semibold">Development Preview OTP:</span>{' '}
-                        <span className="font-mono text-sm font-bold tracking-widest">{otpInfo.devOtp}</span>{' '}
-                        <span className="text-amber-700">(SMS/SMTP gateway not active in dev)</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <Label htmlFor="reg-otp" className="text-[13px] font-semibold text-[#172B4D]">
-                        Enter 6-digit OTP
-                      </Label>
-                      {otpStatus === 'success' && (
-                        <span
-                          className="otp-digit-pop inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-emerald-700"
-                          data-testid="otp-status-success"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          OTP Verified
-                        </span>
-                      )}
-                      {otpStatus === 'error' && (
-                        <span
-                          key={`err-badge-${otpFeedbackNonce}`}
-                          className="otp-digit-pop inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-rose-600"
-                          data-testid="otp-status-error"
-                        >
-                          <AlertCircle className="h-3.5 w-3.5" />
-                          Wrong OTP
-                        </span>
-                      )}
-                    </div>
-
-                    <div
-                      key={otpStatus === 'error' ? `otp-shake-${otpFeedbackNonce}` : 'otp-box'}
-                      className={cn(
-                        'relative',
-                        otpStatus === 'error' && 'otp-shake',
-                      )}
-                    >
-                      <input
-                        id="reg-otp"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        maxLength={6}
-                        required
-                        disabled={otpStatus === 'success'}
-                        value={otp}
-                        onFocus={() => setOtpFocused(true)}
-                        onBlur={() => setOtpFocused(false)}
-                        onChange={(e) => {
-                          const next = e.target.value.replace(/\D/g, '').slice(0, 6);
-                          setOtp(next);
-                          if (otpStatus !== 'idle') setOtpStatus('idle');
-                          if (step1Error) setStep1Error(null);
-                        }}
-                        aria-label="Enter 6-digit OTP"
-                        className="absolute inset-0 z-10 h-full w-full cursor-text opacity-0"
-                        data-testid="input-reg-otp"
-                      />
-                      <div className="grid grid-cols-6 gap-2 sm:gap-2.5" aria-hidden="true">
-                        {Array.from({ length: 6 }).map((_, idx) => {
-                          const digit = otp[idx] || '';
-                          const isActiveSlot =
-                            otpFocused &&
-                            otpStatus !== 'success' &&
-                            (idx === otp.length || (otp.length === 6 && idx === 5));
-                          return (
-                            <div
-                              key={`${idx}-${otpStatus === 'success' ? `ok-${otpFeedbackNonce}` : digit ? `d-${digit}` : 'empty'}`}
-                              style={
-                                otpStatus === 'success'
-                                  ? { animationDelay: `${idx * 55}ms` }
-                                  : undefined
-                              }
-                              className={cn(
-                                'relative flex h-13 items-center justify-center rounded-xl border-2 font-mono text-xl font-extrabold transition-colors duration-200 select-none',
-                                otpStatus === 'success'
-                                  ? 'otp-success-wave border-emerald-400 bg-emerald-50 text-emerald-700 shadow-[0_6px_16px_-8px_rgba(16,185,129,0.55)]'
-                                  : otpStatus === 'error'
-                                    ? 'border-rose-400 bg-rose-50/90 text-rose-600 shadow-[0_6px_16px_-8px_rgba(244,63,94,0.45)]'
-                                    : isActiveSlot
-                                      ? 'border-[#315CEB] bg-[#F5F9FF] text-[#10235D] ring-4 ring-[#315CEB]/15'
-                                      : digit
-                                        ? 'border-[#94B8F7] bg-white text-[#10235D]'
-                                        : 'border-[#D8E2F2] bg-[#FAFBFD] text-[#CBD5E1]',
-                              )}
-                            >
-                              {digit ? (
-                                <span className={otpStatus === 'idle' ? 'otp-digit-pop' : undefined}>
-                                  {digit}
-                                </span>
-                              ) : isActiveSlot ? (
-                                <span className="h-5 w-0.5 animate-pulse rounded-full bg-[#315CEB]" />
-                              ) : (
-                                <span className="text-base font-normal text-[#CBD5E1]">•</span>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  <Button
-                    type="submit"
-                    disabled={verifyingOtp || otp.length !== 6 || otpStatus === 'success'}
-                    className={cn(
-                      'group h-11 w-full rounded-xl text-[14px] font-semibold text-white transition-all',
-                      otpStatus === 'success'
-                        ? 'bg-emerald-600 hover:bg-emerald-600'
-                        : 'bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] hover:opacity-95',
-                    )}
-                    data-testid="button-verify-otp"
-                  >
-                    {otpStatus === 'success' ? (
-                      <>
-                        <CheckCircle2 className="mr-2 h-4 w-4" />
-                        Verified! Continuing…
-                      </>
-                    ) : verifyingOtp ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Verifying OTP...
-                      </>
-                    ) : (
-                      <>
-                        Verify & Continue
-                        <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-                      </>
-                    )}
-                  </Button>
-
-                  <div className="flex items-center justify-between pt-1 text-xs text-[#718096]">
-                    <span>Didn&apos;t receive the code?</span>
-                    <button
-                      type="button"
-                      disabled={resendCooldown > 0 || sendingOtp}
-                      onClick={() => handleSendOtp()}
-                      className={cn(
-                        'inline-flex items-center gap-1 font-semibold',
-                        resendCooldown > 0 || sendingOtp
-                          ? 'cursor-not-allowed text-[#9AA8C2]'
-                          : 'text-[#315CEB] hover:text-[#172C83]',
-                      )}
-                      data-testid="button-resend-otp"
-                    >
-                      <RefreshCw className={cn('h-3.5 w-3.5', sendingOtp && 'animate-spin')} />
-                      {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
-                    </button>
-                  </div>
-                </form>
-              )}
+            <div className="rounded-xl bg-white/[0.08] px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-white">
+                <Smartphone className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
+                <span>Zero Hardware</span>
+              </div>
+              <p className="mt-0.5 text-[11px] leading-snug text-white/75">
+                Runs on any desk or phone
+              </p>
             </div>
-          )}
-
-          {/* STEP 2: Clinic Details */}
-          {step === 2 && (
-            <form onSubmit={handleCompleteRegistration} className="space-y-4">
-              {/* Verified Contact Pill */}
+          </div>
+        </div>
+      }
+      footer={
+        step !== 3 ? (
+          <div className="text-center lg:text-left">
+            Already registered?{' '}
+            <Link href="/clinic-login" className="font-semibold text-[#315CEB] hover:text-[#172C83]">
+              Sign in to Clinic Portal
+            </Link>
+          </div>
+        ) : undefined
+      }
+    >
+      {/* Stepper Indicator */}
+      {step !== 3 && (
+        <div
+          className="mb-6 grid grid-cols-2 gap-2 rounded-2xl border border-[#DCE6F7] bg-[#F5F8FF]/90 p-1.5"
+          data-testid="registration-stepper"
+        >
+          <div
+            className={cn(
+              'flex items-center gap-2.5 rounded-xl px-3 py-2 transition-all',
+              step === 1
+                ? 'bg-white shadow-xs ring-1 ring-[#D4E2FA]'
+                : 'bg-emerald-50/80 ring-1 ring-emerald-200/80',
+            )}
+          >
+            <span
+              className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+                step > 1
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-gradient-to-br from-[#172C83] to-[#315CEB] text-white',
+              )}
+            >
+              {step > 1 ? <Check className="h-3.5 w-3.5" /> : '1'}
+            </span>
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#7A8BA6]">
+                Step 1
+              </div>
               <div
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-900"
-                data-testid="verified-contact-banner"
+                className={cn(
+                  'truncate text-xs font-bold',
+                  step === 1 ? 'text-[#172B4D]' : 'text-emerald-800',
+                )}
               >
-                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
-                  <ShieldCheck className="h-4 w-4" />
-                  Verified
-                </span>
-                <span className="font-medium">{normalizedPhone}</span>
-                {normalizedEmail && <span className="text-emerald-800/85">· {normalizedEmail}</span>}
+                Verify Contact
               </div>
+            </div>
+          </div>
 
-              {step2Error && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-800"
-                  data-testid="error-step-2"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                  <span>{step2Error}</span>
-                </div>
+          <div
+            className={cn(
+              'flex items-center gap-2.5 rounded-xl px-3 py-2 transition-all',
+              step === 2 ? 'bg-white shadow-xs ring-1 ring-[#D4E2FA]' : 'opacity-75',
+            )}
+          >
+            <span
+              className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold',
+                step === 2
+                  ? 'bg-gradient-to-br from-[#172C83] to-[#315CEB] text-white'
+                  : 'bg-[#E5EDF9] text-[#64748B]',
               )}
+            >
+              2
+            </span>
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#7A8BA6]">
+                Step 2
+              </div>
+              <div
+                className={cn(
+                  'truncate text-xs font-bold',
+                  step === 2 ? 'text-[#172B4D]' : 'text-[#64748B]',
+                )}
+              >
+                Clinic Details
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
-              {/* Clinic Name + Auto Slug */}
+      {/* STEP 1: Contact & OTP Verification */}
+      {step === 1 && (
+        <div className="space-y-4">
+          {step1Error && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50/95 px-3.5 py-3 text-[13px] text-red-800"
+              data-testid="error-step-1"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <span>{step1Error}</span>
+            </div>
+          )}
+
+          {!otpSent ? (
+            <form onSubmit={handleSendOtp} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="reg-clinic-name" className="text-[13px] font-semibold text-[#172B4D]">
-                  Clinic / Hospital name <span className="text-red-500">*</span>
+                <Label htmlFor="reg-phone" className="text-[13px] font-semibold text-[#172B4D]">
+                  Mobile number <span className="text-red-500">*</span>
                 </Label>
                 <div className="relative">
-                  <Building2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+                  <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7E96]" />
                   <Input
-                    id="reg-clinic-name"
+                    id="reg-phone"
+                    type="tel"
                     required
-                    value={clinicName}
-                    onChange={(e) => setClinicName(e.target.value)}
-                    placeholder="e.g. Apex Care Polyclinic"
-                    className="h-10 rounded-xl border-[#D8E2F2] bg-white pl-10"
-                    data-testid="input-reg-clinic-name"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 98765 43210"
+                    className="h-11 rounded-xl border-[#D5E1F3] bg-white/95 pl-10 shadow-2xs focus-visible:border-[#315CEB] focus-visible:ring-[#315CEB]/20"
+                    data-testid="input-reg-phone"
                   />
                 </div>
+                <p className="text-[11.5px] text-[#64748B]">
+                  Required. We will send a 6-digit verification OTP via SMS.
+                </p>
+              </div>
 
-                {clinicName.trim() && (
-                  <div
-                    className="flex items-center justify-between gap-2 rounded-lg border border-[#E2EAF6] bg-[#F7FAFF] px-3 py-2 text-xs"
-                    data-testid="clinic-slug-preview"
-                  >
-                    <div className="flex min-w-0 items-center gap-1.5 text-[#4A5975]">
-                      <Globe className="h-3.5 w-3.5 shrink-0 text-[#315CEB]" />
-                      <span className="shrink-0">Clinic URL:</span>
-                      <span className="truncate font-mono font-semibold text-[#172C83]" data-testid="text-clinic-slug">
-                        /{slug || 'clinic'}
-                      </span>
-                    </div>
-                    <span className="shrink-0 text-[11px] font-medium text-[#718096]">
-                      {slugChecking ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#315CEB]" />
-                      ) : slugAdjusted ? (
-                        <span className="text-amber-700">Unique suffix applied</span>
-                      ) : (
-                        <span className="text-emerald-700">Available</span>
+              <div className="space-y-1.5">
+                <Label htmlFor="reg-email" className="text-[13px] font-semibold text-[#172B4D]">
+                  Email address <span className="font-normal text-[#718096]">(optional)</span>
+                </Label>
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7E96]" />
+                  <Input
+                    id="reg-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="admin@clinic.in"
+                    className="h-11 rounded-xl border-[#D5E1F3] bg-white/95 pl-10 shadow-2xs focus-visible:border-[#315CEB] focus-visible:ring-[#315CEB]/20"
+                    data-testid="input-reg-email"
+                  />
+                </div>
+                <p className="text-[11.5px] text-[#64748B]">
+                  If provided, the same OTP and your DigiQ welcome email will be sent here.
+                </p>
+              </div>
+
+              <Button
+                type="submit"
+                disabled={sendingOtp}
+                className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white shadow-[0_10px_24px_-10px_rgba(23,44,131,0.6)] hover:opacity-95"
+                data-testid="button-send-otp"
+              >
+                {sendingOtp ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Sending OTP...
+                  </>
+                ) : (
+                  <>
+                    Send Verification OTP
+                    <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                  </>
+                )}
+              </Button>
+            </form>
+          ) : (
+            <form onSubmit={handleVerifyOtp} className="space-y-4">
+              <div className="rounded-2xl border border-[#D4E3FC] bg-gradient-to-br from-[#F3F8FF] to-[#FAFCFF] p-4 text-[13px] text-[#172B4D]">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-[#172C83]">{otpInfo?.message}</p>
+                    <p className="mt-1 text-xs text-[#4A5975]">
+                      Mobile: <span className="font-semibold text-[#172B4D]">{normalizedPhone}</span>
+                      {normalizedEmail && (
+                        <>
+                          {' · '}Email: <span className="font-semibold text-[#172B4D]">{normalizedEmail}</span>
+                        </>
                       )}
-                    </span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleChangeContact}
+                    className="shrink-0 rounded-lg border border-[#D4E3FC] bg-white px-2.5 py-1 text-xs font-semibold text-[#315CEB] transition-colors hover:bg-[#EDF4FF] hover:text-[#172C83]"
+                    data-testid="button-change-contact"
+                  >
+                    Edit
+                  </button>
+                </div>
+
+                {otpInfo?.devOtp && (
+                  <div
+                    className="mt-3 rounded-xl border border-amber-200 bg-amber-50/95 px-3 py-2 text-xs text-amber-900"
+                    data-testid="dev-otp-banner"
+                  >
+                    <span className="font-semibold">Development Preview OTP:</span>{' '}
+                    <span className="font-mono text-sm font-bold tracking-widest">{otpInfo.devOtp}</span>{' '}
+                    <span className="text-amber-700">(SMS/SMTP gateway not active in dev)</span>
                   </div>
                 )}
               </div>
 
-              {/* Clinic Type Selector */}
-              <div className="space-y-1.5">
-                <Label className="text-[13px] font-semibold text-[#172B4D]">
-                  Clinic type <span className="text-red-500">*</span>
-                </Label>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setClinicType('individual')}
-                    className={cn(
-                      'flex flex-col items-start rounded-xl border p-3.5 text-left transition-all',
-                      clinicType === 'individual'
-                        ? 'border-[#315CEB] bg-[#F0F6FF] ring-2 ring-[#315CEB]/20'
-                        : 'border-[#D8E2F2] bg-white hover:border-[#A8C0EC]',
-                    )}
-                    data-testid="button-type-individual"
-                  >
-                    <div className="flex w-full items-center justify-between">
-                      <Building2
-                        className={cn(
-                          'h-4 w-4',
-                          clinicType === 'individual' ? 'text-[#172C83]' : 'text-[#718096]',
-                        )}
-                      />
-                      <span
-                        className={cn(
-                          'flex h-4 w-4 items-center justify-center rounded-full border',
-                          clinicType === 'individual'
-                            ? 'border-[#315CEB] bg-[#315CEB] text-white'
-                            : 'border-[#CBD5E1]',
-                        )}
-                      >
-                        {clinicType === 'individual' && <Check className="h-2.5 w-2.5" />}
-                      </span>
-                    </div>
-                    <div className="mt-2 text-[13px] font-bold text-[#172B4D]">Individual</div>
-                    <div className="mt-0.5 text-[11px] leading-snug text-[#718096]">
-                      Single clinic with a physical address
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setClinicType('group')}
-                    className={cn(
-                      'flex flex-col items-start rounded-xl border p-3.5 text-left transition-all',
-                      clinicType === 'group'
-                        ? 'border-[#315CEB] bg-[#F0F6FF] ring-2 ring-[#315CEB]/20'
-                        : 'border-[#D8E2F2] bg-white hover:border-[#A8C0EC]',
-                    )}
-                    data-testid="button-type-group"
-                  >
-                    <div className="flex w-full items-center justify-between">
-                      <Network
-                        className={cn(
-                          'h-4 w-4',
-                          clinicType === 'group' ? 'text-[#172C83]' : 'text-[#718096]',
-                        )}
-                      />
-                      <span
-                        className={cn(
-                          'flex h-4 w-4 items-center justify-center rounded-full border',
-                          clinicType === 'group'
-                            ? 'border-[#315CEB] bg-[#315CEB] text-white'
-                            : 'border-[#CBD5E1]',
-                        )}
-                      >
-                        {clinicType === 'group' && <Check className="h-2.5 w-2.5" />}
-                      </span>
-                    </div>
-                    <div className="mt-2 text-[13px] font-bold text-[#172B4D]">Group</div>
-                    <div className="mt-0.5 text-[11px] leading-snug text-[#718096]">
-                      Multi-branch clinic or hospital group
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Conditional Address Section (Individual only) */}
-              {clinicType === 'individual' && (
-                <div
-                  className="space-y-3.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-4"
-                  data-testid="individual-address-section"
-                >
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#172C83]">
-                    <MapPin className="h-3.5 w-3.5" />
-                    Clinic Address
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="reg-pincode" className="text-[12px] font-semibold text-[#172B4D]">
-                        Pincode <span className="text-red-500">*</span>
-                      </Label>
-                      <div className="relative">
-                        <Input
-                          id="reg-pincode"
-                          inputMode="numeric"
-                          maxLength={6}
-                          required
-                          value={pincode}
-                          onChange={(e) => setPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                          placeholder="e.g. 400001"
-                          className="h-10 rounded-xl border-[#D8E2F2] bg-white pr-9 font-mono"
-                          data-testid="input-reg-pincode"
-                        />
-                        {pincodeLoading && (
-                          <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-[#315CEB]" />
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <Label className="text-[12px] font-semibold text-[#172B4D]">
-                        Country <span className="text-red-500">*</span>
-                      </Label>
-                      <Select
-                        value={country}
-                        onValueChange={setCountry}
-                        disabled={countryOptions.length === 0}
-                      >
-                        <SelectTrigger
-                          className="h-10 rounded-xl border-[#D8E2F2] bg-white"
-                          data-testid="select-reg-country"
-                        >
-                          <SelectValue placeholder="Auto-filled from pincode" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {countryOptions.map((c) => (
-                            <SelectItem key={c} value={c}>
-                              {c}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-
-                  {pincodeError && (
-                    <p className="text-xs font-medium text-red-600" data-testid="error-pincode">
-                      {pincodeError}
-                    </p>
-                  )}
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <Label className="text-[12px] font-semibold text-[#172B4D]">
-                        State <span className="text-red-500">*</span>
-                      </Label>
-                      <Select
-                        value={stateVal}
-                        onValueChange={setStateVal}
-                        disabled={stateOptions.length === 0}
-                      >
-                        <SelectTrigger
-                          className="h-10 rounded-xl border-[#D8E2F2] bg-white"
-                          data-testid="select-reg-state"
-                        >
-                          <SelectValue placeholder="Auto-filled from pincode" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {stateOptions.map((s) => (
-                            <SelectItem key={s} value={s}>
-                              {s}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <Label className="text-[12px] font-semibold text-[#172B4D]">
-                        City <span className="text-red-500">*</span>
-                      </Label>
-                      <Select
-                        value={city}
-                        onValueChange={setCity}
-                        disabled={cityOptions.length === 0}
-                      >
-                        <SelectTrigger
-                          className="h-10 rounded-xl border-[#D8E2F2] bg-white"
-                          data-testid="select-reg-city"
-                        >
-                          <SelectValue placeholder="Auto-filled from pincode" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {cityOptions.map((ct) => (
-                            <SelectItem key={ct} value={ct}>
-                              {ct}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="reg-addr-1" className="text-[12px] font-semibold text-[#172B4D]">
-                      Address Line 1 <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="reg-addr-1"
-                      required
-                      value={addressLine1}
-                      onChange={(e) => setAddressLine1(e.target.value)}
-                      placeholder="Building / Floor / Street name"
-                      className="h-10 rounded-xl border-[#D8E2F2] bg-white"
-                      data-testid="input-reg-address-1"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="reg-addr-2" className="text-[12px] font-semibold text-[#172B4D]">
-                      Address Line 2 <span className="font-normal text-[#718096]">(optional)</span>
-                    </Label>
-                    <Input
-                      id="reg-addr-2"
-                      value={addressLine2}
-                      onChange={(e) => setAddressLine2(e.target.value)}
-                      placeholder="Landmark / Locality"
-                      className="h-10 rounded-xl border-[#D8E2F2] bg-white"
-                      data-testid="input-reg-address-2"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Password & Confirm Password */}
-              <div className="grid gap-3.5 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="reg-password" className="text-[13px] font-semibold text-[#172B4D]">
-                    Password <span className="text-red-500">*</span>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="reg-otp" className="text-[13px] font-semibold text-[#172B4D]">
+                    Enter 6-digit OTP
                   </Label>
-                  <div className="relative">
-                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
-                    <Input
-                      id="reg-password"
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Create a strong password"
-                      className="h-10 rounded-xl border-[#D8E2F2] bg-white pl-10 pr-10"
-                      data-testid="input-reg-password"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718096] hover:text-[#172B4D]"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="reg-confirm-password" className="text-[13px] font-semibold text-[#172B4D]">
-                    Confirm Password <span className="text-red-500">*</span>
-                  </Label>
-                  <div className="relative">
-                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
-                    <Input
-                      id="reg-confirm-password"
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      required
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Re-enter password"
-                      className="h-10 rounded-xl border-[#D8E2F2] bg-white pl-10 pr-10"
-                      data-testid="input-reg-confirm-password"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowConfirmPassword((v) => !v)}
-                      aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718096] hover:text-[#172B4D]"
-                    >
-                      {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Password Strength Checklist */}
-              <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-2.5">
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-                  {passwordRules.map((rule) => (
-                    <div
-                      key={rule.key}
-                      className={cn(
-                        'flex items-center gap-1.5',
-                        rule.met ? 'font-medium text-emerald-700' : 'text-[#718096]',
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          'flex h-3.5 w-3.5 items-center justify-center rounded-full',
-                          rule.met ? 'bg-emerald-600 text-white' : 'bg-[#DCE6F7]',
-                        )}
-                      >
-                        {rule.met && <Check className="h-2.5 w-2.5" />}
-                      </span>
-                      <span>{rule.label}</span>
-                    </div>
-                  ))}
-                  <div
-                    className={cn(
-                      'flex items-center gap-1.5',
-                      passwordsMatch ? 'font-medium text-emerald-700' : 'text-[#718096]',
-                    )}
-                  >
+                  {otpStatus === 'success' && (
                     <span
-                      className={cn(
-                        'flex h-3.5 w-3.5 items-center justify-center rounded-full',
-                        passwordsMatch ? 'bg-emerald-600 text-white' : 'bg-[#DCE6F7]',
-                      )}
+                      className="otp-digit-pop inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-emerald-700"
+                      data-testid="otp-status-success"
                     >
-                      {passwordsMatch && <Check className="h-2.5 w-2.5" />}
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      OTP Verified
                     </span>
-                    <span>Passwords match</span>
+                  )}
+                  {otpStatus === 'error' && (
+                    <span
+                      key={`err-badge-${otpFeedbackNonce}`}
+                      className="otp-digit-pop inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-rose-600"
+                      data-testid="otp-status-error"
+                    >
+                      <AlertCircle className="h-3.5 w-3.5" />
+                      Wrong OTP
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  key={otpStatus === 'error' ? `otp-shake-${otpFeedbackNonce}` : 'otp-box'}
+                  className={cn(
+                    'relative',
+                    otpStatus === 'error' && 'otp-shake',
+                  )}
+                >
+                  <input
+                    id="reg-otp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                    disabled={otpStatus === 'success'}
+                    value={otp}
+                    onFocus={() => setOtpFocused(true)}
+                    onBlur={() => setOtpFocused(false)}
+                    onChange={(e) => {
+                      const next = e.target.value.replace(/\D/g, '').slice(0, 6);
+                      setOtp(next);
+                      if (otpStatus !== 'idle') setOtpStatus('idle');
+                      if (step1Error) setStep1Error(null);
+                    }}
+                    aria-label="Enter 6-digit OTP"
+                    className="absolute inset-0 z-10 h-full w-full cursor-text opacity-0"
+                    data-testid="input-reg-otp"
+                  />
+                  <div className="grid grid-cols-6 gap-2 sm:gap-2.5" aria-hidden="true">
+                    {Array.from({ length: 6 }).map((_, idx) => {
+                      const digit = otp[idx] || '';
+                      const isActiveSlot =
+                        otpFocused &&
+                        otpStatus !== 'success' &&
+                        (idx === otp.length || (otp.length === 6 && idx === 5));
+                      return (
+                        <div
+                          key={`${idx}-${otpStatus === 'success' ? `ok-${otpFeedbackNonce}` : digit ? `d-${digit}` : 'empty'}`}
+                          style={
+                            otpStatus === 'success'
+                              ? { animationDelay: `${idx * 55}ms` }
+                              : undefined
+                          }
+                          className={cn(
+                            'relative flex h-13 items-center justify-center rounded-xl border-2 font-mono text-xl font-extrabold transition-colors duration-200 select-none',
+                            otpStatus === 'success'
+                              ? 'otp-success-wave border-emerald-400 bg-emerald-50 text-emerald-700 shadow-[0_6px_16px_-8px_rgba(16,185,129,0.55)]'
+                              : otpStatus === 'error'
+                                ? 'border-rose-400 bg-rose-50/90 text-rose-600 shadow-[0_6px_16px_-8px_rgba(244,63,94,0.45)]'
+                                : isActiveSlot
+                                  ? 'border-[#315CEB] bg-[#F5F9FF] text-[#10235D] ring-4 ring-[#315CEB]/15'
+                                  : digit
+                                    ? 'border-[#94B8F7] bg-white text-[#10235D]'
+                                    : 'border-[#D8E2F2] bg-[#FAFBFD] text-[#CBD5E1]',
+                          )}
+                        >
+                          {digit ? (
+                            <span className={otpStatus === 'idle' ? 'otp-digit-pop' : undefined}>
+                              {digit}
+                            </span>
+                          ) : isActiveSlot ? (
+                            <span className="h-5 w-0.5 animate-pulse rounded-full bg-[#315CEB]" />
+                          ) : (
+                            <span className="text-base font-normal text-[#CBD5E1]">•</span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
 
               <Button
                 type="submit"
-                disabled={submitting}
-                className="group mt-1 h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white hover:opacity-95"
-                data-testid="button-register-clinic-submit"
+                disabled={verifyingOtp || otp.length !== 6 || otpStatus === 'success'}
+                className={cn(
+                  'group h-11 w-full rounded-xl text-[14px] font-semibold text-white transition-all',
+                  otpStatus === 'success'
+                    ? 'bg-emerald-600 hover:bg-emerald-600'
+                    : 'bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] shadow-[0_10px_24px_-10px_rgba(23,44,131,0.6)] hover:opacity-95',
+                )}
+                data-testid="button-verify-otp"
               >
-                {submitting ? (
+                {otpStatus === 'success' ? (
+                  <>
+                    <CheckCircle2 className="mr-2 h-4 w-4" />
+                    Verified! Continuing…
+                  </>
+                ) : verifyingOtp ? (
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Creating Clinic Account...
+                    Verifying OTP...
                   </>
                 ) : (
                   <>
-                    Complete Clinic Registration
+                    Verify &amp; Continue
                     <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                   </>
                 )}
               </Button>
+
+              <div className="flex items-center justify-between pt-1 text-xs text-[#64748B]">
+                <span>Didn&apos;t receive the code?</span>
+                <button
+                  type="button"
+                  disabled={resendCooldown > 0 || sendingOtp}
+                  onClick={() => handleSendOtp()}
+                  className={cn(
+                    'inline-flex items-center gap-1 font-semibold',
+                    resendCooldown > 0 || sendingOtp
+                      ? 'cursor-not-allowed text-[#9AA8C2]'
+                      : 'text-[#315CEB] hover:text-[#172C83]',
+                  )}
+                  data-testid="button-resend-otp"
+                >
+                  <RefreshCw className={cn('h-3.5 w-3.5', sendingOtp && 'animate-spin')} />
+                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+                </button>
+              </div>
             </form>
           )}
+        </div>
+      )}
 
-          {/* STEP 3: Registration Complete */}
-          {step === 3 && completed && (
-            <div className="space-y-4" data-testid="status-register-clinic">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/90 p-5 text-emerald-950">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[15px] font-bold text-emerald-900">
-                      Clinic registered successfully
-                    </div>
-                    <p className="mt-1 text-[13px] text-emerald-800">
-                      <strong>{completed.clinic.clinicName}</strong> is now registered on DigiQ.
-                    </p>
+      {/* STEP 2: Clinic Details */}
+      {step === 2 && (
+        <form onSubmit={handleCompleteRegistration} className="space-y-4">
+          {/* Verified Contact Pill */}
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-emerald-200/90 bg-emerald-50/85 px-3.5 py-2.5 text-xs text-emerald-900"
+            data-testid="verified-contact-banner"
+          >
+            <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700">
+              <ShieldCheck className="h-4 w-4" />
+              Verified
+            </span>
+            <span className="font-semibold">{normalizedPhone}</span>
+            {normalizedEmail && <span className="text-emerald-800/85">· {normalizedEmail}</span>}
+          </div>
 
-                    <div className="mt-3.5 space-y-1.5 rounded-lg border border-emerald-200/80 bg-white/80 p-3 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#718096]">Clinic Slug</span>
-                        <span className="font-mono font-bold text-[#172C83]" data-testid="completed-clinic-slug">
-                          /{completed.clinic.slug}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#718096]">Clinic Type</span>
-                        <span className="font-semibold capitalize text-[#172B4D]">
-                          {completed.clinic.clinicType}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#718096]">Mobile</span>
-                        <span className="font-medium text-[#172B4D]">{completed.clinic.phone}</span>
-                      </div>
-                      {completed.clinic.email && (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[#718096]">Email</span>
-                          <span className="font-medium text-[#172B4D]">{completed.clinic.email}</span>
-                        </div>
-                      )}
-                    </div>
+          {step2Error && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50/95 px-3.5 py-3 text-[13px] text-red-800"
+              data-testid="error-step-2"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <span>{step2Error}</span>
+            </div>
+          )}
 
-                    {completed.clinic.email && (
-                      <p className="mt-3 text-xs text-emerald-800" data-testid="welcome-email-status">
-                        {completed.welcomeEmailSent
-                          ? `A Welcome to DigiQ email has been sent to ${completed.clinic.email} with next steps to add doctors and generate your QR code.`
-                          : `Registration saved. Welcome email to ${completed.clinic.email} could not be dispatched (${completed.welcomeEmailNote || 'SMTP not enabled'}).`}
-                      </p>
+          {/* Clinic Name + Auto Slug */}
+          <div className="space-y-1.5">
+            <Label htmlFor="reg-clinic-name" className="text-[13px] font-semibold text-[#172B4D]">
+              Clinic / Hospital name <span className="text-red-500">*</span>
+            </Label>
+            <div className="relative">
+              <Building2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7E96]" />
+              <Input
+                id="reg-clinic-name"
+                required
+                value={clinicName}
+                onChange={(e) => setClinicName(e.target.value)}
+                placeholder="e.g. Apex Care Polyclinic"
+                className="h-11 rounded-xl border-[#D5E1F3] bg-white/95 pl-10 shadow-2xs focus-visible:border-[#315CEB] focus-visible:ring-[#315CEB]/20"
+                data-testid="input-reg-clinic-name"
+              />
+            </div>
+
+            {clinicName.trim() && (
+              <div
+                className="flex items-center justify-between gap-2 rounded-xl border border-[#DCE6F7] bg-[#F5F9FF] px-3 py-2 text-xs"
+                data-testid="clinic-slug-preview"
+              >
+                <div className="flex min-w-0 items-center gap-1.5 text-[#4A5975]">
+                  <Globe className="h-3.5 w-3.5 shrink-0 text-[#315CEB]" />
+                  <span className="shrink-0">Clinic URL:</span>
+                  <span className="truncate font-mono font-bold text-[#172C83]" data-testid="text-clinic-slug">
+                    /{slug || 'clinic'}
+                  </span>
+                </div>
+                <span className="shrink-0 text-[11px] font-semibold">
+                  {slugChecking ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#315CEB]" />
+                  ) : slugAdjusted ? (
+                    <span className="rounded-full bg-amber-100/90 px-2 py-0.5 text-amber-800">
+                      Unique suffix
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-emerald-100/90 px-2 py-0.5 text-emerald-800">
+                      Available
+                    </span>
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Clinic Type Selector */}
+          <div className="space-y-1.5">
+            <Label className="text-[13px] font-semibold text-[#172B4D]">
+              Clinic type <span className="text-red-500">*</span>
+            </Label>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setClinicType('individual')}
+                className={cn(
+                  'flex flex-col items-start rounded-2xl border p-3.5 text-left transition-all',
+                  clinicType === 'individual'
+                    ? 'border-[#315CEB] bg-[#F0F6FF] shadow-[0_8px_20px_-14px_rgba(49,92,235,0.5)] ring-2 ring-[#315CEB]/18'
+                    : 'border-[#DCE6F7] bg-white/95 hover:border-[#A8C0EC] hover:bg-[#FAFCEF]/40',
+                )}
+                data-testid="button-type-individual"
+              >
+                <div className="flex w-full items-center justify-between">
+                  <span
+                    className={cn(
+                      'grid h-8 w-8 place-items-center rounded-xl transition-colors',
+                      clinicType === 'individual'
+                        ? 'bg-[#172C83] text-white'
+                        : 'bg-[#EEF4FC] text-[#5F6F86]',
+                    )}
+                  >
+                    <Building2 className="h-4 w-4" />
+                  </span>
+                  <span
+                    className={cn(
+                      'flex h-4 w-4 items-center justify-center rounded-full border',
+                      clinicType === 'individual'
+                        ? 'border-[#315CEB] bg-[#315CEB] text-white'
+                        : 'border-[#CBD5E1]',
+                    )}
+                  >
+                    {clinicType === 'individual' && <Check className="h-2.5 w-2.5" />}
+                  </span>
+                </div>
+                <div className="mt-2.5 text-[13.5px] font-bold text-[#172B4D]">Individual</div>
+                <div className="mt-0.5 text-[11px] leading-snug text-[#64748B]">
+                  Single clinic with a physical address
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setClinicType('group')}
+                className={cn(
+                  'flex flex-col items-start rounded-2xl border p-3.5 text-left transition-all',
+                  clinicType === 'group'
+                    ? 'border-[#315CEB] bg-[#F0F6FF] shadow-[0_8px_20px_-14px_rgba(49,92,235,0.5)] ring-2 ring-[#315CEB]/18'
+                    : 'border-[#DCE6F7] bg-white/95 hover:border-[#A8C0EC] hover:bg-[#FAFCEF]/40',
+                )}
+                data-testid="button-type-group"
+              >
+                <div className="flex w-full items-center justify-between">
+                  <span
+                    className={cn(
+                      'grid h-8 w-8 place-items-center rounded-xl transition-colors',
+                      clinicType === 'group'
+                        ? 'bg-[#172C83] text-white'
+                        : 'bg-[#EEF4FC] text-[#5F6F86]',
+                    )}
+                  >
+                    <Network className="h-4 w-4" />
+                  </span>
+                  <span
+                    className={cn(
+                      'flex h-4 w-4 items-center justify-center rounded-full border',
+                      clinicType === 'group'
+                        ? 'border-[#315CEB] bg-[#315CEB] text-white'
+                        : 'border-[#CBD5E1]',
+                    )}
+                  >
+                    {clinicType === 'group' && <Check className="h-2.5 w-2.5" />}
+                  </span>
+                </div>
+                <div className="mt-2.5 text-[13.5px] font-bold text-[#172B4D]">Group</div>
+                <div className="mt-0.5 text-[11px] leading-snug text-[#64748B]">
+                  Multi-branch clinic or hospital group
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* Conditional Address Section (Individual only) */}
+          {clinicType === 'individual' && (
+            <div
+              className="space-y-3.5 rounded-2xl border border-[#DCE6F7] bg-[#F6FAFF]/90 p-4"
+              data-testid="individual-address-section"
+            >
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[#172C83]">
+                <MapPin className="h-3.5 w-3.5 text-[#315CEB]" />
+                Clinic Address
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="reg-pincode" className="text-[12px] font-semibold text-[#172B4D]">
+                    Pincode <span className="text-red-500">*</span>
+                  </Label>
+                  <div className="relative">
+                    <Input
+                      id="reg-pincode"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      value={pincode}
+                      onChange={(e) => setPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="e.g. 400001"
+                      className="h-10 rounded-xl border-[#D5E1F3] bg-white pr-9 font-mono focus-visible:border-[#315CEB] focus-visible:ring-[#315CEB]/20"
+                      data-testid="input-reg-pincode"
+                    />
+                    {pincodeLoading && (
+                      <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-[#315CEB]" />
                     )}
                   </div>
                 </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-[12px] font-semibold text-[#172B4D]">
+                    Country <span className="text-red-500">*</span>
+                  </Label>
+                  <Select
+                    value={country}
+                    onValueChange={setCountry}
+                    disabled={countryOptions.length === 0}
+                  >
+                    <SelectTrigger
+                      className="h-10 rounded-xl border-[#D5E1F3] bg-white"
+                      data-testid="select-reg-country"
+                    >
+                      <SelectValue placeholder="Auto-filled from pincode" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {countryOptions.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {c}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
-              <Link href="/clinic-login" className="block">
-                <Button
-                  className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white hover:opacity-95"
-                  data-testid="link-go-clinic-login"
+              {pincodeError && (
+                <p className="text-xs font-medium text-red-600" data-testid="error-pincode">
+                  {pincodeError}
+                </p>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label className="text-[12px] font-semibold text-[#172B4D]">
+                    State <span className="text-red-500">*</span>
+                  </Label>
+                  <Select
+                    value={stateVal}
+                    onValueChange={setStateVal}
+                    disabled={stateOptions.length === 0}
+                  >
+                    <SelectTrigger
+                      className="h-10 rounded-xl border-[#D5E1F3] bg-white"
+                      data-testid="select-reg-state"
+                    >
+                      <SelectValue placeholder="Auto-filled from pincode" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {stateOptions.map((s) => (
+                        <SelectItem key={s} value={s}>
+                          {s}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-[12px] font-semibold text-[#172B4D]">
+                    City <span className="text-red-500">*</span>
+                  </Label>
+                  <Select
+                    value={city}
+                    onValueChange={setCity}
+                    disabled={cityOptions.length === 0}
+                  >
+                    <SelectTrigger
+                      className="h-10 rounded-xl border-[#D5E1F3] bg-white"
+                      data-testid="select-reg-city"
+                    >
+                      <SelectValue placeholder="Auto-filled from pincode" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {cityOptions.map((ct) => (
+                        <SelectItem key={ct} value={ct}>
+                          {ct}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="reg-addr-1" className="text-[12px] font-semibold text-[#172B4D]">
+                  Address Line 1 <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="reg-addr-1"
+                  required
+                  value={addressLine1}
+                  onChange={(e) => setAddressLine1(e.target.value)}
+                  placeholder="Building / Floor / Street name"
+                  className="h-10 rounded-xl border-[#D5E1F3] bg-white focus-visible:border-[#315CEB] focus-visible:ring-[#315CEB]/20"
+                  data-testid="input-reg-address-1"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="reg-addr-2" className="text-[12px] font-semibold text-[#172B4D]">
+                  Address Line 2 <span className="font-normal text-[#718096]">(optional)</span>
+                </Label>
+                <Input
+                  id="reg-addr-2"
+                  value={addressLine2}
+                  onChange={(e) => setAddressLine2(e.target.value)}
+                  placeholder="Landmark / Locality"
+                  className="h-10 rounded-xl border-[#D5E1F3] bg-white focus-visible:border-[#315CEB] focus-visible:ring-[#315CEB]/20"
+                  data-testid="input-reg-address-2"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Password & Confirm Password */}
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="reg-password" className="text-[13px] font-semibold text-[#172B4D]">
+                Password <span className="text-red-500">*</span>
+              </Label>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7E96]" />
+                <Input
+                  id="reg-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Create a strong password"
+                  className="h-10 rounded-xl border-[#D5E1F3] bg-white/95 pl-10 pr-10 focus-visible:border-[#315CEB] focus-visible:ring-[#315CEB]/20"
+                  data-testid="input-reg-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718096] hover:text-[#172B4D]"
                 >
-                  Sign in to Clinic Portal
-                  <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-                </Button>
-              </Link>
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
-          )}
 
-          {step !== 3 && (
-            <div className="mt-6 border-t border-[#E6ECF7] pt-4 text-center text-[12px] text-[#718096]">
-              Already registered?{' '}
-              <Link href="/clinic-login" className="font-semibold text-[#315CEB] hover:text-[#172C83]">
-                Sign in to Clinic Portal
-              </Link>
+            <div className="space-y-1.5">
+              <Label htmlFor="reg-confirm-password" className="text-[13px] font-semibold text-[#172B4D]">
+                Confirm Password <span className="text-red-500">*</span>
+              </Label>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7E96]" />
+                <Input
+                  id="reg-confirm-password"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter password"
+                  className="h-10 rounded-xl border-[#D5E1F3] bg-white/95 pl-10 pr-10 focus-visible:border-[#315CEB] focus-visible:ring-[#315CEB]/20"
+                  data-testid="input-reg-confirm-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((v) => !v)}
+                  aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#718096] hover:text-[#172B4D]"
+                >
+                  {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
-          )}
+          </div>
+
+          {/* Password Strength Checklist */}
+          <div className="rounded-2xl border border-[#DCE6F7] bg-[#F7FAFF]/90 px-3.5 py-3">
+            <div className="mb-2 flex items-center justify-between text-[11px]">
+              <span className="font-bold uppercase tracking-wider text-[#5F6F86]">
+                Password security
+              </span>
+              <span
+                className={cn(
+                  'font-semibold',
+                  metPasswordCount === 6 ? 'text-emerald-700' : 'text-[#5F6F86]',
+                )}
+              >
+                {metPasswordCount}/6 met
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+              {passwordRules.map((rule) => (
+                <div
+                  key={rule.key}
+                  className={cn(
+                    'flex items-center gap-1.5',
+                    rule.met ? 'font-medium text-emerald-700' : 'text-[#64748B]',
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full',
+                      rule.met ? 'bg-emerald-600 text-white' : 'bg-[#DCE6F7]',
+                    )}
+                  >
+                    {rule.met && <Check className="h-2.5 w-2.5" />}
+                  </span>
+                  <span>{rule.label}</span>
+                </div>
+              ))}
+              <div
+                className={cn(
+                  'flex items-center gap-1.5',
+                  passwordsMatch ? 'font-medium text-emerald-700' : 'text-[#64748B]',
+                )}
+              >
+                <span
+                  className={cn(
+                    'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full',
+                    passwordsMatch ? 'bg-emerald-600 text-white' : 'bg-[#DCE6F7]',
+                  )}
+                >
+                  {passwordsMatch && <Check className="h-2.5 w-2.5" />}
+                </span>
+                <span>Passwords match</span>
+              </div>
+            </div>
+          </div>
+
+          <Button
+            type="submit"
+            disabled={submitting}
+            className="group mt-1 h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white shadow-[0_10px_24px_-10px_rgba(23,44,131,0.6)] hover:opacity-95"
+            data-testid="button-register-clinic-submit"
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Creating Clinic Account...
+              </>
+            ) : (
+              <>
+                Complete Clinic Registration
+                <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              </>
+            )}
+          </Button>
+        </form>
+      )}
+
+      {/* STEP 3: Registration Complete */}
+      {step === 3 && completed && (
+        <div className="space-y-4" data-testid="status-register-clinic">
+          <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/95 to-white p-5 text-emerald-950 shadow-xs">
+            <div className="flex items-start gap-3">
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-emerald-600 text-white shadow-xs">
+                <CheckCircle2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[15px] font-bold text-emerald-900">
+                  Clinic registered successfully
+                </div>
+                <p className="mt-1 text-[13px] text-emerald-800">
+                  <strong>{completed.clinic.clinicName}</strong> is now active on DigiQ.
+                </p>
+
+                <div className="mt-3.5 space-y-2 rounded-xl border border-emerald-200/80 bg-white/90 p-3.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#64748B]">Clinic Slug</span>
+                    <span className="font-mono font-bold text-[#172C83]" data-testid="completed-clinic-slug">
+                      /{completed.clinic.slug}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#64748B]">Clinic Type</span>
+                    <span className="font-semibold capitalize text-[#172B4D]">
+                      {completed.clinic.clinicType}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#64748B]">Mobile</span>
+                    <span className="font-medium text-[#172B4D]">{completed.clinic.phone}</span>
+                  </div>
+                  {completed.clinic.email && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#64748B]">Email</span>
+                      <span className="font-medium text-[#172B4D]">{completed.clinic.email}</span>
+                    </div>
+                  )}
+                </div>
+
+                {completed.clinic.email && (
+                  <p className="mt-3 text-xs text-emerald-800" data-testid="welcome-email-status">
+                    {completed.welcomeEmailSent
+                      ? `A Welcome to DigiQ email has been sent to ${completed.clinic.email} with next steps to add doctors and generate your QR code.`
+                      : `Registration saved. Welcome email to ${completed.clinic.email} could not be dispatched (${completed.welcomeEmailNote || 'SMTP not enabled'}).`}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <Link href="/clinic-login" className="block">
+            <Button
+              className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white shadow-[0_10px_24px_-10px_rgba(23,44,131,0.6)] hover:opacity-95"
+              data-testid="link-go-clinic-login"
+            >
+              Sign in to Clinic Portal
+              <ArrowRight className="ml-1.5 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+            </Button>
+          </Link>
         </div>
-
-        <p className="mt-5 text-center text-[11px] font-medium text-[#64748B]">
-          DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
-        </p>
-      </div>
-    </div>
+      )}
+    </PortalSplitLayout>
   );
 }
