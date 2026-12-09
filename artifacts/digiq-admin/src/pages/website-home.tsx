@@ -5,7 +5,6 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
   BellRing,
-  CalendarCheck2,
   Check,
   CheckCircle2,
   Clock,
@@ -57,36 +56,8 @@ import {
   type PublicEnquirySubmitResponse,
 } from '@/lib/enquiries-api';
 
-const WORKFLOW_STEPS = [
-  {
-    step: '01',
-    keyword: 'Know',
-    title: 'Scan QR or View Live Slots',
-    description: 'Patients scan your clinic QR poster or open your booking link to see real-time doctor availability.',
-    icon: QrCode,
-  },
-  {
-    step: '02',
-    keyword: 'Plan',
-    title: 'Book Token & Arrival Time',
-    description: 'DigiQ assigns a live token number and calculates a recommended arrival time based on queue speed.',
-    icon: CalendarCheck2,
-  },
-  {
-    step: '03',
-    keyword: 'Arrive',
-    title: 'Walk In Right on Time',
-    description: 'Patients skip crowded lobbies and check in just before their turn, notified via SMS, WhatsApp, or email.',
-    icon: Clock,
-  },
-  {
-    step: '04',
-    keyword: 'Consult',
-    title: 'Seamless Doctor Consultation',
-    description: 'Doctors and front-desk staff call tokens in one click while DigiQ tracks completion and OPD analytics.',
-    icon: Stethoscope,
-  },
-];
+import { PatientJourneySection } from '@/components/patient-journey-section';
+
 
 const COUNTRY_CODES = [
   { code: '+91', label: 'India (+91)' },
@@ -477,54 +448,8 @@ export default function WebsiteHomePage() {
           </div>
         </section>
 
-        {/* How DigiQ Works */}
-        <section id="workflow" className="scroll-mt-20 py-14 lg:py-20">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <motion.div
-              {...fadeUp}
-              className="rounded-[32px] border border-white/85 bg-gradient-to-br from-[#10235D] via-[#172C83] to-[#0A4D8C] p-7 text-white shadow-[0_30px_70px_-24px_rgba(16,35,93,0.45)] sm:p-10 lg:p-12"
-            >
-              <div className="max-w-2xl">
-                <div className="text-[11.5px] font-bold uppercase tracking-[0.18em] text-[#6EE7F5]">
-                  Know · Plan · Arrive · Consult
-                </div>
-                <h2 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">
-                  Designed Around Every Step of the Patient Journey
-                </h2>
-              </div>
-
-              <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-                {WORKFLOW_STEPS.map((item, idx) => {
-                  const Icon = item.icon;
-                  return (
-                    <motion.div
-                      key={item.step}
-                      initial={prefersReducedMotion ? false : { opacity: 0.98, y: 14 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ once: true, amount: 0.08 }}
-                      transition={{ duration: 0.4, delay: idx * 0.08 }}
-                      className="rounded-2xl border border-white/18 bg-white/10 p-5 backdrop-blur-md"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/15 text-[#7BE8F4]">
-                          <Icon className="h-5 w-5" />
-                        </span>
-                        <span className="font-mono text-xs font-bold text-white/55">{item.step}</span>
-                      </div>
-                      <div className="mt-4 text-xs font-extrabold uppercase tracking-[0.16em] text-[#7BE8F4]">
-                        {item.keyword}
-                      </div>
-                      <h3 className="mt-1 text-[16px] font-bold text-white">{item.title}</h3>
-                      <p className="mt-2 text-[13px] leading-relaxed text-white/78">
-                        {item.description}
-                      </p>
-                    </motion.div>
-                  );
-                })}
-              </div>
-            </motion.div>
-          </div>
-        </section>
+        {/* How DigiQ Works — GSAP Scroll-Animated Patient Journey */}
+        <PatientJourneySection />
 
         {/* Live Pricing & Plans Section */}
         <section id="pricing" className="scroll-mt-20 py-16 lg:py-24" data-testid="section-pricing">

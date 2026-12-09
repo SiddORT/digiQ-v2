@@ -448,6 +448,11 @@
 .otp-shake{animation:otp-shake .46s cubic-bezier(.36,.07,.19,.97) both}
 @keyframes otp-success-wave{0%{transform:translateY(0) scale(1)}40%{transform:translateY(-7px) scale(1.1)}75%{transform:translateY(1px) scale(.98)}100%{transform:translateY(0) scale(1)}}
 .otp-success-wave{animation:otp-success-wave .48s cubic-bezier(.22,1,.36,1) both}
+@keyframes journey-qr-scan{0%,100%{top:10%;opacity:.85}50%{top:84%;opacity:1}}
+.journey-qr-beam{animation:journey-qr-scan 2.2s ease-in-out infinite}
+@keyframes journey-cabin-glow{0%,100%{box-shadow:0 0 0 0 rgba(110,231,245,.32),0 16px 36px -14px rgba(18,191,208,.5)}50%{box-shadow:0 0 0 6px rgba(110,231,245,.14),0 16px 42px -12px rgba(18,191,208,.75)}}
+.journey-cabin-pulse{animation:journey-cabin-glow 2.4s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){.journey-qr-beam,.journey-cabin-pulse{animation:none}}
 
 /* ============================================================================
  * Light Frosted-Glass Primitives (Scoped to Clinic Portal, Patient Portal,
