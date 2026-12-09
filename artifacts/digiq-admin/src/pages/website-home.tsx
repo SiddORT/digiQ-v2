@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'wouter';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
@@ -25,6 +25,7 @@ import {
 import { DigiQLogo } from '@/components/brand-logo';
 import { HeroClinicTransformation } from '@/components/hero-clinic-transformation';
 import { RoleClinicShowcase } from '@/components/role-clinic-showcase';
+import { RoadmapShowcase } from '@/components/roadmap-showcase';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -111,6 +112,19 @@ function formatLimit(limit: number | null, singular: string, plural: string): st
 export default function WebsiteHomePage() {
   const prefersReducedMotion = useReducedMotion();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (!hash || hash === '#top') return;
+    const targetId = hash.slice(1);
+    const frame = window.requestAnimationFrame(() => {
+      const el = document.getElementById(targetId);
+      if (el) {
+        el.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [prefersReducedMotion]);
 
   // Live plans filters
   const [targetFilter, setTargetFilter] = useState<'all' | PlanTargetType>('all');
@@ -268,6 +282,9 @@ export default function WebsiteHomePage() {
             <a href="#workflow" className="transition-colors hover:text-[#172C83]">
               How It Works
             </a>
+            <a href="#roadmap" data-testid="nav-link-roadmap" className="transition-colors hover:text-[#172C83]">
+              Roadmap
+            </a>
             <a href="#pricing" className="transition-colors hover:text-[#172C83]">
               Pricing & Plans
             </a>
@@ -312,6 +329,9 @@ export default function WebsiteHomePage() {
                 </a>
                 <a href="#workflow" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
                   How It Works
+                </a>
+                <a href="#roadmap" onClick={() => setMobileMenuOpen(false)} data-testid="mobile-nav-link-roadmap" className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
+                  Roadmap
                 </a>
                 <a href="#pricing" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
                   Pricing & Plans
@@ -450,6 +470,9 @@ export default function WebsiteHomePage() {
 
         {/* How DigiQ Works — GSAP Scroll-Animated Patient Journey */}
         <PatientJourneySection />
+
+        {/* Coming Soon / Product Roadmap Section */}
+        <RoadmapShowcase />
 
         {/* Live Pricing & Plans Section */}
         <section id="pricing" className="scroll-mt-20 py-16 lg:py-24" data-testid="section-pricing">
@@ -1100,6 +1123,7 @@ export default function WebsiteHomePage() {
           </div>
           <div className="flex flex-wrap items-center justify-center gap-5 text-xs font-semibold text-[#4A5975]">
             <a href="#features" className="hover:text-[#172C83]">Features</a>
+            <a href="#roadmap" data-testid="footer-link-roadmap" className="hover:text-[#172C83]">Roadmap</a>
             <a href="#pricing" className="hover:text-[#172C83]">Pricing</a>
             <a href="#enquire" className="hover:text-[#172C83]">Enquire</a>
             <Link href="/register-clinic" className="hover:text-[#172C83]">Register Clinic</Link>
