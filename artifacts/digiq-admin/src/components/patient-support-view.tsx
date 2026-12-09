@@ -248,7 +248,7 @@ export function PatientSupportView({
   return (
     <section className="space-y-5" data-testid="patient-support-view">
       {/* Header & Quick Actions */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[#DCE6F7] bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="portal-glass-panel flex flex-col gap-3 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
             <LifeBuoy className="h-5 w-5 text-[#087DE5]" />
@@ -265,7 +265,7 @@ export function PatientSupportView({
             size="sm"
             disabled={refreshing}
             onClick={() => loadTickets(true)}
-            className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975]"
+            className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#172C83] hover:bg-white"
           >
             <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
             Refresh
@@ -285,7 +285,7 @@ export function PatientSupportView({
 
       {/* Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-white p-1">
+        <div className="portal-glass-pill flex flex-wrap items-center gap-1.5 rounded-xl p-1">
           {(['all', 'clinic', 'system'] as const).map((t) => (
             <button
               key={t}
@@ -295,8 +295,8 @@ export function PatientSupportView({
               className={cn(
                 'rounded-lg px-3 py-1.5 text-xs font-bold transition-colors',
                 targetFilter === t
-                  ? 'bg-[#172C83] text-white'
-                  : 'text-[#5F6F86] hover:bg-[#F4F7FC]',
+                  ? 'bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-white'
+                  : 'text-[#5F6F86] hover:bg-white/70',
               )}
             >
               {t === 'all' ? 'All Queries' : t === 'clinic' ? 'To Clinics' : 'To DigiQ System'}
@@ -314,8 +314,8 @@ export function PatientSupportView({
               className={cn(
                 'rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors',
                 statusFilter === st
-                  ? 'border-[#172C83] bg-[#EAF3FF] text-[#172C83]'
-                  : 'border-[#DCE6F7] bg-white text-[#5F6F86] hover:bg-[#F8FAFE]',
+                  ? 'border-[#087DE5] bg-[#E8F8FB] text-[#0A6C7A]'
+                  : 'border-white/85 bg-white/70 text-[#5F6F86] hover:bg-white',
               )}
             >
               {st === 'all'
@@ -331,7 +331,7 @@ export function PatientSupportView({
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
+        <div className="rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-xs font-semibold text-rose-700 backdrop-blur-sm">
           {error}
         </div>
       )}
@@ -339,8 +339,8 @@ export function PatientSupportView({
       {/* Split Master-Detail Layout */}
       <div className="grid gap-4 lg:grid-cols-12">
         {/* Ticket List */}
-        <div className="overflow-hidden rounded-2xl border border-[#E6ECF7] bg-white lg:col-span-5">
-          <div className="border-b border-[#EEF2FA] bg-[#F8FAFE] px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-[#5F6F86]">
+        <div className="portal-glass-panel overflow-hidden rounded-2xl lg:col-span-5">
+          <div className="border-b border-white/75 bg-white/45 px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-[#5F6F86]">
             Your Tickets ({tickets.length})
           </div>
           {loading ? (
@@ -406,7 +406,7 @@ export function PatientSupportView({
         </div>
 
         {/* Thread Detail Panel */}
-        <div className="min-h-[480px] overflow-hidden rounded-2xl border border-[#E6ECF7] bg-white lg:col-span-7">
+        <div className="portal-glass-panel min-h-[480px] overflow-hidden rounded-2xl lg:col-span-7">
           {loadingDetail ? (
             <div className="flex h-full min-h-[360px] items-center justify-center gap-2 text-xs text-[#718096]">
               <Loader2 className="h-4 w-4 animate-spin text-[#087DE5]" />

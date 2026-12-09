@@ -126,19 +126,19 @@ export function ClinicNotificationsView({
   }
 
   return (
-    <main
-      className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-6"
+    <div
+      className="space-y-4"
       data-testid="clinic-notifications-page"
     >
       {/* Compact Header Row */}
-      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="portal-glass-panel flex flex-col gap-3 rounded-2xl px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={onBackToQueue}
-            className="h-8 rounded-lg border-[#DCE6F7] bg-white px-2.5 text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+            className="h-8 rounded-xl border-white/85 bg-white/75 px-2.5 text-xs font-semibold text-[#172C83] hover:bg-white"
             data-testid="button-notifications-back-queue"
           >
             <ArrowLeft className="mr-1 h-3.5 w-3.5" />
@@ -169,7 +169,7 @@ export function ClinicNotificationsView({
             size="sm"
             onClick={() => listQuery.refetch()}
             disabled={listQuery.isFetching}
-            className="h-8 rounded-lg border-[#DCE6F7] bg-white px-2.5 text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+            className="h-8 rounded-xl border-white/85 bg-white/75 px-2.5 text-xs font-semibold text-[#172C83] hover:bg-white"
             data-testid="button-clinic-notifications-refresh"
           >
             <RotateCw
@@ -182,7 +182,7 @@ export function ClinicNotificationsView({
             size="sm"
             disabled={unreadCount === 0 || markAllMutation.isPending}
             onClick={() => markAllMutation.mutate()}
-            className="h-8 rounded-lg bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-3 text-xs font-semibold text-white"
+            className="h-8 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-3 text-xs font-semibold text-white"
             data-testid="button-clinic-notifications-mark-all"
           >
             <CheckCheck className="mr-1.5 h-3.5 w-3.5" />
@@ -248,6 +248,6 @@ export function ClinicNotificationsView({
           onPageChange={setPage}
         />
       </section>
-    </main>
+    </div>
   );
 }

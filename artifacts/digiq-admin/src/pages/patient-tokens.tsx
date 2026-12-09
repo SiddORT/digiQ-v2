@@ -25,7 +25,7 @@ import {
   UserRound,
   XCircle,
 } from 'lucide-react';
-import { DigiQLogo } from '@/components/brand-logo';
+import { GlassPortalShell, type GlassPortalNavGroup } from '@/components/glass-portal-shell';
 import { NotificationsBell } from '@/components/notifications-bell';
 import { PatientSupportView } from '@/components/patient-support-view';
 import { Button } from '@/components/ui/button';
@@ -479,275 +479,264 @@ export default function PatientTokensPage() {
     },
   ];
 
+  const patientNavGroups: GlassPortalNavGroup[] = [
+    {
+      label: 'My Care',
+      items: navItems
+        .filter((item) => item.key === 'overview' || item.key === 'appointments' || item.key === 'doctors')
+        .map((item) => ({
+          key: item.key,
+          label: item.label,
+          icon: item.icon,
+          active: activeSection === item.key,
+          onClick: () => navigateSection(item.key),
+          badge: item.badge,
+          testId: item.testId,
+          mobileTestId: `mobile-${item.testId}`,
+        })),
+    },
+    {
+      label: 'Account & Help',
+      items: navItems
+        .filter((item) => item.key === 'support' || item.key === 'profile')
+        .map((item) => ({
+          key: item.key,
+          label: item.label,
+          icon: item.icon,
+          active: activeSection === item.key,
+          onClick: () => navigateSection(item.key),
+          badge: item.badge,
+          testId: item.testId,
+          mobileTestId: `mobile-${item.testId}`,
+        })),
+    },
+  ];
+
+  const sectionHeaderMeta: Record<PortalSection, { title: string; subtitle: string }> = {
+    overview: {
+      title: 'Patient Overview',
+      subtitle: 'Live queue status, active token spotlight, and quick appointment summary.',
+    },
+    appointments: {
+      title: 'My Appointments',
+      subtitle: 'Track active queue tokens, filter past visits, or cancel upcoming bookings.',
+    },
+    doctors: {
+      title: 'My Doctors',
+      subtitle: 'Previously visited and booked doctors for one-click re-booking.',
+    },
+    support: {
+      title: 'Support & Queries',
+      subtitle: 'Contact clinics or DigiQ System Support and follow conversation updates.',
+    },
+    profile: {
+      title: 'Patient Profile',
+      subtitle: 'Keep your saved contact details up to date for instant pre-filled bookings.',
+    },
+  };
+
   return (
-    <div className="min-h-[100dvh] bg-[#F4F7FC]">
-      {/* Sticky Top Header & Navigation */}
-      <header className="sticky top-0 z-20 border-b border-[#E6ECF7] bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <Link href="/" className="shrink-0">
-            <DigiQLogo imgClassName="h-9 sm:h-10" />
-          </Link>
-
-          {/* Center: Desktop Primary Navigation */}
-          <nav
-            aria-label="Patient portal navigation"
-            className="hidden items-center gap-1 rounded-xl border border-[#E6ECF7] bg-[#F4F7FC]/90 p-1 lg:flex"
-            data-testid="patient-desktop-nav"
-          >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeSection === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => navigateSection(item.key)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={cn(
-                    'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-all',
-                    isActive
-                      ? 'bg-white text-[#172C83] shadow-sm'
-                      : 'text-[#4A5975] hover:bg-white/60 hover:text-[#172B4D]',
-                  )}
-                  data-testid={item.testId}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {item.label}
-                  {item.badge !== undefined && (
-                    <span
-                      className={cn(
-                        'rounded-full px-1.5 py-0.5 text-[10px] font-bold',
-                        isActive
-                          ? 'bg-[#172C83]/10 text-[#172C83]'
-                          : 'bg-[#E6ECF7] text-[#4A5975]',
-                      )}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Right: Utility Actions */}
-          <div className="flex shrink-0 items-center gap-2">
-            <Link href="/guest-booking">
-              <Button
-                size="sm"
-                className="h-9 rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-3 text-xs font-bold text-white shadow-xs hover:opacity-95 sm:px-3.5"
-                data-testid="button-header-book-next"
-              >
-                <CalendarPlus className="h-3.5 w-3.5 sm:mr-1.5" />
-                <span className="ml-1 sm:ml-0">Book Next</span>
-              </Button>
-            </Link>
-            <NotificationsBell
-              scope="patient"
-              onNavigate={(href) => {
-                try {
-                  const parsed = new URL(href, window.location.origin);
-                  if (
-                    parsed.searchParams.get('tab') === 'support' ||
-                    parsed.pathname === '/my-tokens/support'
-                  ) {
-                    const tid = parsed.searchParams.get('ticket');
-                    if (tid) setInitialSupportTicketId(tid);
-                    setLocation(
-                      tid
-                        ? `/my-tokens/support?ticket=${encodeURIComponent(tid)}`
-                        : '/my-tokens/support',
-                    );
-                    return;
-                  }
-                } catch {
-                  // fallback
-                }
-                setLocation(href);
-              }}
-            />
+    <GlassPortalShell
+      theme="teal"
+      brandHref="/my-tokens"
+      portalLabel="Patient"
+      identityTitle={patient ? patient.fullName : 'Patient Portal'}
+      identitySubtitle={
+        patient
+          ? [patient.phone, patient.email].filter(Boolean).join(' · ')
+          : 'Live Queue & Appointments'
+      }
+      navGroups={patientNavGroups}
+      navAriaLabel="Patient portal navigation"
+      desktopNavTestId="patient-desktop-nav"
+      mobileNavTestId="patient-mobile-nav"
+      headerTitle={sectionHeaderMeta[activeSection].title}
+      headerSubtitle={sectionHeaderMeta[activeSection].subtitle}
+      headerActions={
+        <>
+          <Link href="/guest-booking">
             <Button
-              type="button"
-              variant="outline"
               size="sm"
-              onClick={handleLogout}
-              className="h-9 rounded-xl border-[#DCE6F7] px-2.5 text-xs font-semibold text-[#4A5975] hover:bg-[#F8FAFE] sm:px-3"
-              data-testid="button-patient-logout"
+              className="h-9 rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-3 text-xs font-bold text-white shadow-xs hover:opacity-95 sm:px-3.5"
+              data-testid="button-header-book-next"
             >
-              <LogOut className="h-3.5 w-3.5 sm:mr-1.5" />
-              <span className="hidden sm:inline">Sign Out</span>
+              <CalendarPlus className="h-3.5 w-3.5 sm:mr-1.5" />
+              <span className="ml-1 sm:ml-0">Book Next</span>
             </Button>
-          </div>
-        </div>
-
-        {/* Compact Mobile / Tablet Navigation Bar */}
-        <div className="border-t border-[#EEF2FA] bg-[#FAFBFD] px-4 py-1.5 lg:hidden">
-          <nav
-            aria-label="Patient portal mobile navigation"
-            className="mx-auto flex max-w-6xl items-center gap-1.5 overflow-x-auto"
-            data-testid="patient-mobile-nav"
+          </Link>
+          <NotificationsBell
+            scope="patient"
+            glass
+            onNavigate={(href) => {
+              try {
+                const parsed = new URL(href, window.location.origin);
+                if (
+                  parsed.searchParams.get('tab') === 'support' ||
+                  parsed.pathname === '/my-tokens/support'
+                ) {
+                  const tid = parsed.searchParams.get('ticket');
+                  if (tid) setInitialSupportTicketId(tid);
+                  setLocation(
+                    tid
+                      ? `/my-tokens/support?ticket=${encodeURIComponent(tid)}`
+                      : '/my-tokens/support',
+                  );
+                  return;
+                }
+              } catch {
+                // fallback
+              }
+              setLocation(href);
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleLogout}
+            className="h-9 rounded-xl border-white/90 bg-white/75 px-2.5 text-xs font-semibold text-[#4A5975] shadow-xs backdrop-blur-md hover:bg-white hover:text-[#172B4D] sm:px-3"
+            data-testid="button-patient-logout"
           >
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeSection === item.key;
+            <LogOut className="h-3.5 w-3.5 sm:mr-1.5" />
+            <span className="hidden sm:inline">Sign Out</span>
+          </Button>
+        </>
+      }
+      sidebarFooter={
+        <Link href="/guest-booking" className="block">
+          <Button
+            size="sm"
+            className="h-9 w-full rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-xs font-bold text-white shadow-xs hover:opacity-95"
+          >
+            <CalendarPlus className="mr-1.5 h-3.5 w-3.5" />
+            Book New Appointment
+          </Button>
+        </Link>
+      }
+      contentClassName="space-y-5"
+    >
+      {/* SECTION: OVERVIEW */}
+      {activeSection === 'overview' && (
+        <div className="space-y-5" data-testid="patient-section-overview">
+          {/* Compact Greeting Bar */}
+          <section className="portal-glass-panel flex flex-col gap-3 rounded-2xl px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#063647] to-[#087DE5] text-white shadow-xs">
+                <UserRound className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h1
+                  className="truncate text-lg font-extrabold tracking-tight text-[#172B4D] sm:text-xl"
+                  data-testid="patient-portal-name"
+                >
+                  {patient ? `Welcome back, ${patient.fullName}` : 'Patient Portal'}
+                </h1>
+                {patient && (
+                  <p
+                    className="truncate text-xs text-[#5F6F86]"
+                    data-testid="patient-portal-meta"
+                  >
+                    {patient.phone}
+                    {patient.email ? ` · ${patient.email}` : ''}
+                    {patient.age != null ? ` · ${patient.age} yrs` : ''}
+                    {patient.gender ? ` · ${patient.gender}` : ''}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={refreshing}
+                onClick={() => loadBookings(scope, true)}
+                className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#172C83] hover:bg-white"
+                data-testid="button-refresh-tokens"
+              >
+                <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
+                Refresh Live Queue
+              </Button>
+              <Link href="/guest-booking">
+                <Button
+                  size="sm"
+                  className="h-9 rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-xs font-bold text-white shadow-xs hover:opacity-95"
+                  data-testid="button-hero-book-next"
+                >
+                  <CalendarPlus className="mr-1.5 h-3.5 w-3.5" />
+                  Book Next Appointment
+                </Button>
+              </Link>
+            </div>
+          </section>
+
+          {error && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-xs font-semibold text-rose-700 backdrop-blur-sm">
+              {error}
+            </div>
+          )}
+
+          {/* Four Clickable Summary Stat Cards -> jump to filtered Appointments */}
+          <section
+            className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
+            data-testid="appointments-summary-grid"
+          >
+            {statCards.map((card) => {
+              const Icon = card.icon;
               return (
                 <button
-                  key={item.key}
+                  key={card.tab}
                   type="button"
-                  onClick={() => navigateSection(item.key)}
-                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => handleStatCardClick(card.tab)}
                   className={cn(
-                    'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors',
-                    isActive
-                      ? 'bg-[#EAF3FF] text-[#172C83]'
-                      : 'text-[#4A5975] hover:bg-white hover:text-[#172B4D]',
+                    'portal-glass-panel portal-glass-hover group flex flex-col justify-between rounded-2xl p-4 text-left',
+                    card.accentClass,
                   )}
-                  data-testid={`mobile-${item.testId}`}
+                  data-testid={`summary-card-${card.tab}`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  {item.label}
-                  {item.badge !== undefined && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#5F6F86]">{card.label}</span>
                     <span
                       className={cn(
-                        'rounded-full px-1.5 py-0.5 text-[10px] font-bold',
-                        isActive
-                          ? 'bg-[#172C83]/15 text-[#172C83]'
-                          : 'bg-[#E6ECF7] text-[#4A5975]',
+                        'grid h-8 w-8 shrink-0 place-items-center rounded-xl',
+                        card.iconBgClass,
                       )}
                     >
-                      {item.badge}
+                      <Icon className="h-4 w-4" />
                     </span>
-                  )}
+                  </div>
+                  <div className="mt-3 flex items-end justify-between gap-2">
+                    <div>
+                      <div
+                        className="text-2xl font-black tracking-tight text-[#172B4D] sm:text-3xl"
+                        data-testid={`summary-count-${card.tab}`}
+                      >
+                        {card.value}
+                      </div>
+                      <div className="mt-0.5 text-[11px] font-medium text-[#718096]">
+                        {card.hint}
+                      </div>
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-[#9AA8BE] transition-transform group-hover:translate-x-0.5 group-hover:text-[#087DE5]" />
+                  </div>
                 </button>
               );
             })}
-          </nav>
-        </div>
-      </header>
+          </section>
 
-      <main className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6 sm:py-6">
-        {/* SECTION: OVERVIEW */}
-        {activeSection === 'overview' && (
-          <div className="space-y-5" data-testid="patient-section-overview">
-            {/* Compact Greeting Bar */}
-            <section className="flex flex-col gap-3 rounded-2xl border border-[#DCE6F7] bg-white px-4 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:px-5">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#063647] to-[#087DE5] text-white shadow-xs">
-                  <UserRound className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h1
-                    className="truncate text-lg font-extrabold tracking-tight text-[#172B4D] sm:text-xl"
-                    data-testid="patient-portal-name"
-                  >
-                    {patient ? `Welcome back, ${patient.fullName}` : 'Patient Portal'}
-                  </h1>
-                  {patient && (
-                    <p
-                      className="truncate text-xs text-[#5F6F86]"
-                      data-testid="patient-portal-meta"
-                    >
-                      {patient.phone}
-                      {patient.email ? ` · ${patient.email}` : ''}
-                      {patient.age != null ? ` · ${patient.age} yrs` : ''}
-                      {patient.gender ? ` · ${patient.gender}` : ''}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={refreshing}
-                  onClick={() => loadBookings(scope, true)}
-                  className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975] hover:bg-[#F8FAFE]"
-                  data-testid="button-refresh-tokens"
-                >
-                  <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
-                  Refresh Live Queue
-                </Button>
-                <Link href="/guest-booking">
-                  <Button
-                    size="sm"
-                    className="h-9 rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-xs font-bold text-white shadow-xs hover:opacity-95"
-                    data-testid="button-hero-book-next"
-                  >
-                    <CalendarPlus className="mr-1.5 h-3.5 w-3.5" />
-                    Book Next Appointment
-                  </Button>
-                </Link>
-              </div>
-            </section>
-
-            {error && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
-                {error}
-              </div>
-            )}
-
-            {/* Four Clickable Summary Stat Cards -> jump to filtered Appointments */}
+          {/* Live Next Active Appointment Spotlight */}
+          {loading ? (
+            <div className="portal-glass-panel flex flex-col items-center justify-center rounded-2xl py-12 text-sm text-[#718096]">
+              <Loader2 className="mb-2.5 h-6 w-6 animate-spin text-[#087DE5]" />
+              Loading your live queue status...
+            </div>
+          ) : spotlightBooking ? (
             <section
-              className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
-              data-testid="appointments-summary-grid"
+              className="portal-glass-panel overflow-hidden rounded-2xl border-[#BFEAEF]/90"
+              data-testid="active-appointment-spotlight"
             >
-              {statCards.map((card) => {
-                const Icon = card.icon;
-                return (
-                  <button
-                    key={card.tab}
-                    type="button"
-                    onClick={() => handleStatCardClick(card.tab)}
-                    className={cn(
-                      'group flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-xs transition-all hover:shadow-sm',
-                      card.accentClass,
-                    )}
-                    data-testid={`summary-card-${card.tab}`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#5F6F86]">{card.label}</span>
-                      <span
-                        className={cn(
-                          'grid h-8 w-8 shrink-0 place-items-center rounded-xl',
-                          card.iconBgClass,
-                        )}
-                      >
-                        <Icon className="h-4 w-4" />
-                      </span>
-                    </div>
-                    <div className="mt-3 flex items-end justify-between gap-2">
-                      <div>
-                        <div
-                          className="text-2xl font-black tracking-tight text-[#172B4D] sm:text-3xl"
-                          data-testid={`summary-count-${card.tab}`}
-                        >
-                          {card.value}
-                        </div>
-                        <div className="mt-0.5 text-[11px] font-medium text-[#718096]">
-                          {card.hint}
-                        </div>
-                      </div>
-                      <ArrowRight className="h-4 w-4 text-[#9AA8BE] transition-transform group-hover:translate-x-0.5 group-hover:text-[#172C83]" />
-                    </div>
-                  </button>
-                );
-              })}
-            </section>
-
-            {/* Live Next Active Appointment Spotlight */}
-            {loading ? (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E6ECF7] bg-white py-12 text-sm text-[#718096]">
-                <Loader2 className="mb-2.5 h-6 w-6 animate-spin text-[#087DE5]" />
-                Loading your live queue status...
-              </div>
-            ) : spotlightBooking ? (
-              <section
-                className="overflow-hidden rounded-2xl border border-[#BFEAEF] bg-white shadow-[0_14px_34px_-18px_rgba(8,125,229,0.28)]"
-                data-testid="active-appointment-spotlight"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3F4F8] bg-gradient-to-r from-[#EFFBFC] via-[#F4F9FF] to-white px-5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/75 bg-gradient-to-r from-[#E4F8FA]/80 via-[#EEF6FF]/70 to-white/50 px-5 py-3">
                   <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#0A7D8C]">
                     <span className="relative flex h-2.5 w-2.5">
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-teal-400 opacity-75" />
@@ -898,7 +887,7 @@ export default function PatientTokensPage() {
               </section>
             ) : (
               <section
-                className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-[#E6ECF7] bg-white p-6 text-center sm:flex-row sm:text-left"
+                className="portal-glass-panel flex flex-col items-center justify-between gap-4 rounded-2xl p-6 text-center sm:flex-row sm:text-left"
                 data-testid="empty-spotlight-state"
               >
                 <div className="flex flex-col items-center gap-3 sm:flex-row">
@@ -945,7 +934,7 @@ export default function PatientTokensPage() {
         {/* SECTION: APPOINTMENTS */}
         {activeSection === 'appointments' && (
           <section className="space-y-4" data-testid="patient-section-appointments">
-            <div className="flex flex-col gap-3 rounded-2xl border border-[#DCE6F7] bg-white px-4 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <div className="portal-glass-panel flex flex-col gap-3 rounded-2xl px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
               <div>
                 <h1 className="text-lg font-extrabold tracking-tight text-[#172B4D]">
                   My Appointments
@@ -961,7 +950,7 @@ export default function PatientTokensPage() {
                   size="sm"
                   disabled={refreshing}
                   onClick={() => loadBookings(scope, true)}
-                  className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975] hover:bg-[#F8FAFE]"
+                  className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#172C83] hover:bg-white"
                   data-testid="button-refresh-tokens"
                 >
                   <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
@@ -972,7 +961,7 @@ export default function PatientTokensPage() {
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div
-                className="flex gap-1.5 overflow-x-auto rounded-2xl border border-[#DCE6F7] bg-white p-1.5"
+                className="portal-glass-pill flex gap-1.5 overflow-x-auto rounded-2xl p-1.5"
                 role="tablist"
                 aria-label="Filter appointments"
               >
@@ -988,8 +977,8 @@ export default function PatientTokensPage() {
                       className={cn(
                         'inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-all',
                         isSelected
-                          ? 'bg-[#172C83] text-white shadow-xs'
-                          : 'text-[#5F6F86] hover:bg-[#F4F7FC] hover:text-[#172B4D]',
+                          ? 'bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-white shadow-xs'
+                          : 'text-[#5F6F86] hover:bg-white/70 hover:text-[#172B4D]',
                       )}
                       data-testid={tab.testId}
                     >
@@ -1022,13 +1011,13 @@ export default function PatientTokensPage() {
             )}
 
             {loading ? (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E6ECF7] bg-white py-16 text-sm text-[#718096]">
+              <div className="portal-glass-panel flex flex-col items-center justify-center rounded-2xl py-16 text-sm text-[#718096]">
                 <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#087DE5]" />
                 Loading your appointments...
               </div>
             ) : bookings.length === 0 ? (
               <div
-                className="rounded-2xl border border-[#E6ECF7] bg-white p-10 text-center"
+                className="portal-glass-panel rounded-2xl p-10 text-center"
                 data-testid="empty-tokens-state"
               >
                 <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#F4F7FC] text-[#8A9BB5]">
@@ -1071,7 +1060,7 @@ export default function PatientTokensPage() {
                   return (
                     <article
                       key={b.id}
-                      className="overflow-hidden rounded-2xl border border-[#E6ECF7] bg-white p-4 shadow-xs transition-shadow hover:shadow-md sm:p-5"
+                      className="portal-glass-panel portal-glass-hover overflow-hidden rounded-2xl p-4 sm:p-5"
                       data-testid={`patient-token-card-${b.id}`}
                     >
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -1191,7 +1180,7 @@ export default function PatientTokensPage() {
                       )}
 
                       {/* Timing grid */}
-                      <div className="mt-4 grid gap-2.5 rounded-xl bg-[#F8FAFE] p-3.5 text-xs sm:grid-cols-3">
+                      <div className="portal-glass-tile mt-4 grid gap-2.5 rounded-xl p-3.5 text-xs sm:grid-cols-3">
                         <div>
                           <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
                             <Calendar className="h-3 w-3 text-[#315CEB]" />
@@ -1281,7 +1270,7 @@ export default function PatientTokensPage() {
         {/* SECTION: MY DOCTORS */}
         {activeSection === 'doctors' && (
           <section className="space-y-4" data-testid="patient-section-doctors">
-            <div className="flex flex-col gap-3 rounded-2xl border border-[#DCE6F7] bg-white px-4 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <div className="portal-glass-panel flex flex-col gap-3 rounded-2xl px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
               <div>
                 <div className="flex items-center gap-2">
                   <RotateCcw className="h-4 w-4 text-[#087DE5]" />
@@ -1295,7 +1284,7 @@ export default function PatientTokensPage() {
               </div>
               <Link
                 href="/guest-booking"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3.5 py-2 text-xs font-bold text-[#172C83] transition-colors hover:bg-[#EAF3FF]"
+                className="portal-glass-pill inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-[#172C83] transition-colors hover:bg-white"
                 data-testid="link-browse-all-clinics"
               >
                 Browse all clinics
@@ -1304,13 +1293,13 @@ export default function PatientTokensPage() {
             </div>
 
             {loading ? (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E6ECF7] bg-white py-16 text-sm text-[#718096]">
+              <div className="portal-glass-panel flex flex-col items-center justify-center rounded-2xl py-16 text-sm text-[#718096]">
                 <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#087DE5]" />
                 Loading your doctors...
               </div>
             ) : quickRebookDoctors.length === 0 ? (
               <div
-                className="rounded-2xl border border-[#E6ECF7] bg-white p-10 text-center"
+                className="portal-glass-panel rounded-2xl p-10 text-center"
                 data-testid="empty-doctors-state"
               >
                 <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#F4F7FC] text-[#8A9BB5]">
@@ -1338,7 +1327,7 @@ export default function PatientTokensPage() {
                 {quickRebookDoctors.map((doc) => (
                   <div
                     key={doc.key}
-                    className="flex flex-col justify-between rounded-2xl border border-[#E6ECF7] bg-white p-4 shadow-xs transition-all hover:border-[#B8D0F5] hover:shadow-sm"
+                    className="portal-glass-panel portal-glass-hover flex flex-col justify-between rounded-2xl p-4"
                     data-testid={`quick-rebook-card-${doc.doctorId}`}
                   >
                     <div>
@@ -1395,8 +1384,8 @@ export default function PatientTokensPage() {
         {/* SECTION: PROFILE */}
         {activeSection === 'profile' && (
           <section className="mx-auto max-w-2xl space-y-4" data-testid="patient-profile-section">
-            <div className="rounded-2xl border border-[#DCE6F7] bg-white p-5 shadow-xs sm:p-6">
-              <div className="flex items-start gap-3 border-b border-[#EEF2FA] pb-4">
+            <div className="portal-glass-panel rounded-2xl p-5 sm:p-6">
+              <div className="flex items-start gap-3 border-b border-white/75 pb-4">
                 <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#EAF3FF] text-[#172C83]">
                   <UserRound className="h-5 w-5" />
                 </div>
@@ -1557,7 +1546,6 @@ export default function PatientTokensPage() {
             </div>
           </section>
         )}
-      </main>
-    </div>
+    </GlassPortalShell>
   );
 }

@@ -202,9 +202,9 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
   }
 
   return (
-    <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 sm:py-8" data-testid="clinic-support-view">
+    <div className="space-y-5" data-testid="clinic-support-view">
       {/* Header Banner */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[#DCE6F7] bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="portal-glass-panel flex flex-col gap-3 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
             <LifeBuoy className="h-5 w-5 text-[#172C83]" />
@@ -224,7 +224,7 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
             size="sm"
             disabled={refreshing}
             onClick={() => loadData(true)}
-            className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975]"
+            className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#4A5975] hover:bg-white"
           >
             <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
             Refresh
@@ -254,11 +254,11 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
             setSelectedTicketId(null);
           }}
         >
-          <TabsList className="rounded-xl border border-[#DCE6F7] bg-white p-1">
+          <TabsList className="portal-glass-pill rounded-xl p-1">
             <TabsTrigger
               value="patient"
               data-testid="tab-clinic-patient-queries"
-              className="rounded-lg text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
+              className="rounded-lg text-xs font-bold data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#172C83] data-[state=active]:to-[#087DE5] data-[state=active]:text-white"
             >
               <Users className="mr-1.5 h-3.5 w-3.5" />
               Patient Queries
@@ -269,7 +269,7 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
             <TabsTrigger
               value="system"
               data-testid="tab-clinic-system-support"
-              className="rounded-lg text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
+              className="rounded-lg text-xs font-bold data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#172C83] data-[state=active]:to-[#087DE5] data-[state=active]:text-white"
             >
               <Headphones className="mr-1.5 h-3.5 w-3.5" />
               System Support
@@ -288,14 +288,14 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search tickets..."
-              className="h-9 w-48 rounded-xl border-[#DCE6F7] bg-white pl-8 text-xs sm:w-56"
+              className="portal-glass-input h-9 w-48 rounded-xl pl-8 text-xs sm:w-56"
             />
           </div>
           <Select
             value={statusFilter}
             onValueChange={(v) => setStatusFilter(v as 'all' | TicketStatus)}
           >
-            <SelectTrigger className="h-9 w-36 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold">
+            <SelectTrigger className="portal-glass-input h-9 w-36 rounded-xl text-xs font-semibold">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -309,15 +309,15 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
+        <div className="rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-xs font-semibold text-rose-700 backdrop-blur-sm">
           {error}
         </div>
       )}
 
       {/* Split Master-Detail */}
       <div className="grid gap-4 lg:grid-cols-12">
-        <div className="overflow-hidden rounded-2xl border border-[#E6ECF7] bg-white lg:col-span-5">
-          <div className="border-b border-[#EEF2FA] bg-[#F8FAFE] px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-[#5F6F86]">
+        <div className="portal-glass-panel overflow-hidden rounded-2xl lg:col-span-5">
+          <div className="border-b border-white/70 bg-white/45 px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-[#5F6F86]">
             {activeSubTab === 'patient'
               ? `Incoming Patient Queries (${currentList.length})`
               : `Your System Tickets (${currentList.length})`}
@@ -397,7 +397,7 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
           )}
         </div>
 
-        <div className="min-h-[500px] overflow-hidden rounded-2xl border border-[#E6ECF7] bg-white lg:col-span-7">
+        <div className="portal-glass-panel min-h-[500px] overflow-hidden rounded-2xl lg:col-span-7">
           {loadingDetail ? (
             <div className="flex h-full min-h-[360px] items-center justify-center gap-2 text-xs text-[#718096]">
               <Loader2 className="h-4 w-4 animate-spin text-[#315CEB]" />
@@ -502,6 +502,6 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
           </form>
         </DialogContent>
       </Dialog>
-    </main>
+    </div>
   );
 }

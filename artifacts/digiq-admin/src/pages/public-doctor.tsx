@@ -345,8 +345,8 @@ export default function PublicDoctorPage() {
   }`;
 
   return (
-    <div className="min-h-[100dvh] bg-[#F4F7FC]">
-      <header className="border-b border-[#E6ECF7] bg-white/95 backdrop-blur-md">
+    <div className="portal-glass-scope portal-glass-canvas-teal min-h-[100dvh]">
+      <header className="portal-glass-topbar sticky top-0 z-20 rounded-none border-x-0 border-t-0">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
             <Link href="/">
@@ -355,7 +355,7 @@ export default function PublicDoctorPage() {
             {params.slug && (
               <Link
                 href={`/c/${params.slug}${selectedBranchId ? `?branch=${selectedBranchId}` : ''}`}
-                className="hidden items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 py-1.5 text-xs font-semibold text-[#172C83] transition-colors hover:bg-[#EAF3FF] sm:inline-flex"
+                className="portal-glass-pill hidden items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-[#172C83] transition-colors hover:bg-white sm:inline-flex"
                 data-testid="link-back-to-clinic"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
@@ -367,7 +367,7 @@ export default function PublicDoctorPage() {
           {patient ? (
             <Link
               href="/my-tokens"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#BFEAEF] bg-[#EFFBFC] px-3.5 py-2 text-xs font-semibold text-[#0A7D8C] hover:bg-[#E4F8FA]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#BFEAEF] bg-[#E8FAFC]/85 px-3.5 py-2 text-xs font-semibold text-[#0A7D8C] backdrop-blur-sm hover:bg-white"
               data-testid="link-public-doctor-my-tokens"
             >
               <Ticket className="h-3.5 w-3.5" />
@@ -376,7 +376,7 @@ export default function PublicDoctorPage() {
           ) : (
             <Link
               href={`/patient-login?next=${encodeURIComponent(currentPath)}`}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-white px-3.5 py-2 text-xs font-semibold text-[#172C83] hover:bg-[#F8FAFE]"
+              className="portal-glass-pill inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-[#172C83] hover:bg-white"
               data-testid="link-public-doctor-signin"
             >
               <UserRound className="h-3.5 w-3.5" />
@@ -388,12 +388,12 @@ export default function PublicDoctorPage() {
 
       <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
         {loading ? (
-          <div className="flex flex-col items-center justify-center py-20 text-sm text-[#718096]">
-            <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#315CEB]" />
+          <div className="portal-glass-panel flex flex-col items-center justify-center rounded-2xl py-20 text-sm text-[#5F6F86]">
+            <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#087DE5]" />
             Loading doctor schedule & live slots...
           </div>
         ) : error || !availability ? (
-          <div className="rounded-2xl border border-[#E6ECF7] bg-white p-10 text-center">
+          <div className="portal-glass-panel rounded-2xl p-10 text-center">
             <Stethoscope className="mx-auto h-10 w-10 text-[#9AA8C2]" />
             <h1 className="mt-3 text-lg font-bold text-[#172B4D]">Doctor Not Found</h1>
             <p className="mt-1 text-sm text-[#718096]">
@@ -547,7 +547,7 @@ export default function PublicDoctorPage() {
 
                 {/* Step 1: 30-Day Date Picker */}
                 <section
-                  className="rounded-2xl border border-[#E6ECF7] bg-white p-5 shadow-sm sm:p-6"
+                  className="portal-glass-panel rounded-2xl p-5 sm:p-6"
                   data-testid="section-booking-date-picker"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -647,7 +647,7 @@ export default function PublicDoctorPage() {
 
                 {/* Step 2: Time Slots with Live Remaining Spots */}
                 <section
-                  className="rounded-2xl border border-[#E6ECF7] bg-white p-5 shadow-sm sm:p-6"
+                  className="portal-glass-panel rounded-2xl p-5 sm:p-6"
                   data-testid="section-booking-slot-picker"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -784,7 +784,7 @@ export default function PublicDoctorPage() {
                 {/* Step 3: Patient Details / Guest OTP & Confirm Token */}
                 {selectedSlot && currentDay && (
                   <section
-                    className="rounded-2xl border border-[#C8DDF8] bg-white p-5 shadow-md sm:p-6"
+                    className="portal-glass-panel rounded-2xl p-5 sm:p-6"
                     data-testid="section-booking-confirm-form"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EEF2F9] pb-4">

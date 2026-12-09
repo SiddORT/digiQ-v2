@@ -91,6 +91,7 @@ interface NotificationsBellProps {
   onViewAll?: () => void;
   onNavigate?: (href: string) => void;
   className?: string;
+  glass?: boolean;
 }
 
 export function NotificationsBell({
@@ -98,6 +99,7 @@ export function NotificationsBell({
   onViewAll,
   onNavigate,
   className,
+  glass = false,
 }: NotificationsBellProps) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
@@ -192,8 +194,11 @@ export function NotificationsBell({
           }
           data-testid={bellTestId}
           className={cn(
-            'relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#DCE6F7] bg-white/90 text-[#172C83] transition-colors hover:bg-[#EAF3FF] focus:outline-none focus:ring-2 focus:ring-[#315CEB]/30',
-            open && 'border-[#315CEB]/40 bg-[#EAF3FF]',
+            'relative inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors focus:outline-none focus:ring-2 focus:ring-[#315CEB]/30',
+            glass
+              ? 'border-white/90 bg-white/75 text-[#172C83] shadow-xs backdrop-blur-md hover:bg-white'
+              : 'border-[#DCE6F7] bg-white/90 text-[#172C83] hover:bg-[#EAF3FF]',
+            open && (glass ? 'border-[#315CEB]/45 bg-white' : 'border-[#315CEB]/40 bg-[#EAF3FF]'),
             className,
           )}
         >
@@ -212,11 +217,21 @@ export function NotificationsBell({
       <PopoverContent
         align="end"
         sideOffset={8}
-        className="w-[380px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-[#DCE6F7] bg-white p-0 shadow-xl shadow-[#172C83]/12"
+        className={cn(
+          'w-[380px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl p-0',
+          glass
+            ? 'portal-glass-popover'
+            : 'border border-[#DCE6F7] bg-white shadow-xl shadow-[#172C83]/12',
+        )}
         data-testid="notifications-popover"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-[#E6ECF7] bg-[#F8FAFE] px-4 py-3">
+        <div
+          className={cn(
+            'flex items-center justify-between gap-2 border-b px-4 py-3',
+            glass ? 'border-white/70 bg-white/55' : 'border-[#E6ECF7] bg-[#F8FAFE]',
+          )}
+        >
           <div className="flex items-center gap-2">
             <span className="text-sm font-extrabold text-[#172B4D]">Notifications</span>
             {unreadCount > 0 && (

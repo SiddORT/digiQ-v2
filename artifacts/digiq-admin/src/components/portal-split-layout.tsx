@@ -44,8 +44,8 @@ export function PortalSplitLayout({
   return (
     <div
       className={cn(
-        'relative flex min-h-[100dvh] w-full flex-col overflow-x-hidden lg:grid lg:grid-cols-2',
-        isRoyal ? 'bg-[#F4F7FC] lg:bg-white' : 'bg-[#F2FAFB] lg:bg-[#FAFDFE]',
+        'portal-glass-scope relative flex min-h-[100dvh] w-full flex-col overflow-x-hidden lg:grid lg:grid-cols-2',
+        isRoyal ? 'portal-glass-canvas' : 'portal-glass-canvas-teal',
       )}
     >
       {/* Back to all portals — single accessible link positioned cleanly across mobile hero and desktop split */}
@@ -56,7 +56,7 @@ export function PortalSplitLayout({
           className={cn(
             'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] font-semibold backdrop-blur-md transition-colors',
             isFormLeft
-              ? 'border-white/25 bg-[#0B1B4D]/45 text-white hover:bg-[#0B1B4D]/65 lg:border-[#DCE6F7] lg:bg-white/95 lg:text-[#172B4D] lg:shadow-xs lg:hover:bg-[#F4F7FC]'
+              ? 'border-white/25 bg-[#0B1B4D]/45 text-white hover:bg-[#0B1B4D]/65 lg:border-white/85 lg:bg-white/75 lg:text-[#172B4D] lg:shadow-xs lg:hover:bg-white'
               : 'border-white/30 bg-[#063647]/40 text-white hover:bg-[#063647]/60',
           )}
         >
@@ -109,17 +109,17 @@ export function PortalSplitLayout({
         )}
       </aside>
 
-      {/* Sign-in form panel — overlaps curved hero on mobile, open 50% canvas on desktop */}
+      {/* Sign-in form panel — frosted glass card over soft ambient gradient */}
       <main
         className={cn(
-          'relative z-20 -mt-10 flex flex-1 flex-col items-center px-4 pb-10 sm:px-6 lg:mt-0 lg:justify-center lg:px-12 lg:pb-12 lg:pt-16 xl:px-16',
-          isFormLeft ? 'lg:order-1 lg:bg-white' : 'lg:order-2 lg:bg-gradient-to-b lg:from-[#F6FCFD] lg:to-white',
+          'relative z-20 -mt-10 flex flex-1 flex-col items-center px-4 pb-10 sm:px-6 lg:mt-0 lg:justify-center lg:px-10 lg:pb-12 lg:pt-16 xl:px-14',
+          isFormLeft ? 'lg:order-1' : 'lg:order-2',
         )}
       >
         <div
           className={cn(
-            'rise w-full max-w-[440px] rounded-2xl border bg-white p-6 shadow-[0_20px_50px_-16px_rgba(16,35,93,0.18)] sm:p-8 lg:max-w-[420px] lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none',
-            isRoyal ? 'border-[#DCE6F7]' : 'border-[#D5EFF2]',
+            'portal-glass-panel rise w-full max-w-[460px] rounded-[24px] p-6 sm:p-8',
+            isRoyal ? 'border-white/90' : 'border-white/90',
           )}
         >
           {/* Brand + Portal Header */}

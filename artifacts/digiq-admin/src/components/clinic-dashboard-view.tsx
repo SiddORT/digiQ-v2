@@ -276,9 +276,9 @@ export function ClinicDashboardView({
   return (
     <div className="space-y-6" data-testid="clinic-dashboard-view">
       {/* Top Operational Toolbar & Group Branch Filter */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-[#DCE6F7] bg-white px-4 py-3.5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+      <div className="portal-glass-panel flex flex-col gap-3 rounded-2xl px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#EAF3FF] text-[#172C83]">
+          <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#EAF3FF] to-[#E3F8FA] text-[#172C83] ring-1 ring-white">
             <Activity className="h-4 w-4" />
           </span>
           <div>
@@ -293,13 +293,13 @@ export function ClinicDashboardView({
                       : `${me.clinic.clinicName} — Live Operations Dashboard`}
               </h2>
               {scope && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#F4F7FC] px-2.5 py-0.5 text-[11px] font-semibold text-[#4A5975]">
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/80 bg-white/75 px-2.5 py-0.5 text-[11px] font-semibold text-[#4A5975]">
                   <Clock className="h-3 w-3 text-[#315CEB]" />
                   {scope.todayDayOfWeek}, {formatIsoDateShort(scope.todayDate)} · {scope.currentTimeDisplay} IST
                 </span>
               )}
             </div>
-            <p className="text-xs text-[#718096]">
+            <p className="text-xs text-[#64748B]">
               Real-time slot capacity, active queue tokens, and 7-day booking analytics.
             </p>
           </div>
@@ -314,7 +314,7 @@ export function ClinicDashboardView({
                 onValueChange={(val) => setSelectedBranchId(val)}
               >
                 <SelectTrigger
-                  className="h-9 w-[220px] rounded-xl border-[#DCE6F7] bg-[#F8FAFE] text-xs font-semibold text-[#172B4D]"
+                  className="portal-glass-input h-9 w-[220px] rounded-xl text-xs font-semibold text-[#172B4D]"
                   data-testid="select-dashboard-branch"
                 >
                   <SelectValue placeholder="All Clinics (Group)" />
@@ -337,7 +337,7 @@ export function ClinicDashboardView({
             size="sm"
             disabled={loading || refreshing}
             onClick={() => loadDashboard({ silent: true })}
-            className="h-9 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+            className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#172C83] hover:bg-white"
             data-testid="button-dashboard-refresh"
           >
             <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
@@ -527,7 +527,7 @@ export function ClinicDashboardView({
                   <div className="grid gap-4 lg:grid-cols-3">
                     {/* Card 1: Current Slot */}
                     <div
-                      className="flex flex-col justify-between rounded-2xl border border-[#DCE6F7] bg-gradient-to-br from-[#F8FBFF] to-white p-4"
+                      className="portal-glass-tile portal-glass-hover flex flex-col justify-between rounded-2xl p-4"
                       data-testid="card-current-slot"
                     >
                       <div>
@@ -618,7 +618,7 @@ export function ClinicDashboardView({
 
                     {/* Card 2: Current Token (In Consultation) */}
                     <div
-                      className="flex flex-col justify-between rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/70 to-white p-4"
+                      className="portal-glass-hover flex flex-col justify-between rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/75 via-white/75 to-white/65 p-4 backdrop-blur-md"
                       data-testid="card-current-token"
                     >
                       <div>
@@ -718,7 +718,7 @@ export function ClinicDashboardView({
 
                     {/* Card 3: Next Token (Up Next) */}
                     <div
-                      className="flex flex-col justify-between rounded-2xl border border-teal-200/80 bg-gradient-to-br from-[#EBF9FB]/80 to-white p-4"
+                      className="portal-glass-hover flex flex-col justify-between rounded-2xl border border-teal-200/85 bg-gradient-to-br from-[#E6FAFC]/80 via-white/75 to-white/65 p-4 backdrop-blur-md"
                       data-testid="card-next-token"
                     >
                       <div>

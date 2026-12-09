@@ -3,6 +3,7 @@ import { Link, useLocation, useRoute } from 'wouter';
 import {
   AlertCircle,
   ArrowLeft,
+  Bell,
   Building2,
   Calendar,
   CalendarOff,
@@ -39,10 +40,13 @@ import {
   X,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
+import { useQuery } from '@tanstack/react-query';
 import { ClinicNotificationsView } from '@/components/clinic-notifications-view';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
 import { ClinicSupportView } from '@/components/clinic-support-view';
+import { GlassPortalShell, type GlassPortalNavGroup } from '@/components/glass-portal-shell';
 import { NotificationsBell } from '@/components/notifications-bell';
+import { fetchUnreadCount } from '@/lib/notifications-api';
 import {
   DoctorScheduleEditor,
   type EditableSlot,
@@ -333,6 +337,15 @@ export default function ClinicPortalPage() {
   const lastLookedUpPincodeRef = useRef<string>('');
 
   const [signingOut, setSigningOut] = useState(false);
+
+  const clinicUnreadQuery = useQuery({
+    queryKey: ['notifications', 'clinic', 'unread-count'],
+    queryFn: () => fetchUnreadCount('clinic'),
+    enabled: Boolean(me),
+    refetchInterval: 20_000,
+    retry: false,
+  });
+  const clinicUnreadCount = clinicUnreadQuery.data?.unreadCount ?? 0;
 
   const loadSession = useCallback(async () => {
     try {
@@ -1202,8 +1215,8 @@ export default function ClinicPortalPage() {
 
   if (loadingMe) {
     return (
-      <div className="grid min-h-[100dvh] place-items-center bg-[#F4F7FC]">
-        <div className="flex flex-col items-center gap-3 text-sm text-[#718096]">
+      <div className="portal-glass-canvas grid min-h-[100dvh] place-items-center p-4">
+        <div className="portal-glass-panel flex flex-col items-center gap-3 rounded-2xl px-8 py-7 text-sm font-medium text-[#5A6C86]">
           <Loader2 className="h-7 w-7 animate-spin text-[#315CEB]" />
           Loading your Clinic Portal...
         </div>
@@ -1290,242 +1303,229 @@ export default function ClinicPortalPage() {
 
   const completedStepCount = onboardingSteps.filter((s) => s.done).length;
 
+  const isMainWorkspace = !isDoctorsSection && !isNotificationsRoute && !isSupportRoute;
+
+  const selectWorkspaceTab = (tab: 'dashboard' | 'queue' | 'qr' | 'branches', path: string) => {
+    setActiveTab(tab);
+    if (!isMainWorkspace) {
+      setLocation(path);
+    }
+  };
+
+  const clinicNavGroups: GlassPortalNavGroup[] = [
+    {
+      label: 'Operations',
+      items: [
+        {
+          key: 'dashboard',
+          label: 'Dashboard',
+          icon: LayoutDashboard,
+          active: isMainWorkspace && activeTab === 'dashboard',
+          onClick: () => selectWorkspaceTab('dashboard', '/clinic-portal'),
+          testId: 'button-header-dashboard',
+          mobileTestId: 'mobile-button-header-dashboard',
+        },
+        {
+          key: 'queue',
+          label: 'Queue Management',
+          icon: ListOrdered,
+          active: isMainWorkspace && activeTab === 'queue',
+          onClick: () => selectWorkspaceTab('queue', '/clinic-portal/queue'),
+          testId: 'button-header-queue',
+          mobileTestId: 'mobile-button-header-queue',
+        },
+        {
+          key: 'doctors',
+          label: 'Doctors',
+          icon: Stethoscope,
+          active: isDoctorsSection,
+          onClick: handleJumpToDoctors,
+          badge: doctors.length,
+          testId: 'button-header-doctors',
+          mobileTestId: 'mobile-button-header-doctors',
+        },
+      ],
+    },
+    {
+      label: 'Clinic Setup',
+      items: [
+        {
+          key: 'qr',
+          label: 'Branded QR Code',
+          icon: QrCode,
+          active: isMainWorkspace && activeTab === 'qr',
+          onClick: () => selectWorkspaceTab('qr', '/clinic-portal/qr'),
+          testId: 'tab-qr',
+          mobileTestId: 'mobile-tab-qr',
+        },
+        ...(!isBranchSession
+          ? [
+              {
+                key: 'branches',
+                label: isGroup ? 'Clinics & Logins' : 'Clinic Address',
+                icon: isGroup ? Network : MapPin,
+                active: isMainWorkspace && activeTab === 'branches',
+                onClick: () => selectWorkspaceTab('branches', '/clinic-portal/branches'),
+                badge: isGroup ? branches.length : undefined,
+                testId: 'tab-branches',
+                mobileTestId: 'mobile-tab-branches',
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      label: 'Communication',
+      items: [
+        {
+          key: 'notifications',
+          label: 'Notifications',
+          icon: Bell,
+          active: isNotificationsRoute,
+          onClick: () => setLocation('/clinic-portal/notifications'),
+          badge: clinicUnreadCount > 0 ? clinicUnreadCount : undefined,
+          badgeTone: 'alert',
+          testId: 'button-header-notifications',
+          mobileTestId: 'mobile-button-header-notifications',
+        },
+        {
+          key: 'support',
+          label: 'Support',
+          icon: LifeBuoy,
+          active: isSupportRoute,
+          onClick: () => setLocation('/clinic-portal/support'),
+          testId: 'button-header-support',
+          mobileTestId: 'mobile-button-header-support',
+        },
+      ],
+    },
+  ];
+
+  const headerMeta = isDoctorFormRoute
+    ? {
+        title: isEditDoctorRoute ? 'Edit Doctor' : 'Add New Doctor',
+        subtitle: 'Configure doctor credentials, branch mappings, and weekly OPD slots.',
+      }
+    : isDoctorsListRoute
+      ? {
+          title: isBranchSession && scopedBranch ? `Doctors at ${scopedBranch.branchName}` : 'Clinic Doctors',
+          subtitle: 'Manage doctor profiles, weekly schedules, unavailability, and QR codes.',
+        }
+      : isNotificationsRoute
+        ? {
+            title: 'Notifications',
+            subtitle: 'Bookings, cancellations, and support updates for your clinic.',
+          }
+        : isSupportRoute
+          ? {
+              title: 'Support Tickets',
+              subtitle: 'Respond to patient queries or raise tickets to DigiQ Support.',
+            }
+          : activeTab === 'queue'
+            ? {
+                title: 'Live Queue Management',
+                subtitle: 'Call tokens, record walk-ins, and control active OPD sessions.',
+              }
+            : activeTab === 'qr'
+              ? {
+                  title: 'Branded QR Code',
+                  subtitle: 'Download reception posters and shareable patient booking links.',
+                }
+              : activeTab === 'branches'
+                ? {
+                    title: isGroup ? 'Clinics & Logins' : 'Clinic Address',
+                    subtitle: isGroup
+                      ? 'Manage branches, locations, and individual clinic credentials.'
+                      : 'Primary clinic location displayed on patient booking pages.',
+                  }
+                : {
+                    title: 'Operations Dashboard',
+                    subtitle: 'Real-time slot capacity, live queue tokens, and 7-day booking analytics.',
+                  };
+
   return (
-    <div className="min-h-[100dvh] bg-[#F4F7FC]">
-      {/* Clinic Portal Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#E6ECF7] bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
-          {/* Left: Brand & Clinic Identity */}
-          <div className="flex min-w-0 items-center gap-3">
-            <Link href="/clinic-portal" className="shrink-0">
-              <DigiQLogo imgClassName="h-9" />
-            </Link>
-            <div className="hidden h-7 w-px shrink-0 bg-[#E6ECF7] sm:block" />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span
-                  className="max-w-[160px] truncate text-sm font-extrabold text-[#172B4D] xl:max-w-[220px]"
-                  data-testid="clinic-portal-name"
-                >
-                  {isBranchSession && scopedBranch ? scopedBranch.branchName : clinic.clinicName}
-                </span>
-                <span className="hidden shrink-0 sm:inline-flex">
-                  <StatusPill tone={isBranchSession ? 'teal' : isGroup ? 'info' : 'teal'} dot={false}>
-                    {isBranchSession
-                      ? `Clinic · ${scopedBranch?.loginId || 'Branch'}`
-                      : isGroup
-                        ? 'Group Clinic'
-                        : 'Individual'}
-                  </StatusPill>
-                </span>
-              </div>
-              <div className="hidden items-center gap-1.5 text-[11px] text-[#718096] sm:flex">
-                {isBranchSession && scopedBranch ? (
-                  <>
-                    <span className="max-w-[140px] truncate font-semibold text-[#4A5975]">
-                      {clinic.clinicName}
-                    </span>
-                    <span>·</span>
-                    <span className="shrink-0 font-mono font-semibold text-[#315CEB]">
-                      {scopedBranch.city}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="truncate font-mono font-semibold text-[#315CEB]">
-                      /c/{clinic.slug}
-                    </span>
-                    <span className="hidden xl:inline">·</span>
-                    <span className="hidden whitespace-nowrap xl:inline">{clinic.phone}</span>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Center: Primary Navigation */}
-          <nav
-            aria-label="Clinic portal navigation"
-            className="hidden items-center gap-1 rounded-xl border border-[#E6ECF7] bg-[#F4F7FC]/90 p-1 lg:flex"
+    <GlassPortalShell
+      theme="royal"
+      brandHref="/clinic-portal"
+      portalLabel={isBranchSession ? 'Branch' : 'Clinic'}
+      identityTitle={isBranchSession && scopedBranch ? scopedBranch.branchName : clinic.clinicName}
+      identitySubtitle={
+        isBranchSession && scopedBranch
+          ? `${clinic.clinicName} · ${scopedBranch.city}`
+          : `/c/${clinic.slug} · ${clinic.phone}`
+      }
+      identityTestId="clinic-portal-name"
+      identityPill={
+        <StatusPill tone={isBranchSession ? 'teal' : isGroup ? 'info' : 'teal'} dot={false}>
+          {isBranchSession
+            ? `Clinic · ${scopedBranch?.loginId || 'Branch'}`
+            : isGroup
+              ? 'Group Clinic'
+              : 'Individual Clinic'}
+        </StatusPill>
+      }
+      navGroups={clinicNavGroups}
+      navAriaLabel="Clinic portal navigation"
+      desktopNavTestId="clinic-desktop-nav"
+      mobileNavTestId="clinic-mobile-nav"
+      headerTitle={headerMeta.title}
+      headerSubtitle={headerMeta.subtitle}
+      headerActions={
+        <>
+          <a
+            href={publicPageHref}
+            target="_blank"
+            rel="noreferrer"
+            className="portal-glass-pill hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-semibold text-[#172C83] transition-colors hover:bg-white md:inline-flex"
+            data-testid="link-header-public-page"
           >
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('dashboard');
-                if (isDoctorsSection || isNotificationsRoute || isSupportRoute) {
-                  setLocation('/clinic-portal');
-                }
-              }}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-all',
-                !isDoctorsSection && !isNotificationsRoute && !isSupportRoute && activeTab === 'dashboard'
-                  ? 'bg-white text-[#172C83] shadow-sm'
-                  : 'text-[#4A5975] hover:bg-white/60 hover:text-[#172B4D]',
-              )}
-              data-testid="button-header-dashboard"
-            >
-              <LayoutDashboard className="h-3.5 w-3.5" />
-              Dashboard
-            </button>
-            <button
-              type="button"
-              onClick={() => {
+            <ExternalLink className="h-3.5 w-3.5" />
+            Public Page
+          </a>
+          <NotificationsBell
+            scope="clinic"
+            glass
+            onViewAll={() => setLocation('/clinic-portal/notifications')}
+            onNavigate={(href) => {
+              if (href === '/clinic-portal/queue') {
                 setActiveTab('queue');
-                if (isDoctorsSection || isNotificationsRoute || isSupportRoute) {
-                  setLocation('/clinic-portal/queue');
-                }
-              }}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-all',
-                !isDoctorsSection && !isNotificationsRoute && !isSupportRoute && activeTab === 'queue'
-                  ? 'bg-white text-[#172C83] shadow-sm'
-                  : 'text-[#4A5975] hover:bg-white/60 hover:text-[#172B4D]',
-              )}
-              data-testid="button-header-queue"
-            >
-              <ListOrdered className="h-3.5 w-3.5" />
-              Queue
-            </button>
-            <button
-              type="button"
-              onClick={handleJumpToDoctors}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-all',
-                isDoctorsSection
-                  ? 'bg-white text-[#172C83] shadow-sm'
-                  : 'text-[#4A5975] hover:bg-white/60 hover:text-[#172B4D]',
-              )}
-              data-testid="button-header-doctors"
-            >
-              <Stethoscope className="h-3.5 w-3.5" />
-              Doctors
-              <span className="rounded-full bg-[#172C83]/10 px-1.5 py-0.5 text-[10px] font-bold text-[#172C83]">
-                {doctors.length}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLocation('/clinic-portal/support')}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-all',
-                isSupportRoute
-                  ? 'bg-white text-[#172C83] shadow-sm'
-                  : 'text-[#4A5975] hover:bg-white/60 hover:text-[#172B4D]',
-              )}
-              data-testid="button-header-support"
-            >
-              <LifeBuoy className="h-3.5 w-3.5" />
-              Support
-            </button>
-          </nav>
-
-          {/* Right: Utility Actions */}
-          <div className="flex shrink-0 items-center gap-2">
-            <a
-              href={publicPageHref}
-              target="_blank"
-              rel="noreferrer"
-              className="hidden h-9 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 text-xs font-semibold text-[#172C83] transition-colors hover:bg-[#EAF3FF] md:inline-flex"
-              data-testid="link-header-public-page"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Public Page
-            </a>
-            <NotificationsBell
-              scope="clinic"
-              onViewAll={() => setLocation('/clinic-portal/notifications')}
-              onNavigate={(href) => {
-                if (href === '/clinic-portal/queue') {
-                  setActiveTab('queue');
-                  setLocation('/clinic-portal/queue');
-                } else {
-                  setLocation(href);
-                }
-              }}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={signingOut}
-              onClick={handleSignOut}
-              className="h-9 whitespace-nowrap rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975] hover:bg-[#F8FAFE] hover:text-[#172B4D]"
-              data-testid="button-clinic-signout"
-            >
-              <LogOut className="mr-1.5 h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign out</span>
-            </Button>
-          </div>
+                setLocation('/clinic-portal/queue');
+              } else {
+                setLocation(href);
+              }
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={signingOut}
+            onClick={handleSignOut}
+            className="h-9 whitespace-nowrap rounded-xl border-white/90 bg-white/75 text-xs font-semibold text-[#4A5975] shadow-xs backdrop-blur-md hover:bg-white hover:text-[#172B4D]"
+            data-testid="button-clinic-signout"
+          >
+            <LogOut className="h-3.5 w-3.5 sm:mr-1.5" />
+            <span className="hidden sm:inline">Sign out</span>
+          </Button>
+        </>
+      }
+      sidebarFooter={
+        <div className="space-y-2">
+          <a
+            href={publicPageHref}
+            target="_blank"
+            rel="noreferrer"
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/85 bg-white/70 px-3 py-2 text-xs font-semibold text-[#172C83] transition-colors hover:bg-white"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Open Public QR Page
+          </a>
         </div>
-
-        {/* Compact Mobile / Tablet Navigation Bar */}
-        <div className="border-t border-[#EEF2FA] bg-[#FAFBFD] px-4 py-1.5 lg:hidden">
-          <div className="mx-auto flex max-w-7xl items-center gap-1.5 overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('dashboard');
-                if (isDoctorsSection || isNotificationsRoute || isSupportRoute) {
-                  setLocation('/clinic-portal');
-                }
-              }}
-              className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold',
-                !isDoctorsSection && !isNotificationsRoute && !isSupportRoute && activeTab === 'dashboard'
-                  ? 'bg-[#EAF3FF] text-[#172C83]'
-                  : 'text-[#4A5975]',
-              )}
-            >
-              <LayoutDashboard className="h-3.5 w-3.5" />
-              Dashboard
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('queue');
-                if (isDoctorsSection || isNotificationsRoute || isSupportRoute) {
-                  setLocation('/clinic-portal/queue');
-                }
-              }}
-              className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold',
-                !isDoctorsSection && !isNotificationsRoute && !isSupportRoute && activeTab === 'queue'
-                  ? 'bg-[#EAF3FF] text-[#172C83]'
-                  : 'text-[#4A5975]',
-              )}
-            >
-              <ListOrdered className="h-3.5 w-3.5" />
-              Queue
-            </button>
-            <button
-              type="button"
-              onClick={handleJumpToDoctors}
-              className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold',
-                isDoctorsSection ? 'bg-[#EAF3FF] text-[#172C83]' : 'text-[#4A5975]',
-              )}
-            >
-              <Stethoscope className="h-3.5 w-3.5" />
-              Doctors ({doctors.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setLocation('/clinic-portal/support')}
-              className={cn(
-                'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold',
-                isSupportRoute ? 'bg-[#EAF3FF] text-[#172C83]' : 'text-[#4A5975]',
-              )}
-            >
-              <LifeBuoy className="h-3.5 w-3.5" />
-              Support
-            </button>
-          </div>
-        </div>
-      </header>
-
+      }
+    >
       {isDoctorFormRoute ? (
-        <main
-          className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-8"
+        <div
+          className="mx-auto max-w-4xl"
           data-testid="doctor-form-page"
         >
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -1949,12 +1949,12 @@ export default function ClinicPortalPage() {
                 </>
               )}
 
-              <div className="flex flex-wrap items-center justify-end gap-3 rounded-2xl border border-[#DCE6F7] bg-white px-5 py-4 shadow-sm">
+              <div className="portal-glass-panel flex flex-wrap items-center justify-end gap-3 rounded-2xl px-5 py-4">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => setLocation('/clinic-portal/doctors')}
-                  className="h-10 rounded-xl px-5"
+                  className="h-10 rounded-xl border-white/85 bg-white/75 px-5 hover:bg-white"
                   data-testid="button-cancel-doctor"
                 >
                   Cancel
@@ -1979,19 +1979,19 @@ export default function ClinicPortalPage() {
               </div>
             </form>
           )}
-        </main>
+        </div>
       ) : isDoctorsListRoute ? (
-        <main
-          className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8"
+        <div
+          className="space-y-4"
           data-testid="clinic-doctors-page"
         >
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => setLocation('/clinic-portal')}
-              className="h-9 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+              className="portal-glass-pill h-9 rounded-xl text-xs font-semibold text-[#172C83] hover:bg-white"
               data-testid="button-back-to-dashboard"
             >
               <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
@@ -2021,7 +2021,7 @@ export default function ClinicPortalPage() {
             }
           >
             {/* Filter Bar */}
-            <div className="space-y-3 border-b border-[#E6ECF7] bg-[#F8FAFE] px-5 py-3.5">
+            <div className="space-y-3 border-b border-white/75 bg-white/45 px-5 py-3.5">
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
                 <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
@@ -2407,7 +2407,7 @@ export default function ClinicPortalPage() {
               </div>
             )}
           </Panel>
-        </main>
+        </div>
       ) : isNotificationsRoute ? (
         <ClinicNotificationsView
           clinicName={clinic.clinicName}
@@ -2431,10 +2431,10 @@ export default function ClinicPortalPage() {
           branchName={scopedBranch?.branchName ?? null}
         />
       ) : (
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+      <div className="space-y-5">
         {/* Welcome / Onboarding Banner */}
         <section
-          className="mb-6 overflow-hidden rounded-2xl bg-gradient-to-br from-[#172C83] via-[#2647B8] to-[#087DE5] p-5 text-white shadow-[0_18px_45px_-18px_rgba(23,44,131,0.55)] sm:p-6"
+          className="overflow-hidden rounded-[22px] border border-white/35 bg-gradient-to-br from-[#172C83]/95 via-[#2647B8]/92 to-[#087DE5]/92 p-5 text-white shadow-[0_20px_48px_-20px_rgba(23,44,131,0.52)] backdrop-blur-md sm:p-6"
           data-testid="clinic-onboarding-banner"
         >
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -2507,10 +2507,10 @@ export default function ClinicPortalPage() {
 
         {/* Main Workspace Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-5">
-          <TabsList className="h-auto w-full flex-wrap justify-start gap-1.5 rounded-2xl border border-[#DCE6F7] bg-white p-1.5 sm:w-auto">
+          <TabsList className="portal-glass-pill h-auto w-full flex-wrap justify-start gap-1.5 rounded-2xl p-1.5 sm:w-auto">
             <TabsTrigger
               value="dashboard"
-              className="rounded-xl px-4 py-2 text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
+              className="rounded-xl px-4 py-2 text-xs font-bold text-[#4A5975] data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#172C83] data-[state=active]:to-[#087DE5] data-[state=active]:text-white data-[state=active]:shadow-sm"
               data-testid="tab-dashboard"
             >
               <LayoutDashboard className="mr-1.5 h-3.5 w-3.5" />
@@ -2518,7 +2518,7 @@ export default function ClinicPortalPage() {
             </TabsTrigger>
             <TabsTrigger
               value="queue"
-              className="rounded-xl px-4 py-2 text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
+              className="rounded-xl px-4 py-2 text-xs font-bold text-[#4A5975] data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#172C83] data-[state=active]:to-[#087DE5] data-[state=active]:text-white data-[state=active]:shadow-sm"
               data-testid="tab-queue"
             >
               <ListOrdered className="mr-1.5 h-3.5 w-3.5" />
@@ -2526,8 +2526,8 @@ export default function ClinicPortalPage() {
             </TabsTrigger>
             <TabsTrigger
               value="qr"
-              className="rounded-xl px-4 py-2 text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
-              data-testid="tab-qr"
+              className="rounded-xl px-4 py-2 text-xs font-bold text-[#4A5975] data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#172C83] data-[state=active]:to-[#087DE5] data-[state=active]:text-white data-[state=active]:shadow-sm"
+              data-testid="tab-qr-inline"
             >
               <QrCode className="mr-1.5 h-3.5 w-3.5" />
               Branded QR Code
@@ -2535,8 +2535,8 @@ export default function ClinicPortalPage() {
             {!isBranchSession && (
               <TabsTrigger
                 value="branches"
-                className="rounded-xl px-4 py-2 text-xs font-bold data-[state=active]:bg-[#172C83] data-[state=active]:text-white"
-                data-testid="tab-branches"
+                className="rounded-xl px-4 py-2 text-xs font-bold text-[#4A5975] data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#172C83] data-[state=active]:to-[#087DE5] data-[state=active]:text-white data-[state=active]:shadow-sm"
+                data-testid="tab-branches-inline"
               >
                 {isGroup ? (
                   <>
@@ -2632,10 +2632,10 @@ export default function ClinicPortalPage() {
                       <div
                         key={branch.id}
                         className={cn(
-                          'flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-sm transition-all',
+                          'portal-glass-tile portal-glass-hover flex flex-col justify-between rounded-2xl p-5',
                           branch.isPrimary
-                            ? 'border-[#315CEB]/40 ring-1 ring-[#315CEB]/15'
-                            : 'border-[#E6ECF7]',
+                            ? 'border-[#315CEB]/45 ring-1 ring-[#315CEB]/18'
+                            : 'border-white/85',
                         )}
                         data-testid={`branch-card-${branch.id}`}
                       >
@@ -2806,7 +2806,7 @@ export default function ClinicPortalPage() {
             )}
           </TabsContent>
         </Tabs>
-      </main>
+      </div>
       )}
 
       {/* DOCTOR UNAVAILABILITY DIALOG */}
@@ -3424,6 +3424,6 @@ export default function ClinicPortalPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </GlassPortalShell>
   );
 }

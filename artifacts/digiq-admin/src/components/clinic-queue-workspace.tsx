@@ -530,7 +530,7 @@ export function ClinicQueueWorkspace({
               size="sm"
               disabled={loadingQueue || !selectedDoctorId}
               onClick={() => loadQueue()}
-              className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#4A5975]"
+              className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#172C83] hover:bg-white"
               data-testid="button-queue-refresh"
             >
               <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', loadingQueue && 'animate-spin')} />

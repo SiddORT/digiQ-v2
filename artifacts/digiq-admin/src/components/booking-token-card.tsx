@@ -31,7 +31,7 @@ export function BookingTokenCard({
 }: BookingTokenCardProps) {
   return (
     <div
-      className="overflow-hidden rounded-2xl border border-[#CDE7EE] bg-white shadow-[0_20px_50px_-24px_rgba(16,35,93,0.28)]"
+      className="portal-glass-panel overflow-hidden rounded-2xl"
       data-testid="booking-token-confirmation"
     >
       {/* Top celebration header */}
@@ -94,7 +94,7 @@ export function BookingTokenCard({
 
         {/* Key timing tiles */}
         <div className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] p-3.5">
+          <div className="portal-glass-tile rounded-xl p-3.5">
             <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#718096]">
               <Calendar className="h-3.5 w-3.5 text-[#315CEB]" />
               Visit Date
@@ -108,7 +108,7 @@ export function BookingTokenCard({
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#D4E6FA] bg-[#EFF6FF] p-3.5">
+          <div className="rounded-xl border border-[#CBE0FA]/90 bg-[#EFF6FF]/75 p-3.5 backdrop-blur-sm">
             <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#172C83]">
               <Clock className="h-3.5 w-3.5 text-[#087DE5]" />
               Tentative Time
@@ -124,7 +124,7 @@ export function BookingTokenCard({
             </div>
           </div>
 
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5">
+          <div className="rounded-xl border border-emerald-200/90 bg-emerald-50/75 p-3.5 backdrop-blur-sm">
             <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-800">
               <Ticket className="h-3.5 w-3.5 text-emerald-700" />
               Arrive By
@@ -142,7 +142,7 @@ export function BookingTokenCard({
         </div>
 
         {/* Doctor & Patient details */}
-        <div className="grid gap-3 rounded-xl border border-[#E6ECF7] bg-white p-4 text-xs sm:grid-cols-2">
+        <div className="portal-glass-tile grid gap-3 rounded-xl p-4 text-xs sm:grid-cols-2">
           <div className="space-y-1.5">
             <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
               Doctor & Clinic

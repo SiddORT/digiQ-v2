@@ -476,24 +476,12 @@ export function RegisterClinicPage() {
   }
 
   return (
-    <div className="relative min-h-[100dvh] w-full overflow-x-hidden bg-[#10235D]">
-      <img
-        src={BG_SRC}
-        alt=""
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 h-full w-full object-cover object-center select-none"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-gradient-to-br from-[#0B1B4D]/90 via-[#172C83]/78 to-[#0B2347]/88"
-      />
-      <div aria-hidden="true" className="grid-lines pointer-events-none fixed inset-0 opacity-55" />
-
+    <div className="portal-glass-scope portal-glass-canvas relative min-h-[100dvh] w-full overflow-x-hidden">
       <div className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-xl flex-col items-center justify-center px-4 py-8 sm:px-6">
         <div className="mb-4 w-full">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-[12px] font-semibold text-white/90 backdrop-blur-md transition-colors hover:bg-white/20"
+            className="portal-glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-[#172C83] transition-colors hover:bg-white"
             data-testid="link-back-portals"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -501,17 +489,17 @@ export function RegisterClinicPage() {
           </Link>
         </div>
 
-        <div className="rise w-full rounded-2xl border border-white/40 bg-white/[0.96] p-6 shadow-[0_24px_60px_-15px_rgba(7,18,56,0.55)] backdrop-blur-md sm:p-8">
+        <div className="portal-glass-panel rise w-full rounded-[24px] p-6 sm:p-8">
           <div className="mb-5 flex flex-col items-center text-center">
             <DigiQLogo imgClassName="h-20 sm:h-22" />
-            <div className="mt-4 h-px w-full bg-gradient-to-r from-transparent via-[#DCE6F7] to-transparent" />
-            <span className="mt-4 rounded-full bg-[#EAF3FF] px-3 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#172C83]">
+            <div className="mt-4 h-px w-full bg-gradient-to-r from-transparent via-[#CFE3FA] to-transparent" />
+            <span className="mt-4 rounded-full border border-[#D0E2FC] bg-[#EDF4FF]/90 px-3 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[#172C83]">
               Clinic Onboarding
             </span>
             <h1 className="mt-2.5 text-xl font-extrabold tracking-tight text-[#172B4D]">
               {step === 3 ? 'Welcome to DigiQ' : 'Register Your Clinic'}
             </h1>
-            <p className="mt-1 text-[13px] text-[#718096]">
+            <p className="mt-1 text-[13px] text-[#5F6F86]">
               {step === 1 && 'Verify your mobile number (and optional email) with a one-time passcode.'}
               {step === 2 && 'Set up your clinic identity, location details, and account password.'}
               {step === 3 && 'Your clinic account is active and ready for onboarding.'}
@@ -1307,7 +1295,7 @@ export function RegisterClinicPage() {
           )}
         </div>
 
-        <p className="mt-5 text-center text-[11px] font-medium text-white/75">
+        <p className="mt-5 text-center text-[11px] font-medium text-[#64748B]">
           DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
         </p>
       </div>
