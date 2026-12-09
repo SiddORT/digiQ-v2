@@ -5,15 +5,10 @@ import {
   BellRing,
   CalendarCheck2,
   Check,
-  CheckCircle2,
   Clock,
-  MapPin,
-  MessageSquare,
   QrCode,
-  Sparkles,
   Stethoscope,
   Ticket,
-  UserCheck,
 } from 'lucide-react';
 
 if (typeof window !== 'undefined') {
@@ -26,6 +21,10 @@ interface JourneyStep {
   title: string;
   description: string;
   cueLabel: string;
+  imageFile: string;
+  imageAlt: string;
+  imageCaption: string;
+  imagePosition: string;
   icon: typeof QrCode;
 }
 
@@ -37,6 +36,11 @@ const JOURNEY_STEPS: JourneyStep[] = [
     description:
       'Patients scan your clinic QR poster or open your booking link to see real-time doctor availability.',
     cueLabel: 'Scanning QR',
+    imageFile: 'journey-know.jpg',
+    imageAlt:
+      'Patient scanning a clinic QR standee on a smartphone to view live doctor availability',
+    imageCaption: 'Instant QR scan reveals real-time doctor availability with no app download.',
+    imagePosition: 'object-center',
     icon: QrCode,
   },
   {
@@ -46,6 +50,11 @@ const JOURNEY_STEPS: JourneyStep[] = [
     description:
       'DigiQ assigns a live token number and calculates a recommended arrival time based on queue speed.',
     cueLabel: 'Token #A-14',
+    imageFile: 'journey-plan.jpg',
+    imageAlt:
+      'Patient relaxing at home while checking a confirmed digital queue token and recommended arrival time on their phone',
+    imageCaption: 'Live digital token and recommended arrival time calculated from queue pace.',
+    imagePosition: 'object-[center_22%]',
     icon: CalendarCheck2,
   },
   {
@@ -55,6 +64,11 @@ const JOURNEY_STEPS: JourneyStep[] = [
     description:
       'Patients skip crowded lobbies and check in just before their turn, notified via SMS, WhatsApp, or email.',
     cueLabel: 'Turn Near',
+    imageFile: 'journey-arrive.jpg',
+    imageAlt:
+      'Patient walking into an uncrowded modern clinic right on time after receiving a turn-near notification',
+    imageCaption: 'Timely SMS, WhatsApp, or email alerts let patients walk into a calm lobby.',
+    imagePosition: 'object-[center_20%]',
     icon: Clock,
   },
   {
@@ -64,6 +78,11 @@ const JOURNEY_STEPS: JourneyStep[] = [
     description:
       'Doctors and front-desk staff call tokens in one click while DigiQ tracks completion and OPD analytics.',
     cueLabel: 'In Cabin 2',
+    imageFile: 'journey-consult.jpg',
+    imageAlt:
+      'Doctor in a white coat with a stethoscope consulting warmly with a patient inside a modern clinic cabin',
+    imageCaption: 'One-click token calling in cabin with automated completion and OPD analytics.',
+    imagePosition: 'object-[center_22%]',
     icon: Stethoscope,
   },
 ];
@@ -170,301 +189,99 @@ function PatientAvatarSvg({ activeStep, reducedMotion }: { activeStep: number; r
   );
 }
 
-function StagePreviewCard({ activeStep, reducedMotion }: { activeStep: number; reducedMotion: boolean }) {
-  const previewRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (reducedMotion || !previewRef.current) return;
-    const ctx = gsap.context(() => {
-      gsap.fromTo(
-        '.journey-stage-enter',
-        { opacity: 0, y: 12, scale: 0.985 },
-        {
-          opacity: 1,
-          y: 0,
-          scale: 1,
-          duration: 0.36,
-          stagger: 0.05,
-          ease: 'power2.out',
-          clearProps: 'transform',
-        },
-      );
-    }, previewRef);
-    return () => ctx.revert();
-  }, [activeStep, reducedMotion]);
-
+function StageImageShowcase({ activeStep, reducedMotion }: { activeStep: number; reducedMotion: boolean }) {
+  const baseUrl = import.meta.env.BASE_URL || '/';
   const current = JOURNEY_STEPS[activeStep];
+
+  // Eagerly warm browser image cache for all four stage images
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    JOURNEY_STEPS.forEach((step) => {
+      const img = new window.Image();
+      img.src = `${baseUrl}${step.imageFile}`;
+    });
+  }, [baseUrl]);
 
   return (
     <div
-      ref={previewRef}
       data-testid="patient-journey-preview"
-      className="relative flex h-full flex-col justify-between overflow-hidden rounded-3xl border border-white/22 bg-[#0B1C4E]/75 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_48px_-18px_rgba(5,14,46,0.75)] backdrop-blur-xl sm:p-5"
+      className="relative flex h-full min-h-[280px] flex-col overflow-hidden rounded-3xl border border-white/22 bg-[#0B1C4E]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_48px_-18px_rgba(5,14,46,0.75)] sm:min-h-[340px] lg:min-h-0"
     >
-      {/* Subtle decorative radial glow */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-14 -top-14 h-44 w-44 rounded-full bg-[#12BFD0]/20 blur-3xl"
-      />
+      {/* Stacked preloaded stage images for flicker-free transitions */}
+      <div className="relative flex-1 overflow-hidden">
+        {JOURNEY_STEPS.map((item, idx) => {
+          const isActive = idx === activeStep;
+          return (
+            <img
+              key={item.step}
+              src={`${baseUrl}${item.imageFile}`}
+              alt={item.imageAlt}
+              loading="eager"
+              decoding="async"
+              aria-hidden={!isActive}
+              data-testid={isActive ? `preview-stage-${item.keyword.toLowerCase()}` : undefined}
+              className={`absolute inset-0 h-full w-full object-cover ${item.imagePosition} ${
+                reducedMotion
+                  ? ''
+                  : 'transition-[opacity,transform] duration-500 ease-out'
+              } ${
+                isActive
+                  ? 'z-10 scale-100 opacity-100'
+                  : reducedMotion
+                    ? 'pointer-events-none z-0 opacity-0'
+                    : 'pointer-events-none z-0 scale-[1.03] opacity-0'
+              }`}
+            />
+          );
+        })}
 
-      {/* Preview Header */}
-      <div className="relative z-10 flex items-center justify-between gap-2 border-b border-white/12 pb-3">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex h-2 w-2 rounded-full bg-[#6EE7F5] shadow-[0_0_8px_#6EE7F5]" />
-          <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#7BE8F4]">
-            Live Preview · Step {current.step}
-          </span>
+        {/* Top floating stage badge & cue pill */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 bg-gradient-to-b from-[#08153B]/75 via-[#08153B]/30 to-transparent p-3.5 sm:p-4">
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-[#0B1C4E]/80 px-3 py-1 backdrop-blur-md">
+            <span className="inline-flex h-2 w-2 rounded-full bg-[#6EE7F5] shadow-[0_0_8px_#6EE7F5]" />
+            <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#7BE8F4]">
+              Step {current.step} · {current.keyword}
+            </span>
+          </div>
+
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-[#7BE8F4]/35 bg-[#0B1C4E]/80 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-md">
+            {activeStep === 0 && <QrCode className="h-3 w-3 text-[#6EE7F5]" />}
+            {activeStep === 1 && <Ticket className="h-3 w-3 text-[#6EE7F5]" />}
+            {activeStep === 2 && <BellRing className="h-3 w-3 text-emerald-300" />}
+            {activeStep === 3 && <Stethoscope className="h-3 w-3 text-emerald-300" />}
+            <span>{current.cueLabel}</span>
+          </div>
         </div>
-        <span className="rounded-full border border-white/16 bg-white/10 px-2.5 py-0.5 text-[11px] font-bold text-white/90">
-          {current.keyword}
-        </span>
-      </div>
 
-      {/* Stage Body */}
-      <div className="relative z-10 my-3 flex min-h-[196px] flex-col justify-center lg:my-3.5 lg:min-h-[200px]">
-        {activeStep === 0 && (
-          <div key="stage-know" data-testid="preview-stage-know" className="space-y-4">
-            <div className="journey-stage-enter flex items-center gap-4 rounded-2xl border border-white/18 bg-white/10 p-3.5">
-              {/* Clinic QR Tile with animated scan beam */}
-              <div className="relative grid h-20 w-20 shrink-0 place-items-center overflow-hidden rounded-xl border border-[#7BE8F4]/50 bg-white p-2 shadow-[0_8px_20px_-6px_rgba(18,191,208,0.45)]">
-                {/* Crisp stylized QR SVG */}
-                <svg viewBox="0 0 64 64" className="h-full w-full text-[#10235D]" fill="currentColor" aria-hidden="true">
-                  <path d="M6 6h18v18H6V6zm4 4v10h10V10H10zm3 3h4v4h-4v-4zM40 6h18v18H40V6zm4 4v10h10V10H44zm3 3h4v4h-4v-4zM6 40h18v18H6V40zm4 4v10h10V44H10zm3 3h4v4h-4v-4z" />
-                  <rect x="28" y="8" width="4" height="4" />
-                  <rect x="28" y="16" width="4" height="8" />
-                  <rect x="34" y="12" width="4" height="4" />
-                  <rect x="8" y="28" width="8" height="4" />
-                  <rect x="20" y="28" width="12" height="4" />
-                  <rect x="36" y="28" width="6" height="4" />
-                  <rect x="46" y="28" width="12" height="4" />
-                  <rect x="28" y="36" width="6" height="6" />
-                  <rect x="38" y="36" width="8" height="4" />
-                  <rect x="50" y="36" width="8" height="8" />
-                  <rect x="28" y="46" width="4" height="12" />
-                  <rect x="36" y="46" width="10" height="4" />
-                  <rect x="42" y="54" width="16" height="4" />
-                  <rect x="52" y="46" width="6" height="6" />
-                </svg>
-                {/* Animated scan beam */}
-                {!reducedMotion && (
-                  <div
-                    aria-hidden="true"
-                    className="journey-qr-beam pointer-events-none absolute inset-x-1 h-1 rounded-full bg-gradient-to-r from-transparent via-[#12BFD0] to-transparent shadow-[0_0_12px_2px_rgba(18,191,208,0.85)]"
-                  />
-                )}
+        {/* Bottom caption scrim */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-[#08153B]/95 via-[#08153B]/75 to-transparent px-4 pb-3.5 pt-12 sm:px-5 sm:pb-4">
+          <div className="flex items-end justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-[15px] font-extrabold leading-snug text-white sm:text-base">
+                {current.title}
               </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="inline-flex items-center gap-1 rounded-full bg-[#12BFD0]/20 px-2 py-0.5 text-[10px] font-bold text-[#7BE8F4]">
-                  <Sparkles className="h-3 w-3" />
-                  QR Scanned · No App Needed
-                </div>
-                <div className="mt-1.5 truncate text-sm font-extrabold text-white">
-                  Sunrise Care Clinic
-                </div>
-                <div className="text-xs text-white/75">Dr. Ananya Sharma · General OPD</div>
-              </div>
-            </div>
-
-            {/* Revealed Live Doctor Slot Pills */}
-            <div className="journey-stage-enter">
-              <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-white/75">
-                <span>Live Doctor Slots Today</span>
-                <span className="text-emerald-300">● 3 slots open</span>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { time: '10:30 AM', meta: '2 left', selected: false },
-                  { time: '10:45 AM', meta: 'Fastest', selected: true },
-                  { time: '11:00 AM', meta: 'Open', selected: false },
-                ].map((slot) => (
-                  <div
-                    key={slot.time}
-                    className={`rounded-xl border px-2.5 py-2 text-center transition-colors ${
-                      slot.selected
-                        ? 'border-[#6EE7F5] bg-[#12BFD0]/25 text-white shadow-[0_6px_16px_-6px_rgba(18,191,208,0.5)]'
-                        : 'border-white/15 bg-white/8 text-white/85'
-                    }`}
-                  >
-                    <div className="font-mono text-xs font-extrabold">{slot.time}</div>
-                    <div
-                      className={`mt-0.5 text-[10px] font-semibold ${
-                        slot.selected ? 'text-[#7BE8F4]' : 'text-white/60'
-                      }`}
-                    >
-                      {slot.meta}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeStep === 1 && (
-          <div key="stage-plan" data-testid="preview-stage-plan" className="space-y-3.5">
-            {/* Booked Digital Token Card */}
-            <div className="journey-stage-enter relative rounded-2xl border border-[#7BE8F4]/40 bg-gradient-to-br from-white/16 via-white/10 to-[#12BFD0]/15 p-4 shadow-[0_14px_30px_-14px_rgba(6,17,56,0.75)]">
-              <div className="flex items-start justify-between gap-3 border-b border-dashed border-white/20 pb-3">
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#7BE8F4]">
-                    Confirmed Digital Token
-                  </div>
-                  <div className="mt-1 flex items-baseline gap-2">
-                    <span className="font-mono text-3xl font-extrabold tracking-tight text-white">
-                      #A-14
-                    </span>
-                    <span className="rounded-md bg-emerald-400/20 px-2 py-0.5 text-[10.5px] font-bold text-emerald-300">
-                      Booked
-                    </span>
-                  </div>
-                </div>
-                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/20 bg-white/12 text-[#7BE8F4]">
-                  <Ticket className="h-5 w-5" />
-                </div>
-              </div>
-
-              <div className="mt-3 grid grid-cols-2 gap-2.5">
-                <div className="rounded-xl border border-white/12 bg-[#0B1C4E]/60 px-3 py-2">
-                  <div className="text-[10px] font-semibold text-white/65">Queue Position</div>
-                  <div className="mt-0.5 text-sm font-extrabold text-white">3 ahead of you</div>
-                </div>
-                <div className="rounded-xl border border-[#6EE7F5]/30 bg-[#12BFD0]/18 px-3 py-2">
-                  <div className="text-[10px] font-semibold text-[#7BE8F4]">Recommended Arrival</div>
-                  <div className="mt-0.5 font-mono text-sm font-extrabold text-white">10:35 AM</div>
-                </div>
-              </div>
-            </div>
-
-            <div className="journey-stage-enter flex items-center justify-between rounded-xl border border-white/12 bg-white/8 px-3.5 py-2.5 text-xs text-white/85">
-              <span className="flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-[#7BE8F4]" />
-                Now serving <strong className="font-mono text-white">#A-11</strong>
-              </span>
-              <span className="font-semibold text-[#7BE8F4]">~14 min ETA</span>
-            </div>
-          </div>
-        )}
-
-        {activeStep === 2 && (
-          <div key="stage-arrive" data-testid="preview-stage-arrive" className="space-y-3.5">
-            {/* Incoming SMS / WhatsApp Alert Pill */}
-            <div className="journey-stage-enter rounded-2xl border border-emerald-300/40 bg-gradient-to-br from-white/16 to-emerald-500/12 p-4 shadow-[0_14px_32px_-14px_rgba(6,17,56,0.75)]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-300">
-                  <span className="grid h-5 w-5 place-items-center rounded-lg bg-emerald-400/20 text-emerald-300">
-                    <MessageSquare className="h-3 w-3" />
-                  </span>
-                  WhatsApp · SMS Alert
-                </span>
-                <span className="text-[10px] font-semibold text-white/60">Just now</span>
-              </div>
-              <p className="mt-2 text-[13px] leading-snug text-white/95">
-                Hi <span className="font-bold text-white">Aarav</span>, your token{' '}
-                <span className="rounded bg-[#12BFD0]/25 px-1.5 py-0.5 font-mono text-xs font-extrabold text-[#7BE8F4]">
-                  #A-14
-                </span>{' '}
-                is up next in <span className="font-bold text-emerald-300">~4 min</span>. Please head
-                to <span className="font-bold text-white">Cabin 2</span>.
+              <p className="mt-0.5 text-xs leading-snug text-white/85 sm:text-[13px]">
+                {current.imageCaption}
               </p>
             </div>
 
-            {/* Walk-in Check-in Badge */}
-            <div className="journey-stage-enter flex items-center justify-between gap-3 rounded-2xl border border-white/16 bg-white/10 px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-emerald-400/20 text-emerald-300">
-                  <UserCheck className="h-4 w-4" />
-                </span>
-                <div>
-                  <div className="text-xs font-extrabold text-white">Walk-In Checked In</div>
-                  <div className="flex items-center gap-1 text-[11px] text-white/70">
-                    <MapPin className="h-3 w-3 text-[#7BE8F4]" />
-                    Arrived right on time · Zero lobby wait
-                  </div>
-                </div>
-              </div>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/20 px-2.5 py-1 text-[10.5px] font-bold text-emerald-300">
-                <CheckCircle2 className="h-3 w-3" />
-                Next
-              </span>
-            </div>
-          </div>
-        )}
-
-        {activeStep === 3 && (
-          <div key="stage-consult" data-testid="preview-stage-consult" className="space-y-3.5">
-            {/* Now Calling Doctor Cabin Status Card */}
-            <div
-              className={`journey-stage-enter relative overflow-hidden rounded-2xl border border-[#6EE7F5]/60 bg-gradient-to-br from-[#163999]/90 via-[#124D9E]/85 to-[#0B7C9E]/85 p-4 shadow-[0_16px_36px_-14px_rgba(18,191,208,0.5)] ${
-                !reducedMotion ? 'journey-cabin-pulse' : ''
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-[0.16em] text-[#7BE8F4]">
-                  <span
-                    className={`h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34D399] ${
-                      !reducedMotion ? 'live-dot' : ''
-                    }`}
-                  />
-                  Now Calling
-                </span>
-                <span className="rounded-lg border border-white/20 bg-white/12 px-2 py-0.5 text-[11px] font-bold text-white">
-                  Cabin 2
-                </span>
-              </div>
-
-              <div className="mt-3 flex items-end justify-between gap-3">
-                <div>
-                  <div className="font-mono text-4xl font-extrabold leading-none tracking-tight text-white">
-                    #A-14
-                  </div>
-                  <div className="mt-1.5 text-xs font-semibold text-white/85">
-                    Aarav Mehta · Dr. Ananya Sharma
-                  </div>
-                </div>
-                <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400/20 px-3 py-1.5 text-xs font-extrabold text-emerald-200 ring-1 ring-emerald-300/40">
-                  <Stethoscope className="h-3.5 w-3.5" />
-                  In Consultation
-                </span>
-              </div>
-            </div>
-
-            {/* OPD Completion & Analytics Strip */}
-            <div className="journey-stage-enter grid grid-cols-3 gap-2 text-center">
-              {[
-                { label: 'Actual Wait', value: '4 min' },
-                { label: 'Status', value: 'On Time' },
-                { label: 'OPD Log', value: 'Synced' },
-              ].map((stat) => (
-                <div
-                  key={stat.label}
-                  className="rounded-xl border border-white/14 bg-white/8 px-2 py-2"
-                >
-                  <div className="text-[10px] font-semibold text-white/60">{stat.label}</div>
-                  <div className="mt-0.5 text-xs font-extrabold text-[#7BE8F4]">{stat.value}</div>
-                </div>
+            <div className="mb-0.5 flex shrink-0 items-center gap-1.5" aria-hidden="true">
+              {JOURNEY_STEPS.map((s, idx) => (
+                <span
+                  key={s.step}
+                  className={`h-1.5 rounded-full ${
+                    reducedMotion ? '' : 'transition-all duration-300'
+                  } ${
+                    idx === activeStep
+                      ? 'w-5 bg-[#6EE7F5]'
+                      : idx < activeStep
+                        ? 'w-2 bg-[#6EE7F5]/60'
+                        : 'w-1.5 bg-white/30'
+                  }`}
+                />
               ))}
             </div>
           </div>
-        )}
-      </div>
-
-      {/* Preview Footer: Mini Step Dots */}
-      <div className="relative z-10 flex items-center justify-between border-t border-white/12 pt-3 text-[11px] text-white/65">
-        <span>Sample patient flow</span>
-        <div className="flex items-center gap-1.5">
-          {JOURNEY_STEPS.map((s, idx) => (
-            <span
-              key={s.step}
-              className={`h-1.5 rounded-full transition-all duration-300 ${
-                idx === activeStep
-                  ? 'w-5 bg-[#6EE7F5]'
-                  : idx < activeStep
-                    ? 'w-2 bg-[#6EE7F5]/55'
-                    : 'w-1.5 bg-white/25'
-              }`}
-            />
-          ))}
         </div>
       </div>
     </div>
@@ -845,10 +662,10 @@ export function PatientJourneySection() {
             </div>
           </div>
 
-          {/* Interactive 4 Steps + Live Preview Card */}
-          <div className="relative z-10 mt-5 grid gap-4 lg:mt-4 lg:grid-cols-12 lg:items-stretch">
-            {/* Left: 4 Clickable Step Cards */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:col-span-7">
+          {/* Vertical 4 Steps (Left) + Synchronized Stage Image Showcase (Right) */}
+          <div className="relative z-10 mt-5 grid gap-4 lg:mt-4 lg:grid-cols-12 lg:items-stretch lg:gap-5">
+            {/* Left: Single-Column Vertical Stack of 4 Clickable Step Rows */}
+            <div className="flex flex-col gap-2.5 lg:col-span-6">
               {JOURNEY_STEPS.map((item, idx) => {
                 const Icon = item.icon;
                 const isActive = idx === activeStep;
@@ -861,57 +678,85 @@ export function PatientJourneySection() {
                     aria-pressed={isActive}
                     data-testid={`journey-step-${item.step}`}
                     onClick={() => handleSelectStep(idx)}
-                    className={`journey-step-card group flex flex-col rounded-2xl border p-3.5 text-left backdrop-blur-md transition-all duration-300 xl:p-4 ${
+                    className={`journey-step-card group relative flex items-start gap-3.5 rounded-2xl border px-3.5 py-2.5 text-left backdrop-blur-md transition-all duration-300 xl:px-4 xl:py-3 ${
                       isActive
-                        ? 'border-[#6EE7F5]/75 bg-white/16 shadow-[0_18px_38px_-16px_rgba(18,191,208,0.45)] ring-1 ring-[#6EE7F5]/35'
-                        : 'border-white/16 bg-white/[0.08] hover:border-white/30 hover:bg-white/[0.12]'
+                        ? 'border-[#6EE7F5]/75 bg-white/16 shadow-[0_14px_32px_-16px_rgba(18,191,208,0.5)] ring-1 ring-[#6EE7F5]/35'
+                        : isCompleted
+                          ? 'border-[#6EE7F5]/25 bg-white/[0.09] hover:border-white/35 hover:bg-white/[0.13]'
+                          : 'border-white/14 bg-white/[0.06] hover:border-white/28 hover:bg-white/[0.11]'
                     }`}
                   >
-                    <div className="flex w-full items-center justify-between">
-                      <span
-                        className={`grid h-9 w-9 place-items-center rounded-xl transition-colors ${
-                          isActive
-                            ? 'bg-gradient-to-br from-[#12BFD0] to-[#38BDF8] text-[#0B1C4E] shadow-[0_6px_16px_-4px_rgba(18,191,208,0.65)]'
-                            : 'bg-white/14 text-[#7BE8F4]'
-                        }`}
-                      >
-                        <Icon className="h-[18px] w-[18px]" />
-                      </span>
-                      <div className="flex items-center gap-1.5">
+                    {/* Step Icon Tile */}
+                    <span
+                      className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl transition-colors ${
+                        isActive
+                          ? 'bg-gradient-to-br from-[#12BFD0] to-[#38BDF8] text-[#0B1C4E] shadow-[0_6px_16px_-4px_rgba(18,191,208,0.65)]'
+                          : isCompleted
+                            ? 'bg-[#12BFD0]/25 text-[#7BE8F4]'
+                            : 'bg-white/12 text-[#7BE8F4]/80 group-hover:text-[#7BE8F4]'
+                      }`}
+                    >
+                      <Icon className="h-[18px] w-[18px]" />
+                    </span>
+
+                    {/* Step Content */}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`font-mono text-[11px] font-bold ${
+                              isActive
+                                ? 'text-[#7BE8F4]'
+                                : isCompleted
+                                  ? 'text-[#6EE7F5]/80'
+                                  : 'text-white/50'
+                            }`}
+                          >
+                            {item.step}
+                          </span>
+                          <span
+                            className={`text-[11px] font-extrabold uppercase tracking-[0.16em] ${
+                              isActive
+                                ? 'text-[#7BE8F4]'
+                                : isCompleted
+                                  ? 'text-[#7BE8F4]/85'
+                                  : 'text-[#7BE8F4]/65'
+                            }`}
+                          >
+                            {item.keyword}
+                          </span>
+                        </div>
+
                         {isCompleted && (
-                          <span className="grid h-5 w-5 place-items-center rounded-full bg-emerald-400/20 text-emerald-300">
+                          <span
+                            aria-label="Completed stage"
+                            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300"
+                          >
                             <Check className="h-3 w-3 stroke-[3]" />
                           </span>
                         )}
-                        <span
-                          className={`font-mono text-xs font-bold ${
-                            isActive ? 'text-[#7BE8F4]' : 'text-white/55'
-                          }`}
-                        >
-                          {item.step}
-                        </span>
+                        {isActive && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#6EE7F5]/20 px-2 py-0.5 text-[10px] font-bold text-[#7BE8F4]">
+                            Active
+                          </span>
+                        )}
                       </div>
-                    </div>
 
-                    <div
-                      className={`mt-2.5 text-xs font-extrabold uppercase tracking-[0.16em] ${
-                        isActive ? 'text-[#7BE8F4]' : 'text-[#7BE8F4]/75'
-                      }`}
-                    >
-                      {item.keyword}
+                      <h3 className="mt-0.5 text-[14.5px] font-bold leading-snug text-white">
+                        {item.title}
+                      </h3>
+                      <p className="mt-0.5 text-[12px] leading-snug text-white/75">
+                        {item.description}
+                      </p>
                     </div>
-                    <h3 className="mt-0.5 text-[15px] font-bold text-white">{item.title}</h3>
-                    <p className="mt-1 text-[12.5px] leading-snug text-white/78">
-                      {item.description}
-                    </p>
                   </button>
                 );
               })}
             </div>
 
-            {/* Right: Live Animated Stage Preview */}
-            <div className="lg:col-span-5">
-              <StagePreviewCard
+            {/* Right: Synchronized Stage Image Showcase */}
+            <div className="lg:col-span-6">
+              <StageImageShowcase
                 activeStep={activeStep}
                 reducedMotion={prefersReducedMotion}
               />
