@@ -1571,7 +1571,7 @@ DEFAULT_TEMPLATES = [
         "subject": None,
         "body": DEFAULT_APPOINTMENT_CANCELLED_BY_PATIENT_SMS_BODY,
         "dlt_template_id": "",
-        "variables": ["token_code", "patient_name", "doctor_name", "booking_date", "slot_time"],
+        "variables": ["token_code", "patient_name", "doctor_name", "booking_date", "slot_time", "reason"],
         "is_active": True,
     },
     {
