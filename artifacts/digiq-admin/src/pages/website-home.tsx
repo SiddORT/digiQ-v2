@@ -88,6 +88,50 @@ const WORKFLOW_STEPS = [
   },
 ];
 
+const COUNTRY_CODES = [
+  { code: '+91', label: 'India (+91)' },
+  { code: '+1', label: 'US / Canada (+1)' },
+  { code: '+44', label: 'United Kingdom (+44)' },
+  { code: '+971', label: 'UAE (+971)' },
+  { code: '+65', label: 'Singapore (+65)' },
+  { code: '+61', label: 'Australia (+61)' },
+  { code: '+49', label: 'Germany (+49)' },
+  { code: '+33', label: 'France (+33)' },
+  { code: '+966', label: 'Saudi Arabia (+966)' },
+  { code: '+81', label: 'Japan (+81)' },
+];
+
+const MAX_ENQUIRY_PHONE_LENGTH = 24;
+
+function formatEnquiryPhone(countryCode: string, rawPhone: string): string | null {
+  const trimmed = rawPhone.trim();
+  if (!trimmed || !/\d/.test(trimmed)) {
+    return null;
+  }
+
+  const normalized = trimmed.replace(/\s+/g, ' ');
+  if (normalized.startsWith('+')) {
+    if (normalized.length <= MAX_ENQUIRY_PHONE_LENGTH) {
+      return normalized;
+    }
+    const compact = `+${normalized.slice(1).replace(/\D/g, '')}`;
+    return compact.slice(0, MAX_ENQUIRY_PHONE_LENGTH);
+  }
+
+  const combined = `${countryCode} ${normalized}`;
+  if (combined.length <= MAX_ENQUIRY_PHONE_LENGTH) {
+    return combined;
+  }
+
+  const digits = normalized.replace(/\D/g, '');
+  const compactWithSpace = `${countryCode} ${digits}`;
+  if (compactWithSpace.length <= MAX_ENQUIRY_PHONE_LENGTH) {
+    return compactWithSpace;
+  }
+
+  return `${countryCode}${digits}`.slice(0, MAX_ENQUIRY_PHONE_LENGTH);
+}
+
 function formatLimit(limit: number | null, singular: string, plural: string): string {
   if (limit === null) return `Unlimited ${plural}`;
   return `Up to ${limit} ${limit === 1 ? singular : plural}`;
@@ -105,6 +149,7 @@ export default function WebsiteHomePage() {
   const enquirySectionRef = useRef<HTMLElement | null>(null);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [phoneCountryCode, setPhoneCountryCode] = useState('+91');
   const [phone, setPhone] = useState('');
   const [clinicName, setClinicName] = useState('');
   const [clinicType, setClinicType] = useState<EnquiryClinicType | ''>('');
@@ -148,6 +193,7 @@ export default function WebsiteHomePage() {
       setFormError(null);
       setFullName('');
       setEmail('');
+      setPhoneCountryCode('+91');
       setPhone('');
       setClinicName('');
       setClinicType('');
@@ -189,7 +235,7 @@ export default function WebsiteHomePage() {
     submitMutation.mutate({
       fullName: fullName.trim(),
       email: email.trim(),
-      phone: phone.trim() || null,
+      phone: formatEnquiryPhone(phoneCountryCode, phone),
       clinicName: clinicName.trim() || null,
       clinicType: clinicType || null,
       city: city.trim() || null,
@@ -950,16 +996,37 @@ export default function WebsiteHomePage() {
                           <Label htmlFor="enq-phone" className="text-xs font-bold text-[#172B4D]">
                             Phone / WhatsApp
                           </Label>
-                          <div className="relative">
-                            <Phone className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
-                            <Input
-                              id="enq-phone"
-                              data-testid="input-enq-phone"
-                              value={phone}
-                              onChange={(e) => setPhone(e.target.value)}
-                              placeholder="+91 98765 43210"
-                              className="portal-glass-input rounded-xl pl-9"
-                            />
+                          <div className="flex gap-2">
+                            <Select value={phoneCountryCode} onValueChange={setPhoneCountryCode}>
+                              <SelectTrigger
+                                aria-label="Country code"
+                                data-testid="select-enq-country-code"
+                                className="portal-glass-input w-[92px] shrink-0 rounded-xl px-2.5 text-sm font-medium"
+                              >
+                                <SelectValue>{phoneCountryCode}</SelectValue>
+                              </SelectTrigger>
+                              <SelectContent>
+                                {COUNTRY_CODES.map((c) => (
+                                  <SelectItem key={c.code} value={c.code}>
+                                    {c.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <div className="relative min-w-0 flex-1">
+                              <Phone className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+                              <Input
+                                id="enq-phone"
+                                type="tel"
+                                inputMode="tel"
+                                data-testid="input-enq-phone"
+                                value={phone}
+                                onChange={(e) => setPhone(e.target.value)}
+                                placeholder="98765 43210"
+                                maxLength={20}
+                                className="portal-glass-input rounded-xl pl-9"
+                              />
+                            </div>
                           </div>
                         </div>
                         <div className="space-y-1.5">
