@@ -6,12 +6,15 @@ import {
   Clock,
   DoorOpen,
   Maximize2,
+  Megaphone,
   Minimize2,
   PauseCircle,
   RefreshCw,
   Stethoscope,
   Tv,
   Users,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -25,6 +28,15 @@ import {
 } from '@/lib/clinic-api';
 import { formatTime12h } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
+import {
+  createWaitingRoomAudioEngine,
+  isSpeechSynthesisSupported,
+  loadWaitingRoomAudioPrefs,
+  saveWaitingRoomAudioPrefs,
+  type TokenAnnouncementItem,
+  type WaitingRoomAudioEngine,
+  type WaitingRoomAudioPrefs,
+} from '@/lib/waiting-room-audio';
 
 const DEFAULT_POLL_INTERVAL_MS = 5000;
 const HIGHLIGHT_DURATION_MS = 6500;
@@ -109,10 +121,41 @@ export default function WaitingRoomDisplayPage() {
   const [now, setNow] = useState<Date>(() => new Date());
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [highlightedKeys, setHighlightedKeys] = useState<Record<string, number>>({});
+  const [audioPrefs, setAudioPrefs] = useState<WaitingRoomAudioPrefs>(() =>
+    loadWaitingRoomAudioPrefs(),
+  );
+  const [isAnnouncing, setIsAnnouncing] = useState<boolean>(false);
+  const speechSupported = useMemo(() => isSpeechSynthesisSupported(), []);
 
   const previousTokensRef = useRef<Map<string, string | null>>(new Map());
   const hasLoadedOnceRef = useRef(false);
   const highlightTimersRef = useRef<Map<string, number>>(new Map());
+  const audioPrefsRef = useRef<WaitingRoomAudioPrefs>(audioPrefs);
+  audioPrefsRef.current = audioPrefs;
+  const audioEngineRef = useRef<WaitingRoomAudioEngine | null>(null);
+
+  useEffect(() => {
+    const engine = createWaitingRoomAudioEngine();
+    audioEngineRef.current = engine;
+    return () => {
+      engine.dispose();
+      audioEngineRef.current = null;
+    };
+  }, []);
+
+  // If audio was previously unmuted in localStorage, unlock AudioContext on first user interaction
+  useEffect(() => {
+    if (!audioPrefs.soundEnabled) return;
+    const handleUnlock = () => {
+      void audioEngineRef.current?.unlock();
+    };
+    window.addEventListener('pointerdown', handleUnlock, { once: true });
+    window.addEventListener('keydown', handleUnlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, [audioPrefs.soundEnabled]);
 
   useEffect(() => {
     setSelectedBranchId(queryBranch);
@@ -191,14 +234,25 @@ export default function WaitingRoomDisplayPage() {
 
         // Detect newly called tokens across polls without triggering on first load
         const prevMap = previousTokensRef.current;
+        const newlyCalled: TokenAnnouncementItem[] = [];
         if (hasLoadedOnceRef.current) {
           for (const opd of res.opds) {
             const prevCode = prevMap.get(opd.key) ?? null;
             const nextCode = opd.nowServing?.tokenCode ?? null;
             if (nextCode && nextCode !== prevCode) {
               triggerHighlight(opd.key);
+              newlyCalled.push({
+                tokenCode: nextCode,
+                roomLabel: opd.roomName || opd.label || 'OPD Consultation',
+              });
             }
           }
+        }
+        if (newlyCalled.length > 0 && audioPrefsRef.current.soundEnabled) {
+          audioEngineRef.current?.announceTokens(newlyCalled, {
+            voiceEnabled: audioPrefsRef.current.voiceEnabled,
+            onSpeakingChange: setIsAnnouncing,
+          });
         }
         const nextMap = new Map<string, string | null>();
         for (const opd of res.opds) {
@@ -263,6 +317,39 @@ export default function WaitingRoomDisplayPage() {
       }
     } catch {
       // Fullscreen may be blocked by iframe or browser policy
+    }
+  };
+
+  const toggleAudioSound = async () => {
+    const nextEnabled = !audioPrefs.soundEnabled;
+    const nextPrefs: WaitingRoomAudioPrefs = {
+      ...audioPrefs,
+      soundEnabled: nextEnabled,
+    };
+    setAudioPrefs(nextPrefs);
+    saveWaitingRoomAudioPrefs(nextPrefs);
+
+    if (nextEnabled) {
+      await audioEngineRef.current?.unlock();
+      void audioEngineRef.current?.playChime();
+    } else {
+      audioEngineRef.current?.stopAll();
+      setIsAnnouncing(false);
+    }
+  };
+
+  const toggleVoiceAnnouncement = () => {
+    const nextVoice = !audioPrefs.voiceEnabled;
+    const nextPrefs: WaitingRoomAudioPrefs = {
+      ...audioPrefs,
+      voiceEnabled: nextVoice,
+    };
+    setAudioPrefs(nextPrefs);
+    saveWaitingRoomAudioPrefs(nextPrefs);
+
+    if (!nextVoice) {
+      audioEngineRef.current?.stopSpeech();
+      setIsAnnouncing(false);
     }
   };
 
@@ -424,6 +511,68 @@ export default function WaitingRoomDisplayPage() {
                   {clock.dateLine}
                 </div>
               </div>
+            </div>
+
+            {/* Audio Chime & Voice Announcement Controls */}
+            <div className="flex items-center gap-2" data-testid="tv-audio-controls">
+              <button
+                type="button"
+                onClick={toggleAudioSound}
+                aria-pressed={audioPrefs.soundEnabled}
+                title={
+                  audioPrefs.soundEnabled
+                    ? 'Mute token call chime and announcements'
+                    : 'Unmute token call chime and announcements'
+                }
+                aria-label={
+                  audioPrefs.soundEnabled
+                    ? 'Mute token call audio'
+                    : 'Unmute token call audio'
+                }
+                className={cn(
+                  'inline-flex h-11 items-center gap-2 rounded-2xl border px-3.5 text-xs font-bold tracking-wide transition-colors focus:outline-none focus:ring-2 focus:ring-[#12BFD0] sm:text-sm',
+                  audioPrefs.soundEnabled
+                    ? 'border-[#12BFD0]/45 bg-[#12BFD0]/15 text-[#7CECF6] hover:bg-[#12BFD0]/25'
+                    : 'border-white/15 bg-white/[0.08] text-white/85 hover:bg-white/[0.16]',
+                  isAnnouncing && audioPrefs.soundEnabled && 'tv-audio-announcing',
+                )}
+                data-testid="button-tv-audio-toggle"
+              >
+                {audioPrefs.soundEnabled ? (
+                  <Volume2 className="h-4 w-4 shrink-0" />
+                ) : (
+                  <VolumeX className="h-4 w-4 shrink-0 text-[#A9BCE2]" />
+                )}
+                <span>{audioPrefs.soundEnabled ? 'Sound On' : 'Sound Off'}</span>
+              </button>
+
+              {audioPrefs.soundEnabled && speechSupported && (
+                <button
+                  type="button"
+                  onClick={toggleVoiceAnnouncement}
+                  aria-pressed={audioPrefs.voiceEnabled}
+                  title={
+                    audioPrefs.voiceEnabled
+                      ? 'Voice announcements enabled (click for chime only)'
+                      : 'Chime only (click to enable voice announcements)'
+                  }
+                  aria-label={
+                    audioPrefs.voiceEnabled
+                      ? 'Disable voice announcements'
+                      : 'Enable voice announcements'
+                  }
+                  className={cn(
+                    'inline-flex h-11 items-center gap-1.5 rounded-2xl border px-3 text-xs font-bold tracking-wide transition-colors focus:outline-none focus:ring-2 focus:ring-[#12BFD0]',
+                    audioPrefs.voiceEnabled
+                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                      : 'border-white/15 bg-white/[0.06] text-[#A9BCE2] hover:bg-white/[0.14]',
+                  )}
+                  data-testid="button-tv-voice-toggle"
+                >
+                  <Megaphone className="h-3.5 w-3.5 shrink-0" />
+                  <span>{audioPrefs.voiceEnabled ? 'Voice On' : 'Chime Only'}</span>
+                </button>
+              )}
             </div>
 
             {/* Fullscreen Toggle */}
