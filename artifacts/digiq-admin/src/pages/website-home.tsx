@@ -9,7 +9,6 @@ import {
   CalendarCheck2,
   Check,
   CheckCircle2,
-  ChevronRight,
   Clock,
   Layers,
   ListOrdered,
@@ -307,13 +306,6 @@ export default function WebsiteHomePage() {
 
           <div className="hidden items-center gap-2.5 md:flex">
             <Link
-              href="/portals"
-              data-testid="nav-link-portals"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#CBDDF7] bg-white/80 px-4 py-2 text-[13px] font-semibold text-[#172C83] shadow-xs transition-all hover:border-[#315CEB]/50 hover:bg-white"
-            >
-              Portals
-            </Link>
-            <Link
               href="/register-clinic"
               data-testid="nav-link-register-clinic"
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-4 py-2 text-[13px] font-semibold text-white shadow-[0_10px_22px_-10px_rgba(49,92,235,0.65)] transition-all hover:brightness-105"
@@ -355,20 +347,15 @@ export default function WebsiteHomePage() {
                 <a href="#enquire" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
                   Enquire
                 </a>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <Link
-                    href="/portals"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="rounded-xl border border-[#CBDDF7] bg-white px-3 py-2.5 text-center text-xs font-bold text-[#172C83]"
-                  >
-                    All Portals
-                  </Link>
+                <div className="mt-2">
                   <Link
                     href="/register-clinic"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="rounded-xl bg-gradient-to-r from-[#172C83] to-[#315CEB] px-3 py-2.5 text-center text-xs font-bold text-white"
+                    data-testid="mobile-nav-link-register-clinic"
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-3 py-2.5 text-center text-xs font-bold text-white shadow-[0_10px_22px_-10px_rgba(49,92,235,0.65)]"
                   >
                     Register Clinic
+                    <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
                 </div>
               </div>
@@ -438,14 +425,6 @@ export default function WebsiteHomePage() {
                     <QrCode className="h-4 w-4 text-[#087DE5]" />
                     Book as Patient
                   </Link>
-                  <Link
-                    href="/portals"
-                    data-testid="hero-cta-portals"
-                    className="inline-flex items-center gap-1 rounded-2xl px-3.5 py-3 text-[13.5px] font-bold text-[#315CEB] transition-colors hover:bg-white/70 hover:text-[#172C83]"
-                  >
-                    All Portals
-                    <ChevronRight className="h-4 w-4" />
-                  </Link>
                 </div>
 
                 {/* Lightweight Daylight Transformation Highlights */}
@@ -493,9 +472,15 @@ export default function WebsiteHomePage() {
               </p>
             </motion.div>
 
-            <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-6">
               {FEATURES.map((feature, index) => {
                 const Icon = feature.icon;
+                const spanClass =
+                  index < 3
+                    ? 'lg:col-span-2'
+                    : index === FEATURES.length - 1
+                      ? 'sm:col-span-2 lg:col-span-3'
+                      : 'lg:col-span-3';
                 return (
                   <motion.div
                     key={feature.title}
@@ -504,7 +489,7 @@ export default function WebsiteHomePage() {
                     viewport={{ once: true, amount: 0.08 }}
                     transition={{ duration: 0.42, delay: index * 0.06 }}
                     whileHover={prefersReducedMotion ? undefined : { y: -4 }}
-                    className="portal-glass-panel flex flex-col justify-between rounded-3xl p-6"
+                    className={`portal-glass-panel flex flex-col justify-between rounded-3xl p-6 ${spanClass}`}
                   >
                     <div>
                       <div
@@ -532,44 +517,6 @@ export default function WebsiteHomePage() {
                   </motion.div>
                 );
               })}
-
-              {/* Portal Access Promo Card completing the 6-card grid */}
-              <motion.div
-                initial={prefersReducedMotion ? false : { opacity: 0.98, y: 16 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.08 }}
-                transition={{ duration: 0.42, delay: 0.3 }}
-                whileHover={prefersReducedMotion ? undefined : { y: -4 }}
-                className="flex flex-col justify-between rounded-3xl bg-gradient-to-br from-[#10235D] via-[#172C83] to-[#087DE5] p-6 text-white shadow-[0_22px_48px_-18px_rgba(16,35,93,0.5)]"
-              >
-                <div>
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#7BE8F4]">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Dedicated Portals
-                  </div>
-                  <h3 className="mt-4 text-xl font-extrabold">
-                    Already Using DigiQ?
-                  </h3>
-                  <p className="mt-2 text-[13.5px] leading-relaxed text-white/82">
-                    Jump straight into the Clinic Portal, Doctor Portal, Patient Portal, Guest Booking, or Super Admin Console from our unified Portals Hub.
-                  </p>
-                </div>
-                <div className="mt-6 flex flex-wrap gap-2.5">
-                  <Link
-                    href="/portals"
-                    className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-extrabold text-[#172C83] shadow-sm transition-transform hover:scale-[1.02]"
-                  >
-                    Open Portals Hub
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
-                  <Link
-                    href="/guest-booking"
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/12 px-4 py-2.5 text-xs font-bold text-white backdrop-blur-sm hover:bg-white/20"
-                  >
-                    Guest Booking
-                  </Link>
-                </div>
-              </motion.div>
             </div>
           </div>
         </section>
@@ -967,12 +914,6 @@ export default function WebsiteHomePage() {
                         Register Clinic
                         <ArrowRight className="h-3.5 w-3.5" />
                       </Link>
-                      <Link
-                        href="/portals"
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20"
-                      >
-                        Go to Portals
-                      </Link>
                     </div>
                   </div>
                 </div>
@@ -1259,10 +1200,8 @@ export default function WebsiteHomePage() {
             <a href="#features" className="hover:text-[#172C83]">Features</a>
             <a href="#pricing" className="hover:text-[#172C83]">Pricing</a>
             <a href="#enquire" className="hover:text-[#172C83]">Enquire</a>
-            <Link href="/portals" className="hover:text-[#172C83]">All Portals</Link>
             <Link href="/register-clinic" className="hover:text-[#172C83]">Register Clinic</Link>
             <Link href="/guest-booking" className="hover:text-[#172C83]">Guest Booking</Link>
-            <Link href="/admin" className="hover:text-[#172C83]">Admin Login</Link>
           </div>
         </div>
       </footer>
