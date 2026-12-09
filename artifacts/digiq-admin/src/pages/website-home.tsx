@@ -109,6 +109,10 @@ function formatLimit(limit: number | null, singular: string, plural: string): st
   return `Up to ${limit} ${limit === 1 ? singular : plural}`;
 }
 
+function buildPlanEnquiryMessage(plan: SubscriptionPlan): string {
+  return `I would like to learn more about the ${plan.name} plan (${formatInr(plan.baseAmount)}${billingCycleShort(plan.billingCycle)}) for our clinic.`;
+}
+
 export default function WebsiteHomePage() {
   const prefersReducedMotion = useReducedMotion();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -142,6 +146,7 @@ export default function WebsiteHomePage() {
   const [inquiryType, setInquiryType] = useState<EnquiryInquiryType>('demo');
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [message, setMessage] = useState('');
+  const lastAutoMessageRef = useRef<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submittedEnquiry, setSubmittedEnquiry] = useState<PublicEnquirySubmitResponse | null>(null);
 
@@ -184,6 +189,7 @@ export default function WebsiteHomePage() {
       setClinicType('');
       setCity('');
       setMessage('');
+      lastAutoMessageRef.current = null;
     },
     onError: (err: Error) => {
       setFormError(err.message || 'Could not submit your enquiry. Please try again.');
@@ -194,10 +200,34 @@ export default function WebsiteHomePage() {
     setSelectedPlanId(plan.id);
     setInquiryType('pricing');
     setSubmittedEnquiry(null);
-    if (!message.trim()) {
-      setMessage(`I would like to learn more about the ${plan.name} plan (${formatInr(plan.baseAmount)}${billingCycleShort(plan.billingCycle)}) for our clinic.`);
+    const isUneditedAutoMessage =
+      lastAutoMessageRef.current !== null && message === lastAutoMessageRef.current;
+    if (!message.trim() || isUneditedAutoMessage) {
+      const nextMessage = buildPlanEnquiryMessage(plan);
+      setMessage(nextMessage);
+      lastAutoMessageRef.current = nextMessage;
     }
     enquirySectionRef.current?.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+  }
+
+  function handlePlanSelectionChange(nextPlanId: string) {
+    setSelectedPlanId(nextPlanId);
+    const isUneditedAutoMessage =
+      lastAutoMessageRef.current !== null && message === lastAutoMessageRef.current;
+    if (!isUneditedAutoMessage) return;
+
+    if (!nextPlanId) {
+      setMessage('');
+      lastAutoMessageRef.current = null;
+      return;
+    }
+
+    const nextPlan = allActivePlans.find((plan) => plan.id === nextPlanId);
+    if (nextPlan) {
+      const nextMessage = buildPlanEnquiryMessage(nextPlan);
+      setMessage(nextMessage);
+      lastAutoMessageRef.current = nextMessage;
+    }
   }
 
   function handleEnquirySubmit(e: React.FormEvent) {
@@ -860,7 +890,7 @@ export default function WebsiteHomePage() {
                             Plan selected
                             <button
                               type="button"
-                              onClick={() => setSelectedPlanId('')}
+                              onClick={() => handlePlanSelectionChange('')}
                               className="ml-1 rounded-full p-0.5 hover:bg-black/10"
                               aria-label="Clear selected plan"
                             >
@@ -1027,7 +1057,7 @@ export default function WebsiteHomePage() {
                           </Label>
                           <Select
                             value={selectedPlanId || 'none'}
-                            onValueChange={(v) => setSelectedPlanId(v === 'none' ? '' : v)}
+                            onValueChange={(v) => handlePlanSelectionChange(v === 'none' ? '' : v)}
                           >
                             <SelectTrigger className="portal-glass-input rounded-xl" data-testid="select-enq-plan">
                               <SelectValue placeholder="Choose a subscription plan" />
