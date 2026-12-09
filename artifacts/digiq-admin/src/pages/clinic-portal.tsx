@@ -3,6 +3,7 @@ import { Link, useLocation, useRoute } from 'wouter';
 import {
   AlertCircle,
   ArrowLeft,
+  BarChart3,
   Bell,
   Building2,
   Calendar,
@@ -43,6 +44,7 @@ import { DigiQLogo } from '@/components/brand-logo';
 import { useQuery } from '@tanstack/react-query';
 import { ClinicNotificationsView } from '@/components/clinic-notifications-view';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
+import { ClinicReportsView } from '@/components/clinic-reports-view';
 import { ClinicSupportView } from '@/components/clinic-support-view';
 import { GlassPortalShell, type GlassPortalNavGroup } from '@/components/glass-portal-shell';
 import { NotificationsBell } from '@/components/notifications-bell';
@@ -253,6 +255,7 @@ export default function ClinicPortalPage() {
   const [isAddDoctorRoute] = useRoute('/clinic-portal/doctors/new');
   const [isEditDoctorRoute, editDoctorParams] = useRoute('/clinic-portal/doctors/:doctorId/edit');
   const [isDoctorsListRoute] = useRoute('/clinic-portal/doctors');
+  const [isReportsRoute] = useRoute('/clinic-portal/reports');
   const [isNotificationsRoute] = useRoute('/clinic-portal/notifications');
   const [isSupportRoute] = useRoute('/clinic-portal/support');
   const editDoctorId = isEditDoctorRoute ? (editDoctorParams?.doctorId ?? null) : null;
@@ -1338,7 +1341,8 @@ export default function ClinicPortalPage() {
 
   const completedStepCount = onboardingSteps.filter((s) => s.done).length;
 
-  const isMainWorkspace = !isDoctorsSection && !isNotificationsRoute && !isSupportRoute;
+  const isMainWorkspace =
+    !isDoctorsSection && !isReportsRoute && !isNotificationsRoute && !isSupportRoute;
 
   const selectWorkspaceTab = (tab: 'dashboard' | 'queue' | 'qr' | 'branches', path: string) => {
     setActiveTab(tab);
@@ -1378,6 +1382,15 @@ export default function ClinicPortalPage() {
           badge: doctors.length,
           testId: 'button-header-doctors',
           mobileTestId: 'mobile-button-header-doctors',
+        },
+        {
+          key: 'reports',
+          label: 'Reports & Analytics',
+          icon: BarChart3,
+          active: isReportsRoute,
+          onClick: () => setLocation('/clinic-portal/reports'),
+          testId: 'button-header-reports',
+          mobileTestId: 'mobile-button-header-reports',
         },
       ],
     },
@@ -1446,7 +1459,13 @@ export default function ClinicPortalPage() {
           title: isBranchSession && scopedBranch ? `Doctors at ${scopedBranch.branchName}` : 'Clinic Doctors',
           subtitle: 'Manage doctor profiles, weekly schedules, unavailability, and QR codes.',
         }
-      : isNotificationsRoute
+      : isReportsRoute
+        ? {
+            title: 'Reports & Analytics',
+            subtitle:
+              'Analyze OPD outcomes, wait times, doctor utilization, branch performance, and patient insights.',
+          }
+        : isNotificationsRoute
         ? {
             title: 'Notifications',
             subtitle: 'Bookings, cancellations, and support updates for your clinic.',
@@ -2472,6 +2491,8 @@ export default function ClinicPortalPage() {
             )}
           </Panel>
         </div>
+      ) : isReportsRoute ? (
+        <ClinicReportsView me={me} branches={branches} doctors={doctors} />
       ) : isNotificationsRoute ? (
         <ClinicNotificationsView
           clinicName={clinic.clinicName}

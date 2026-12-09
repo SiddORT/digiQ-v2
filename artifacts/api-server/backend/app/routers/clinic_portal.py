@@ -46,6 +46,18 @@ from app.services.clinic_auth_service import (
     authenticate_clinic,
 )
 from app.services.clinic_dashboard_service import get_clinic_dashboard
+from app.services.clinic_reports_service import (
+    export_branch_comparison_csv,
+    export_doctor_performance_csv,
+    export_opd_report_csv,
+    export_patient_insights_csv,
+    export_wait_time_report_csv,
+    get_branch_comparison_report,
+    get_doctor_performance_report,
+    get_opd_report,
+    get_patient_insights_report,
+    get_wait_time_report,
+)
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import send_template_email
 from app.services.notification_service import (
@@ -1194,6 +1206,181 @@ def get_clinic_portal_dashboard(
         clinic=ctx.clinic,
         scoped_branch=ctx.branch,
         branch_id_raw=branchId,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Reports & Analytics
+# ---------------------------------------------------------------------------
+
+
+@router.get("/reports/opd")
+def get_clinic_opd_report(
+    preset: str | None = Query(default=None, max_length=32),
+    startDate: str | None = Query(default=None, max_length=16),
+    endDate: str | None = Query(default=None, max_length=16),
+    branchId: str | None = Query(default=None, max_length=64),
+    doctorId: str | None = Query(default=None, max_length=64),
+    bookingSource: str | None = Query(default=None, max_length=32),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_opd_report(
+        db,
+        clinic=ctx.clinic,
+        scoped_branch=ctx.branch,
+        preset=preset,
+        start_date_raw=startDate,
+        end_date_raw=endDate,
+        branch_id_raw=branchId,
+        doctor_id_raw=doctorId,
+        booking_source_raw=bookingSource,
+    )
+
+
+@router.get("/reports/wait-time")
+def get_clinic_wait_time_report(
+    preset: str | None = Query(default=None, max_length=32),
+    startDate: str | None = Query(default=None, max_length=16),
+    endDate: str | None = Query(default=None, max_length=16),
+    branchId: str | None = Query(default=None, max_length=64),
+    doctorId: str | None = Query(default=None, max_length=64),
+    bookingSource: str | None = Query(default=None, max_length=32),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_wait_time_report(
+        db,
+        clinic=ctx.clinic,
+        scoped_branch=ctx.branch,
+        preset=preset,
+        start_date_raw=startDate,
+        end_date_raw=endDate,
+        branch_id_raw=branchId,
+        doctor_id_raw=doctorId,
+        booking_source_raw=bookingSource,
+    )
+
+
+@router.get("/reports/doctors")
+def get_clinic_doctor_performance_report(
+    preset: str | None = Query(default=None, max_length=32),
+    startDate: str | None = Query(default=None, max_length=16),
+    endDate: str | None = Query(default=None, max_length=16),
+    branchId: str | None = Query(default=None, max_length=64),
+    doctorId: str | None = Query(default=None, max_length=64),
+    bookingSource: str | None = Query(default=None, max_length=32),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_doctor_performance_report(
+        db,
+        clinic=ctx.clinic,
+        scoped_branch=ctx.branch,
+        preset=preset,
+        start_date_raw=startDate,
+        end_date_raw=endDate,
+        branch_id_raw=branchId,
+        doctor_id_raw=doctorId,
+        booking_source_raw=bookingSource,
+    )
+
+
+@router.get("/reports/branches")
+def get_clinic_branch_comparison_report(
+    preset: str | None = Query(default=None, max_length=32),
+    startDate: str | None = Query(default=None, max_length=16),
+    endDate: str | None = Query(default=None, max_length=16),
+    branchId: str | None = Query(default=None, max_length=64),
+    doctorId: str | None = Query(default=None, max_length=64),
+    bookingSource: str | None = Query(default=None, max_length=32),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_branch_comparison_report(
+        db,
+        clinic=ctx.clinic,
+        scoped_branch=ctx.branch,
+        preset=preset,
+        start_date_raw=startDate,
+        end_date_raw=endDate,
+        branch_id_raw=branchId,
+        doctor_id_raw=doctorId,
+        booking_source_raw=bookingSource,
+    )
+
+
+@router.get("/reports/patients")
+def get_clinic_patient_insights_report(
+    preset: str | None = Query(default=None, max_length=32),
+    startDate: str | None = Query(default=None, max_length=16),
+    endDate: str | None = Query(default=None, max_length=16),
+    branchId: str | None = Query(default=None, max_length=64),
+    doctorId: str | None = Query(default=None, max_length=64),
+    bookingSource: str | None = Query(default=None, max_length=32),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_patient_insights_report(
+        db,
+        clinic=ctx.clinic,
+        scoped_branch=ctx.branch,
+        preset=preset,
+        start_date_raw=startDate,
+        end_date_raw=endDate,
+        branch_id_raw=branchId,
+        doctor_id_raw=doctorId,
+        booking_source_raw=bookingSource,
+    )
+
+
+@router.get("/reports/{report_type}/export.csv")
+def export_clinic_report_csv(
+    report_type: Literal["opd", "wait-time", "doctors", "branches", "patients"],
+    preset: str | None = Query(default=None, max_length=32),
+    startDate: str | None = Query(default=None, max_length=16),
+    endDate: str | None = Query(default=None, max_length=16),
+    branchId: str | None = Query(default=None, max_length=64),
+    doctorId: str | None = Query(default=None, max_length=64),
+    bookingSource: str | None = Query(default=None, max_length=32),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> Response:
+    common_kwargs = {
+        "clinic": ctx.clinic,
+        "scoped_branch": ctx.branch,
+        "preset": preset,
+        "start_date_raw": startDate,
+        "end_date_raw": endDate,
+        "branch_id_raw": branchId,
+        "doctor_id_raw": doctorId,
+        "booking_source_raw": bookingSource,
+    }
+    if report_type == "opd":
+        report = get_opd_report(db, **common_kwargs)
+        csv_body = export_opd_report_csv(report)
+    elif report_type == "wait-time":
+        report = get_wait_time_report(db, **common_kwargs)
+        csv_body = export_wait_time_report_csv(report)
+    elif report_type == "doctors":
+        report = get_doctor_performance_report(db, **common_kwargs)
+        csv_body = export_doctor_performance_csv(report)
+    elif report_type == "branches":
+        report = get_branch_comparison_report(db, **common_kwargs)
+        csv_body = export_branch_comparison_csv(report)
+    else:
+        report = get_patient_insights_report(db, **common_kwargs)
+        csv_body = export_patient_insights_csv(report)
+
+    f = report["filters"]
+    filename = f"digiq-clinic-{report_type}-{f['startDate']}-to-{f['endDate']}.csv"
+    return Response(
+        content=csv_body,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 

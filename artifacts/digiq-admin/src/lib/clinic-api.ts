@@ -864,4 +864,286 @@ export const clinicApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  getOpdReport: (params: ClinicReportQueryParams) =>
+    clinicFetch<ClinicOpdReportResponse>(`/reports/opd${buildReportQueryString(params)}`),
+
+  getWaitTimeReport: (params: ClinicReportQueryParams) =>
+    clinicFetch<ClinicWaitTimeReportResponse>(`/reports/wait-time${buildReportQueryString(params)}`),
+
+  getDoctorPerformanceReport: (params: ClinicReportQueryParams) =>
+    clinicFetch<ClinicDoctorPerformanceReportResponse>(
+      `/reports/doctors${buildReportQueryString(params)}`,
+    ),
+
+  getBranchComparisonReport: (params: ClinicReportQueryParams) =>
+    clinicFetch<ClinicBranchComparisonReportResponse>(
+      `/reports/branches${buildReportQueryString(params)}`,
+    ),
+
+  getPatientInsightsReport: (params: ClinicReportQueryParams) =>
+    clinicFetch<ClinicPatientInsightsReportResponse>(
+      `/reports/patients${buildReportQueryString(params)}`,
+    ),
+
+  getReportCsvUrl: (
+    reportType: ClinicReportType,
+    params: ClinicReportQueryParams,
+  ): string => `${PORTAL_API}/reports/${reportType}/export.csv${buildReportQueryString(params)}`,
 };
+
+export type ClinicReportType = 'opd' | 'wait-time' | 'doctors' | 'branches' | 'patients';
+export type ClinicReportPreset = 'today' | 'last_7_days' | 'last_30_days' | 'this_month' | 'custom';
+
+export interface ClinicReportQueryParams {
+  preset?: ClinicReportPreset;
+  startDate?: string;
+  endDate?: string;
+  branchId?: string | null;
+  doctorId?: string | null;
+  bookingSource?: string | null;
+}
+
+export interface ClinicReportFiltersMeta {
+  preset: ClinicReportPreset;
+  startDate: string;
+  endDate: string;
+  branchId: string | null;
+  branchName: string | null;
+  doctorId: string | null;
+  doctorName: string | null;
+  bookingSource: string;
+  isGroup: boolean;
+  isBranchSession: boolean;
+  canCompareBranches: boolean;
+}
+
+export interface ClinicOpdReportResponse {
+  filters: ClinicReportFiltersMeta;
+  summary: {
+    totalTokens: number;
+    booked: number;
+    checkedIn: number;
+    inConsultation: number;
+    completed: number;
+    cancelled: number;
+    noShow: number;
+    missed: number;
+    overbooked: number;
+    lateArrivals: number;
+    completionRatePct: number;
+    cancellationRatePct: number;
+    noShowRatePct: number;
+    qrOnlineCount: number;
+    deskManualCount: number;
+  };
+  dailyTrend: Array<{
+    date: string;
+    label: string;
+    day: string;
+    total: number;
+    completed: number;
+    cancelled: number;
+    noShow: number;
+    missed: number;
+    active: number;
+    overbooked: number;
+  }>;
+  bookingSourceMix: Array<{
+    source: string;
+    label: string;
+    count: number;
+    percentage: number;
+  }>;
+  topCancellationReasons: Array<{
+    reason: string;
+    count: number;
+    percentage: number;
+  }>;
+}
+
+export interface ClinicWaitTimeReportResponse {
+  filters: ClinicReportFiltersMeta;
+  summary: {
+    totalTokens: number;
+    avgWaitMinutes: number | null;
+    medianWaitMinutes: number | null;
+    avgActualConsultMinutes: number | null;
+    avgConfiguredConsultMinutes: number | null;
+    paceVarianceMinutes: number | null;
+    waitSamplesCount: number;
+    consultSamplesCount: number;
+    peakHourLabel: string | null;
+    busiestDay: string | null;
+  };
+  byDoctor: Array<{
+    doctorId: string;
+    doctorName: string;
+    specialization: string;
+    totalTokens: number;
+    completedTokens: number;
+    waitSamples: number;
+    avgWaitMinutes: number | null;
+    consultSamples: number;
+    avgActualConsultMinutes: number | null;
+    configuredConsultMinutes: number;
+    varianceMinutes: number | null;
+  }>;
+  bySlot: Array<{
+    doctorId: string;
+    doctorName: string;
+    slotLabel: string;
+    slotStartTime: string;
+    slotEndTime: string;
+    slotWindow: string;
+    totalTokens: number;
+    completedTokens: number;
+    avgWaitMinutes: number | null;
+    avgActualConsultMinutes: number | null;
+    configuredConsultMinutes: number;
+    varianceMinutes: number | null;
+  }>;
+  peakHours: Array<{
+    hour: number;
+    label: string;
+    rangeLabel: string;
+    tokenCount: number;
+    completedCount: number;
+    avgWaitMinutes: number | null;
+  }>;
+  busiestDays: Array<{
+    day: string;
+    tokenCount: number;
+    completedCount: number;
+    avgWaitMinutes: number | null;
+  }>;
+}
+
+export interface ClinicDoctorPerformanceReportResponse {
+  filters: ClinicReportFiltersMeta;
+  summary: {
+    doctorCount: number;
+    totalScheduledCapacity: number;
+    totalEffectiveCapacity: number;
+    totalUnavailableCapacity: number;
+    totalLeaveDays: number;
+    totalBookedTokens: number;
+    totalCompletedTokens: number;
+    overallUtilizationPct: number;
+    overallCompletionRatePct: number;
+    totalEstimatedFeeValue: number;
+  };
+  doctors: Array<{
+    doctorId: string;
+    doctorName: string;
+    specialization: string;
+    status: string;
+    scheduledSlots: number;
+    scheduledCapacity: number;
+    unavailableSlots: number;
+    unavailableCapacity: number;
+    effectiveCapacity: number;
+    leaveDays: number;
+    bookedTokens: number;
+    activeBookedTokens: number;
+    completedTokens: number;
+    cancelledTokens: number;
+    noShowTokens: number;
+    missedTokens: number;
+    overbookedTokens: number;
+    utilizationPct: number;
+    completionRatePct: number;
+    consultationFee: number | null;
+    estimatedFeeValue: number;
+  }>;
+}
+
+export interface ClinicBranchComparisonReportResponse {
+  filters: ClinicReportFiltersMeta;
+  available: boolean;
+  summary: {
+    branchCount: number;
+    totalTokens: number;
+    topVolumeBranch: string | null;
+    highestUtilizationBranch: string | null;
+    bestCompletionBranch: string | null;
+    lowestWaitBranch: string | null;
+  };
+  branches: Array<{
+    branchId: string;
+    branchName: string;
+    branchCode: string | null;
+    city: string | null;
+    status: string;
+    isPrimary: boolean;
+    doctorCount: number;
+    scheduledCapacity: number;
+    effectiveCapacity: number;
+    totalTokens: number;
+    completedTokens: number;
+    cancelledTokens: number;
+    noShowTokens: number;
+    overbookedTokens: number;
+    slotUtilizationPct: number;
+    completionRatePct: number;
+    avgWaitMinutes: number | null;
+    estimatedFeeValue: number;
+  }>;
+}
+
+export interface ClinicPatientInsightsReportResponse {
+  filters: ClinicReportFiltersMeta;
+  summary: {
+    totalTokens: number;
+    uniquePatients: number;
+    newPatients: number;
+    repeatPatients: number;
+    returningFromPriorPeriod: number;
+    multiVisitInPeriod: number;
+    repeatRatePct: number;
+    avgVisitsPerPatient: number;
+    digitalSharePct: number;
+    ageCapturedCount: number;
+    ageCaptureRatePct: number;
+    genderCapturedCount: number;
+    genderCaptureRatePct: number;
+  };
+  patientMix: Array<{
+    segment: string;
+    count: number;
+    percentage: number;
+  }>;
+  channelAdoption: Array<{
+    source: string;
+    label: string;
+    tokens: number;
+    uniquePatients: number;
+    percentage: number;
+  }>;
+  ageBreakdown: Array<{
+    bucket: string;
+    count: number;
+    percentage: number;
+  }>;
+  genderBreakdown: Array<{
+    gender: string;
+    count: number;
+    percentage: number;
+  }>;
+}
+
+function buildReportQueryString(params: ClinicReportQueryParams): string {
+  const qs = new URLSearchParams();
+  if (params.preset) qs.set('preset', params.preset);
+  if (params.preset === 'custom') {
+    if (params.startDate) qs.set('startDate', params.startDate);
+    if (params.endDate) qs.set('endDate', params.endDate);
+  }
+  if (params.branchId && params.branchId !== 'all') qs.set('branchId', params.branchId);
+  if (params.doctorId && params.doctorId !== 'all') qs.set('doctorId', params.doctorId);
+  if (params.bookingSource && params.bookingSource !== 'all') {
+    qs.set('bookingSource', params.bookingSource);
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : '';
+}
