@@ -11,6 +11,7 @@ import {
   Lock,
   MessageSquareText,
   Phone,
+  RefreshCw,
   ShieldAlert,
   Stethoscope,
 } from 'lucide-react';
@@ -28,10 +29,12 @@ import { DoctorApiError, doctorAuthApi } from '@/lib/doctor-api';
 const CLINIC_BG_SRC = `${import.meta.env.BASE_URL}clinic-login-bg.jpg`;
 
 type ViewMode = 'login' | 'forgot-send' | 'forgot-verify' | 'forgot-reset' | 'forgot-done';
+type AuthMode = 'password' | 'otp';
 
 export default function DoctorLoginPage() {
   const [, setLocation] = useLocation();
   const [view, setView] = useState<ViewMode>('login');
+  const [authMode, setAuthMode] = useState<AuthMode>('password');
 
   // Login state
   const [phone, setPhone] = useState('');
@@ -41,6 +44,14 @@ export default function DoctorLoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Mobile OTP login state
+  const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
+  const [otpMaskedPhone, setOtpMaskedPhone] = useState('');
+  const [otpNormalizedPhone, setOtpNormalizedPhone] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpDevOtp, setOtpDevOtp] = useState<string | null>(null);
+  const [otpCooldown, setOtpCooldown] = useState(0);
 
   // Forgot password state
   const [fpPhone, setFpPhone] = useState('');
@@ -73,6 +84,14 @@ export default function DoctorLoginPage() {
     return () => window.clearInterval(t);
   }, [fpCooldown]);
 
+  useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setOtpCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [otpCooldown]);
+
   async function handleLogin(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -91,6 +110,59 @@ export default function DoctorLoginPage() {
       setLocation('/doctor-portal');
     } catch (err) {
       setError(err instanceof DoctorApiError ? err.message : 'Unable to sign in. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSendLoginOtp(e?: FormEvent) {
+    e?.preventDefault();
+    setError(null);
+    setNotice(null);
+    const target = (otpChallengeId ? otpNormalizedPhone || phone : phone).trim();
+    if (target.length < 10) {
+      setError('Please enter your registered 10-digit mobile number.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await doctorAuthApi.sendLoginOtp(target);
+      setOtpChallengeId(res.challengeId);
+      setOtpMaskedPhone(res.maskedPhone);
+      setOtpNormalizedPhone(res.phone);
+      setOtpCode('');
+      setOtpDevOtp(res.devOtp ?? null);
+      setOtpCooldown(res.resendAfterSeconds || 30);
+      setNotice(res.message);
+    } catch (err) {
+      setError(err instanceof DoctorApiError ? err.message : 'Could not send login OTP.');
+      if (err instanceof DoctorApiError && err.data.retryAfterSeconds) {
+        setOtpCooldown(err.data.retryAfterSeconds);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleVerifyLoginOtp(e: FormEvent) {
+    e.preventDefault();
+    if (!otpChallengeId) return;
+    setError(null);
+    setNotice(null);
+    if (otpCode.trim().length < 6) {
+      setError('Enter the 6-digit OTP sent to your mobile.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await doctorAuthApi.verifyLoginOtp({
+        challengeId: otpChallengeId,
+        otp: otpCode.trim(),
+        rememberMe,
+      });
+      setLocation('/doctor-portal');
+    } catch (err) {
+      setError(err instanceof DoctorApiError ? err.message : 'Invalid or expired OTP.');
     } finally {
       setLoading(false);
     }
@@ -189,7 +261,10 @@ export default function DoctorLoginPage() {
   };
 
   const subtitleByView: Record<ViewMode, string> = {
-    login: 'Sign in with your mobile number and password to run OPD queues, manage slots, and view patients across all your clinics.',
+    login:
+      authMode === 'otp'
+        ? 'Sign in with a 6-digit SMS OTP sent to your registered mobile number to run OPD queues, manage slots, and view patients across all your clinics.'
+        : 'Sign in with your mobile number and password to run OPD queues, manage slots, and view patients across all your clinics.',
     'forgot-send': 'Enter your registered mobile number to receive a 6-digit password reset OTP.',
     'forgot-verify': `Enter the 6-digit verification code sent to ${fpMaskedPhone || fpPhone}.`,
     'forgot-reset': 'Create a strong new password for your Doctor Portal account.',
@@ -265,6 +340,53 @@ export default function DoctorLoginPage() {
       )}
 
       {view === 'login' && (
+        <div
+          role="tablist"
+          aria-label="Doctor sign-in method"
+          className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-[#DCE6F7] bg-[#F1F5FC] p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={authMode === 'password'}
+            onClick={() => {
+              setError(null);
+              setNotice(null);
+              setAuthMode('password');
+            }}
+            data-testid="tab-doctor-login-password"
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-[13px] font-semibold transition-all ${
+              authMode === 'password'
+                ? 'bg-white text-[#172C83] shadow-sm'
+                : 'text-[#5A6B89] hover:text-[#172B4D]'
+            }`}
+          >
+            <Lock className="h-3.5 w-3.5" />
+            Password
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={authMode === 'otp'}
+            onClick={() => {
+              setError(null);
+              setNotice(null);
+              setAuthMode('otp');
+            }}
+            data-testid="tab-doctor-login-otp"
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-[13px] font-semibold transition-all ${
+              authMode === 'otp'
+                ? 'bg-white text-[#172C83] shadow-sm'
+                : 'text-[#5A6B89] hover:text-[#172B4D]'
+            }`}
+          >
+            <MessageSquareText className="h-3.5 w-3.5" />
+            Mobile OTP
+          </button>
+        </div>
+      )}
+
+      {view === 'login' && authMode === 'password' && (
         <form onSubmit={handleLogin} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="doctor-login-phone" className="text-xs font-semibold text-[#172B4D]">
@@ -351,6 +473,157 @@ export default function DoctorLoginPage() {
               </>
             ) : (
               'Sign In to Doctor Portal'
+            )}
+          </Button>
+        </form>
+      )}
+
+      {view === 'login' && authMode === 'otp' && !otpChallengeId && (
+        <form onSubmit={handleSendLoginOtp} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="doctor-otp-phone" className="text-xs font-semibold text-[#172B4D]">
+              Registered Mobile Number
+            </Label>
+            <div className="relative">
+              <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+              <Input
+                id="doctor-otp-phone"
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91 98765 43210"
+                autoComplete="tel"
+                className="h-11 rounded-xl border-[#D8E2F2] pl-9 text-sm"
+                data-testid="input-doctor-otp-phone"
+              />
+            </div>
+            <p className="text-[11.5px] text-[#718096]">
+              We will send a 6-digit SMS code to verify and sign you directly into your Doctor Portal.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="doctor-otp-remember-send"
+              checked={rememberMe}
+              onCheckedChange={(v) => setRememberMe(Boolean(v))}
+            />
+            <Label htmlFor="doctor-otp-remember-send" className="cursor-pointer text-xs text-[#4A5975]">
+              Keep me signed in on this device for 7 days
+            </Label>
+          </div>
+
+          <Button
+            type="submit"
+            disabled={loading}
+            className="h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] to-[#315CEB] text-sm font-bold text-white shadow-md hover:from-[#10235D] hover:to-[#172C83]"
+            data-testid="button-doctor-otp-send"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Sending OTP...
+              </>
+            ) : (
+              <>
+                <MessageSquareText className="mr-2 h-4 w-4" />
+                Send 6-Digit OTP
+              </>
+            )}
+          </Button>
+        </form>
+      )}
+
+      {view === 'login' && authMode === 'otp' && otpChallengeId && (
+        <form onSubmit={handleVerifyLoginOtp} className="space-y-4">
+          <div className="flex items-center justify-between rounded-xl border border-[#DCE6F7] bg-[#F7FAFF] px-3.5 py-2.5 text-xs">
+            <div>
+              <span className="text-[#5A6B89]">OTP sent to </span>
+              <span className="font-mono font-semibold text-[#172B4D]">
+                {otpMaskedPhone || otpNormalizedPhone}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setOtpChallengeId(null);
+                setOtpCode('');
+                setOtpDevOtp(null);
+                setError(null);
+                setNotice(null);
+              }}
+              className="font-semibold text-[#315CEB] hover:text-[#172C83]"
+              data-testid="button-doctor-otp-change-phone"
+            >
+              Change
+            </button>
+          </div>
+
+          {otpDevOtp && (
+            <div
+              className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+              data-testid="banner-doctor-login-dev-otp"
+            >
+              <span className="font-semibold">Development OTP:</span>{' '}
+              <strong className="font-mono text-sm tracking-widest">{otpDevOtp}</strong>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="doctor-login-otp" className="text-xs font-semibold text-[#172B4D]">
+              6-Digit Mobile OTP
+            </Label>
+            <Input
+              id="doctor-login-otp"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={otpCode}
+              onChange={(e) => setOtpCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+              placeholder="Enter 6-digit OTP"
+              className="h-12 rounded-xl border-[#D8E2F2] text-center font-mono text-lg font-bold tracking-[0.35em]"
+              data-testid="input-doctor-login-otp"
+            />
+          </div>
+
+          <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="doctor-otp-remember-verify"
+                checked={rememberMe}
+                onCheckedChange={(v) => setRememberMe(Boolean(v))}
+                data-testid="checkbox-doctor-otp-remember"
+              />
+              <Label htmlFor="doctor-otp-remember-verify" className="cursor-pointer text-xs text-[#4A5975]">
+                Keep me signed in (7 days)
+              </Label>
+            </div>
+            <button
+              type="button"
+              disabled={otpCooldown > 0 || loading}
+              onClick={() => handleSendLoginOtp()}
+              className="inline-flex items-center gap-1 font-semibold text-[#315CEB] hover:text-[#172C83] disabled:cursor-not-allowed disabled:text-[#94A3B8]"
+              data-testid="button-doctor-login-otp-resend"
+            >
+              <RefreshCw className="h-3 w-3" />
+              {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
+            </button>
+          </div>
+
+          <Button
+            type="submit"
+            disabled={loading || otpCode.length < 6}
+            className="h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] to-[#315CEB] text-sm font-bold text-white shadow-md hover:from-[#10235D] hover:to-[#172C83]"
+            data-testid="button-doctor-login-otp-verify"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Verifying...
+              </>
+            ) : (
+              'Verify & Sign In'
             )}
           </Button>
         </form>

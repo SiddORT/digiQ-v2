@@ -24,11 +24,13 @@ from app.services.doctor_auth_service import (
     complete_doctor_password_reset,
     revoke_doctor_session,
     send_doctor_invite_otp,
+    send_doctor_login_otp,
     send_doctor_password_reset_otp,
     serialize_doctor_account,
     validate_doctor_invite_token,
     validate_doctor_session_token,
     verify_doctor_invite_otp,
+    verify_doctor_login_otp,
     verify_doctor_password_reset_otp,
 )
 
@@ -40,6 +42,16 @@ router = APIRouter(prefix="/doctor-auth", tags=["doctor-auth"])
 class DoctorLoginInput(BaseModel):
     phone: str = Field(..., min_length=6, max_length=24)
     password: str = Field(..., min_length=1, max_length=128)
+    rememberMe: bool = False
+
+
+class DoctorLoginOtpSendInput(BaseModel):
+    phone: str = Field(..., min_length=6, max_length=24)
+
+
+class DoctorLoginOtpVerifyInput(BaseModel):
+    challengeId: str = Field(..., min_length=1, max_length=64)
+    otp: str = Field(..., min_length=4, max_length=10)
     rememberMe: bool = False
 
 
@@ -325,6 +337,53 @@ def doctor_login(
             db,
             phone=payload.phone,
             password=payload.password,
+            remember_me=payload.rememberMe,
+            metadata=metadata,
+        )
+    except DoctorAuthError as exc:
+        return _auth_error_response(exc)
+
+    _set_doctor_auth_cookies(
+        response,
+        request=request,
+        raw_token=result.raw_token,
+        csrf_token=result.csrf_token,
+        remember_me=payload.rememberMe,
+    )
+    return {
+        "doctor": serialize_doctor_account(result.account),
+        "sessionId": str(result.session.id),
+        "csrfToken": result.csrf_token,
+        "message": "Signed in to Doctor Portal.",
+    }
+
+
+@router.post("/otp/send")
+def doctor_login_otp_send(
+    payload: DoctorLoginOtpSendInput,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        return send_doctor_login_otp(db, phone=payload.phone, metadata=metadata)
+    except DoctorAuthError as exc:
+        return _auth_error_response(exc)
+
+
+@router.post("/otp/verify")
+def doctor_login_otp_verify(
+    payload: DoctorLoginOtpVerifyInput,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    metadata = extract_client_metadata(request)
+    try:
+        result = verify_doctor_login_otp(
+            db,
+            challenge_id=payload.challengeId,
+            otp=payload.otp,
             remember_me=payload.rememberMe,
             metadata=metadata,
         )

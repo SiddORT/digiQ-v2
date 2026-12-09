@@ -435,6 +435,20 @@ export const doctorAuthApi = {
       AUTH_API,
     ),
 
+  sendLoginOtp: (phone: string) =>
+    doctorFetch<DoctorOtpSendResponse>(
+      '/otp/send',
+      { method: 'POST', body: JSON.stringify({ phone }) },
+      AUTH_API,
+    ),
+
+  verifyLoginOtp: (payload: { challengeId: string; otp: string; rememberMe: boolean }) =>
+    doctorFetch<DoctorLoginResponse>(
+      '/otp/verify',
+      { method: 'POST', body: JSON.stringify(payload) },
+      AUTH_API,
+    ),
+
   sendForgotPasswordOtp: (phone: string) =>
     doctorFetch<DoctorOtpSendResponse>(
       '/forgot-password/send',

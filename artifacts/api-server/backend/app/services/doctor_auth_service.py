@@ -1095,6 +1095,279 @@ def authenticate_doctor(
     )
 
 
+def _check_doctor_account_eligible_for_otp_login(
+    account: DoctorAccount, *, now: datetime
+) -> None:
+    if account.locked_until is not None:
+        locked_until = _ensure_tz(account.locked_until)
+        if locked_until is not None and locked_until > now:
+            raise DoctorAuthError(
+                "Doctor account is temporarily locked due to multiple failed sign-in attempts.",
+                status_code=423,
+                code="ACCOUNT_LOCKED",
+                locked_until=_iso(locked_until),
+            )
+        account.locked_until = None
+        account.failed_login_count = 0
+
+    if account.status == "suspended":
+        raise DoctorAuthError(
+            "This doctor account is suspended. Please contact DigiQ support.",
+            status_code=403,
+            code="DOCTOR_ACCOUNT_SUSPENDED",
+        )
+
+    if account.status != "active":
+        raise DoctorAuthError(
+            "Your Doctor Portal account is not activated yet. Open the activation link sent by your clinic to verify your mobile number and set a password.",
+            status_code=403,
+            code="ACCOUNT_NOT_ACTIVATED",
+        )
+
+
+def send_doctor_login_otp(
+    db: Session,
+    *,
+    phone: str,
+    metadata: ClientMetadata,
+) -> dict:
+    norm_phone = normalize_doctor_phone(phone)
+    now = utcnow()
+
+    ip_allowed, ip_retry = doctor_otp_send_rate_limiter.check_and_record(
+        f"login-otp:ip:{metadata.ip_address}"
+    )
+    phone_allowed, phone_retry = doctor_otp_send_rate_limiter.check_and_record(
+        f"login-otp:phone:{norm_phone}"
+    )
+    if not ip_allowed or not phone_allowed:
+        retry_after = max(ip_retry, phone_retry)
+        raise DoctorAuthError(
+            f"Too many OTP requests. Please try again in {retry_after} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=retry_after,
+        )
+
+    account = db.scalar(select(DoctorAccount).where(DoctorAccount.phone == norm_phone))
+    if account is None:
+        raise DoctorAuthError(
+            "No registered Doctor Portal account was found for this mobile number.",
+            status_code=404,
+            code="DOCTOR_ACCOUNT_NOT_FOUND",
+        )
+
+    _check_doctor_account_eligible_for_otp_login(account, now=now)
+
+    latest = db.scalar(
+        select(DoctorAuthChallenge)
+        .where(
+            DoctorAuthChallenge.doctor_account_id == account.id,
+            DoctorAuthChallenge.purpose == "login_otp",
+        )
+        .order_by(DoctorAuthChallenge.created_at.desc())
+        .limit(1)
+    )
+    if latest and latest.consumed_at is None:
+        created_at = _ensure_tz(latest.created_at)
+        if created_at is not None:
+            elapsed = (now - created_at).total_seconds()
+            if elapsed < DOCTOR_OTP_RESEND_COOLDOWN_SECONDS:
+                wait_seconds = max(1, int(DOCTOR_OTP_RESEND_COOLDOWN_SECONDS - elapsed))
+                raise DoctorAuthError(
+                    f"Please wait {wait_seconds} seconds before requesting another OTP.",
+                    status_code=429,
+                    code="OTP_COOLDOWN",
+                    retry_after_seconds=wait_seconds,
+                )
+
+    db.execute(
+        update(DoctorAuthChallenge)
+        .where(
+            DoctorAuthChallenge.doctor_account_id == account.id,
+            DoctorAuthChallenge.purpose == "login_otp",
+            DoctorAuthChallenge.consumed_at.is_(None),
+        )
+        .values(consumed_at=now)
+    )
+
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    challenge = DoctorAuthChallenge(
+        doctor_account_id=account.id,
+        purpose="login_otp",
+        channel="sms",
+        destination=norm_phone,
+        code_hash=_otp_hash("login_otp", norm_phone, otp),
+        expires_at=now + timedelta(minutes=DOCTOR_OTP_EXPIRY_MINUTES),
+        attempt_count=0,
+        max_attempts=DOCTOR_OTP_MAX_ATTEMPTS,
+        ip_address=metadata.ip_address,
+    )
+    db.add(challenge)
+    db.flush()
+
+    sms_result = send_template_sms(
+        db,
+        template_key="doctor_login_otp",
+        to_phone=norm_phone,
+        variables={
+            "doctor_name": account.full_name,
+            "otp": otp,
+            "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
+        },
+    )
+    record_communication_log(
+        db,
+        channel="sms",
+        recipient=norm_phone,
+        owner_name=account.full_name,
+        owner_type="doctor",
+        template_key="doctor_login_otp",
+        message_preview=f"Doctor login OTP sent to {mask_phone(norm_phone)}",
+        provider="kit_sms" if sms_result.attempted else "system",
+        status="sent" if sms_result.sent else ("failed" if sms_result.attempted else "queued"),
+        error_message=None if sms_result.sent else sms_result.reason,
+    )
+    db.commit()
+    db.refresh(challenge)
+
+    resp: dict = {
+        "challengeId": str(challenge.id),
+        "phone": norm_phone,
+        "maskedPhone": mask_phone(norm_phone),
+        "expiresInSeconds": DOCTOR_OTP_EXPIRY_MINUTES * 60,
+        "resendAfterSeconds": DOCTOR_OTP_RESEND_COOLDOWN_SECONDS,
+        "channels": {
+            "sms": {
+                "attempted": sms_result.attempted,
+                "sent": sms_result.sent,
+                "reason": sms_result.reason,
+            }
+        },
+        "message": (
+            f"A 6-digit login OTP has been sent to {mask_phone(norm_phone)}."
+            if sms_result.sent
+            else f"Login OTP generated for {mask_phone(norm_phone)}."
+        ),
+    }
+    if settings.environment != "production" and not sms_result.sent:
+        logger.info("Dev doctor login OTP for %s: %s", norm_phone, otp)
+        resp["devOtp"] = otp
+    return resp
+
+
+def verify_doctor_login_otp(
+    db: Session,
+    *,
+    challenge_id: str,
+    otp: str,
+    remember_me: bool,
+    metadata: ClientMetadata,
+) -> DoctorLoginResult:
+    ip_allowed, ip_retry = doctor_otp_verify_rate_limiter.check_and_record(
+        f"login-otp-verify:ip:{metadata.ip_address}"
+    )
+    if not ip_allowed:
+        raise DoctorAuthError(
+            f"Too many verification attempts. Please try again in {ip_retry} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=ip_retry,
+        )
+
+    try:
+        cid = uuid.UUID(challenge_id)
+    except ValueError:
+        raise DoctorAuthError(
+            "Invalid verification session. Please request a new OTP.",
+            status_code=400,
+            code="INVALID_CHALLENGE",
+        )
+
+    challenge = db.scalar(
+        select(DoctorAuthChallenge)
+        .options(joinedload(DoctorAuthChallenge.doctor_account))
+        .where(
+            DoctorAuthChallenge.id == cid,
+            DoctorAuthChallenge.purpose == "login_otp",
+        )
+    )
+    if challenge is None or challenge.doctor_account is None:
+        raise DoctorAuthError(
+            "Verification session not found. Please request a new OTP.",
+            status_code=400,
+            code="INVALID_CHALLENGE",
+        )
+    if challenge.consumed_at is not None:
+        raise DoctorAuthError(
+            "This OTP has already been used. Please request a new code.",
+            status_code=400,
+            code="OTP_ALREADY_USED",
+        )
+
+    now = utcnow()
+    expires_at = _ensure_tz(challenge.expires_at)
+    if expires_at is not None and expires_at <= now:
+        raise DoctorAuthError(
+            "OTP has expired. Please request a new code.",
+            status_code=400,
+            code="OTP_EXPIRED",
+        )
+    if challenge.attempt_count >= challenge.max_attempts:
+        raise DoctorAuthError(
+            "Maximum OTP attempts reached. Please request a new code.",
+            status_code=429,
+            code="OTP_MAX_ATTEMPTS",
+            remaining_attempts=0,
+        )
+
+    account = challenge.doctor_account
+    _check_doctor_account_eligible_for_otp_login(account, now=now)
+
+    expected = _otp_hash("login_otp", challenge.destination, (otp or "").strip())
+    if not constant_time_equals(challenge.code_hash, expected):
+        challenge.attempt_count += 1
+        db.commit()
+        remaining = max(0, challenge.max_attempts - challenge.attempt_count)
+        if remaining == 0:
+            raise DoctorAuthError(
+                "Maximum OTP attempts reached. Please request a new code.",
+                status_code=429,
+                code="OTP_MAX_ATTEMPTS",
+                remaining_attempts=0,
+            )
+        raise DoctorAuthError(
+            f"Invalid OTP. {remaining} attempt{'s' if remaining != 1 else ''} remaining.",
+            status_code=400,
+            code="INVALID_OTP",
+            remaining_attempts=remaining,
+        )
+
+    challenge.verified_at = now
+    challenge.consumed_at = now
+    account.phone_verified_at = account.phone_verified_at or now
+    account.failed_login_count = 0
+    account.locked_until = None
+    account.last_login_at = now
+    account.updated_at = now
+
+    session, raw_token, csrf_token = create_doctor_session(
+        db,
+        account=account,
+        metadata=metadata,
+        remember_me=remember_me,
+    )
+    db.commit()
+    db.refresh(account)
+
+    return DoctorLoginResult(
+        account=account,
+        session=session,
+        raw_token=raw_token,
+        csrf_token=csrf_token,
+    )
+
+
 def send_doctor_password_reset_otp(
     db: Session,
     *,

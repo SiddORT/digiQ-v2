@@ -628,7 +628,7 @@ class DoctorAuthChallenge(Base):
     __tablename__ = "doctor_auth_challenges"
     __table_args__ = (
         CheckConstraint(
-            "purpose IN ('invite_setup', 'invite_otp', 'password_reset_otp')",
+            "purpose IN ('invite_setup', 'invite_otp', 'password_reset_otp', 'login_otp')",
             name="ck_doctor_auth_challenges_purpose",
         ),
         CheckConstraint(

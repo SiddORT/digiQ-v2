@@ -21,7 +21,6 @@ FUTURE_TEMPLATE_EVENTS = {
     "appointment_reminder": "Scheduled appointment reminders are not available yet.",
     "appointment_rescheduled": "Patient appointment rescheduling is not available yet.",
     "queue_turn_approaching": "Automatic approaching-turn notifications are not available yet.",
-    "doctor_login_otp": "Doctor sign-in currently uses a password, not a login OTP.",
     "doctor_password_reset_link": "Doctor password reset currently uses mobile OTP, not an email reset link.",
 }
 
@@ -1284,7 +1283,7 @@ DEFAULT_TEMPLATES = [
         "body": DEFAULT_DOCTOR_LOGIN_OTP_SMS_BODY,
         "dlt_template_id": "",
         "variables": ["doctor_name", "otp", "expiry_minutes"],
-        "is_active": False,
+        "is_active": True,
     },
     {
         "channel": "email",
