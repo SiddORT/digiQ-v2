@@ -38,6 +38,8 @@ import {
 } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
 
+const DOCTOR_BOOKING_HERO_BG = `${import.meta.env.BASE_URL}patient-login-bg.jpg`;
+
 export default function PublicDoctorPage() {
   const params = useParams<{ slug: string; doctorId: string }>();
   const search = useSearch();
@@ -346,20 +348,21 @@ export default function PublicDoctorPage() {
 
   return (
     <div className="portal-glass-scope portal-glass-canvas-teal min-h-[100dvh]">
-      <header className="portal-glass-topbar sticky top-0 z-20 rounded-none border-x-0 border-t-0">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Link href="/">
-              <DigiQLogo imgClassName="h-10" />
+      <header className="portal-glass-topbar sticky top-0 z-30 rounded-none border-x-0 border-t-0">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <Link href="/" className="shrink-0">
+              <DigiQLogo imgClassName="h-9 sm:h-10" />
             </Link>
             {params.slug && (
               <Link
                 href={`/c/${params.slug}${selectedBranchId ? `?branch=${selectedBranchId}` : ''}`}
-                className="portal-glass-pill hidden items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-[#172C83] transition-colors hover:bg-white sm:inline-flex"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#CBEFF3] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#0A6C7A] shadow-2xs backdrop-blur-md transition-colors hover:border-[#12BFD0] hover:bg-white hover:text-[#087DE5]"
                 data-testid="link-back-to-clinic"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                All Clinic Doctors
+                <span className="hidden sm:inline">All Clinic Doctors</span>
+                <span className="sm:hidden">Doctors</span>
               </Link>
             )}
           </div>
@@ -367,49 +370,54 @@ export default function PublicDoctorPage() {
           {patient ? (
             <Link
               href="/my-tokens"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#BFEAEF] bg-[#E8FAFC]/85 px-3.5 py-2 text-xs font-semibold text-[#0A7D8C] backdrop-blur-sm hover:bg-white"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#BFEAEF] bg-[#E8FAFC]/90 px-3.5 py-1.5 text-xs font-semibold text-[#0A6C7A] shadow-2xs backdrop-blur-md transition-colors hover:border-[#12BFD0] hover:bg-white"
               data-testid="link-public-doctor-my-tokens"
             >
-              <Ticket className="h-3.5 w-3.5" />
-              My Appointments ({patient.fullName.split(' ')[0]})
+              <Ticket className="h-3.5 w-3.5 text-[#087DE5]" />
+              <span>My Appointments ({patient.fullName.split(' ')[0]})</span>
             </Link>
           ) : (
             <Link
               href={`/patient-login?next=${encodeURIComponent(currentPath)}`}
-              className="portal-glass-pill inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-[#172C83] hover:bg-white"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#CBEFF3] bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-[#0A6C7A] shadow-2xs backdrop-blur-md transition-colors hover:border-[#12BFD0] hover:bg-white hover:text-[#087DE5]"
               data-testid="link-public-doctor-signin"
             >
               <UserRound className="h-3.5 w-3.5" />
-              Patient Sign In
+              <span>Patient Sign In</span>
             </Link>
           )}
         </div>
       </header>
 
-      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+      <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-8">
         {loading ? (
-          <div className="portal-glass-panel flex flex-col items-center justify-center rounded-2xl py-20 text-sm text-[#5F6F86]">
-            <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#087DE5]" />
+          <div className="portal-glass-panel rise flex flex-col items-center justify-center rounded-[24px] py-20 text-sm text-[#4E6E78]">
+            <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#0A7D8C]" />
             Loading doctor schedule & live slots...
           </div>
         ) : error || !availability ? (
-          <div className="portal-glass-panel rounded-2xl p-10 text-center">
-            <Stethoscope className="mx-auto h-10 w-10 text-[#9AA8C2]" />
-            <h1 className="mt-3 text-lg font-bold text-[#172B4D]">Doctor Not Found</h1>
-            <p className="mt-1 text-sm text-[#718096]">
+          <div className="portal-glass-panel rise rounded-[24px] p-10 text-center">
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#E8FAFC] text-[#0A7D8C] ring-1 ring-[#CBEFF3]">
+              <Stethoscope className="h-6 w-6" />
+            </div>
+            <h1 className="mt-4 text-lg font-extrabold text-[#172B4D]">Doctor Not Found</h1>
+            <p className="mt-1 text-sm text-[#5F6F86]">
               {error || 'This doctor QR link is invalid or the doctor is currently inactive.'}
             </p>
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               {params.slug && (
                 <Link href={`/c/${params.slug}`}>
-                  <Button variant="outline" className="rounded-xl">
+                  <Button className="rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] text-xs font-semibold text-white hover:opacity-95">
                     <Users className="mr-1.5 h-4 w-4" />
                     View All Clinic Doctors
                   </Button>
                 </Link>
               )}
               <Link href="/">
-                <Button variant="outline" className="rounded-xl">
+                <Button
+                  variant="outline"
+                  className="rounded-xl border-[#CBE4EA] bg-white/85 text-xs font-semibold text-[#0A6C7A] hover:bg-white"
+                >
                   <ArrowLeft className="mr-1.5 h-4 w-4" />
                   Back to DigiQ
                 </Button>
@@ -418,23 +426,35 @@ export default function PublicDoctorPage() {
           </div>
         ) : (
           <div className="space-y-6">
-            {/* Doctor & Clinic Banner */}
-            <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-[#172C83] via-[#315CEB] to-[#087DE5] p-6 text-white shadow-lg sm:p-7">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white/95">
-                    <Building2 className="h-3.5 w-3.5" />
+            {/* Photography-Backed Doctor & Clinic Banner */}
+            <section className="rise relative overflow-hidden rounded-[24px] border border-white/40 bg-[#0A4D5E] text-white shadow-[0_22px_48px_-20px_rgba(6,54,71,0.55)]">
+              <img
+                src={DOCTOR_BOOKING_HERO_BG}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 h-full w-full select-none object-cover object-[34%_center]"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#063A4B]/92 via-[#09596B]/84 to-[#087DE5]/66"
+              />
+              <div className="relative z-10 flex flex-col gap-5 p-6 sm:p-8 lg:flex-row lg:items-end lg:justify-between">
+                <div className="max-w-xl space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#063647]/55 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-white/95 backdrop-blur-md">
+                    <Building2 className="h-3.5 w-3.5 text-[#5EEAD4]" />
                     {availability.clinic.clinicName}
                     {availability.branch ? ` · ${availability.branch.branchName}` : ''}
                   </div>
                   <h1
-                    className="pt-1 text-2xl font-extrabold tracking-tight sm:text-3xl"
+                    className="pt-1 text-2xl font-extrabold tracking-tight text-white drop-shadow-xs sm:text-3xl"
                     data-testid="public-doctor-name"
                   >
                     {availability.doctor.fullName}
                   </h1>
                   <div className="flex flex-wrap items-center gap-2 text-sm text-white/90">
-                    <span className="font-semibold">{availability.doctor.specialization}</span>
+                    <span className="font-semibold text-[#A5F3FC]">
+                      {availability.doctor.specialization}
+                    </span>
                     {availability.doctor.qualification && (
                       <>
                         <span className="text-white/50">·</span>
@@ -443,33 +463,42 @@ export default function PublicDoctorPage() {
                     )}
                   </div>
                   {addressParts.length > 0 && (
-                    <p className="flex items-start gap-1.5 pt-1 text-xs text-white/85 sm:text-sm">
-                      <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
+                    <p className="flex items-start gap-2 pt-1 text-xs text-white/90 sm:text-sm">
+                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#5EEAD4]" />
                       <span>{addressParts.join(', ')}</span>
                     </p>
                   )}
-                  <p className="flex items-center gap-1.5 text-xs text-white/85 sm:text-sm">
-                    <Phone className="h-3.5 w-3.5 shrink-0" />
+                  <p className="flex items-center gap-2 text-xs text-white/90 sm:text-sm">
+                    <Phone className="h-3.5 w-3.5 shrink-0 text-[#5EEAD4]" />
                     <span>{availability.branch?.phone || availability.clinic.phone}</span>
                   </p>
                 </div>
 
-                <div className="flex flex-col items-end gap-2">
-                  {availability.doctor.consultationFee != null && (
-                    <div className="rounded-xl bg-white/15 px-3.5 py-2 text-right backdrop-blur-sm">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-white/75">
-                        Consultation Fee
+                <div className="inline-flex items-center gap-3.5 rounded-2xl border border-white/35 bg-white/92 px-4 py-3 text-[#172B4D] shadow-[0_18px_40px_-14px_rgba(6,54,71,0.5)] backdrop-blur-md lg:shrink-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#087DE5] to-[#12BFD0] text-white shadow-xs">
+                    <Stethoscope className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    {availability.doctor.consultationFee != null ? (
+                      <>
+                        <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#0A7D8C]">
+                          Consultation Fee
+                        </div>
+                        <div className="flex items-center text-lg font-extrabold leading-tight text-[#172B4D]">
+                          <IndianRupee className="h-4 w-4" />
+                          <span>{availability.doctor.consultationFee}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#0A7D8C]">
+                        Live OPD Queue
                       </div>
-                      <div className="inline-flex items-center text-base font-extrabold">
-                        <IndianRupee className="h-4 w-4" />
-                        {availability.doctor.consultationFee}
-                      </div>
+                    )}
+                    <div className="flex items-center gap-1 text-[11px] font-semibold text-[#5F6F86]">
+                      <Clock className="h-3 w-3 shrink-0 text-[#0A7D8C]" />
+                      <span>~{availability.doctor.avgConsultationMinutes} min / consultation</span>
                     </div>
-                  )}
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white/95">
-                    <Clock className="h-3.5 w-3.5" />
-                    ~{availability.doctor.avgConsultationMinutes} min / consultation
-                  </span>
+                  </div>
                 </div>
               </div>
             </section>
@@ -477,10 +506,10 @@ export default function PublicDoctorPage() {
             {/* Branch Switcher when doctor practices at multiple branches */}
             {availability.mappedBranches.length > 1 && (
               <section
-                className="rounded-2xl border border-[#E6ECF7] bg-white p-4 sm:p-5"
+                className="portal-glass-panel rounded-[22px] p-4 sm:p-5"
                 data-testid="section-public-doctor-branches"
               >
-                <div className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[#718096]">
+                <div className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#0A6C7A]">
                   Clinic Location ({availability.mappedBranches.length} Locations)
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -497,8 +526,8 @@ export default function PublicDoctorPage() {
                         className={cn(
                           'rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-all',
                           isCurrent
-                            ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83]'
-                            : 'border-[#DCE6F7] bg-white text-[#4A5975] hover:bg-[#F8FAFE]',
+                            ? 'border-[#12BFD0] bg-[#E8FAFC] text-[#0A6C7A] ring-1 ring-[#12BFD0]/30'
+                            : 'border-[#D4EBF0] bg-white/95 text-[#4A5975] hover:border-[#12BFD0] hover:bg-[#F3FCFD]',
                         )}
                         data-testid={`button-public-doctor-branch-${b.id}`}
                       >
@@ -526,11 +555,13 @@ export default function PublicDoctorPage() {
                 {/* Signed-in Banner */}
                 {patient && (
                   <div
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#BFEAEF] bg-[#EFFBFC] px-4 py-3 text-xs text-[#103948]"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#BFEAEF] bg-gradient-to-r from-[#EFFBFC] to-[#F3FAFF] px-4 py-3 text-xs text-[#103948] shadow-2xs"
                     data-testid="signed-in-patient-banner"
                   >
-                    <div className="flex items-center gap-2">
-                      <ShieldCheck className="h-4 w-4 text-[#0A7D8C]" />
+                    <div className="flex items-center gap-2.5">
+                      <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-white text-[#0A7D8C] shadow-xs ring-1 ring-[#CBEFF3]">
+                        <ShieldCheck className="h-4 w-4" />
+                      </div>
                       <span>
                         Signed in as <strong>{patient.fullName}</strong> ({patient.phone}) — book
                         directly without repeating mobile OTP.
@@ -538,7 +569,7 @@ export default function PublicDoctorPage() {
                     </div>
                     <Link
                       href="/my-tokens"
-                      className="font-bold text-[#0A7D8C] underline-offset-2 hover:underline"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-3 py-1.5 text-xs font-bold text-white shadow-[0_8px_18px_-10px_rgba(8,125,229,0.7)] transition-opacity hover:opacity-95"
                     >
                       Open My Appointments →
                     </Link>
@@ -547,16 +578,19 @@ export default function PublicDoctorPage() {
 
                 {/* Step 1: 30-Day Date Picker */}
                 <section
-                  className="portal-glass-panel rounded-2xl p-5 sm:p-6"
+                  className="portal-glass-panel rounded-[24px] p-5 sm:p-6"
                   data-testid="section-booking-date-picker"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h2 className="flex items-center gap-2 text-base font-extrabold text-[#172B4D]">
-                        <Calendar className="h-4.5 w-4.5 text-[#315CEB]" />
+                      <span className="inline-flex items-center rounded-full border border-[#BCEBF0] bg-[#E6F8FA] px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0A6C7A]">
+                        Step 1 of 3
+                      </span>
+                      <h2 className="mt-1.5 flex items-center gap-2 text-base font-extrabold text-[#172B4D]">
+                        <Calendar className="h-4.5 w-4.5 text-[#0A7D8C]" />
                         1. Pick a Visit Date
                       </h2>
-                      <p className="text-xs text-[#718096]">
+                      <p className="text-xs text-[#5F6F86]">
                         Available dates for the next 30 days ({availability.dateRange.startDate} to{' '}
                         {availability.dateRange.endDate})
                       </p>
@@ -589,21 +623,21 @@ export default function PublicDoctorPage() {
                           className={cn(
                             'flex w-20 shrink-0 flex-col items-center rounded-xl border px-2 py-2.5 text-center transition-all',
                             isSelected
-                              ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
+                              ? 'border-[#087DE5] bg-gradient-to-b from-[#087DE5] to-[#0A7D8C] text-white shadow-[0_10px_22px_-12px_rgba(8,125,229,0.75)]'
                               : day.isFullDayUnavailable
-                                ? 'border-rose-200 bg-rose-50/70 text-rose-700'
+                                ? 'border-rose-200 bg-rose-50/75 text-rose-700'
                                 : !day.isWorkingDay
-                                  ? 'border-[#EEF2F9] bg-[#FAFBFD] text-[#9AA8C2]'
+                                  ? 'border-[#E6F0F4] bg-[#F7FBFC] text-[#9AA8C2]'
                                   : day.hasBookableSlots
-                                    ? 'border-[#DCE6F7] bg-white text-[#172B4D] hover:border-[#315CEB] hover:bg-[#F4F8FF]'
-                                    : 'border-amber-200 bg-amber-50/60 text-amber-800',
+                                    ? 'border-[#D4EBF0] bg-white/95 text-[#172B4D] hover:border-[#12BFD0] hover:bg-[#F3FCFD]'
+                                    : 'border-amber-200 bg-amber-50/65 text-amber-800',
                           )}
                           data-testid={`date-pill-${day.date}`}
                         >
                           <span
                             className={cn(
                               'text-[10px] font-bold uppercase tracking-wider',
-                              isSelected ? 'text-white/80' : 'opacity-75',
+                              isSelected ? 'text-white/85' : 'opacity-75',
                             )}
                           >
                             {day.isToday ? 'Today' : day.dayOfWeek}
@@ -612,7 +646,7 @@ export default function PublicDoctorPage() {
                           <span
                             className={cn(
                               'mt-0.5 text-[10px] font-semibold',
-                              isSelected ? 'text-white/80' : 'opacity-75',
+                              isSelected ? 'text-white/85' : 'opacity-75',
                             )}
                           >
                             {monthShort}
@@ -647,16 +681,19 @@ export default function PublicDoctorPage() {
 
                 {/* Step 2: Time Slots with Live Remaining Spots */}
                 <section
-                  className="portal-glass-panel rounded-2xl p-5 sm:p-6"
+                  className="portal-glass-panel rounded-[24px] p-5 sm:p-6"
                   data-testid="section-booking-slot-picker"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h2 className="flex items-center gap-2 text-base font-extrabold text-[#172B4D]">
-                        <Clock className="h-4.5 w-4.5 text-[#315CEB]" />
+                      <span className="inline-flex items-center rounded-full border border-[#BCEBF0] bg-[#E6F8FA] px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0A6C7A]">
+                        Step 2 of 3
+                      </span>
+                      <h2 className="mt-1.5 flex items-center gap-2 text-base font-extrabold text-[#172B4D]">
+                        <Clock className="h-4.5 w-4.5 text-[#0A7D8C]" />
                         2. Select a Time Slot
                       </h2>
-                      <p className="text-xs text-[#718096]">
+                      <p className="text-xs text-[#5F6F86]">
                         {currentDay
                           ? `Showing slots for ${formatIsoDateLong(currentDay.date)}`
                           : 'Choose a date above to see available time slots.'}
@@ -665,7 +702,7 @@ export default function PublicDoctorPage() {
                   </div>
 
                   {!currentDay ? null : currentDay.isFullDayUnavailable ? (
-                    <div className="mt-4 flex items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">
+                    <div className="mt-4 flex items-center gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 p-4 text-xs text-rose-800">
                       <CalendarOff className="h-5 w-5 shrink-0 text-rose-600" />
                       <div>
                         <div className="font-bold">Doctor Unavailable (Full Day)</div>
@@ -676,7 +713,7 @@ export default function PublicDoctorPage() {
                       </div>
                     </div>
                   ) : !currentDay.isWorkingDay || currentDay.slots.length === 0 ? (
-                    <div className="mt-4 rounded-xl border border-dashed border-[#D8E2F2] bg-[#F8FAFE] p-5 text-center text-xs text-[#718096]">
+                    <div className="mt-4 rounded-2xl border border-dashed border-[#BFE4EC] bg-[#F5FCFD] p-5 text-center text-xs text-[#5F6F86]">
                       No OPD slots are scheduled on {formatIsoDateLong(currentDay.date)}. Please
                       choose another working day above.
                     </div>
@@ -691,12 +728,12 @@ export default function PublicDoctorPage() {
                             disabled={!slot.isBookable}
                             onClick={() => handleSelectSlot(slot)}
                             className={cn(
-                              'flex flex-col justify-between rounded-xl border p-4 text-left transition-all',
+                              'flex flex-col justify-between rounded-2xl border p-4 text-left transition-all',
                               !slot.isBookable
-                                ? 'cursor-not-allowed border-[#E6ECF7] bg-[#FAFBFD] opacity-75'
+                                ? 'cursor-not-allowed border-[#E4EFF2] bg-[#F7FBFC] opacity-75'
                                 : isSelected
-                                  ? 'border-[#315CEB] bg-[#EAF3FF] ring-2 ring-[#315CEB]/25'
-                                  : 'border-[#DCE6F7] bg-white hover:border-[#315CEB] hover:bg-[#F8FAFE]',
+                                  ? 'border-[#12BFD0] bg-[#EFFBFC] ring-2 ring-[#12BFD0]/30 shadow-[0_10px_24px_-16px_rgba(8,125,229,0.45)]'
+                                  : 'border-[#D4EBF0] bg-white/95 hover:border-[#12BFD0] hover:bg-[#F5FCFD]',
                             )}
                             data-testid={`slot-card-${slot.id}`}
                           >
@@ -709,7 +746,7 @@ export default function PublicDoctorPage() {
                                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[#5F6F86]">
                                     {slot.roomName && (
                                       <span
-                                        className="inline-flex items-center rounded-md bg-[#EAF3FF] px-1.5 py-0.5 text-[10.5px] font-bold text-[#172C83]"
+                                        className="inline-flex items-center rounded-md border border-[#CBEFF3] bg-[#E8FAFC] px-1.5 py-0.5 text-[10.5px] font-bold text-[#0A6C7A]"
                                         data-testid={`slot-room-${slot.id}`}
                                       >
                                         {slot.roomName}
@@ -753,10 +790,10 @@ export default function PublicDoctorPage() {
                               </span>
                             </div>
 
-                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EEF2F9] pt-2.5 text-[11px]">
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E6F3F6] pt-2.5 text-[11px]">
                               {slot.isBookable && slot.nextTentativeTime ? (
                                 <>
-                                  <span className="font-semibold text-[#172C83]">
+                                  <span className="font-semibold text-[#0A6C7A]">
                                     Est. time: {formatTime12h(slot.nextTentativeTime)}
                                   </span>
                                   {slot.queueStatus === 'paused' && slot.queueStatusReason ? (
@@ -770,7 +807,7 @@ export default function PublicDoctorPage() {
                                   ) : null}
                                 </>
                               ) : (
-                                <span className="text-[#718096]">
+                                <span className="text-[#6B8594]">
                                   {slot.queueStatus === 'stopped' || slot.queueStatus === 'ended'
                                     ? slot.queueStatusReason ||
                                       `Queue ${slot.queueStatus} by clinic`
@@ -792,12 +829,15 @@ export default function PublicDoctorPage() {
                 {/* Step 3: Patient Details / Guest OTP & Confirm Token */}
                 {selectedSlot && currentDay && (
                   <section
-                    className="portal-glass-panel rounded-2xl p-5 sm:p-6"
+                    className="portal-glass-panel rounded-[24px] p-5 sm:p-6"
                     data-testid="section-booking-confirm-form"
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EEF2F9] pb-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E3F1F4] pb-4">
                       <div>
-                        <h2 className="flex items-center gap-2 text-base font-extrabold text-[#172B4D]">
+                        <span className="inline-flex items-center rounded-full border border-[#BCEBF0] bg-[#E6F8FA] px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0A6C7A]">
+                          Step 3 of 3
+                        </span>
+                        <h2 className="mt-1.5 flex items-center gap-2 text-base font-extrabold text-[#172B4D]">
                           <Ticket className="h-4.5 w-4.5 text-[#087DE5]" />
                           3. Confirm Your Queue Token
                         </h2>
@@ -807,8 +847,8 @@ export default function PublicDoctorPage() {
                         </p>
                       </div>
                       {selectedSlot.nextTentativeTime && selectedSlot.nextRecommendedArrivalTime && (
-                        <div className="rounded-xl bg-[#EFF6FF] px-3.5 py-2 text-right text-xs">
-                          <div className="font-bold text-[#172C83]">
+                        <div className="rounded-xl border border-[#CBEFF3] bg-[#EFFBFC] px-3.5 py-2 text-right text-xs">
+                          <div className="font-bold text-[#0A6C7A]">
                             Tentative: {formatTime12h(selectedSlot.nextTentativeTime)}
                           </div>
                           <div className="text-[11px] font-semibold text-amber-800">
@@ -870,7 +910,7 @@ export default function PublicDoctorPage() {
                             value={patientName}
                             onChange={(e) => setPatientName(e.target.value)}
                             placeholder="Enter patient name"
-                            className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+                            className="h-10 rounded-xl border-[#CBE4EA] bg-white/95 focus-visible:border-[#12BFD0] focus-visible:ring-[#12BFD0]/25"
                             data-testid="input-booking-patient-name"
                           />
                         </div>
@@ -894,7 +934,7 @@ export default function PublicDoctorPage() {
                                 setVerifiedPhone(null);
                               }}
                               placeholder="+91 98765 43210"
-                              className="h-10 rounded-xl border-[#D8E2F2] bg-white disabled:bg-[#F4F7FC]"
+                              className="h-10 rounded-xl border-[#CBE4EA] bg-white/95 focus-visible:border-[#12BFD0] focus-visible:ring-[#12BFD0]/25 disabled:bg-[#F2F8FA]"
                               data-testid="input-booking-patient-phone"
                             />
                             {!patient && (
@@ -903,7 +943,7 @@ export default function PublicDoctorPage() {
                                 variant="outline"
                                 disabled={sendingOtp || resendCooldown > 0}
                                 onClick={handleSendGuestOtp}
-                                className="h-10 shrink-0 rounded-xl border-[#315CEB] text-xs font-bold text-[#172C83] hover:bg-[#EAF3FF]"
+                                className="h-10 shrink-0 rounded-xl border-[#12BFD0] bg-[#EFFBFC] text-xs font-bold text-[#0A6C7A] hover:bg-[#E4F8FA]"
                                 data-testid="button-send-guest-otp"
                               >
                                 {sendingOtp ? (
@@ -923,11 +963,11 @@ export default function PublicDoctorPage() {
 
                       {/* Guest OTP Verification Input */}
                       {!patient && otpChallengeId && (
-                        <div className="space-y-2.5 rounded-xl border border-[#C8DDF8] bg-[#F4F8FF] p-4">
+                        <div className="space-y-2.5 rounded-2xl border border-[#BFEAEF] bg-[#EFFBFC]/90 p-4">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <Label
                               htmlFor="booking-guest-otp"
-                              className="text-xs font-bold text-[#172C83]"
+                              className="text-xs font-bold text-[#103948]"
                             >
                               Enter 6-Digit Mobile OTP sent to {otpPhoneSentTo}
                             </Label>
@@ -948,7 +988,7 @@ export default function PublicDoctorPage() {
                               value={otpInput}
                               onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
                               placeholder="Enter 6-digit OTP"
-                              className="h-10 max-w-[210px] rounded-xl border-[#B8D0F5] bg-white font-mono text-base tracking-[0.2em]"
+                              className="h-10 max-w-[210px] rounded-xl border-[#BFEAEF] bg-white font-mono text-base tracking-[0.2em] focus-visible:border-[#12BFD0] focus-visible:ring-[#12BFD0]/25"
                               data-testid="input-guest-otp"
                             />
                             {!guestVerificationToken && (
@@ -957,7 +997,7 @@ export default function PublicDoctorPage() {
                                 variant="outline"
                                 disabled={verifyingOtp || otpInput.trim().length < 4}
                                 onClick={handleVerifyGuestOtp}
-                                className="h-10 rounded-xl border-[#087DE5] bg-white text-xs font-bold text-[#087DE5] hover:bg-[#EAF3FF]"
+                                className="h-10 rounded-xl border-[#087DE5] bg-white text-xs font-bold text-[#087DE5] hover:bg-[#EAF8FC]"
                                 data-testid="button-verify-guest-otp"
                               >
                                 {verifyingOtp ? (
@@ -972,7 +1012,7 @@ export default function PublicDoctorPage() {
                             )}
                           </div>
                           {otpNotice && (
-                            <p className="text-[11px] text-[#4A5975]">{otpNotice}</p>
+                            <p className="text-[11px] text-[#3C5C69]">{otpNotice}</p>
                           )}
                           {devOtpHint && (
                             <p
@@ -1000,7 +1040,7 @@ export default function PublicDoctorPage() {
                             value={patientEmail}
                             onChange={(e) => setPatientEmail(e.target.value)}
                             placeholder="you@example.com"
-                            className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+                            className="h-10 rounded-xl border-[#CBE4EA] bg-white/95 focus-visible:border-[#12BFD0] focus-visible:ring-[#12BFD0]/25"
                             data-testid="input-booking-patient-email"
                           />
                         </div>
@@ -1019,7 +1059,7 @@ export default function PublicDoctorPage() {
                             value={patientAge}
                             onChange={(e) => setPatientAge(e.target.value)}
                             placeholder="e.g. 34"
-                            className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+                            className="h-10 rounded-xl border-[#CBE4EA] bg-white/95 focus-visible:border-[#12BFD0] focus-visible:ring-[#12BFD0]/25"
                           />
                         </div>
                         <div className="space-y-1.5">
@@ -1033,7 +1073,7 @@ export default function PublicDoctorPage() {
                             id="booking-patient-gender"
                             value={patientGender}
                             onChange={(e) => setPatientGender(e.target.value)}
-                            className="h-10 w-full rounded-xl border border-[#D8E2F2] bg-white px-3 text-sm text-[#172B4D]"
+                            className="h-10 w-full rounded-xl border border-[#CBE4EA] bg-white/95 px-3 text-sm text-[#172B4D] focus:border-[#12BFD0] focus:outline-none focus:ring-2 focus:ring-[#12BFD0]/25"
                           >
                             <option value="">Prefer not to say</option>
                             <option value="Female">Female</option>
@@ -1053,7 +1093,7 @@ export default function PublicDoctorPage() {
                             value={notes}
                             onChange={(e) => setNotes(e.target.value)}
                             placeholder="e.g. Follow-up"
-                            className="h-10 rounded-xl border-[#D8E2F2] bg-white"
+                            className="h-10 rounded-xl border-[#CBE4EA] bg-white/95 focus-visible:border-[#12BFD0] focus-visible:ring-[#12BFD0]/25"
                           />
                         </div>
                       </div>
@@ -1064,7 +1104,7 @@ export default function PublicDoctorPage() {
                             Have a patient account?{' '}
                             <Link
                               href={`/patient-login?next=${encodeURIComponent(currentPath)}`}
-                              className="font-bold text-[#315CEB] hover:underline"
+                              className="font-bold text-[#0A7D8C] hover:text-[#172C83] hover:underline"
                             >
                               Sign in for 1-click booking
                             </Link>
@@ -1076,7 +1116,7 @@ export default function PublicDoctorPage() {
                             submittingBooking ||
                             (!patient && !otpChallengeId && !guestVerificationToken)
                           }
-                          className="ml-auto h-11 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-6 text-sm font-bold text-white shadow-md hover:opacity-95"
+                          className="ml-auto h-11 rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] px-6 text-sm font-bold text-white shadow-[0_10px_24px_-10px_rgba(8,125,229,0.65)] hover:opacity-95"
                           data-testid="button-confirm-slot-booking"
                         >
                           {submittingBooking ? (
@@ -1096,6 +1136,10 @@ export default function PublicDoctorPage() {
                 )}
               </>
             )}
+
+            <p className="pt-2 text-center text-[11px] font-medium text-[#6B8594]">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </p>
           </div>
         )}
       </main>
