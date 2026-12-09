@@ -244,43 +244,43 @@ export default function WebsiteHomePage() {
       {/* Sticky Glass Navbar */}
       <header className="sticky top-0 z-40 border-b border-white/75 bg-white/72 backdrop-blur-xl supports-[backdrop-filter]:bg-white/65">
         <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-10 xl:px-14">
-          <a href="#top" className="flex items-center gap-2.5" data-testid="link-website-logo">
+          <a href="#top" className="flex shrink-0 items-center gap-2.5" data-testid="link-website-logo">
             <DigiQLogo imgClassName="h-10 sm:h-11" />
           </a>
 
-          <nav className="hidden items-center gap-7 text-[13.5px] font-semibold text-[#3B4B6B] md:flex">
-            <a href="#features" className="transition-colors hover:text-[#172C83]">
+          <nav className="hidden items-center gap-6 text-[13.5px] font-semibold text-[#3B4B6B] lg:flex xl:gap-7">
+            <a href="#features" className="whitespace-nowrap transition-colors hover:text-[#172C83]">
               Features
             </a>
-            <a href="#workflow" className="transition-colors hover:text-[#172C83]">
+            <a href="#workflow" className="whitespace-nowrap transition-colors hover:text-[#172C83]">
               How It Works
             </a>
-            <a href="#roadmap" data-testid="nav-link-roadmap" className="transition-colors hover:text-[#172C83]">
+            <a href="#roadmap" data-testid="nav-link-roadmap" className="whitespace-nowrap transition-colors hover:text-[#172C83]">
               Roadmap
             </a>
-            <a href="#pricing" className="transition-colors hover:text-[#172C83]">
+            <a href="#pricing" className="whitespace-nowrap transition-colors hover:text-[#172C83]">
               Pricing & Plans
             </a>
-            <a href="#enquire" className="transition-colors hover:text-[#172C83]">
+            <a href="#enquire" className="whitespace-nowrap transition-colors hover:text-[#172C83]">
               Enquire
             </a>
           </nav>
 
-          <div className="hidden items-center gap-2.5 md:flex">
+          <div className="hidden shrink-0 items-center gap-2.5 lg:flex">
             <Link
               href="/register-clinic"
               data-testid="nav-link-register-clinic"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-4 py-2 text-[13px] font-semibold text-white shadow-[0_10px_22px_-10px_rgba(49,92,235,0.65)] transition-all hover:brightness-105"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-4 py-2 text-[13px] font-semibold text-white shadow-[0_10px_22px_-10px_rgba(49,92,235,0.65)] transition-all hover:brightness-105"
             >
               Register Clinic
-              <ArrowRight className="h-3.5 w-3.5" />
+              <ArrowRight className="h-3.5 w-3.5 shrink-0" />
             </Link>
           </div>
 
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className="grid h-10 w-10 place-items-center rounded-xl border border-[#D4E3FA] bg-white/80 text-[#172C83] md:hidden"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[#D4E3FA] bg-white/80 text-[#172C83] lg:hidden"
             aria-label="Toggle navigation menu"
             data-testid="button-mobile-menu"
           >
@@ -294,7 +294,7 @@ export default function WebsiteHomePage() {
               initial={prefersReducedMotion ? false : { opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, height: 0 }}
-              className="overflow-hidden border-t border-[#DCE8FA] bg-white/95 px-4 pb-5 pt-3 backdrop-blur-xl md:hidden"
+              className="overflow-hidden border-t border-[#DCE8FA] bg-white/95 px-4 pb-5 pt-3 backdrop-blur-xl lg:hidden"
             >
               <div className="flex flex-col gap-2 text-sm font-semibold text-[#172B4D]">
                 <a href="#features" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
