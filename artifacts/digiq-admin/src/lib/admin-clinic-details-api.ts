@@ -1,0 +1,387 @@
+import {
+  ClinicApiError,
+  type ClinicBranch,
+  type ClinicDoctor,
+  type ClinicProfile,
+  type ClinicQueueSession,
+  type ClinicQueueToken,
+  type ClinicSlotQueueResponse,
+  type DoctorUnavailability,
+  type DoctorUnavailabilityBulkDeletePayload,
+  type DoctorUnavailabilityPayload,
+  type ManualTokenPayload,
+  type QueueSessionActionPayload,
+  type QueueTokenStatus,
+  type TokenActionPayload,
+} from '@/lib/clinic-api';
+import type { ClinicQueueApiAdapter } from '@/components/clinic-queue-workspace';
+import type { DoctorUnavailabilityApiAdapter } from '@/components/doctor-unavailability-dialog';
+
+const ADMIN_CLINICS_API = `${import.meta.env.BASE_URL}api/clinics`;
+
+function readAdminCsrfCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)digiq_csrf_token=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+async function adminRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method || 'GET').toUpperCase();
+  const headers: Record<string, string> = {
+    ...(init?.headers as Record<string, string> | undefined),
+  };
+  if (init?.body && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const csrf = readAdminCsrfCookie();
+    if (csrf) {
+      headers['X-CSRF-Token'] = csrf;
+    }
+  }
+
+  const res = await fetch(`${ADMIN_CLINICS_API}${path}`, {
+    ...init,
+    method,
+    headers,
+    credentials: 'include',
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = data?.detail && typeof data.detail === 'object' ? data.detail : data;
+    const message =
+      detail?.error ||
+      data?.error ||
+      (typeof data?.detail === 'string' ? data.detail : null) ||
+      `Request failed (${res.status})`;
+    const code = detail?.code || data?.code;
+    throw new ClinicApiError(message, res.status, code, detail);
+  }
+  return data as T;
+}
+
+export interface AdminClinicProfile extends ClinicProfile {
+  phoneVerifiedAt: string | null;
+  emailVerifiedAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface AdminClinicDetailsStats {
+  branchCount: number;
+  activeBranchCount: number;
+  doctorCount: number;
+  activeDoctorCount: number;
+  totalSlots: number;
+  totalBookings: number;
+  todayBookings: number;
+  uniquePatients: number;
+}
+
+export interface AdminClinicDetailsResponse {
+  clinic: AdminClinicProfile;
+  shareUrl: string;
+  branches: ClinicBranch[];
+  doctors: ClinicDoctor[];
+  stats: AdminClinicDetailsStats;
+}
+
+export interface AdminTokenHistoryItem {
+  id: string;
+  tokenNumber: number;
+  tokenCode: string;
+  queuePosition: number;
+  bookingDate: string;
+  slotId: string | null;
+  slotStartTime: string;
+  slotEndTime: string;
+  slotLabel: string | null;
+  doctorId: string;
+  doctorName: string;
+  doctorSpecialization: string | null;
+  branchId: string | null;
+  branchName: string | null;
+  patientId: string | null;
+  patientName: string;
+  patientPhone: string;
+  patientAge: number | null;
+  patientGender: string | null;
+  notes: string | null;
+  bookingSource: 'qr_guest' | 'qr_patient' | 'portal_guest' | 'phone' | 'walk_in';
+  bookingSourceLabel: string;
+  status: QueueTokenStatus;
+  isOverbooked: boolean;
+  overbookReason: string | null;
+  missCount: number;
+  lastMissedAt: string | null;
+  isLate: boolean;
+  lateInsertedAt: string | null;
+  tentativeTime: string;
+  tentativeTimeDisplay: string;
+  recommendedArrivalTime: string;
+  recommendedArrivalTimeDisplay: string;
+  checkedInAt: string | null;
+  consultationStartedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  createdAt: string | null;
+}
+
+export interface AdminTokenHistoryResponse {
+  items: AdminTokenHistoryItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  startDate: string;
+  endDate: string;
+  summary: {
+    total: number;
+    completed: number;
+    waiting: number;
+    inConsultation: number;
+    missed: number;
+    cancelled: number;
+  };
+}
+
+export interface AdminClinicPatientItem {
+  patientKey: string;
+  patientId: string | null;
+  fullName: string;
+  phone: string;
+  email: string | null;
+  age: number | null;
+  gender: string | null;
+  hasAccount: boolean;
+  accountStatus: string;
+  accountCreatedAt: string | null;
+  lastLoginAt: string | null;
+  firstBookedAt: string | null;
+  lastBookedAt: string | null;
+  lastBookingDate: string | null;
+  totalBookings: number;
+  completedBookings: number;
+  activeBookings: number;
+  missedBookings: number;
+  cancelledBookings: number;
+  doctorsVisited: string[];
+  branchesVisited: string[];
+}
+
+export interface AdminClinicPatientsResponse {
+  items: AdminClinicPatientItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface AdminPatientSessionItem {
+  id: string;
+  deviceName: string | null;
+  browser: string | null;
+  operatingSystem: string | null;
+  ipAddress: string | null;
+  createdAt: string | null;
+  lastSeenAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface AdminPatient360Response {
+  patient: {
+    patientKey: string;
+    patientId: string | null;
+    fullName: string;
+    phone: string;
+    email: string | null;
+    age: number | null;
+    gender: string | null;
+    hasAccount: boolean;
+    accountStatus: string;
+    accountCreatedAt: string | null;
+    firstLoginAt: string | null;
+    lastLoginAt: string | null;
+    sessionCount: number;
+    recentSessions: AdminPatientSessionItem[];
+    firstBookedAt: string | null;
+    lastBookedAt: string | null;
+  };
+  summary: {
+    totalBookings: number;
+    completed: number;
+    active: number;
+    missed: number;
+    cancelled: number;
+    uniqueDoctors: number;
+    uniqueBranches: number;
+  };
+  appointments: AdminTokenHistoryItem[];
+}
+
+export const adminClinicDetailsApi = {
+  getClinicDetails(clinicId: string): Promise<AdminClinicDetailsResponse> {
+    return adminRequest<AdminClinicDetailsResponse>(`/${encodeURIComponent(clinicId)}/details`);
+  },
+
+  getTokenHistory(
+    clinicId: string,
+    params: {
+      doctorId?: string | null;
+      slotId?: string | null;
+      branchId?: string | null;
+      startDate?: string | null;
+      endDate?: string | null;
+      status?: string | null;
+      search?: string | null;
+      page?: number;
+      pageSize?: number;
+    },
+  ): Promise<AdminTokenHistoryResponse> {
+    const qs = new URLSearchParams();
+    if (params.doctorId) qs.set('doctorId', params.doctorId);
+    if (params.slotId) qs.set('slotId', params.slotId);
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.startDate) qs.set('startDate', params.startDate);
+    if (params.endDate) qs.set('endDate', params.endDate);
+    if (params.status && params.status !== 'all') qs.set('status', params.status);
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    if (params.page) qs.set('page', String(params.page));
+    if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+    const query = qs.toString();
+    return adminRequest<AdminTokenHistoryResponse>(
+      `/${encodeURIComponent(clinicId)}/token-history${query ? `?${query}` : ''}`,
+    );
+  },
+
+  listPatients(
+    clinicId: string,
+    params: {
+      branchId?: string | null;
+      search?: string | null;
+      page?: number;
+      pageSize?: number;
+    },
+  ): Promise<AdminClinicPatientsResponse> {
+    const qs = new URLSearchParams();
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    if (params.page) qs.set('page', String(params.page));
+    if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+    const query = qs.toString();
+    return adminRequest<AdminClinicPatientsResponse>(
+      `/${encodeURIComponent(clinicId)}/patients${query ? `?${query}` : ''}`,
+    );
+  },
+
+  getPatient360(
+    clinicId: string,
+    patientKey: string,
+    branchId?: string | null,
+  ): Promise<AdminPatient360Response> {
+    const qs = new URLSearchParams();
+    if (branchId) qs.set('branchId', branchId);
+    const query = qs.toString();
+    return adminRequest<AdminPatient360Response>(
+      `/${encodeURIComponent(clinicId)}/patients/${encodeURIComponent(patientKey)}${query ? `?${query}` : ''}`,
+    );
+  },
+};
+
+export function createAdminClinicQueueApi(clinicId: string): ClinicQueueApiAdapter {
+  const base = `/${encodeURIComponent(clinicId)}/queue`;
+  return {
+    getSlotQueue(params: {
+      doctorId: string;
+      date?: string | null;
+      slotId?: string | null;
+      branchId?: string | null;
+    }): Promise<ClinicSlotQueueResponse> {
+      const qs = new URLSearchParams({ doctorId: params.doctorId });
+      if (params.date) qs.set('date', params.date);
+      if (params.slotId) qs.set('slotId', params.slotId);
+      if (params.branchId) qs.set('branchId', params.branchId);
+      return adminRequest<ClinicSlotQueueResponse>(`${base}/slot?${qs.toString()}`);
+    },
+    createManualToken(
+      payload: ManualTokenPayload,
+    ): Promise<{ token: ClinicQueueToken; message: string }> {
+      return adminRequest<{ token: ClinicQueueToken; message: string }>(`${base}/tokens`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+    performTokenAction(
+      bookingId: string,
+      payload: TokenActionPayload,
+    ): Promise<{ token: ClinicQueueToken; message: string }> {
+      return adminRequest<{ token: ClinicQueueToken; message: string }>(
+        `${base}/tokens/${encodeURIComponent(bookingId)}/action`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+    updateQueueSessionStatus(
+      payload: QueueSessionActionPayload,
+    ): Promise<{ session: ClinicQueueSession; message: string }> {
+      return adminRequest<{ session: ClinicQueueSession; message: string }>(
+        `${base}/session/status`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+  };
+}
+
+export function createAdminDoctorUnavailabilityApi(
+  clinicId: string,
+): DoctorUnavailabilityApiAdapter {
+  const base = `/${encodeURIComponent(clinicId)}/doctors`;
+  return {
+    createDoctorUnavailability(
+      doctorId: string,
+      payload: DoctorUnavailabilityPayload,
+    ): Promise<{ created: DoctorUnavailability[]; doctor: ClinicDoctor }> {
+      return adminRequest<{ created: DoctorUnavailability[]; doctor: ClinicDoctor }>(
+        `${base}/${encodeURIComponent(doctorId)}/unavailabilities`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+    deleteDoctorUnavailability(
+      doctorId: string,
+      unavailabilityId: string,
+    ): Promise<{ deleted: boolean; id: string; doctor: ClinicDoctor }> {
+      return adminRequest<{ deleted: boolean; id: string; doctor: ClinicDoctor }>(
+        `${base}/${encodeURIComponent(doctorId)}/unavailabilities/${encodeURIComponent(unavailabilityId)}`,
+        {
+          method: 'DELETE',
+        },
+      );
+    },
+    bulkDeleteDoctorUnavailabilities(
+      doctorId: string,
+      payload: DoctorUnavailabilityBulkDeletePayload,
+    ): Promise<{
+      deleted: boolean;
+      deletedIds: string[];
+      deletedCount: number;
+      doctor: ClinicDoctor;
+    }> {
+      return adminRequest<{
+        deleted: boolean;
+        deletedIds: string[];
+        deletedCount: number;
+        doctor: ClinicDoctor;
+      }>(`${base}/${encodeURIComponent(doctorId)}/unavailabilities/bulk-delete`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+  };
+}

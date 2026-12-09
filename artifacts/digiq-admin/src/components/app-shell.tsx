@@ -7,7 +7,7 @@ import {
   type CurrentAdminResponse,
 } from '@workspace/api-client-react';
 import {
-  LayoutDashboard, Building2, Stethoscope, Award, Users, CalendarClock, QrCode, ListOrdered, LifeBuoy, Mail,
+  LayoutDashboard, Building2, Stethoscope, Award, LifeBuoy, Mail,
   MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Settings, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
   CheckCircle2, XCircle, Clock,
@@ -35,10 +35,6 @@ export const NAV_GROUPS = [
       { href: '/clinics', label: 'Clinics', icon: Building2 },
       { href: '/doctors', label: 'Doctors', icon: Stethoscope },
       { href: '/specializations', label: 'Specializations', icon: Award },
-      { href: '/patients', label: 'Patients', icon: Users },
-      { href: '/appointments', label: 'Appointments', icon: CalendarClock },
-      { href: '/qr-management', label: 'QR Management', icon: QrCode },
-      { href: '/queue-management', label: 'Queue Management', icon: ListOrdered },
       { href: '/support-tickets', label: 'Support Tickets', icon: LifeBuoy },
     ],
   },
@@ -133,7 +129,7 @@ function SidebarContent({ collapsed, onNavigate }: { collapsed: boolean; onNavig
     setOpenGroups((prev) => ({ ...prev, [id]: !prev[id] }));
 
   const item = (href: string, label: string, Icon: typeof LayoutDashboard, testId: string) => {
-    const active = location === href;
+    const active = location === href || location.startsWith(`${href}/`);
     const link = (
       <Link
         href={href}

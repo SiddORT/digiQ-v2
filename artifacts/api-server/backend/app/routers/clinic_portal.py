@@ -1844,19 +1844,20 @@ def list_doctor_unavailabilities(
     }
 
 
-@router.post("/doctors/{doctor_id}/unavailabilities", status_code=201)
-def create_doctor_unavailability(
+def create_doctor_unavailability_for_clinic(
     request: Request,
     doctor_id: str,
     payload: DoctorUnavailabilityInput,
-    ctx: ClinicAuthContext = Depends(require_clinic_session),
-    db: Session = Depends(get_db),
+    *,
+    clinic: ClinicRegistration,
+    scoped_branch: ClinicBranch | None,
+    db: Session,
 ) -> dict:
     d_uuid = _parse_uuid(doctor_id, "doctor")
     doctor = db.scalar(
         select(ClinicDoctor)
         .options(*_doctor_eager_options())
-        .where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == ctx.clinic.id)
+        .where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == clinic.id)
     )
     if doctor is None:
         raise HTTPException(
@@ -1864,7 +1865,7 @@ def create_doctor_unavailability(
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
         )
 
-    scope_branch_id = ctx.branch.id if ctx.branch is not None else None
+    scope_branch_id = scoped_branch.id if scoped_branch is not None else None
     if scope_branch_id is not None and not _doctor_mapped_to_branch(doctor, scope_branch_id):
         raise HTTPException(
             status_code=404,
@@ -1874,14 +1875,14 @@ def create_doctor_unavailability(
     target_branch_id: uuid.UUID | None = scope_branch_id
     if scope_branch_id is None and payload.branchId:
         target_branch_id = _resolve_branch_for_clinic(
-            db, clinic=ctx.clinic, branch_id_raw=payload.branchId
+            db, clinic=clinic, branch_id_raw=payload.branchId
         )
         if target_branch_id is not None and not _doctor_mapped_to_branch(doctor, target_branch_id):
             raise HTTPException(
                 status_code=400,
                 detail={"error": "Doctor is not mapped to the selected clinic.", "code": "BRANCH_NOT_MAPPED"},
             )
-    elif scope_branch_id is None and ctx.clinic.clinic_type == "group" and (doctor.branch_mappings or []):
+    elif scope_branch_id is None and clinic.clinic_type == "group" and (doctor.branch_mappings or []):
         if len(doctor.branch_mappings) == 1:
             target_branch_id = doctor.branch_mappings[0].branch_id
         else:
@@ -2051,25 +2052,44 @@ def create_doctor_unavailability(
         "created": [_serialize_unavailability(u) for u in created_entries],
         "doctor": _serialize_doctor(
             refreshed or doctor,
-            clinic_slug=ctx.clinic.slug,
+            clinic_slug=clinic.slug,
             request=request,
             scope_branch_id=scope_branch_id,
         ),
     }
 
 
-@router.delete("/doctors/{doctor_id}/unavailabilities/{unavailability_id}")
-def delete_doctor_unavailability(
+@router.post("/doctors/{doctor_id}/unavailabilities", status_code=201)
+def create_doctor_unavailability(
+    request: Request,
+    doctor_id: str,
+    payload: DoctorUnavailabilityInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return create_doctor_unavailability_for_clinic(
+        request,
+        doctor_id,
+        payload,
+        clinic=ctx.clinic,
+        scoped_branch=ctx.branch,
+        db=db,
+    )
+
+
+def delete_doctor_unavailability_for_clinic(
     request: Request,
     doctor_id: str,
     unavailability_id: str,
-    ctx: ClinicAuthContext = Depends(require_clinic_session),
-    db: Session = Depends(get_db),
+    *,
+    clinic: ClinicRegistration,
+    scoped_branch: ClinicBranch | None,
+    db: Session,
 ) -> dict:
     d_uuid = _parse_uuid(doctor_id, "doctor")
     u_uuid = _parse_uuid(unavailability_id, "unavailability")
     doctor = db.scalar(
-        select(ClinicDoctor).where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == ctx.clinic.id)
+        select(ClinicDoctor).where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == clinic.id)
     )
     if doctor is None:
         raise HTTPException(
@@ -2087,7 +2107,7 @@ def delete_doctor_unavailability(
             status_code=404,
             detail={"error": "Unavailability entry not found.", "code": "UNAVAILABILITY_NOT_FOUND"},
         )
-    if ctx.branch is not None and entry.branch_id != ctx.branch.id:
+    if scoped_branch is not None and entry.branch_id != scoped_branch.id:
         raise HTTPException(
             status_code=403,
             detail={"error": "You can only manage unavailability for your own clinic.", "code": "BRANCH_SCOPE_FORBIDDEN"},
@@ -2106,26 +2126,45 @@ def delete_doctor_unavailability(
         "id": unavailability_id,
         "doctor": _serialize_doctor(
             refreshed or doctor,
-            clinic_slug=ctx.clinic.slug,
+            clinic_slug=clinic.slug,
             request=request,
-            scope_branch_id=ctx.branch.id if ctx.branch is not None else None,
+            scope_branch_id=scoped_branch.id if scoped_branch is not None else None,
         ),
     }
 
 
-@router.post("/doctors/{doctor_id}/unavailabilities/bulk-delete")
-def bulk_delete_doctor_unavailabilities(
+@router.delete("/doctors/{doctor_id}/unavailabilities/{unavailability_id}")
+def delete_doctor_unavailability(
+    request: Request,
+    doctor_id: str,
+    unavailability_id: str,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return delete_doctor_unavailability_for_clinic(
+        request,
+        doctor_id,
+        unavailability_id,
+        clinic=ctx.clinic,
+        scoped_branch=ctx.branch,
+        db=db,
+    )
+
+
+def bulk_delete_doctor_unavailabilities_for_clinic(
     request: Request,
     doctor_id: str,
     payload: DoctorUnavailabilityBulkDeleteInput,
-    ctx: ClinicAuthContext = Depends(require_clinic_session),
-    db: Session = Depends(get_db),
+    *,
+    clinic: ClinicRegistration,
+    scoped_branch: ClinicBranch | None,
+    db: Session,
 ) -> dict:
     d_uuid = _parse_uuid(doctor_id, "doctor")
     doctor = db.scalar(
         select(ClinicDoctor)
         .options(*_doctor_eager_options())
-        .where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == ctx.clinic.id)
+        .where(ClinicDoctor.id == d_uuid, ClinicDoctor.clinic_id == clinic.id)
     )
     if doctor is None:
         raise HTTPException(
@@ -2133,7 +2172,7 @@ def bulk_delete_doctor_unavailabilities(
             detail={"error": "Doctor not found.", "code": "DOCTOR_NOT_FOUND"},
         )
 
-    scope_branch_id = ctx.branch.id if ctx.branch is not None else None
+    scope_branch_id = scoped_branch.id if scoped_branch is not None else None
     if scope_branch_id is not None and not _doctor_mapped_to_branch(doctor, scope_branch_id):
         raise HTTPException(
             status_code=404,
@@ -2180,7 +2219,7 @@ def bulk_delete_doctor_unavailabilities(
             )
         if scope_branch_id is None and payload.branchId:
             target_branch_id = _resolve_branch_for_clinic(
-                db, clinic=ctx.clinic, branch_id_raw=payload.branchId
+                db, clinic=clinic, branch_id_raw=payload.branchId
             )
             matched = [u for u in matched if u.branch_id == target_branch_id]
             if not matched:
@@ -2234,14 +2273,14 @@ def bulk_delete_doctor_unavailabilities(
         target_branch_id: uuid.UUID | None = scope_branch_id
         if scope_branch_id is None and payload.branchId:
             target_branch_id = _resolve_branch_for_clinic(
-                db, clinic=ctx.clinic, branch_id_raw=payload.branchId
+                db, clinic=clinic, branch_id_raw=payload.branchId
             )
             if target_branch_id is not None and not _doctor_mapped_to_branch(doctor, target_branch_id):
                 raise HTTPException(
                     status_code=400,
                     detail={"error": "Doctor is not mapped to the selected clinic.", "code": "BRANCH_NOT_MAPPED"},
                 )
-        elif scope_branch_id is None and ctx.clinic.clinic_type == "group" and (doctor.branch_mappings or []):
+        elif scope_branch_id is None and clinic.clinic_type == "group" and (doctor.branch_mappings or []):
             if len(doctor.branch_mappings) == 1:
                 target_branch_id = doctor.branch_mappings[0].branch_id
             else:
@@ -2292,11 +2331,29 @@ def bulk_delete_doctor_unavailabilities(
         "deletedCount": len(deleted_ids),
         "doctor": _serialize_doctor(
             refreshed or doctor,
-            clinic_slug=ctx.clinic.slug,
+            clinic_slug=clinic.slug,
             request=request,
             scope_branch_id=scope_branch_id,
         ),
     }
+
+
+@router.post("/doctors/{doctor_id}/unavailabilities/bulk-delete")
+def bulk_delete_doctor_unavailabilities(
+    request: Request,
+    doctor_id: str,
+    payload: DoctorUnavailabilityBulkDeleteInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return bulk_delete_doctor_unavailabilities_for_clinic(
+        request,
+        doctor_id,
+        payload,
+        clinic=ctx.clinic,
+        scoped_branch=ctx.branch,
+        db=db,
+    )
 
 
 @router.get("/doctors/{doctor_id}/qr")

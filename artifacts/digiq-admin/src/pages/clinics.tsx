@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building2,
@@ -174,6 +175,7 @@ function formatFullAddress(c: ClinicRegistrationItem): string | null {
 }
 
 export default function ClinicsPage() {
+  const [, setLocation] = useLocation();
   const qc = useQueryClient();
   const { toast } = useToast();
 
@@ -565,7 +567,7 @@ export default function ClinicsPage() {
                               type="button"
                               size="sm"
                               variant="ghost"
-                              onClick={() => setSelectedClinic(clinic)}
+                              onClick={() => setLocation(`/clinics/${clinic.id}`)}
                               className="h-8 rounded-lg px-2.5 text-xs text-[#315CEB] hover:bg-[#EAF3FF]"
                               data-testid={`button-view-clinic-${clinic.id}`}
                             >

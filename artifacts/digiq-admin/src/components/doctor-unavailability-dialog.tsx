@@ -46,6 +46,12 @@ import { cn } from '@/lib/utils';
 
 const MAX_UNAVAILABILITY_RANGE_DAYS = 90;
 
+export interface DoctorUnavailabilityApiAdapter {
+  createDoctorUnavailability: typeof clinicApi.createDoctorUnavailability;
+  deleteDoctorUnavailability: typeof clinicApi.deleteDoctorUnavailability;
+  bulkDeleteDoctorUnavailabilities: typeof clinicApi.bulkDeleteDoctorUnavailabilities;
+}
+
 interface DoctorUnavailabilityDialogProps {
   doctor: ClinicDoctor | null;
   open: boolean;
@@ -53,6 +59,7 @@ interface DoctorUnavailabilityDialogProps {
   onDoctorUpdated: (updated: ClinicDoctor) => void;
   lockedBranchId?: string | null;
   lockedBranchName?: string | null;
+  api?: DoctorUnavailabilityApiAdapter;
 }
 
 export function DoctorUnavailabilityDialog({
@@ -62,7 +69,9 @@ export function DoctorUnavailabilityDialog({
   onDoctorUpdated,
   lockedBranchId = null,
   lockedBranchName = null,
+  api,
 }: DoctorUnavailabilityDialogProps) {
+  const unavailabilityApi = api ?? clinicApi;
   const { toast } = useToast();
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [dateSelectionMode, setDateSelectionMode] = useState<'single' | 'range'>('single');
@@ -242,7 +251,7 @@ export function DoctorUnavailabilityDialog({
     setSaving(true);
     try {
       const isRange = dateSelectionMode === 'range';
-      const res = await clinicApi.createDoctorUnavailability(doctor.id, {
+      const res = await unavailabilityApi.createDoctorUnavailability(doctor.id, {
         date: selectedDate,
         endDate: isRange ? endDate : null,
         isFullDay: isRange ? true : mode === 'full_day',
@@ -282,7 +291,7 @@ export function DoctorUnavailabilityDialog({
     if (!doctor) return;
     setRemovingId(entryId);
     try {
-      const res = await clinicApi.deleteDoctorUnavailability(doctor.id, entryId);
+      const res = await unavailabilityApi.deleteDoctorUnavailability(doctor.id, entryId);
       onDoctorUpdated(res.doctor);
       toast({
         title: 'Unavailability removed',
@@ -308,7 +317,7 @@ export function DoctorUnavailabilityDialog({
     if (!doctor || entryIds.length === 0) return;
     setRemovingRangeKey(rangeKey);
     try {
-      const res = await clinicApi.bulkDeleteDoctorUnavailabilities(doctor.id, {
+      const res = await unavailabilityApi.bulkDeleteDoctorUnavailabilities(doctor.id, {
         ids: entryIds,
         branchId: effectiveBranchId,
       });

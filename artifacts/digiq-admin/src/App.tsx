@@ -36,6 +36,7 @@ import PublicDoctorPage from '@/pages/public-doctor';
 import PatientTokensPage from '@/pages/patient-tokens';
 
 import ClinicsPage from '@/pages/clinics';
+import ClinicDetailsPage from '@/pages/clinic-details';
 import DoctorsPage from '@/pages/doctors';
 import SpecializationsPage from '@/pages/specializations';
 import NotificationsPage from '@/pages/notifications';
@@ -120,6 +121,7 @@ function Router() {
             <Switch>
               <Route path="/dashboard" component={DashboardPage} />
               <Route path="/clinics" component={ClinicsPage} />
+              <Route path="/clinics/:clinicId" component={ClinicDetailsPage} />
               <Route path="/doctors" component={DoctorsPage} />
               <Route path="/specializations" component={SpecializationsPage} />
               <Route path="/sessions" component={SessionsPage} />

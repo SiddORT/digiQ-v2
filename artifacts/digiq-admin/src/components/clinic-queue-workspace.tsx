@@ -70,11 +70,19 @@ export interface QueueWorkspaceInitialSelection {
   selectionKey: number;
 }
 
+export interface ClinicQueueApiAdapter {
+  getSlotQueue: typeof clinicApi.getSlotQueue;
+  createManualToken: typeof clinicApi.createManualToken;
+  performTokenAction: typeof clinicApi.performTokenAction;
+  updateQueueSessionStatus: typeof clinicApi.updateQueueSessionStatus;
+}
+
 interface ClinicQueueWorkspaceProps {
   me: ClinicMeResponse;
   doctors: ClinicDoctor[];
   branches: ClinicBranch[];
   initialSelection?: QueueWorkspaceInitialSelection | null;
+  api?: ClinicQueueApiAdapter;
 }
 
 function getTodayIsoLocal(): string {
@@ -177,7 +185,9 @@ export function ClinicQueueWorkspace({
   doctors,
   branches,
   initialSelection,
+  api,
 }: ClinicQueueWorkspaceProps) {
+  const queueApi = api ?? clinicApi;
   const { toast } = useToast();
   const isGroup = me.clinic.clinicType === 'group';
   const isBranchSession = me.sessionScope === 'branch' && Boolean(me.branch);
@@ -296,7 +306,7 @@ export function ClinicQueueWorkspace({
       if (!opts?.silent) setLoadingQueue(true);
       setQueueError(null);
       try {
-        const res = await clinicApi.getSlotQueue({
+        const res = await queueApi.getSlotQueue({
           doctorId: selectedDoctorId,
           date: selectedDate,
           slotId: opts?.slotIdOverride !== undefined ? opts.slotIdOverride : selectedSlotId || null,
@@ -314,7 +324,7 @@ export function ClinicQueueWorkspace({
         if (!opts?.silent) setLoadingQueue(false);
       }
     },
-    [selectedDoctorId, selectedDate, selectedSlotId, isGroup, selectedBranchId],
+    [queueApi, selectedDoctorId, selectedDate, selectedSlotId, isGroup, selectedBranchId],
   );
 
   useEffect(() => {
@@ -365,7 +375,7 @@ export function ClinicQueueWorkspace({
 
     setSavingManual(true);
     try {
-      const res = await clinicApi.createManualToken({
+      const res = await queueApi.createManualToken({
         doctorId: selectedDoctorId,
         branchId: isGroup ? selectedBranchId || null : null,
         bookingDate: selectedDate,
@@ -404,7 +414,7 @@ export function ClinicQueueWorkspace({
   ) {
     setActioningTokenId(token.id);
     try {
-      const res = await clinicApi.performTokenAction(token.id, { action });
+      const res = await queueApi.performTokenAction(token.id, { action });
       toast({
         title: res.message,
       });
@@ -437,7 +447,7 @@ export function ClinicQueueWorkspace({
     setSavingLate(true);
     setLateError(null);
     try {
-      const res = await clinicApi.performTokenAction(lateToken.id, {
+      const res = await queueApi.performTokenAction(lateToken.id, {
         action: 'late_insert',
         targetPosition: pos,
       });
@@ -463,7 +473,7 @@ export function ClinicQueueWorkspace({
     if (!queueData?.selectedSlot || !selectedDoctorId) return;
     setSavingSession(true);
     try {
-      const res = await clinicApi.updateQueueSessionStatus({
+      const res = await queueApi.updateQueueSessionStatus({
         doctorId: selectedDoctorId,
         branchId: isGroup ? selectedBranchId || null : null,
         bookingDate: selectedDate,
@@ -493,7 +503,7 @@ export function ClinicQueueWorkspace({
     setSavingSession(true);
     setSessionError(null);
     try {
-      const res = await clinicApi.updateQueueSessionStatus({
+      const res = await queueApi.updateQueueSessionStatus({
         doctorId: selectedDoctorId,
         branchId: isGroup ? selectedBranchId || null : null,
         bookingDate: selectedDate,
