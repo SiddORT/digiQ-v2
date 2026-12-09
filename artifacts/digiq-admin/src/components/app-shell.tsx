@@ -8,7 +8,7 @@ import {
 } from '@workspace/api-client-react';
 import {
   LayoutDashboard, Building2, CreditCard, Stethoscope, Award, LifeBuoy, Mail,
-  MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Shield, Settings, MonitorSmartphone, LogOut,
+  MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Shield, Settings, KeyRound, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
   CheckCircle2, XCircle, Clock, ShieldOff,
 } from 'lucide-react';
@@ -79,7 +79,7 @@ export const NAV_GROUPS: Array<{ id: string; label: string; items: NavItemDef[] 
       { href: '/audit-logs', label: 'Audit Logs', icon: ScrollText, moduleKey: 'audit_logs' },
       { href: '/admin-users', label: 'Admin Users', icon: UserCog, moduleKey: 'admin_users' },
       { href: '/role-master', label: 'Role Master', icon: Shield, moduleKey: 'role_master' },
-      { href: '/settings', label: 'Settings', icon: Settings, moduleKey: 'settings' },
+      { href: '/change-password', label: 'Change Password', icon: KeyRound, moduleKey: 'settings' },
     ],
   },
 ];
@@ -104,6 +104,7 @@ const ROUTE_PERMISSION_RULES: Array<{ prefix: string; moduleKey?: AdminModuleKey
   { prefix: '/role-master', moduleKey: 'role_master' },
   { prefix: '/reports-analytics', moduleKey: 'reports_analytics' },
   { prefix: '/settings', moduleKey: 'settings' },
+  { prefix: '/change-password', moduleKey: 'settings' },
   { prefix: '/patients', superAdminOnly: true },
   { prefix: '/appointments', superAdminOnly: true },
   { prefix: '/qr-management', superAdminOnly: true },
@@ -319,6 +320,7 @@ function HeaderUserMenu({ admin }: { admin: EnrichedAdminResponse }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirm, setConfirm] = useState<null | 'current' | 'all'>(null);
 
+  const canViewSettings = hasAdminPermission(admin, 'settings', 'view');
   const canViewSessions = hasAdminPermission(admin, 'sessions', 'view');
   const canViewAudit = hasAdminPermission(admin, 'audit_logs', 'view');
   const canViewCommLogs = hasAdminPermission(admin, 'communication_logs', 'view');
@@ -495,6 +497,14 @@ function HeaderUserMenu({ admin }: { admin: EnrichedAdminResponse }) {
           <DropdownMenuSeparator className="my-0" />
 
           <div className="p-1.5">
+            {canViewSettings && (
+              <DropdownMenuItem asChild className="rounded-lg">
+                <Link href="/settings" data-testid="menu-security-settings">
+                  <Settings className="mr-2 h-4 w-4 text-[#315CEB]" />
+                  Security & Account Settings
+                </Link>
+              </DropdownMenuItem>
+            )}
             {canViewSessions && (
               <DropdownMenuItem asChild className="rounded-lg">
                 <Link href="/sessions" data-testid="menu-sessions">
@@ -527,7 +537,7 @@ function HeaderUserMenu({ admin }: { admin: EnrichedAdminResponse }) {
                 </Link>
               </DropdownMenuItem>
             )}
-            {(canViewSessions || canViewAudit || canViewCommLogs || canViewCommSettings) && (
+            {(canViewSettings || canViewSessions || canViewAudit || canViewCommLogs || canViewCommSettings) && (
               <DropdownMenuSeparator />
             )}
             <DropdownMenuItem onSelect={() => setConfirm('current')} className="rounded-lg" data-testid="menu-logout-current">
@@ -642,6 +652,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
 
   const current = [
     ...NAV,
+    { href: '/settings', label: 'Security & Account Settings' },
     { href: '/notifications', label: 'Notifications' },
     { href: '/sessions', label: 'Active Sessions' },
     { href: '/communication-logs', label: 'Communication Logs' },
@@ -649,7 +660,6 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
 
   const permitted = canAccessRoute(admin, location);
   const canViewNotifications = hasAdminPermission(admin, 'notifications', 'view');
-  const canViewSessions = hasAdminPermission(admin, 'sessions', 'view');
 
   return (
     <AdminCtx.Provider value={admin}>
@@ -713,12 +723,6 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
                   onViewAll={() => setLocation('/notifications')}
                   onNavigate={(href) => setLocation(href)}
                 />
-              )}
-              {canViewSessions && (
-                <Link href="/sessions" data-testid="link-header-sessions" className="hidden items-center gap-2 rounded-xl border border-[#E6ECF7] bg-white/80 px-3 py-2 text-[12px] font-semibold text-[#172C83] transition-colors hover:bg-white sm:flex">
-                  <span className="live-dot h-2 w-2 rounded-full bg-[#12BFD0]" />
-                  Sessions
-                </Link>
               )}
               <span className="hidden items-center gap-1.5 rounded-xl border border-[#D5E3F8] bg-white/85 px-3 py-2 text-[12px] font-semibold text-[#172C83] lg:flex" data-testid="badge-role">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#12BFD0]" />Role - {admin.user.roleName}

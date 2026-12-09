@@ -21,6 +21,7 @@ import SessionsPage from '@/pages/sessions';
 import AuditLogsPage from '@/pages/audit-logs';
 import AdminUsersPage from '@/pages/admin-users';
 import SettingsPage from '@/pages/settings';
+import ChangePasswordPage from '@/pages/change-password';
 import CommunicationSettingsPage from '@/pages/communication-settings';
 import EmailTemplatesPage from '@/pages/email-templates';
 import SmsTemplatesPage from '@/pages/sms-templates';
@@ -138,6 +139,7 @@ function Router() {
               <Route path="/admin-users">{() => <AdminUsersPage />}</Route>
               <Route path="/role-master">{() => <AdminUsersPage defaultTab="roles" />}</Route>
               <Route path="/settings" component={SettingsPage} />
+              <Route path="/change-password" component={ChangePasswordPage} />
               <Route path="/communication-settings" component={CommunicationSettingsPage} />
               <Route path="/email-templates" component={EmailTemplatesPage} />
               <Route path="/email-templates/:id" component={EmailTemplatesPage} />
