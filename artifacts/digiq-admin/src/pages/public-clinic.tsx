@@ -15,10 +15,8 @@ import {
   Phone,
   QrCode,
   Stethoscope,
-  Ticket,
-  UserRound,
 } from 'lucide-react';
-import { DigiQLogo } from '@/components/brand-logo';
+import { PublicBookingHero, PublicBookingShell } from '@/components/public-booking-shell';
 import { Button } from '@/components/ui/button';
 import { clinicApi, type PublicClinicResponse } from '@/lib/clinic-api';
 import { patientApi, type PatientAccount } from '@/lib/patient-api';
@@ -92,52 +90,23 @@ export default function PublicClinicPage() {
         ].filter(Boolean)
       : [];
 
-  return (
-    <div className="portal-glass-scope portal-glass-canvas-teal min-h-[100dvh]">
-      <header className="portal-glass-topbar sticky top-0 z-30 rounded-none border-x-0 border-t-0">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            <Link href="/" className="shrink-0">
-              <DigiQLogo imgClassName="h-9 sm:h-10" />
-            </Link>
-            <Link
-              href="/guest-booking"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#CBEFF3] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#0A6C7A] shadow-2xs backdrop-blur-md transition-colors hover:border-[#12BFD0] hover:bg-white hover:text-[#087DE5]"
-              data-testid="link-back-guest-booking"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">All Clinics</span>
-              <span className="sm:hidden">Clinics</span>
-            </Link>
-          </div>
-          <div className="flex items-center gap-2">
-            {patient ? (
-              <Link
-                href="/my-tokens"
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#BFEAEF] bg-[#E8FAFC]/90 px-3.5 py-1.5 text-xs font-semibold text-[#0A6C7A] shadow-2xs backdrop-blur-md transition-colors hover:border-[#12BFD0] hover:bg-white"
-                data-testid="link-public-clinic-my-tokens"
-              >
-                <Ticket className="h-3.5 w-3.5 text-[#087DE5]" />
-                <span>My Tokens ({patient.fullName.split(' ')[0]})</span>
-              </Link>
-            ) : (
-              <Link
-                href={`/patient-login?next=${encodeURIComponent(
-                  `/c/${params.slug}${selectedBranchId ? `?branch=${selectedBranchId}` : ''}`,
-                )}`}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#CBEFF3] bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-[#0A6C7A] shadow-2xs backdrop-blur-md transition-colors hover:border-[#12BFD0] hover:bg-white hover:text-[#087DE5]"
-                data-testid="link-public-clinic-patient-signin"
-              >
-                <UserRound className="h-3.5 w-3.5" />
-                <span>Patient Sign In</span>
-              </Link>
-            )}
-          </div>
-        </div>
-      </header>
+  const currentPath = `/c/${params.slug}${selectedBranchId ? `?branch=${selectedBranchId}` : ''}`;
 
-      <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-8">
-        {loading ? (
+  return (
+    <PublicBookingShell
+      backLink={{
+        href: '/guest-booking',
+        label: 'All Clinics',
+        mobileLabel: 'Clinics',
+        testId: 'link-back-guest-booking',
+      }}
+      patient={patient}
+      signInReturnPath={currentPath}
+      signedInLabelPrefix="My Tokens"
+      myTokensTestId="link-public-clinic-my-tokens"
+      signInTestId="link-public-clinic-patient-signin"
+    >
+      {loading ? (
           <div className="portal-glass-panel rise flex flex-col items-center justify-center rounded-[24px] py-20 text-sm text-[#4E6E78]">
             <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#0A7D8C]" />
             Loading clinic profile...
@@ -171,46 +140,11 @@ export default function PublicClinicPage() {
         ) : (
           <div className="space-y-6">
             {/* Photography-Backed Hero Clinic Banner */}
-            <section className="rise relative overflow-hidden rounded-[24px] border border-white/40 bg-[#0A4D5E] text-white shadow-[0_22px_48px_-20px_rgba(6,54,71,0.55)]">
-              <img
-                src={CLINIC_BOOKING_HERO_BG}
-                alt=""
-                aria-hidden="true"
-                className="absolute inset-0 h-full w-full select-none object-cover object-[42%_34%]"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#063A4B]/92 via-[#09596B]/84 to-[#087DE5]/68"
-              />
-              <div className="relative z-10 flex flex-col gap-5 p-6 sm:p-8 lg:flex-row lg:items-end lg:justify-between">
-                <div className="max-w-xl">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#063647]/55 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-white/95 backdrop-blur-md">
-                    <span className="live-dot h-2 w-2 rounded-full bg-[#2DD4BF]" />
-                    {data.clinic.clinicType === 'group'
-                      ? activeBranch
-                        ? `Branch · ${activeBranch.branchName}`
-                        : 'Multi-Branch Clinic Group'
-                      : 'Verified DigiQ Clinic'}
-                  </span>
-                  <h1
-                    className="mt-3 text-2xl font-extrabold tracking-tight text-white drop-shadow-xs sm:text-3xl"
-                    data-testid="public-clinic-name"
-                  >
-                    {data.clinic.clinicName}
-                  </h1>
-                  {addressParts.length > 0 && (
-                    <p className="mt-2.5 flex items-start gap-2 text-sm text-white/90">
-                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#5EEAD4]" />
-                      <span>{addressParts.join(', ')}</span>
-                    </p>
-                  )}
-                  <p className="mt-1.5 flex items-center gap-2 text-sm text-white/90">
-                    <Phone className="h-4 w-4 shrink-0 text-[#5EEAD4]" />
-                    <span>{activeBranch?.phone || data.clinic.phone}</span>
-                  </p>
-                </div>
-
-                <div className="inline-flex items-center gap-3.5 rounded-2xl border border-white/35 bg-white/92 px-4 py-3 text-[#172B4D] shadow-[0_18px_40px_-14px_rgba(6,54,71,0.5)] backdrop-blur-md lg:shrink-0">
+            <PublicBookingHero
+              imageSrc={CLINIC_BOOKING_HERO_BG}
+              imageClassName="object-[42%_34%]"
+              aside={
+                <>
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#087DE5] to-[#12BFD0] text-white shadow-xs">
                     <QrCode className="h-5 w-5" />
                   </div>
@@ -230,9 +164,34 @@ export default function PublicClinicPage() {
                         : `${data.doctors.length} active ${data.doctors.length === 1 ? 'doctor' : 'doctors'} · Instant OTP`}
                     </div>
                   </div>
-                </div>
-              </div>
-            </section>
+                </>
+              }
+            >
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#063647]/55 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-white/95 backdrop-blur-md">
+                <span className="live-dot h-2 w-2 rounded-full bg-[#2DD4BF]" />
+                {data.clinic.clinicType === 'group'
+                  ? activeBranch
+                    ? `Branch · ${activeBranch.branchName}`
+                    : 'Multi-Branch Clinic Group'
+                  : 'Verified DigiQ Clinic'}
+              </span>
+              <h1
+                className="mt-3 text-2xl font-extrabold tracking-tight text-white drop-shadow-xs sm:text-3xl"
+                data-testid="public-clinic-name"
+              >
+                {data.clinic.clinicName}
+              </h1>
+              {addressParts.length > 0 && (
+                <p className="mt-2.5 flex items-start gap-2 text-sm text-white/90">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#5EEAD4]" />
+                  <span>{addressParts.join(', ')}</span>
+                </p>
+              )}
+              <p className="mt-1.5 flex items-center gap-2 text-sm text-white/90">
+                <Phone className="h-4 w-4 shrink-0 text-[#5EEAD4]" />
+                <span>{activeBranch?.phone || data.clinic.phone}</span>
+              </p>
+            </PublicBookingHero>
 
             {/* Step 1 for Group Clinics: Choose a Clinic Branch */}
             {isGroupClinic && (
@@ -516,7 +475,6 @@ export default function PublicClinicPage() {
             </p>
           </div>
         )}
-      </main>
-    </div>
+    </PublicBookingShell>
   );
 }

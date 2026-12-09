@@ -15,11 +15,10 @@ import {
   ShieldCheck,
   Stethoscope,
   Ticket,
-  UserRound,
   Users,
 } from 'lucide-react';
-import { DigiQLogo } from '@/components/brand-logo';
 import { BookingTokenCard } from '@/components/booking-token-card';
+import { PublicBookingHero, PublicBookingShell } from '@/components/public-booking-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -347,50 +346,24 @@ export default function PublicDoctorPage() {
   }`;
 
   return (
-    <div className="portal-glass-scope portal-glass-canvas-teal min-h-[100dvh]">
-      <header className="portal-glass-topbar sticky top-0 z-30 rounded-none border-x-0 border-t-0">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            <Link href="/" className="shrink-0">
-              <DigiQLogo imgClassName="h-9 sm:h-10" />
-            </Link>
-            {params.slug && (
-              <Link
-                href={`/c/${params.slug}${selectedBranchId ? `?branch=${selectedBranchId}` : ''}`}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#CBEFF3] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#0A6C7A] shadow-2xs backdrop-blur-md transition-colors hover:border-[#12BFD0] hover:bg-white hover:text-[#087DE5]"
-                data-testid="link-back-to-clinic"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">All Clinic Doctors</span>
-                <span className="sm:hidden">Doctors</span>
-              </Link>
-            )}
-          </div>
-
-          {patient ? (
-            <Link
-              href="/my-tokens"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#BFEAEF] bg-[#E8FAFC]/90 px-3.5 py-1.5 text-xs font-semibold text-[#0A6C7A] shadow-2xs backdrop-blur-md transition-colors hover:border-[#12BFD0] hover:bg-white"
-              data-testid="link-public-doctor-my-tokens"
-            >
-              <Ticket className="h-3.5 w-3.5 text-[#087DE5]" />
-              <span>My Appointments ({patient.fullName.split(' ')[0]})</span>
-            </Link>
-          ) : (
-            <Link
-              href={`/patient-login?next=${encodeURIComponent(currentPath)}`}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#CBEFF3] bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-[#0A6C7A] shadow-2xs backdrop-blur-md transition-colors hover:border-[#12BFD0] hover:bg-white hover:text-[#087DE5]"
-              data-testid="link-public-doctor-signin"
-            >
-              <UserRound className="h-3.5 w-3.5" />
-              <span>Patient Sign In</span>
-            </Link>
-          )}
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-8">
-        {loading ? (
+    <PublicBookingShell
+      backLink={
+        params.slug
+          ? {
+              href: `/c/${params.slug}${selectedBranchId ? `?branch=${selectedBranchId}` : ''}`,
+              label: 'All Clinic Doctors',
+              mobileLabel: 'Doctors',
+              testId: 'link-back-to-clinic',
+            }
+          : null
+      }
+      patient={patient}
+      signInReturnPath={currentPath}
+      signedInLabelPrefix="My Appointments"
+      myTokensTestId="link-public-doctor-my-tokens"
+      signInTestId="link-public-doctor-signin"
+    >
+      {loading ? (
           <div className="portal-glass-panel rise flex flex-col items-center justify-center rounded-[24px] py-20 text-sm text-[#4E6E78]">
             <Loader2 className="mb-3 h-7 w-7 animate-spin text-[#0A7D8C]" />
             Loading doctor schedule & live slots...
@@ -427,54 +400,13 @@ export default function PublicDoctorPage() {
         ) : (
           <div className="space-y-6">
             {/* Photography-Backed Doctor & Clinic Banner */}
-            <section className="rise relative overflow-hidden rounded-[24px] border border-white/40 bg-[#0A4D5E] text-white shadow-[0_22px_48px_-20px_rgba(6,54,71,0.55)]">
-              <img
-                src={DOCTOR_BOOKING_HERO_BG}
-                alt=""
-                aria-hidden="true"
-                className="absolute inset-0 h-full w-full select-none object-cover object-[34%_center]"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#063A4B]/92 via-[#09596B]/84 to-[#087DE5]/66"
-              />
-              <div className="relative z-10 flex flex-col gap-5 p-6 sm:p-8 lg:flex-row lg:items-end lg:justify-between">
-                <div className="max-w-xl space-y-1.5">
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#063647]/55 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-white/95 backdrop-blur-md">
-                    <Building2 className="h-3.5 w-3.5 text-[#5EEAD4]" />
-                    {availability.clinic.clinicName}
-                    {availability.branch ? ` · ${availability.branch.branchName}` : ''}
-                  </div>
-                  <h1
-                    className="pt-1 text-2xl font-extrabold tracking-tight text-white drop-shadow-xs sm:text-3xl"
-                    data-testid="public-doctor-name"
-                  >
-                    {availability.doctor.fullName}
-                  </h1>
-                  <div className="flex flex-wrap items-center gap-2 text-sm text-white/90">
-                    <span className="font-semibold text-[#A5F3FC]">
-                      {availability.doctor.specialization}
-                    </span>
-                    {availability.doctor.qualification && (
-                      <>
-                        <span className="text-white/50">·</span>
-                        <span>{availability.doctor.qualification}</span>
-                      </>
-                    )}
-                  </div>
-                  {addressParts.length > 0 && (
-                    <p className="flex items-start gap-2 pt-1 text-xs text-white/90 sm:text-sm">
-                      <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#5EEAD4]" />
-                      <span>{addressParts.join(', ')}</span>
-                    </p>
-                  )}
-                  <p className="flex items-center gap-2 text-xs text-white/90 sm:text-sm">
-                    <Phone className="h-3.5 w-3.5 shrink-0 text-[#5EEAD4]" />
-                    <span>{availability.branch?.phone || availability.clinic.phone}</span>
-                  </p>
-                </div>
-
-                <div className="inline-flex items-center gap-3.5 rounded-2xl border border-white/35 bg-white/92 px-4 py-3 text-[#172B4D] shadow-[0_18px_40px_-14px_rgba(6,54,71,0.5)] backdrop-blur-md lg:shrink-0">
+            <PublicBookingHero
+              imageSrc={DOCTOR_BOOKING_HERO_BG}
+              imageClassName="object-[34%_center]"
+              overlayClassName="from-[#063A4B]/92 via-[#09596B]/84 to-[#087DE5]/66"
+              contentClassName="space-y-1.5"
+              aside={
+                <>
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#087DE5] to-[#12BFD0] text-white shadow-xs">
                     <Stethoscope className="h-5 w-5" />
                   </div>
@@ -499,9 +431,42 @@ export default function PublicDoctorPage() {
                       <span>~{availability.doctor.avgConsultationMinutes} min / consultation</span>
                     </div>
                   </div>
-                </div>
+                </>
+              }
+            >
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#063647]/55 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-white/95 backdrop-blur-md">
+                <Building2 className="h-3.5 w-3.5 text-[#5EEAD4]" />
+                {availability.clinic.clinicName}
+                {availability.branch ? ` · ${availability.branch.branchName}` : ''}
               </div>
-            </section>
+              <h1
+                className="pt-1 text-2xl font-extrabold tracking-tight text-white drop-shadow-xs sm:text-3xl"
+                data-testid="public-doctor-name"
+              >
+                {availability.doctor.fullName}
+              </h1>
+              <div className="flex flex-wrap items-center gap-2 text-sm text-white/90">
+                <span className="font-semibold text-[#A5F3FC]">
+                  {availability.doctor.specialization}
+                </span>
+                {availability.doctor.qualification && (
+                  <>
+                    <span className="text-white/50">·</span>
+                    <span>{availability.doctor.qualification}</span>
+                  </>
+                )}
+              </div>
+              {addressParts.length > 0 && (
+                <p className="flex items-start gap-2 pt-1 text-xs text-white/90 sm:text-sm">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#5EEAD4]" />
+                  <span>{addressParts.join(', ')}</span>
+                </p>
+              )}
+              <p className="flex items-center gap-2 text-xs text-white/90 sm:text-sm">
+                <Phone className="h-3.5 w-3.5 shrink-0 text-[#5EEAD4]" />
+                <span>{availability.branch?.phone || availability.clinic.phone}</span>
+              </p>
+            </PublicBookingHero>
 
             {/* Branch Switcher when doctor practices at multiple branches */}
             {availability.mappedBranches.length > 1 && (
@@ -1142,7 +1107,6 @@ export default function PublicDoctorPage() {
             </p>
           </div>
         )}
-      </main>
-    </div>
+    </PublicBookingShell>
   );
 }
