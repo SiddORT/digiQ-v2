@@ -430,6 +430,44 @@ def list_plans(
     }
 
 
+@router.get("/public")
+def list_public_plans(
+    targetType: Literal["all", "individual", "group", "both"] = Query(default="all"),
+    billingCycle: Literal["all", "monthly", "quarterly", "yearly"] = Query(default="all"),
+    db: Session = Depends(get_db),
+) -> dict:
+    stmt = (
+        select(SubscriptionPlan)
+        .options(selectinload(SubscriptionPlan.patient_tiers))
+        .where(SubscriptionPlan.status == "active")
+    )
+
+    if targetType != "all":
+        if targetType in ("individual", "group"):
+            stmt = stmt.where(SubscriptionPlan.target_type.in_([targetType, "both"]))
+        else:
+            stmt = stmt.where(SubscriptionPlan.target_type == targetType)
+    if billingCycle != "all":
+        stmt = stmt.where(SubscriptionPlan.billing_cycle == billingCycle)
+
+    items = (
+        db.scalars(
+            stmt.order_by(
+                SubscriptionPlan.display_order.asc(),
+                SubscriptionPlan.created_at.asc(),
+            )
+        )
+        .unique()
+        .all()
+    )
+
+    return {
+        "items": [_serialize_plan(p) for p in items],
+        "total": len(items),
+        "featureCatalog": DIGIQ_FEATURE_CATALOG,
+    }
+
+
 @router.get("/{plan_id}")
 def get_plan(
     plan_id: str,

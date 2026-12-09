@@ -1535,3 +1535,110 @@ class SubscriptionPlanPatientTier(Base):
 
     plan: Mapped["SubscriptionPlan"] = relationship("SubscriptionPlan", back_populates="patient_tiers")
 
+
+class WebsiteEnquiry(Base):
+    __tablename__ = "website_enquiries"
+    __table_args__ = (
+        CheckConstraint(
+            "inquiry_type IN ('demo', 'pricing', 'onboarding', 'enterprise', 'support', 'other')",
+            name="ck_website_enquiries_inquiry_type",
+        ),
+        CheckConstraint(
+            "clinic_type IS NULL OR clinic_type IN ('individual', 'group', 'hospital', 'other')",
+            name="ck_website_enquiries_clinic_type",
+        ),
+        CheckConstraint(
+            "status IN ('new', 'in_review', 'replied', 'converted', 'closed')",
+            name="ck_website_enquiries_status",
+        ),
+        CheckConstraint(
+            "ack_email_status IS NULL OR ack_email_status IN ('sent', 'failed', 'skipped')",
+            name="ck_website_enquiries_ack_email_status",
+        ),
+        Index("ix_website_enquiries_status_created", "status", "created_at"),
+        Index("ix_website_enquiries_inquiry_type_created", "inquiry_type", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    enquiry_number: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    full_name: Mapped[str] = mapped_column(String(140), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    phone: Mapped[str | None] = mapped_column(String(24), nullable=True, index=True)
+    clinic_name: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    clinic_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    inquiry_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="demo", server_default="demo", index=True
+    )
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subscription_plans.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    plan_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(String(40), nullable=False, default="website", server_default="website")
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="new", server_default="new", index=True
+    )
+    admin_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ack_email_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    ack_email_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_replied_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True
+    )
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    plan: Mapped["SubscriptionPlan | None"] = relationship("SubscriptionPlan")
+    last_replied_by: Mapped["AdminUser | None"] = relationship(
+        "AdminUser", foreign_keys=[last_replied_by_id]
+    )
+    replies: Mapped[list["WebsiteEnquiryReply"]] = relationship(
+        "WebsiteEnquiryReply",
+        back_populates="enquiry",
+        cascade="all, delete-orphan",
+        order_by="WebsiteEnquiryReply.created_at.desc()",
+    )
+
+
+class WebsiteEnquiryReply(Base):
+    __tablename__ = "website_enquiry_replies"
+    __table_args__ = (
+        CheckConstraint(
+            "delivery_status IN ('sent', 'failed')",
+            name="ck_website_enquiry_replies_delivery_status",
+        ),
+        Index("ix_website_enquiry_replies_enquiry_created", "enquiry_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    enquiry_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("website_enquiries.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    sender_admin_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    sender_name: Mapped[str] = mapped_column(String(140), nullable=False)
+    sender_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    to_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    delivery_status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+
+    enquiry: Mapped["WebsiteEnquiry"] = relationship("WebsiteEnquiry", back_populates="replies")
+    sender_admin: Mapped["AdminUser | None"] = relationship("AdminUser", foreign_keys=[sender_admin_id])
+
+

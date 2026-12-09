@@ -51,7 +51,7 @@ export function PortalSplitLayout({
       {/* Back to all portals — single accessible link positioned cleanly across mobile hero and desktop split */}
       <div className="absolute left-4 top-4 z-30 sm:left-6 sm:top-6 lg:left-8 lg:top-7">
         <Link
-          href="/"
+          href="/portals"
           data-testid="link-back-portals"
           className={cn(
             'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] font-semibold backdrop-blur-md transition-colors',

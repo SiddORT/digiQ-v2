@@ -150,7 +150,7 @@ export default function LoginPage() {
         <div className="mx-auto w-full max-w-[440px] shrink-0 lg:mx-0 rise">
           <div className="mb-3">
             <Link
-              href="/"
+              href="/portals"
               className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-[12px] font-semibold text-white/90 backdrop-blur-md transition-colors hover:bg-white/20"
               data-testid="link-back-portals"
             >

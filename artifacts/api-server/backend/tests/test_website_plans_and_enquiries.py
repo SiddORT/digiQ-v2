@@ -1,0 +1,307 @@
+"""
+End-to-end backend tests for Public Plans (/api/plans/public) and
+Website Enquiries (/api/public/enquiries & /api/enquiries).
+"""
+
+import secrets
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.cli.provision_superadmin import SUPERADMIN_EMAIL, provision_superadmin  # noqa: E402
+from app.database import SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import (  # noqa: E402
+    AdminAuditLog,
+    AdminUser,
+    CommunicationLog,
+    SubscriptionPlan,
+    WebsiteEnquiry,
+)
+from app.routers.enquiries import enquiry_rate_limiter  # noqa: E402
+from app.security import login_rate_limiter  # noqa: E402
+from app.services.messaging_service import DeliveryResult  # noqa: E402
+
+TEST_PASSWORD = f"DigiQ#Enq!{secrets.token_hex(6)}A9"
+TEST_TAG = "T92Test"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def setup_superadmin():
+    db = SessionLocal()
+    try:
+        existing = db.scalar(select(AdminUser).where(AdminUser.role_id == 1))
+        original_hash = existing.password_hash if existing else None
+    finally:
+        db.close()
+
+    provision_superadmin(password=TEST_PASSWORD, rotate_password=True)
+    login_rate_limiter.reset()
+    enquiry_rate_limiter.reset()
+
+    yield
+
+    _cleanup()
+    enquiry_rate_limiter.reset()
+    db = SessionLocal()
+    try:
+        admin = db.scalar(select(AdminUser).where(AdminUser.role_id == 1))
+        if admin:
+            if original_hash:
+                admin.password_hash = original_hash
+            admin.failed_login_count = 0
+            admin.locked_until = None
+            admin.status = "active"
+        db.commit()
+    finally:
+        db.close()
+    login_rate_limiter.reset()
+
+
+def _cleanup() -> None:
+    db = SessionLocal()
+    try:
+        db.execute(
+            delete(WebsiteEnquiry).where(WebsiteEnquiry.full_name.like(f"{TEST_TAG}%"))
+        )
+        db.execute(
+            delete(SubscriptionPlan).where(SubscriptionPlan.name.like(f"{TEST_TAG}%"))
+        )
+        db.execute(
+            delete(CommunicationLog).where(
+                CommunicationLog.recipient.like(f"%{TEST_TAG.lower()}%")
+            )
+        )
+        db.execute(
+            delete(AdminAuditLog).where(
+                AdminAuditLog.action.in_(
+                    [
+                        "WEBSITE_ENQUIRY_UPDATED",
+                        "WEBSITE_ENQUIRY_REPLIED",
+                        "SUBSCRIPTION_PLAN_CREATED",
+                    ]
+                ),
+                AdminAuditLog.description.like(f"%{TEST_TAG}%"),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+def _login_client() -> tuple[TestClient, str]:
+    client = TestClient(app)
+    res = client.post(
+        "/api/auth/login",
+        json={"email": SUPERADMIN_EMAIL, "password": TEST_PASSWORD},
+    )
+    assert res.status_code == 200, res.text
+    csrf = res.cookies.get("digiq_csrf_token") or client.cookies.get("digiq_csrf_token")
+    assert csrf
+    return client, csrf
+
+
+def test_public_plans_only_active_and_ordered():
+    admin_client, csrf = _login_client()
+
+    # Create one active and one inactive plan
+    active_res = admin_client.post(
+        "/api/plans",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": f"{TEST_TAG} Active Plan",
+            "planCode": f"T92-ACT-{secrets.token_hex(2).upper()}",
+            "description": "Publicly visible test plan",
+            "targetType": "group",
+            "billingCycle": "monthly",
+            "baseAmount": 2499,
+            "trialDays": 14,
+            "maxClinics": 5,
+            "maxDoctors": 15,
+            "features": ["queue_token_management", "online_qr_booking"],
+            "customHighlights": ["Priority onboarding"],
+            "isRecommended": False,
+            "displayOrder": 99,
+            "status": "active",
+            "patientTiers": [{"minPatients": 1, "maxPatients": None, "pricePerPatient": 2.0}],
+        },
+    )
+    assert active_res.status_code == 201, active_res.text
+    active_id = active_res.json()["plan"]["id"]
+
+    inactive_res = admin_client.post(
+        "/api/plans",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": f"{TEST_TAG} Hidden Plan",
+            "planCode": f"T92-HID-{secrets.token_hex(2).upper()}",
+            "description": "Should stay hidden",
+            "targetType": "individual",
+            "billingCycle": "monthly",
+            "baseAmount": 799,
+            "maxClinics": 1,
+            "features": ["queue_token_management"],
+            "customHighlights": [],
+            "isRecommended": False,
+            "displayOrder": 100,
+            "status": "inactive",
+            "patientTiers": [{"minPatients": 1, "maxPatients": None, "pricePerPatient": 1.0}],
+        },
+    )
+    assert inactive_res.status_code == 201, inactive_res.text
+    inactive_id = inactive_res.json()["plan"]["id"]
+
+    # Public client (no auth) fetches plans
+    pub = TestClient(app)
+    res = pub.get("/api/plans/public")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    ids = [p["id"] for p in body["items"]]
+    assert active_id in ids
+    assert inactive_id not in ids
+    assert all(p["status"] == "active" for p in body["items"])
+    assert len(body["featureCatalog"]) == 9
+
+    # Target type filter includes 'group' and 'both'
+    group_res = pub.get("/api/plans/public?targetType=group")
+    assert group_res.status_code == 200
+    assert active_id in [p["id"] for p in group_res.json()["items"]]
+
+
+def test_public_enquiry_submission_and_admin_workflow():
+    pub = TestClient(app)
+
+    # Validation error for bad email
+    bad_res = pub.post(
+        "/api/public/enquiries",
+        json={
+            "fullName": f"{TEST_TAG} Bad",
+            "email": "not-an-email",
+            "inquiryType": "demo",
+            "message": "Interested in a live demo for our clinic.",
+        },
+    )
+    assert bad_res.status_code == 400
+
+    # Find an active plan to attach
+    plans_res = pub.get("/api/plans/public")
+    assert plans_res.status_code == 200
+    first_plan = plans_res.json()["items"][0]
+
+    test_email = f"{TEST_TAG.lower()}.{secrets.token_hex(3)}@example.com"
+
+    with patch(
+        "app.routers.enquiries.send_raw_email",
+        return_value=DeliveryResult(attempted=True, sent=True),
+    ) as mock_ack:
+        create_res = pub.post(
+            "/api/public/enquiries",
+            json={
+                "fullName": f"{TEST_TAG} Dr. Meera Patel",
+                "email": test_email,
+                "phone": "+919876543210",
+                "clinicName": f"{TEST_TAG} Sunrise Clinic",
+                "clinicType": "group",
+                "city": "Pune",
+                "inquiryType": "pricing",
+                "planId": first_plan["id"],
+                "message": "We run 3 OPD branches and want to evaluate DigiQ pricing.",
+            },
+        )
+        assert create_res.status_code == 201, create_res.text
+        created = create_res.json()
+        assert created["acknowledgementEmailSent"] is True
+        assert created["enquiry"]["planName"] == first_plan["name"]
+        assert created["enquiry"]["enquiryNumber"].startswith("ENQ-")
+        assert mock_ack.call_count == 1
+
+    enquiry_id = created["enquiry"]["id"]
+
+    # Unauthenticated admin access rejected
+    assert pub.get("/api/enquiries").status_code == 401
+
+    # Admin lists, filters, and inspects enquiry
+    admin_client, csrf = _login_client()
+    list_res = admin_client.get(f"/api/enquiries?status=new&search={TEST_TAG}")
+    assert list_res.status_code == 200, list_res.text
+    list_body = list_res.json()
+    assert list_body["total"] >= 1
+    assert any(item["id"] == enquiry_id for item in list_body["items"])
+    assert list_body["summary"]["new"] >= 1
+
+    detail_res = admin_client.get(f"/api/enquiries/{enquiry_id}")
+    assert detail_res.status_code == 200, detail_res.text
+    assert detail_res.json()["enquiry"]["ackEmailStatus"] == "sent"
+
+    # Admin updates status and internal notes
+    patch_res = admin_client.patch(
+        f"/api/enquiries/{enquiry_id}",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "status": "in_review",
+            "adminNotes": f"{TEST_TAG} Scheduled intro call for Friday.",
+        },
+    )
+    assert patch_res.status_code == 200, patch_res.text
+    assert patch_res.json()["enquiry"]["status"] == "in_review"
+    assert "Friday" in (patch_res.json()["enquiry"]["adminNotes"] or "")
+
+    # Admin sends reply when SMTP fails -> logged as failed, status remains in_review
+    with patch(
+        "app.routers.enquiries.send_raw_email",
+        return_value=DeliveryResult(attempted=False, sent=False, reason="SMTP channel is disabled."),
+    ):
+        fail_reply = admin_client.post(
+            f"/api/enquiries/{enquiry_id}/reply",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "subject": "Re: DigiQ Pricing for Sunrise Clinic",
+                "body": "Thanks for reaching out. Let us schedule a walkthrough.",
+            },
+        )
+        assert fail_reply.status_code == 200, fail_reply.text
+        fail_body = fail_reply.json()
+        assert fail_body["delivered"] is False
+        assert fail_body["reply"]["deliveryStatus"] == "failed"
+        assert fail_body["enquiry"]["status"] == "in_review"
+
+    # Admin sends reply when SMTP succeeds -> status updates to replied
+    with patch(
+        "app.routers.enquiries.send_raw_email",
+        return_value=DeliveryResult(attempted=True, sent=True),
+    ):
+        ok_reply = admin_client.post(
+            f"/api/enquiries/{enquiry_id}/reply",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "subject": "Re: DigiQ Pricing for Sunrise Clinic",
+                "body": "Hi Dr. Patel, sharing our multi-branch plan details and demo link.",
+            },
+        )
+        assert ok_reply.status_code == 200, ok_reply.text
+        ok_body = ok_reply.json()
+        assert ok_body["delivered"] is True
+        assert ok_body["reply"]["deliveryStatus"] == "sent"
+        assert ok_body["enquiry"]["status"] == "replied"
+        assert len(ok_body["enquiry"]["replies"]) == 2
+
+    # Verify communication logs captured ack + both reply attempts
+    db = SessionLocal()
+    try:
+        logs = db.scalars(
+            select(CommunicationLog).where(CommunicationLog.recipient == test_email)
+        ).all()
+        assert len(logs) == 3
+        keys = {l.template_key for l in logs}
+        assert "website_enquiry_ack" in keys
+        assert "website_enquiry_reply" in keys
+    finally:
+        db.close()

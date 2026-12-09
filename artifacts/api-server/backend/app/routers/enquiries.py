@@ -1,0 +1,663 @@
+import html
+import re
+import secrets
+import time
+import uuid
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from threading import Lock
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.database import get_db
+from app.dependencies import AuthContext, require_superadmin
+from app.models import (
+    SubscriptionPlan,
+    WebsiteEnquiry,
+    WebsiteEnquiryReply,
+    utcnow,
+)
+from app.services.audit_service import record_audit_log
+from app.services.communication_log_service import record_communication_log
+from app.services.messaging_service import send_raw_email
+
+public_router = APIRouter(prefix="/public/enquiries", tags=["public-enquiries"])
+router = APIRouter(prefix="/enquiries", tags=["enquiries"])
+
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class _EnquiryRateLimiter:
+    """In-memory sliding-window IP rate limiter for public enquiry submissions."""
+
+    def __init__(self, max_requests: int = 10, window_seconds: int = 900) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = Lock()
+
+    def check_and_record(self, key: str) -> bool:
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            q = self._hits[key]
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= self.max_requests:
+                return False
+            q.append(now)
+            return True
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+enquiry_rate_limiter = _EnquiryRateLimiter(max_requests=10, window_seconds=900)
+
+INQUIRY_TYPE_LABELS: dict[str, str] = {
+    "demo": "Product Demo",
+    "pricing": "Pricing & Plans",
+    "onboarding": "Clinic Onboarding",
+    "enterprise": "Multi-Branch / Enterprise",
+    "support": "General Support",
+    "other": "Other Enquiry",
+}
+
+STATUS_LABELS: dict[str, str] = {
+    "new": "New",
+    "in_review": "In Review",
+    "replied": "Replied",
+    "converted": "Converted",
+    "closed": "Closed",
+}
+
+
+class PublicEnquiryInput(BaseModel):
+    fullName: str = Field(..., min_length=2, max_length=140)
+    email: str = Field(..., min_length=5, max_length=255)
+    phone: str | None = Field(default=None, max_length=24)
+    clinicName: str | None = Field(default=None, max_length=180)
+    clinicType: Literal["individual", "group", "hospital", "other"] | None = None
+    city: str | None = Field(default=None, max_length=120)
+    inquiryType: Literal["demo", "pricing", "onboarding", "enterprise", "support", "other"] = "demo"
+    planId: str | None = Field(default=None, max_length=64)
+    message: str = Field(..., min_length=5, max_length=3000)
+
+
+class AdminEnquiryUpdateInput(BaseModel):
+    status: Literal["new", "in_review", "replied", "converted", "closed"] | None = None
+    adminNotes: str | None = Field(default=None, max_length=4000)
+
+
+class AdminEnquiryReplyInput(BaseModel):
+    subject: str = Field(..., min_length=2, max_length=200)
+    body: str = Field(..., min_length=2, max_length=5000)
+
+
+def _iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
+
+
+def _clean_optional(val: str | None) -> str | None:
+    if val is None:
+        return None
+    trimmed = val.strip()
+    return trimmed or None
+
+
+def _parse_uuid(raw: str, code: str = "INVALID_ID", label: str = "ID") -> uuid.UUID:
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": f"Invalid {label} format.", "code": code},
+        )
+
+
+def _generate_enquiry_number(db: Session) -> str:
+    date_part = utcnow().strftime("%Y%m%d")
+    for _ in range(10):
+        suffix = secrets.token_hex(2).upper()
+        candidate = f"ENQ-{date_part}-{suffix}"
+        exists = db.scalar(
+            select(WebsiteEnquiry.id).where(WebsiteEnquiry.enquiry_number == candidate)
+        )
+        if exists is None:
+            return candidate
+    return f"ENQ-{date_part}-{secrets.token_hex(4).upper()}"
+
+
+def _client_ip(request: Request) -> str | None:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()[:64]
+    if request.client and request.client.host:
+        return request.client.host[:64]
+    return None
+
+
+def _build_branded_email_html(
+    *,
+    heading: str,
+    greeting: str,
+    body_paragraphs_html: str,
+    enquiry_number: str,
+    footer_note: str,
+) -> str:
+    safe_heading = html.escape(heading)
+    safe_greeting = html.escape(greeting)
+    safe_ref = html.escape(enquiry_number)
+    safe_footer = html.escape(footer_note)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background-color:#F2F6FC;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F2F6FC;padding:28px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #DCE6F7;box-shadow:0 12px 32px rgba(16,35,93,0.08);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 48%,#087DE5 85%,#12BFD0 100%);padding:26px 32px;color:#FFFFFF;">
+              <div style="font-size:12px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;opacity:0.85;">DigiQ Healthcare Platform</div>
+              <h1 style="margin:8px 0 0;font-size:21px;font-weight:800;line-height:1.3;color:#FFFFFF;">{safe_heading}</h1>
+              <div style="margin-top:8px;display:inline-block;background:rgba(255,255,255,0.16);border:1px solid rgba(255,255,255,0.28);border-radius:999px;padding:3px 12px;font-size:11px;font-weight:700;letter-spacing:0.06em;">Ref: {safe_ref}</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 32px;font-size:14px;line-height:1.65;color:#1F2D4A;">
+              <p style="margin:0 0 14px;font-weight:600;color:#172B4D;">{safe_greeting}</p>
+              {body_paragraphs_html}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px;background-color:#F7FAFF;border-top:1px solid #E5EEF9;font-size:12px;color:#64748B;line-height:1.5;">
+              <div>{safe_footer}</div>
+              <div style="margin-top:6px;font-weight:600;color:#172C83;">DigiQ Doctors &middot; Know. Plan. Arrive. Consult.</div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+
+def _plain_to_html_paragraphs(text: str) -> str:
+    escaped = html.escape(text.strip())
+    paragraphs = [p.strip() for p in escaped.split("\n\n") if p.strip()]
+    if not paragraphs:
+        return ""
+    return "".join(
+        f'<p style="margin:0 0 14px;">{p.replace(chr(10), "<br />")}</p>'
+        for p in paragraphs
+    )
+
+
+def _serialize_reply(reply: WebsiteEnquiryReply) -> dict:
+    return {
+        "id": str(reply.id),
+        "enquiryId": str(reply.enquiry_id),
+        "senderAdminId": str(reply.sender_admin_id) if reply.sender_admin_id else None,
+        "senderName": reply.sender_name,
+        "senderEmail": reply.sender_email,
+        "toEmail": reply.to_email,
+        "subject": reply.subject,
+        "body": reply.body,
+        "deliveryStatus": reply.delivery_status,
+        "errorMessage": reply.error_message,
+        "createdAt": _iso(reply.created_at),
+    }
+
+
+def _serialize_enquiry(enquiry: WebsiteEnquiry, *, include_replies: bool = False) -> dict:
+    data = {
+        "id": str(enquiry.id),
+        "enquiryNumber": enquiry.enquiry_number,
+        "fullName": enquiry.full_name,
+        "email": enquiry.email,
+        "phone": enquiry.phone,
+        "clinicName": enquiry.clinic_name,
+        "clinicType": enquiry.clinic_type,
+        "city": enquiry.city,
+        "inquiryType": enquiry.inquiry_type,
+        "inquiryTypeLabel": INQUIRY_TYPE_LABELS.get(enquiry.inquiry_type, enquiry.inquiry_type),
+        "planId": str(enquiry.plan_id) if enquiry.plan_id else None,
+        "planName": enquiry.plan_name,
+        "message": enquiry.message,
+        "source": enquiry.source,
+        "status": enquiry.status,
+        "statusLabel": STATUS_LABELS.get(enquiry.status, enquiry.status),
+        "adminNotes": enquiry.admin_notes,
+        "ackEmailStatus": enquiry.ack_email_status,
+        "ackEmailError": enquiry.ack_email_error,
+        "lastRepliedAt": _iso(enquiry.last_replied_at),
+        "lastRepliedByName": enquiry.last_replied_by.name if enquiry.last_replied_by else None,
+        "replyCount": len(enquiry.replies) if enquiry.replies is not None else 0,
+        "createdAt": _iso(enquiry.created_at),
+        "updatedAt": _iso(enquiry.updated_at),
+    }
+    if include_replies:
+        ordered = sorted(
+            enquiry.replies or [],
+            key=lambda r: r.created_at or utcnow(),
+            reverse=True,
+        )
+        data["replies"] = [_serialize_reply(r) for r in ordered]
+    return data
+
+
+def _get_enquiry_or_404(db: Session, enquiry_id: str) -> WebsiteEnquiry:
+    parsed = _parse_uuid(enquiry_id, code="INVALID_ENQUIRY_ID", label="enquiry ID")
+    enquiry = db.scalar(
+        select(WebsiteEnquiry)
+        .options(
+            selectinload(WebsiteEnquiry.replies),
+            selectinload(WebsiteEnquiry.last_replied_by),
+        )
+        .where(WebsiteEnquiry.id == parsed)
+    )
+    if enquiry is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Enquiry not found.", "code": "ENQUIRY_NOT_FOUND"},
+        )
+    return enquiry
+
+
+@public_router.post("", status_code=201)
+def submit_public_enquiry(
+    payload: PublicEnquiryInput,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict:
+    client_ip = _client_ip(request) or "unknown"
+    if not enquiry_rate_limiter.check_and_record(client_ip):
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "Too many enquiries submitted recently. Please wait a few minutes and try again.",
+                "code": "RATE_LIMITED",
+            },
+        )
+
+    full_name = payload.fullName.strip()
+    if len(full_name) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Please enter your full name.", "code": "VALIDATION_ERROR"},
+        )
+
+    email = payload.email.strip().lower()
+    if not EMAIL_REGEX.match(email):
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Please enter a valid email address.", "code": "INVALID_EMAIL"},
+        )
+
+    message = payload.message.strip()
+    if len(message) < 5:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Please provide a brief message (at least 5 characters).", "code": "VALIDATION_ERROR"},
+        )
+
+    plan_uuid: uuid.UUID | None = None
+    plan_name: str | None = None
+    if payload.planId and payload.planId.strip():
+        plan_uuid = _parse_uuid(payload.planId.strip(), code="INVALID_PLAN_ID", label="plan ID")
+        plan = db.scalar(
+            select(SubscriptionPlan).where(
+                SubscriptionPlan.id == plan_uuid,
+                SubscriptionPlan.status == "active",
+            )
+        )
+        if plan is not None:
+            plan_name = plan.name
+        else:
+            plan_uuid = None
+
+    enquiry_number = _generate_enquiry_number(db)
+    enquiry = WebsiteEnquiry(
+        enquiry_number=enquiry_number,
+        full_name=full_name,
+        email=email,
+        phone=_clean_optional(payload.phone),
+        clinic_name=_clean_optional(payload.clinicName),
+        clinic_type=payload.clinicType,
+        city=_clean_optional(payload.city),
+        inquiry_type=payload.inquiryType,
+        plan_id=plan_uuid,
+        plan_name=plan_name,
+        message=message,
+        source="website",
+        status="new",
+        ip_address=_client_ip(request),
+    )
+    db.add(enquiry)
+    db.flush()
+
+    # Non-blocking acknowledgement email via configured SMTP
+    inquiry_label = INQUIRY_TYPE_LABELS.get(enquiry.inquiry_type, enquiry.inquiry_type)
+    ack_subject = f"We received your DigiQ enquiry ({enquiry.enquiry_number})"
+    plan_line = (
+        f'<p style="margin:0 0 12px;"><strong>Selected Plan:</strong> {html.escape(plan_name)}</p>'
+        if plan_name
+        else ""
+    )
+    clinic_line = (
+        f'<p style="margin:0 0 12px;"><strong>Clinic / Practice:</strong> {html.escape(enquiry.clinic_name)}</p>'
+        if enquiry.clinic_name
+        else ""
+    )
+    ack_body_html = (
+        f'<p style="margin:0 0 14px;">Thank you for reaching out to <strong>DigiQ</strong>. '
+        f"Our onboarding and clinic success team has received your <strong>{html.escape(inquiry_label)}</strong> request and will respond shortly.</p>"
+        f'<div style="background:#F7FAFF;border:1px solid #DCE6F7;border-radius:12px;padding:14px 16px;margin:16px 0;">'
+        f'<p style="margin:0 0 8px;"><strong>Reference ID:</strong> {html.escape(enquiry.enquiry_number)}</p>'
+        f"{clinic_line}{plan_line}"
+        f'<p style="margin:0;"><strong>Your Message:</strong><br />{html.escape(enquiry.message).replace(chr(10), "<br />")}</p>'
+        f"</div>"
+        f'<p style="margin:0;">If you need to add more details, simply reply to this email once our team reaches out.</p>'
+    )
+    full_ack_html = _build_branded_email_html(
+        heading="Thank You for Contacting DigiQ",
+        greeting=f"Hello {enquiry.full_name},",
+        body_paragraphs_html=ack_body_html,
+        enquiry_number=enquiry.enquiry_number,
+        footer_note="This is an automated acknowledgement of your website enquiry.",
+    )
+
+    delivery = send_raw_email(
+        db,
+        to_email=enquiry.email,
+        subject=ack_subject,
+        html_body=full_ack_html,
+        require_enabled=True,
+    )
+    if delivery.sent:
+        enquiry.ack_email_status = "sent"
+        enquiry.ack_email_error = None
+        record_communication_log(
+            db,
+            channel="email",
+            recipient=enquiry.email,
+            owner_name=enquiry.clinic_name or enquiry.full_name,
+            owner_type="clinic" if enquiry.clinic_name else "admin",
+            status="sent",
+            template_key="website_enquiry_ack",
+            subject=ack_subject,
+            message_preview=f"Acknowledgement sent for {enquiry.enquiry_number} ({inquiry_label}).",
+            provider="smtp",
+        )
+    elif delivery.attempted:
+        enquiry.ack_email_status = "failed"
+        enquiry.ack_email_error = delivery.reason
+        record_communication_log(
+            db,
+            channel="email",
+            recipient=enquiry.email,
+            owner_name=enquiry.clinic_name or enquiry.full_name,
+            owner_type="clinic" if enquiry.clinic_name else "admin",
+            status="failed",
+            template_key="website_enquiry_ack",
+            subject=ack_subject,
+            message_preview=f"Acknowledgement failed for {enquiry.enquiry_number}.",
+            provider="smtp",
+            error_message=delivery.reason,
+        )
+    else:
+        enquiry.ack_email_status = "skipped"
+        enquiry.ack_email_error = delivery.reason
+
+    db.commit()
+    db.refresh(enquiry)
+
+    return {
+        "enquiry": {
+            "id": str(enquiry.id),
+            "enquiryNumber": enquiry.enquiry_number,
+            "fullName": enquiry.full_name,
+            "email": enquiry.email,
+            "inquiryType": enquiry.inquiry_type,
+            "planName": enquiry.plan_name,
+            "createdAt": _iso(enquiry.created_at),
+        },
+        "acknowledgementEmailSent": bool(delivery.sent),
+        "message": "Thank you! Your enquiry has been received. Our team will get back to you soon.",
+    }
+
+
+@router.get("")
+def list_enquiries(
+    status: Literal["all", "new", "in_review", "replied", "converted", "closed"] = Query(default="all"),
+    inquiryType: Literal["all", "demo", "pricing", "onboarding", "enterprise", "support", "other"] = Query(
+        default="all"
+    ),
+    search: str | None = Query(default=None, max_length=120),
+    page: int = Query(default=1, ge=1, le=500),
+    pageSize: int = Query(default=20, ge=5, le=100),
+    _ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> dict:
+    stmt = select(WebsiteEnquiry).options(
+        selectinload(WebsiteEnquiry.replies),
+        selectinload(WebsiteEnquiry.last_replied_by),
+    )
+    count_stmt = select(func.count(WebsiteEnquiry.id))
+
+    if status != "all":
+        stmt = stmt.where(WebsiteEnquiry.status == status)
+        count_stmt = count_stmt.where(WebsiteEnquiry.status == status)
+    if inquiryType != "all":
+        stmt = stmt.where(WebsiteEnquiry.inquiry_type == inquiryType)
+        count_stmt = count_stmt.where(WebsiteEnquiry.inquiry_type == inquiryType)
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        search_cond = or_(
+            WebsiteEnquiry.enquiry_number.ilike(like),
+            WebsiteEnquiry.full_name.ilike(like),
+            WebsiteEnquiry.email.ilike(like),
+            WebsiteEnquiry.phone.ilike(like),
+            WebsiteEnquiry.clinic_name.ilike(like),
+            WebsiteEnquiry.city.ilike(like),
+            WebsiteEnquiry.plan_name.ilike(like),
+            WebsiteEnquiry.message.ilike(like),
+        )
+        stmt = stmt.where(search_cond)
+        count_stmt = count_stmt.where(search_cond)
+
+    total = int(db.scalar(count_stmt) or 0)
+    total_pages = max(1, (total + pageSize - 1) // pageSize)
+    offset = (page - 1) * pageSize
+
+    items = (
+        db.scalars(
+            stmt.order_by(WebsiteEnquiry.created_at.desc()).offset(offset).limit(pageSize)
+        )
+        .unique()
+        .all()
+    )
+
+    # Summary counts across all enquiries
+    status_rows = db.execute(
+        select(WebsiteEnquiry.status, func.count(WebsiteEnquiry.id)).group_by(WebsiteEnquiry.status)
+    ).all()
+    counts = {row[0]: int(row[1]) for row in status_rows}
+    total_all = sum(counts.values())
+
+    return {
+        "items": [_serialize_enquiry(item, include_replies=False) for item in items],
+        "total": total,
+        "page": page,
+        "pageSize": pageSize,
+        "totalPages": total_pages,
+        "summary": {
+            "total": total_all,
+            "new": counts.get("new", 0),
+            "inReview": counts.get("in_review", 0),
+            "replied": counts.get("replied", 0),
+            "converted": counts.get("converted", 0),
+            "closed": counts.get("closed", 0),
+        },
+    }
+
+
+@router.get("/{enquiry_id}")
+def get_enquiry_detail(
+    enquiry_id: str,
+    _ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> dict:
+    enquiry = _get_enquiry_or_404(db, enquiry_id)
+    return {"enquiry": _serialize_enquiry(enquiry, include_replies=True)}
+
+
+@router.patch("/{enquiry_id}")
+def update_enquiry(
+    enquiry_id: str,
+    payload: AdminEnquiryUpdateInput,
+    ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> dict:
+    enquiry = _get_enquiry_or_404(db, enquiry_id)
+    changes: list[str] = []
+
+    if payload.status is not None and payload.status != enquiry.status:
+        old_status = enquiry.status
+        enquiry.status = payload.status
+        changes.append(f"status '{old_status}' -> '{payload.status}'")
+
+    if payload.adminNotes is not None:
+        cleaned_notes = _clean_optional(payload.adminNotes)
+        if cleaned_notes != enquiry.admin_notes:
+            enquiry.admin_notes = cleaned_notes
+            changes.append("updated internal notes")
+
+    if changes:
+        enquiry.updated_at = utcnow()
+        record_audit_log(
+            db,
+            action="WEBSITE_ENQUIRY_UPDATED",
+            status="success",
+            admin_user_id=ctx.user.id,
+            description=f"Updated enquiry {enquiry.enquiry_number} ({', '.join(changes)}).",
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+        )
+        db.commit()
+        db.refresh(enquiry)
+
+    return {
+        "enquiry": _serialize_enquiry(enquiry, include_replies=True),
+        "message": "Enquiry updated successfully.",
+    }
+
+
+@router.post("/{enquiry_id}/reply")
+def reply_to_enquiry(
+    enquiry_id: str,
+    payload: AdminEnquiryReplyInput,
+    ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> dict:
+    enquiry = _get_enquiry_or_404(db, enquiry_id)
+
+    subject = payload.subject.strip()
+    body = payload.body.strip()
+    if len(subject) < 2 or len(body) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Subject and reply message are required.", "code": "VALIDATION_ERROR"},
+        )
+
+    body_html = _plain_to_html_paragraphs(body)
+    full_html = _build_branded_email_html(
+        heading=subject,
+        greeting=f"Hello {enquiry.full_name},",
+        body_paragraphs_html=body_html,
+        enquiry_number=enquiry.enquiry_number,
+        footer_note=f"Sent by {ctx.user.name} from the DigiQ Team in response to your enquiry.",
+    )
+
+    delivery = send_raw_email(
+        db,
+        to_email=enquiry.email,
+        subject=subject,
+        html_body=full_html,
+        require_enabled=True,
+    )
+
+    reply = WebsiteEnquiryReply(
+        enquiry_id=enquiry.id,
+        sender_admin_id=ctx.user.id,
+        sender_name=ctx.user.name,
+        sender_email=ctx.user.email,
+        to_email=enquiry.email,
+        subject=subject,
+        body=body,
+        delivery_status="sent" if delivery.sent else "failed",
+        error_message=None if delivery.sent else delivery.reason,
+    )
+    db.add(reply)
+
+    record_communication_log(
+        db,
+        channel="email",
+        recipient=enquiry.email,
+        owner_name=enquiry.clinic_name or enquiry.full_name,
+        owner_type="clinic" if enquiry.clinic_name else "admin",
+        status="sent" if delivery.sent else "failed",
+        template_key="website_enquiry_reply",
+        subject=subject,
+        message_preview=body[:500],
+        provider="smtp",
+        error_message=None if delivery.sent else delivery.reason,
+    )
+
+    if delivery.sent:
+        enquiry.status = "replied"
+        enquiry.last_replied_at = utcnow()
+        enquiry.last_replied_by_id = ctx.user.id
+        enquiry.updated_at = utcnow()
+
+    record_audit_log(
+        db,
+        action="WEBSITE_ENQUIRY_REPLIED",
+        status="success" if delivery.sent else "failure",
+        admin_user_id=ctx.user.id,
+        description=(
+            f"Sent email reply to {enquiry.email} for enquiry {enquiry.enquiry_number} (subject: '{subject}')."
+            if delivery.sent
+            else f"Failed to send email reply to {enquiry.email} for enquiry {enquiry.enquiry_number}: {delivery.reason}"
+        ),
+        ip_address=ctx.metadata.ip_address,
+        user_agent=ctx.metadata.user_agent,
+    )
+
+    db.commit()
+    db.refresh(reply)
+    db.expire_all()
+    enquiry = _get_enquiry_or_404(db, enquiry_id)
+
+    return {
+        "enquiry": _serialize_enquiry(enquiry, include_replies=True),
+        "reply": _serialize_reply(reply),
+        "delivered": bool(delivery.sent),
+        "error": None if delivery.sent else (delivery.reason or "Failed to send email."),
+        "message": (
+            f"Reply sent to {enquiry.email} and status updated to Replied."
+            if delivery.sent
+            else f"Email could not be delivered: {delivery.reason or 'SMTP error'}. Reply logged as failed."
+        ),
+    }

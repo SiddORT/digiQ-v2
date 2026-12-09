@@ -6,6 +6,8 @@ import {
   UserRound,
   ShieldCheck,
   ArrowRight,
+  ArrowLeft,
+  Globe,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 
@@ -84,6 +86,17 @@ export default function PortalHomePage() {
       <div aria-hidden="true" className="grid-lines pointer-events-none fixed inset-0 opacity-55" />
 
       <div className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-5xl flex-col items-center justify-center px-4 py-10 sm:px-6 md:px-10">
+        <div className="mb-4 flex w-full items-center justify-between">
+          <Link
+            href="/"
+            data-testid="link-back-website"
+            className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/12 px-4 py-1.5 text-[12.5px] font-semibold text-white backdrop-blur-md transition-all hover:bg-white/22"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <Globe className="h-3.5 w-3.5 text-[#5CE1EE]" />
+            Back to DigiQ Website
+          </Link>
+        </div>
         <div className="rise w-full rounded-3xl border border-white/35 bg-white/[0.95] p-6 shadow-[0_28px_70px_-18px_rgba(7,18,56,0.55)] backdrop-blur-md sm:p-10">
           {/* Header with official DigiQ Logo */}
           <div className="flex flex-col items-center text-center">

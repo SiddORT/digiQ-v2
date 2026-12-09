@@ -480,7 +480,7 @@ export function RegisterClinicPage() {
       <div className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-xl flex-col items-center justify-center px-4 py-8 sm:px-6">
         <div className="mb-4 w-full">
           <Link
-            href="/"
+            href="/portals"
             className="portal-glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-[#172C83] transition-colors hover:bg-white"
             data-testid="link-back-portals"
           >

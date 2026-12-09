@@ -21,6 +21,7 @@ from app.routers import (
     doctor_auth,
     doctor_portal,
     doctors,
+    enquiries,
     health,
     notifications,
     patient_booking,
@@ -73,6 +74,8 @@ async def security_headers_middleware(request: Request, call_next):
         or request.url.path.startswith("/api/doctor-auth")
         or request.url.path.startswith("/api/doctor-portal")
         or request.url.path.startswith("/api/plans")
+        or request.url.path.startswith("/api/enquiries")
+        or request.url.path.startswith("/api/public/enquiries")
         or request.url.path.startswith("/api/admin/support")
         or request.url.path.startswith("/api/patient/support")
         or request.url.path.startswith("/api/patient/notifications")
@@ -134,6 +137,8 @@ app.include_router(doctors.router, prefix=API_PREFIX)
 app.include_router(doctor_auth.router, prefix=API_PREFIX)
 app.include_router(doctor_portal.router, prefix=API_PREFIX)
 app.include_router(plans.router, prefix=API_PREFIX)
+app.include_router(enquiries.public_router, prefix=API_PREFIX)
+app.include_router(enquiries.router, prefix=API_PREFIX)
 app.include_router(patient_booking.router, prefix=API_PREFIX)
 app.include_router(support_tickets.router, prefix=API_PREFIX)
 app.include_router(reports.router, prefix=API_PREFIX)

@@ -51,8 +51,12 @@ import { AdminResetPasswordPage, AdminSetPasswordPage } from '@/pages/admin-pass
 import RoleEditorPage from '@/pages/role-editor';
 import PlanEditorPage from '@/pages/plan-editor';
 
+import WebsiteHomePage from '@/pages/website-home';
+import EnquiriesPage from '@/pages/enquiries';
+
 const PUBLIC_PATHS = new Set([
   '/',
+  '/portals',
   '/admin',
   '/admin/set-password',
   '/admin/reset-password',
@@ -107,7 +111,8 @@ function Router() {
   return (
     <RoutedErrorBoundary>
       <Switch>
-        <Route path="/" component={PortalHomePage} />
+        <Route path="/" component={WebsiteHomePage} />
+        <Route path="/portals" component={PortalHomePage} />
         <Route path="/admin" component={LoginPage} />
         <Route path="/admin/set-password" component={AdminSetPasswordPage} />
         <Route path="/admin/reset-password" component={AdminResetPasswordPage} />
@@ -138,6 +143,7 @@ function Router() {
               <Route path="/plans/new" component={PlanEditorPage} />
               <Route path="/plans/:planId/edit" component={PlanEditorPage} />
               <Route path="/plans" component={PlansPage} />
+              <Route path="/enquiries" component={EnquiriesPage} />
               <Route path="/doctors" component={DoctorsPage} />
               <Route path="/specializations" component={SpecializationsPage} />
               <Route path="/sessions" component={SessionsPage} />

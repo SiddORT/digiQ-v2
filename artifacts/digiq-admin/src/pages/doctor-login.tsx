@@ -312,7 +312,7 @@ export default function DoctorLoginPage() {
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#718096]">
           <span>Invited by a clinic? Open your setup link first.</span>
-          <Link href="/" className="font-semibold text-[#315CEB] hover:underline">
+          <Link href="/portals" className="font-semibold text-[#315CEB] hover:underline">
             All Portals
           </Link>
         </div>
