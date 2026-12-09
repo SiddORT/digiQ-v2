@@ -1643,6 +1643,7 @@ DEFAULT_TEMPLATES = [
         "body": DEFAULT_APPOINTMENT_REMINDER_SMS_BODY,
         "dlt_template_id": "",
         "variables": [
+            "patient_name",
             "token_code",
             "doctor_name",
             "clinic_name",
