@@ -69,7 +69,6 @@ export const NAV_GROUPS: Array<{ id: string; label: string; items: NavItemDef[] 
       { href: '/email-templates', label: 'Email Templates', icon: Mail, moduleKey: 'email_templates' },
       { href: '/sms-templates', label: 'SMS Templates', icon: MessageSquareText, moduleKey: 'sms_templates' },
       { href: '/communication-settings', label: 'Communication Settings', icon: Radio, moduleKey: 'communication_settings' },
-      { href: '/communication-logs', label: 'Communication Logs', icon: FileClock, moduleKey: 'communication_logs' },
     ],
   },
   {
