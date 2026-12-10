@@ -40,8 +40,9 @@ import {
   formatTime12h,
 } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
+import patientLoginBg from '@/assets/patient-login-bg.jpg';
 
-const DOCTOR_BOOKING_HERO_BG = `${import.meta.env.BASE_URL}patient-login-bg.jpg`;
+const DOCTOR_BOOKING_HERO_BG = patientLoginBg;
 
 export default function PublicDoctorPage() {
   const params = useParams<{ slug: string; doctorId: string }>();

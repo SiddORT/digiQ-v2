@@ -54,11 +54,13 @@ import {
 } from '@/pages/clinic-reset-password';
 import { patientApi, type PatientAccount, type PublicClinicListItem } from '@/lib/patient-api';
 import { GdprDpdpConsentCheckbox } from '@/components/gdpr-dpdp-consent-checkbox';
+import clinicLoginBg from '@/assets/clinic-login-bg.jpg';
+import guestBookingBg from '@/assets/guest-booking-bg.jpg';
 import patientLoginBg from '@/assets/patient-login-bg.jpg';
 
-const CLINIC_BG_SRC = `${import.meta.env.BASE_URL}clinic-login-bg.jpg`;
+const CLINIC_BG_SRC = clinicLoginBg;
 const PATIENT_BG_SRC = patientLoginBg;
-const GUEST_BOOKING_BG_SRC = `${import.meta.env.BASE_URL}guest-booking-bg.jpg`;
+const GUEST_BOOKING_BG_SRC = guestBookingBg;
 
 export function PatientLoginPage() {
   const [, setLocation] = useLocation();
