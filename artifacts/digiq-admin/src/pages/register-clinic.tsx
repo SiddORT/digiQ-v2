@@ -145,6 +145,7 @@ export function RegisterClinicPage() {
   const [otpFeedbackNonce, setOtpFeedbackNonce] = useState(0);
   const [otpFocused, setOtpFocused] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpWaitKind, setOtpWaitKind] = useState<'cooldown' | 'rate_limit' | null>(null);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [step1Error, setStep1Error] = useState<string | null>(null);
@@ -184,14 +185,30 @@ export function RegisterClinicPage() {
 
   const lastLookedUpPincodeRef = useRef<string>('');
 
+  const isCooldownActive = resendCooldown > 0;
+  const isOtpWaitActive = otpWaitKind !== null && resendCooldown > 0;
+  const otpWaitMessage = isOtpWaitActive
+    ? otpWaitKind === 'rate_limit'
+      ? `Too many OTP requests. Please try again in ${resendCooldown} ${resendCooldown === 1 ? 'second' : 'seconds'}.`
+      : `Please wait ${resendCooldown} ${resendCooldown === 1 ? 'second' : 'seconds'} before requesting another OTP.`
+    : null;
+  const step1AlertMessage = step1Error ?? otpWaitMessage;
+  const otpDelivered = Boolean(otpInfo?.channels?.sms?.sent || otpInfo?.channels?.email?.sent);
+  const otpStatusHeading = otpDelivered
+    ? '6-digit verification OTP sent'
+    : '6-digit verification OTP generated';
+
   // Resend cooldown countdown
   useEffect(() => {
-    if (resendCooldown <= 0) return;
+    if (!isCooldownActive) {
+      setOtpWaitKind(null);
+      return;
+    }
     const timer = window.setInterval(() => {
       setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [resendCooldown]);
+  }, [isCooldownActive]);
 
   // Debounced slug lookup when clinicName changes
   useEffect(() => {
@@ -303,7 +320,9 @@ export function RegisterClinicPage() {
 
   async function handleSendOtp(e?: FormEvent) {
     if (e) e.preventDefault();
+    if (isOtpWaitActive) return;
     setStep1Error(null);
+    setOtpWaitKind(null);
 
     const trimmedPhone = phone.trim();
     if (!trimmedPhone) {
@@ -323,10 +342,15 @@ export function RegisterClinicPage() {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        if (body.retryAfterSeconds) {
-          setResendCooldown(Number(body.retryAfterSeconds));
+        const retrySeconds = Number(body.retryAfterSeconds);
+        if (res.status === 429 && Number.isFinite(retrySeconds) && retrySeconds > 0) {
+          setResendCooldown(Math.ceil(retrySeconds));
+          setOtpWaitKind(body.code === 'RATE_LIMITED' ? 'rate_limit' : 'cooldown');
+          setStep1Error(null);
+        } else {
+          setOtpWaitKind(null);
+          setStep1Error(body.error || 'Could not send OTP. Please check your details and try again.');
         }
-        setStep1Error(body.error || 'Could not send OTP. Please check your details and try again.');
         return;
       }
 
@@ -338,6 +362,7 @@ export function RegisterClinicPage() {
       setOtpSent(true);
       setOtp('');
       setOtpStatus('idle');
+      setOtpWaitKind(null);
       setResendCooldown(data.resendAfterSeconds || 30);
     } catch {
       setStep1Error('Network error while requesting OTP. Please try again.');
@@ -480,6 +505,7 @@ export function RegisterClinicPage() {
     setOtp('');
     setOtpInfo(null);
     setStep1Error(null);
+    setOtpWaitKind(null);
   }
 
   const metPasswordCount =
@@ -641,14 +667,15 @@ export function RegisterClinicPage() {
       {/* STEP 1: Contact & OTP Verification */}
       {step === 1 && (
         <div className="space-y-4">
-          {step1Error && (
+          {step1AlertMessage && (
             <div
               role="alert"
+              aria-live="polite"
               className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50/95 px-3.5 py-3 text-[13px] text-red-800"
               data-testid="error-step-1"
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-              <span>{step1Error}</span>
+              <span>{step1AlertMessage}</span>
             </div>
           )}
 
@@ -665,7 +692,14 @@ export function RegisterClinicPage() {
                     type="tel"
                     required
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => {
+                      setPhone(e.target.value);
+                      if (otpWaitKind === 'cooldown') {
+                        setOtpWaitKind(null);
+                        setResendCooldown(0);
+                      }
+                      if (step1Error) setStep1Error(null);
+                    }}
                     placeholder="+91 98765 43210"
                     className="h-11 rounded-xl border-[#D5E1F3] bg-white/95 pl-10 shadow-2xs focus-visible:border-[#315CEB] focus-visible:ring-[#315CEB]/20"
                     data-testid="input-reg-phone"
@@ -699,7 +733,7 @@ export function RegisterClinicPage() {
 
               <Button
                 type="submit"
-                disabled={sendingOtp}
+                disabled={sendingOtp || isOtpWaitActive}
                 className="group h-11 w-full rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-[14px] font-semibold text-white shadow-[0_10px_24px_-10px_rgba(23,44,131,0.6)] hover:opacity-95"
                 data-testid="button-send-otp"
               >
@@ -707,6 +741,11 @@ export function RegisterClinicPage() {
                   <>
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                     Sending OTP...
+                  </>
+                ) : isOtpWaitActive ? (
+                  <>
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                    Send OTP in {resendCooldown}s
                   </>
                 ) : (
                   <>
@@ -721,7 +760,9 @@ export function RegisterClinicPage() {
               <div className="rounded-2xl border border-[#D4E3FC] bg-gradient-to-br from-[#F3F8FF] to-[#FAFCFF] p-4 text-[13px] text-[#172B4D]">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="font-semibold text-[#172C83]">{otpInfo?.message}</p>
+                    <p className="font-semibold text-[#172C83]" data-testid="otp-status-heading">
+                      {otpStatusHeading}
+                    </p>
                     <p className="mt-1 text-xs text-[#4A5975]">
                       Mobile: <span className="font-semibold text-[#172B4D]">{normalizedPhone}</span>
                       {normalizedEmail && (
