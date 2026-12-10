@@ -383,17 +383,17 @@ export function DoctorOpdAnalytics({
     <div className="space-y-6" data-testid="doctor-opd-analytics">
       {/* Header & Filter Bar */}
       <Panel>
-        <div className="space-y-4 p-5">
+        <div className="space-y-4 p-4 sm:p-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
+            <div className="flex min-w-0 items-start gap-3">
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#172C83] to-[#315CEB] text-white shadow-sm">
                 <BarChart3 className="h-5 w-5" />
               </span>
-              <div>
+              <div className="min-w-0 flex-1">
                 <h1 className="text-lg font-extrabold tracking-tight text-[#172B4D]">
                   My OPD Summary
                 </h1>
-                <p className="text-xs text-[#64748B]">
+                <p className="break-words text-xs text-[#64748B]">
                   {data
                     ? `${data.filters.startDate} to ${data.filters.endDate} · ${
                         data.filters.selectedClinicName || `All Accepted Clinics (${clinicOptions.length})`
@@ -403,14 +403,14 @@ export function DoctorOpdAnalytics({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 disabled={loading || exporting || clinicOptions.length === 0}
                 onClick={handleExportCsv}
-                className="h-9 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold text-[#172C83] hover:bg-[#F4F7FC]"
+                className="h-9 w-full rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold text-[#172C83] hover:bg-[#F4F7FC] sm:w-auto"
                 data-testid="button-export-opd-csv"
               >
                 {exporting ? (
@@ -454,9 +454,9 @@ export function DoctorOpdAnalytics({
             </div>
 
             {/* Granularity + Clinic Filter */}
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
               <div
-                className="inline-flex items-center rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-0.5"
+                className="inline-flex self-start items-center rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-0.5"
                 data-testid="analytics-granularity-toggle"
               >
                 {GRANULARITIES.map((g) => {
@@ -479,11 +479,11 @@ export function DoctorOpdAnalytics({
                 })}
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <Filter className="h-3.5 w-3.5 text-[#718096]" />
+              <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
+                <Filter className="h-3.5 w-3.5 shrink-0 text-[#718096]" />
                 <Select value={selectedClinicDocId} onValueChange={setSelectedClinicDocId}>
                   <SelectTrigger
-                    className="h-9 w-[220px] rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold text-[#172B4D]"
+                    className="h-9 w-full min-w-0 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold text-[#172B4D] sm:w-[220px]"
                     data-testid="select-analytics-clinic"
                   >
                     <SelectValue placeholder="All Linked Clinics" />
@@ -507,10 +507,10 @@ export function DoctorOpdAnalytics({
           {/* Custom Date Range Inputs */}
           {preset === 'custom' && (
             <div
-              className="flex flex-wrap items-end gap-3 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-3"
+              className="grid grid-cols-1 gap-3 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-3 sm:flex sm:flex-wrap sm:items-end"
               data-testid="analytics-custom-range"
             >
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <label
                   htmlFor="analytics-start-date"
                   className="block text-[11px] font-semibold uppercase tracking-wider text-[#526B94]"
@@ -522,11 +522,11 @@ export function DoctorOpdAnalytics({
                   type="date"
                   value={customStart}
                   onChange={(e) => setCustomStart(e.target.value)}
-                  className="h-9 w-40 rounded-xl bg-white text-xs"
+                  className="h-9 w-full min-w-0 rounded-xl bg-white text-xs sm:w-40"
                   data-testid="input-analytics-start-date"
                 />
               </div>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <label
                   htmlFor="analytics-end-date"
                   className="block text-[11px] font-semibold uppercase tracking-wider text-[#526B94]"
@@ -538,7 +538,7 @@ export function DoctorOpdAnalytics({
                   type="date"
                   value={customEnd}
                   onChange={(e) => setCustomEnd(e.target.value)}
-                  className="h-9 w-40 rounded-xl bg-white text-xs"
+                  className="h-9 w-full min-w-0 rounded-xl bg-white text-xs sm:w-40"
                   data-testid="input-analytics-end-date"
                 />
               </div>
@@ -546,7 +546,7 @@ export function DoctorOpdAnalytics({
                 type="button"
                 size="sm"
                 onClick={handleApplyCustomRange}
-                className="h-9 rounded-xl bg-[#172C83] px-4 text-xs font-semibold text-white hover:bg-[#10235D]"
+                className="h-9 w-full rounded-xl bg-[#172C83] px-4 text-xs font-semibold text-white hover:bg-[#10235D] sm:w-auto"
                 data-testid="button-apply-custom-range"
               >
                 <Calendar className="mr-1.5 h-3.5 w-3.5" />
@@ -619,18 +619,18 @@ export function DoctorOpdAnalytics({
           <div className="grid gap-6 lg:grid-cols-12">
             {/* Trend Chart */}
             <Panel
-              className="lg:col-span-7"
+              className="min-w-0 lg:col-span-7"
               title={`Patients Seen by ${granularity === 'day' ? 'Day' : granularity === 'week' ? 'Week' : 'Month'}`}
               subtitle="Completed consultations vs. drop-offs and pending tokens across your selected window."
               actions={
                 !loading && summary && (
-                  <span className="rounded-lg bg-[#EAF0FE] px-2.5 py-1 text-[11px] font-semibold text-[#172C83]">
+                  <span className="shrink-0 rounded-lg bg-[#EAF0FE] px-2.5 py-1 text-[11px] font-semibold text-[#172C83]">
                     {summary.totalBookings} token{summary.totalBookings === 1 ? '' : 's'}
                   </span>
                 )
               }
             >
-              <div className="p-5" data-testid="chart-opd-trend">
+              <div className="p-4 sm:p-5" data-testid="chart-opd-trend">
                 {loading ? (
                   <Skeleton className="h-[260px] w-full rounded-xl" />
                 ) : !hasTrendVolume ? (
@@ -687,11 +687,11 @@ export function DoctorOpdAnalytics({
 
             {/* Outcomes & Patient Mix */}
             <Panel
-              className="lg:col-span-5"
+              className="min-w-0 lg:col-span-5"
               title="Outcomes & Patient Mix"
               subtitle="Completion vs. cancellation/no-show/missed rates and new vs. repeat visits."
             >
-              <div className="space-y-5 p-5" data-testid="chart-opd-outcomes">
+              <div className="space-y-5 p-4 sm:p-5" data-testid="chart-opd-outcomes">
                 {loading ? (
                   <Skeleton className="h-[260px] w-full rounded-xl" />
                 ) : !summary || summary.totalBookings === 0 ? (
@@ -771,13 +771,13 @@ export function DoctorOpdAnalytics({
                           title={`Repeat: ${summary.repeatPatients} (${repeatPct}%)`}
                         />
                       </div>
-                      <div className="mt-2 flex items-center justify-between text-[11px] font-medium text-[#526B94]">
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[#526B94]">
                         <span className="inline-flex items-center gap-1.5">
-                          <span className="h-2 w-2 rounded-full bg-[#315CEB]" />
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-[#315CEB]" />
                           New: <strong className="text-[#172B4D]">{summary.newPatients}</strong> ({newPct}%)
                         </span>
                         <span className="inline-flex items-center gap-1.5">
-                          <span className="h-2 w-2 rounded-full bg-[#12BFD0]" />
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-[#12BFD0]" />
                           Repeat: <strong className="text-[#172B4D]">{summary.repeatPatients}</strong> ({repeatPct}%)
                         </span>
                       </div>

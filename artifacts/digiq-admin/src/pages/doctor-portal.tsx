@@ -222,6 +222,16 @@ export default function DoctorPortalPage() {
   const [dailyFeedbackOpen, setDailyFeedbackOpen] = useState(false);
   const [feedbackRefreshSignal, setFeedbackRefreshSignal] = useState(0);
   const checkedDailyPromptRef = useRef(false);
+  const navContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const container = navContainerRef.current;
+    if (!container) return;
+    const activeEl = container.querySelector<HTMLElement>('[data-active="true"]');
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+  }, [activeSection]);
 
   const loadOverview = useCallback(
     async (silent = false) => {
@@ -662,25 +672,18 @@ export default function DoctorPortalPage() {
   const realBranches = selectedClinic ? selectedClinic.branches.filter((b) => b.branchId) : [];
 
   return (
-    <div className="min-h-[100dvh] bg-[#F4F7FC] text-[#172B4D]">
+    <div className="min-h-[100dvh] overflow-x-clip bg-[#F4F7FC] text-[#172B4D]">
       {/* Top Header */}
       <header className="sticky top-0 z-30 border-b border-[#DCE6F7] bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <Link href="/doctor-portal" className="flex shrink-0 items-center gap-2.5">
-              <DigiQLogo imgClassName="h-8 sm:h-9" />
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5 sm:h-16 sm:flex-nowrap sm:gap-4 sm:px-6 sm:py-0">
+          <div className="order-1 flex shrink-0 items-center gap-2.5 sm:gap-3">
+            <Link href="/doctor-portal" className="flex shrink-0 items-center gap-2">
+              <DigiQLogo imgClassName="h-7 sm:h-9" />
             </Link>
             <span className="hidden h-5 w-px bg-[#DCE6F7] sm:inline-block" />
-            <div className="hidden min-w-0 sm:block">
-              <div className="flex items-center gap-1.5 text-sm font-bold text-[#172B4D]">
-                <Stethoscope className="h-4 w-4 shrink-0 text-[#315CEB]" />
-                <span className="truncate" data-testid="text-doctor-portal-name">{overview.doctor.fullName}</span>
-              </div>
-              <div className="font-mono text-[11px] text-[#718096]">{overview.doctor.phone}</div>
-            </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="order-2 flex shrink-0 items-center gap-1.5 sm:order-3 sm:gap-2">
             <Button
               type="button"
               variant="outline"
@@ -693,7 +696,8 @@ export default function DoctorPortalPage() {
                 if (activeSection === 'analytics') setAnalyticsRefreshSignal((n) => n + 1);
                 if (activeSection === 'feedback') setFeedbackRefreshSignal((n) => n + 1);
               }}
-              className="h-9 rounded-xl border-[#DCE6F7] px-2.5 text-xs font-semibold text-[#172B4D] sm:px-3"
+              aria-label="Refresh"
+              className="h-8 w-8 rounded-xl border-[#DCE6F7] p-0 text-xs font-semibold text-[#172B4D] sm:h-9 sm:w-auto sm:px-3"
               data-testid="button-doctor-refresh"
             >
               <RefreshCw className={`h-3.5 w-3.5 sm:mr-1.5 ${refreshing ? 'animate-spin' : ''}`} />
@@ -705,7 +709,7 @@ export default function DoctorPortalPage() {
               size="sm"
               disabled={signingOut}
               onClick={handleSignOut}
-              className="h-9 rounded-xl border-rose-200 px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 sm:px-3"
+              className="h-8 rounded-xl border-rose-200 px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 sm:h-9 sm:px-3"
               data-testid="button-doctor-logout"
             >
               {signingOut ? (
@@ -716,11 +720,26 @@ export default function DoctorPortalPage() {
               Sign Out
             </Button>
           </div>
+
+          {/* Signed-in doctor identity (compact row on mobile, inline on sm+) */}
+          <div className="order-3 flex w-full min-w-0 items-center justify-between gap-2 border-t border-[#EEF2FA] pt-2 sm:order-2 sm:mr-auto sm:w-auto sm:flex-1 sm:flex-col sm:items-start sm:justify-center sm:gap-0 sm:border-t-0 sm:pt-0">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs font-bold text-[#172B4D] sm:text-sm">
+              <Stethoscope className="h-3.5 w-3.5 shrink-0 text-[#315CEB] sm:h-4 sm:w-4" />
+              <span className="truncate" data-testid="text-doctor-portal-name">{overview.doctor.fullName}</span>
+            </div>
+            <div className="shrink-0 font-mono text-[11px] text-[#718096]">{overview.doctor.phone}</div>
+          </div>
         </div>
 
         {/* Navigation Bar */}
-        <div className="border-t border-[#EEF2FA] bg-[#F8FAFE]">
-          <div className="mx-auto flex max-w-7xl items-center gap-1 overflow-x-auto px-4 py-2 sm:px-6">
+        <nav
+          aria-label="Doctor portal navigation"
+          className="relative border-t border-[#EEF2FA] bg-[#F8FAFE]"
+        >
+          <div
+            ref={navContainerRef}
+            className="mx-auto flex max-w-7xl snap-x items-center gap-1 overflow-x-auto px-4 py-2 pr-8 [scrollbar-width:none] sm:px-6 sm:pr-6 [&::-webkit-scrollbar]:hidden"
+          >
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeSection === item.key;
@@ -728,15 +747,16 @@ export default function DoctorPortalPage() {
                 <Link
                   key={item.key}
                   href={item.href}
+                  data-active={active ? 'true' : 'false'}
                   data-testid={`nav-doctor-${item.key}`}
-                  className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all ${
+                  className={`inline-flex min-h-[36px] shrink-0 snap-start items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:gap-2 sm:px-3.5 ${
                     active
                       ? 'bg-[#172C83] text-white shadow-sm'
                       : 'text-[#4A5975] hover:bg-white hover:text-[#172C83]'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  {item.label}
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{item.label}</span>
                   {item.badge !== undefined && item.badge > 0 && (
                     <span
                       className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
@@ -750,28 +770,37 @@ export default function DoctorPortalPage() {
               );
             })}
           </div>
-        </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[#F8FAFE] to-transparent lg:hidden"
+          />
+        </nav>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+      <main className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:space-y-6 sm:px-6 sm:py-6">
         {banner && (
           <div
-            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-semibold ${
+            className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-semibold ${
               banner.type === 'success'
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                 : 'border-rose-200 bg-rose-50 text-rose-800'
             }`}
             data-testid="banner-doctor-portal"
           >
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-start gap-2">
               {banner.type === 'success' ? (
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
               ) : (
-                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
               )}
-              <span>{banner.text}</span>
+              <span className="break-words">{banner.text}</span>
             </div>
-            <button type="button" onClick={() => setBanner(null)} className="opacity-70 hover:opacity-100">
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              aria-label="Dismiss message"
+              className="shrink-0 opacity-70 hover:opacity-100"
+            >
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -816,39 +845,46 @@ export default function DoctorPortalPage() {
               <Panel
                 title="Pending Clinic Invitations"
                 subtitle="Accept an invitation to manage slots, unavailabilities, and live OPD for that clinic"
+                bodyClass="p-4 sm:p-5"
               >
                 <div className="grid gap-3 md:grid-cols-2" data-testid="list-pending-invitations">
                   {overview.pendingInvitations.map((inv) => (
                     <div
                       key={inv.clinicDoctorId}
                       data-testid={`card-pending-invite-${inv.clinicDoctorId}`}
-                      className="flex flex-col justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50/40 p-4"
+                      className="flex min-w-0 flex-col justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50/40 p-4"
                     >
-                      <div className="space-y-1.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="text-sm font-bold text-[#172B4D]">{inv.clinicName}</div>
-                            <div className="text-xs text-[#526B94]">
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="break-words text-sm font-bold text-[#172B4D]">
+                              {inv.clinicName}
+                            </div>
+                            <div className="break-words text-xs text-[#526B94]">
                               {inv.specialization}
                               {inv.clinicCity ? ` · ${inv.clinicCity}` : ''}
                             </div>
                           </div>
                           <StatusPill tone="warning">Pending Acceptance</StatusPill>
                         </div>
-                        <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-[#4A5975]">
-                          <span>{inv.slotCount} configured slot{inv.slotCount === 1 ? '' : 's'}</span>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[#4A5975]">
+                          <span className="shrink-0">
+                            {inv.slotCount} configured slot{inv.slotCount === 1 ? '' : 's'}
+                          </span>
                           {inv.branchNames.length > 0 && (
-                            <span>Branches: {inv.branchNames.join(', ')}</span>
+                            <span className="min-w-0 break-words">
+                              Branches: {inv.branchNames.join(', ')}
+                            </span>
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Button
                           type="button"
                           size="sm"
                           disabled={respondingInviteId === inv.clinicDoctorId}
                           onClick={() => handleRespondInvitation(inv.clinicDoctorId, 'accept')}
-                          className="h-9 flex-1 rounded-xl bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700"
+                          className="h-9 min-w-[140px] flex-1 rounded-xl bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700"
                           data-testid={`button-accept-invite-${inv.clinicDoctorId}`}
                         >
                           {respondingInviteId === inv.clinicDoctorId ? (
@@ -864,7 +900,7 @@ export default function DoctorPortalPage() {
                           variant="outline"
                           disabled={respondingInviteId === inv.clinicDoctorId}
                           onClick={() => handleRespondInvitation(inv.clinicDoctorId, 'decline')}
-                          className="h-9 rounded-xl border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                          className="h-9 flex-1 rounded-xl border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50 sm:flex-none"
                           data-testid={`button-decline-invite-${inv.clinicDoctorId}`}
                         >
                           <XCircle className="mr-1.5 h-3.5 w-3.5" />
@@ -881,6 +917,7 @@ export default function DoctorPortalPage() {
             <Panel
               title="My Registered Clinics"
               subtitle="Live OPD numbers, weekly slots, and quick access across every clinic you belong to"
+              bodyClass={overview.clinics.length > 0 ? 'p-4 sm:p-5' : undefined}
             >
               {overview.clinics.length === 0 ? (
                 <EmptyState
@@ -894,29 +931,31 @@ export default function DoctorPortalPage() {
                     <div
                       key={c.clinicDoctorId}
                       data-testid={`card-doctor-clinic-${c.clinicDoctorId}`}
-                      className="flex flex-col justify-between gap-4 rounded-2xl border border-[#DCE6F7] bg-white p-5 shadow-xs transition-all hover:border-[#315CEB]/40"
+                      className="flex min-w-0 flex-col justify-between gap-4 rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs transition-all hover:border-[#315CEB]/40 sm:p-5"
                     >
-                      <div className="space-y-3">
+                      <div className="min-w-0 space-y-3">
                         <div className="flex flex-wrap items-start justify-between gap-2.5 sm:gap-3">
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="text-base font-bold text-[#172B4D]">{c.clinicName}</h3>
+                              <h3 className="break-words text-base font-bold text-[#172B4D]">
+                                {c.clinicName}
+                              </h3>
                               <StatusPill tone={opdStatusTone(c.liveOpd.opdStatus)}>
                                 OPD {c.liveOpd.opdStatus}
                               </StatusPill>
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[#718096]">
-                              <span>{c.specialization}</span>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#718096]">
+                              <span className="break-words">{c.specialization}</span>
                               {c.clinicCity && (
                                 <span className="inline-flex items-center gap-1">
-                                  <MapPin className="h-3 w-3" />
+                                  <MapPin className="h-3 w-3 shrink-0" />
                                   {c.clinicCity}
                                 </span>
                               )}
                               <span>· {c.slots.length} weekly slots</span>
                             </div>
                           </div>
-                          <span className="rounded-lg bg-[#F0F6FF] px-2.5 py-1 text-[11px] font-semibold text-[#172C83]">
+                          <span className="max-w-full break-words rounded-lg bg-[#F0F6FF] px-2.5 py-1 text-[11px] font-semibold text-[#172C83]">
                             {c.todayAvailability.label}
                           </span>
                         </div>
@@ -931,19 +970,19 @@ export default function DoctorPortalPage() {
                               {c.liveOpd.currentTokenCode || '—'}
                             </div>
                           </div>
-                          <div>
-                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096] sm:text-[10.5px]">
                               Waiting
                             </div>
-                            <div className="mt-0.5 text-base font-extrabold text-[#087DE5]">
+                            <div className="mt-0.5 text-sm font-extrabold text-[#087DE5] sm:text-base">
                               {c.liveOpd.waitingCount}
                             </div>
                           </div>
-                          <div>
-                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#718096]">
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096] sm:text-[10.5px]">
                               Completed
                             </div>
-                            <div className="mt-0.5 text-base font-extrabold text-emerald-700">
+                            <div className="mt-0.5 text-sm font-extrabold text-emerald-700 sm:text-base">
                               {c.liveOpd.completedCount}
                             </div>
                           </div>
@@ -955,11 +994,11 @@ export default function DoctorPortalPage() {
                             {c.branches.map((b) => (
                               <span
                                 key={b.branchId || b.branchName}
-                                className="inline-flex items-center gap-1 rounded-lg border border-[#DCE6F7] bg-white px-2.5 py-1 text-[11px] font-medium text-[#4A5975]"
+                                className="inline-flex max-w-full items-center gap-1 rounded-lg border border-[#DCE6F7] bg-white px-2.5 py-1 text-[11px] font-medium text-[#4A5975]"
                               >
-                                <MapPin className="h-3 w-3 text-[#315CEB]" />
-                                <strong className="text-[#172B4D]">{b.branchName}</strong>
-                                <span>({b.slots.length} slots)</span>
+                                <MapPin className="h-3 w-3 shrink-0 text-[#315CEB]" />
+                                <strong className="truncate text-[#172B4D]">{b.branchName}</strong>
+                                <span className="shrink-0">({b.slots.length} slots)</span>
                               </span>
                             ))}
                           </div>
@@ -974,7 +1013,7 @@ export default function DoctorPortalPage() {
                             setSelectedClinicDocId(c.clinicDoctorId);
                             setLocation('/doctor-portal/opd');
                           }}
-                          className="h-9 flex-1 rounded-xl bg-[#172C83] text-xs font-semibold text-white hover:bg-[#10235D]"
+                          className="h-9 min-w-[130px] flex-1 rounded-xl bg-[#172C83] text-xs font-semibold text-white hover:bg-[#10235D]"
                           data-testid={`button-open-opd-${c.clinicDoctorId}`}
                         >
                           <Activity className="mr-1.5 h-3.5 w-3.5" />
@@ -988,7 +1027,7 @@ export default function DoctorPortalPage() {
                             setSelectedClinicDocId(c.clinicDoctorId);
                             setLocation('/doctor-portal/schedule');
                           }}
-                          className="h-9 flex-1 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
+                          className="h-9 min-w-[130px] flex-1 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
                           data-testid={`button-open-schedule-${c.clinicDoctorId}`}
                         >
                           <Calendar className="mr-1.5 h-3.5 w-3.5" />
@@ -1017,9 +1056,13 @@ export default function DoctorPortalPage() {
             ) : (
               <>
                 {/* Switcher bar */}
-                <Panel title="OPD Session Switcher" subtitle="Select clinic, date, and slot to manage your live token queue">
+                <Panel
+                  title="OPD Session Switcher"
+                  subtitle="Select clinic, date, and slot to manage your live token queue"
+                  bodyClass="p-4 sm:p-5"
+                >
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <Label className="text-xs font-semibold text-[#455E87]">Clinic</Label>
                       <Select
                         value={selectedClinic?.clinicDoctorId || ''}
@@ -1028,7 +1071,7 @@ export default function DoctorPortalPage() {
                           setSelectedSlotId('');
                         }}
                       >
-                        <SelectTrigger className="h-10 rounded-xl" data-testid="select-opd-clinic">
+                        <SelectTrigger className="h-10 w-full min-w-0 rounded-xl" data-testid="select-opd-clinic">
                           <SelectValue placeholder="Select clinic" />
                         </SelectTrigger>
                         <SelectContent>
@@ -1042,7 +1085,7 @@ export default function DoctorPortalPage() {
                     </div>
 
                     {realBranches.length > 0 && (
-                      <div className="space-y-1">
+                      <div className="min-w-0 space-y-1">
                         <Label className="text-xs font-semibold text-[#455E87]">Branch</Label>
                         <Select
                           value={selectedBranchId}
@@ -1051,7 +1094,7 @@ export default function DoctorPortalPage() {
                             setSelectedSlotId('');
                           }}
                         >
-                          <SelectTrigger className="h-10 rounded-xl">
+                          <SelectTrigger className="h-10 w-full min-w-0 rounded-xl">
                             <SelectValue placeholder="Select branch" />
                           </SelectTrigger>
                           <SelectContent>
@@ -1065,7 +1108,7 @@ export default function DoctorPortalPage() {
                       </div>
                     )}
 
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <Label className="text-xs font-semibold text-[#455E87]">OPD Date</Label>
                       <Input
                         type="date"
@@ -1074,12 +1117,12 @@ export default function DoctorPortalPage() {
                           setOpdDate(e.target.value);
                           setSelectedSlotId('');
                         }}
-                        className="h-10 rounded-xl"
+                        className="h-10 w-full min-w-0 rounded-xl"
                         data-testid="input-opd-date"
                       />
                     </div>
 
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <Label className="text-xs font-semibold text-[#455E87]">Consultation Slot</Label>
                       <Select
                         value={selectedSlotId}
@@ -1089,7 +1132,7 @@ export default function DoctorPortalPage() {
                         }}
                         disabled={!queueData || queueData.availableSlots.length === 0}
                       >
-                        <SelectTrigger className="h-10 rounded-xl" data-testid="select-opd-slot">
+                        <SelectTrigger className="h-10 w-full min-w-0 rounded-xl" data-testid="select-opd-slot">
                           <SelectValue placeholder="No slots on this day" />
                         </SelectTrigger>
                         <SelectContent>
@@ -1121,8 +1164,8 @@ export default function DoctorPortalPage() {
                   <>
                     {/* OPD Session Controls */}
                     <div className="space-y-3 rounded-2xl border border-[#DCE6F7] bg-white p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-3">
+                      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2.5 sm:gap-3">
                           <StatusPill
                             tone={opdStatusTone(queueData.session.status)}
                             testId="pill-doctor-opd-status"
@@ -1134,16 +1177,16 @@ export default function DoctorPortalPage() {
                             {queueData.selectedSlot.label ? ` (${queueData.selectedSlot.label})` : ''}
                           </span>
                           {queueData.session.statusReason && (
-                            <span className="text-xs text-[#718096]">
+                            <span className="min-w-0 break-words text-xs text-[#718096]">
                               Reason: {queueData.session.statusReason}
                             </span>
                           )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                           {/* Live OPD Room Switcher */}
-                          <div className="flex items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4A5975]">
+                          <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:gap-1.5">
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#4A5975]">
                               {updatingRoom ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#315CEB]" />
                               ) : (
@@ -1153,7 +1196,7 @@ export default function DoctorPortalPage() {
                             </span>
                             {queueData.session.status === 'ended' ? (
                               <span
-                                className="inline-flex h-8 items-center rounded-lg border border-[#DCE6F7] bg-[#F7FAFF] px-2.5 text-xs font-semibold text-[#172B4D]"
+                                className="inline-flex h-8 min-w-0 items-center truncate rounded-lg border border-[#DCE6F7] bg-[#F7FAFF] px-2.5 text-xs font-semibold text-[#172B4D]"
                                 data-testid="text-doctor-session-room-readonly"
                               >
                                 {queueData.session.roomName
@@ -1167,7 +1210,7 @@ export default function DoctorPortalPage() {
                                 disabled={updatingRoom}
                               >
                                 <SelectTrigger
-                                  className="h-8 min-w-[175px] max-w-[240px] rounded-lg border-[#DCE6F7] bg-[#F8FAFE] text-xs font-semibold text-[#172B4D]"
+                                  className="h-9 min-w-0 flex-1 rounded-lg border-[#DCE6F7] bg-[#F8FAFE] text-xs font-semibold text-[#172B4D] sm:h-8 sm:w-[210px] sm:flex-none"
                                   data-testid="select-doctor-session-room"
                                 >
                                   <SelectValue placeholder="Assign OPD room" />
@@ -1197,78 +1240,80 @@ export default function DoctorPortalPage() {
                             )}
                           </div>
 
-                          {queueData.session.status === 'active' && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                setSessionDialog({
-                                  action: 'pause',
-                                  title: 'Pause OPD Session',
-                                  description: 'Temporarily pause this OPD slot. Patients will see the pause reason.',
-                                })
-                              }
-                              className="h-8 rounded-lg border-amber-200 bg-amber-50 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                              data-testid="button-opd-pause"
-                            >
-                              <PauseCircle className="mr-1.5 h-3.5 w-3.5" />
-                              Pause OPD
-                            </Button>
-                          )}
-                          {(queueData.session.status === 'paused' ||
-                            queueData.session.status === 'stopped') && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={updatingSession}
-                              onClick={() => handleSessionStatusAction('resume')}
-                              className="h-8 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700"
-                              data-testid="button-opd-resume"
-                            >
-                              <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
-                              Resume OPD
-                            </Button>
-                          )}
-                          {queueData.session.status !== 'stopped' &&
-                            queueData.session.status !== 'ended' && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {queueData.session.status === 'active' && (
                               <Button
                                 type="button"
                                 size="sm"
                                 variant="outline"
                                 onClick={() =>
                                   setSessionDialog({
-                                    action: 'stop',
-                                    title: 'Stop OPD Bookings',
-                                    description: 'Stop accepting new bookings for this slot while finishing existing tokens.',
+                                    action: 'pause',
+                                    title: 'Pause OPD Session',
+                                    description: 'Temporarily pause this OPD slot. Patients will see the pause reason.',
                                   })
                                 }
-                                className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
-                                data-testid="button-opd-stop"
+                                className="h-9 rounded-lg border-amber-200 bg-amber-50 text-xs font-semibold text-amber-800 hover:bg-amber-100 sm:h-8"
+                                data-testid="button-opd-pause"
                               >
-                                <StopCircle className="mr-1.5 h-3.5 w-3.5" />
-                                Stop OPD
+                                <PauseCircle className="mr-1.5 h-3.5 w-3.5" />
+                                Pause OPD
                               </Button>
                             )}
-                          {queueData.session.status !== 'ended' && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                setSessionDialog({
-                                  action: 'end',
-                                  title: 'End OPD Session',
-                                  description: 'Permanently close this OPD session for today. Ended sessions cannot be reopened.',
-                                })
-                              }
-                              className="h-8 rounded-lg border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                              data-testid="button-opd-end"
-                            >
-                              <Square className="mr-1.5 h-3.5 w-3.5" />
-                              End Session
-                            </Button>
-                          )}
+                            {(queueData.session.status === 'paused' ||
+                              queueData.session.status === 'stopped') && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={updatingSession}
+                                onClick={() => handleSessionStatusAction('resume')}
+                                className="h-9 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700 sm:h-8"
+                                data-testid="button-opd-resume"
+                              >
+                                <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
+                                Resume OPD
+                              </Button>
+                            )}
+                            {queueData.session.status !== 'stopped' &&
+                              queueData.session.status !== 'ended' && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    setSessionDialog({
+                                      action: 'stop',
+                                      title: 'Stop OPD Bookings',
+                                      description: 'Stop accepting new bookings for this slot while finishing existing tokens.',
+                                    })
+                                  }
+                                  className="h-9 rounded-lg border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50 sm:h-8"
+                                  data-testid="button-opd-stop"
+                                >
+                                  <StopCircle className="mr-1.5 h-3.5 w-3.5" />
+                                  Stop OPD
+                                </Button>
+                              )}
+                            {queueData.session.status !== 'ended' && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  setSessionDialog({
+                                    action: 'end',
+                                    title: 'End OPD Session',
+                                    description: 'Permanently close this OPD session for today. Ended sessions cannot be reopened.',
+                                  })
+                                }
+                                className="h-9 rounded-lg border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 sm:h-8"
+                                data-testid="button-opd-end"
+                              >
+                                <Square className="mr-1.5 h-3.5 w-3.5" />
+                                End Session
+                              </Button>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -1278,24 +1323,24 @@ export default function DoctorPortalPage() {
                           data-testid="doctor-session-room-error"
                         >
                           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-                          <span>{roomError}</span>
+                          <span className="min-w-0 break-words">{roomError}</span>
                         </div>
                       )}
                     </div>
 
                     {/* Currently Serving & Next Up */}
                     <div className="grid gap-4 md:grid-cols-2">
-                      <div className="rounded-2xl border border-[#B5CEFA] bg-gradient-to-br from-[#F0F6FF] to-white p-5">
+                      <div className="min-w-0 rounded-2xl border border-[#B5CEFA] bg-gradient-to-br from-[#F0F6FF] to-white p-4 sm:p-5">
                         <div className="text-[11px] font-bold uppercase tracking-wider text-[#315CEB]">
                           Currently Serving
                         </div>
                         {queueData.currentlyServing ? (
-                          <div className="mt-2 flex items-center justify-between gap-3">
-                            <div>
-                              <div className="font-mono text-2xl font-extrabold text-[#10235D]">
+                          <div className="mt-2.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0 flex-1">
+                              <div className="break-all font-mono text-xl font-extrabold text-[#10235D] sm:text-2xl">
                                 {queueData.currentlyServing.tokenCode}
                               </div>
-                              <div className="text-sm font-bold text-[#172B4D]">
+                              <div className="break-words text-sm font-bold text-[#172B4D]">
                                 {queueData.currentlyServing.patientName}
                               </div>
                               <div className="font-mono text-xs text-[#526B94]">
@@ -1309,7 +1354,7 @@ export default function DoctorPortalPage() {
                               onClick={() =>
                                 handleTokenAction(queueData.currentlyServing!, 'complete')
                               }
-                              className="h-9 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                              className="h-9 w-full shrink-0 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 sm:w-auto"
                               data-testid="button-complete-current"
                             >
                               <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
@@ -1323,17 +1368,17 @@ export default function DoctorPortalPage() {
                         )}
                       </div>
 
-                      <div className="rounded-2xl border border-[#DCE6F7] bg-white p-5">
+                      <div className="min-w-0 rounded-2xl border border-[#DCE6F7] bg-white p-4 sm:p-5">
                         <div className="text-[11px] font-bold uppercase tracking-wider text-[#718096]">
                           Next Up ({queueData.capacity.waitingCount} Waiting · {queueData.capacity.completedCount} Completed)
                         </div>
                         {queueData.nextUp ? (
-                          <div className="mt-2 flex items-center justify-between gap-3">
-                            <div>
-                              <div className="font-mono text-2xl font-extrabold text-[#172B4D]">
+                          <div className="mt-2.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0 flex-1">
+                              <div className="break-all font-mono text-xl font-extrabold text-[#172B4D] sm:text-2xl">
                                 {queueData.nextUp.tokenCode}
                               </div>
-                              <div className="text-sm font-bold text-[#172B4D]">
+                              <div className="break-words text-sm font-bold text-[#172B4D]">
                                 {queueData.nextUp.patientName}
                               </div>
                               <div className="text-xs text-[#526B94]">
@@ -1350,7 +1395,7 @@ export default function DoctorPortalPage() {
                               onClick={() =>
                                 handleTokenAction(queueData.nextUp!, 'start_consultation')
                               }
-                              className="h-9 rounded-xl bg-[#172C83] px-3.5 text-xs font-semibold text-white hover:bg-[#10235D]"
+                              className="h-9 w-full shrink-0 rounded-xl bg-[#172C83] px-3.5 text-xs font-semibold text-white hover:bg-[#10235D] sm:w-auto"
                               data-testid="button-start-next"
                             >
                               <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
@@ -1369,6 +1414,7 @@ export default function DoctorPortalPage() {
                     <Panel
                       title="Slot Queue Tokens"
                       subtitle={`${queueData.tokens.length} token${queueData.tokens.length === 1 ? '' : 's'} · Capacity ${queueData.capacity.activeCount}/${queueData.capacity.totalSpots}`}
+                      bodyClass={queueData.tokens.length > 0 ? 'px-4 sm:px-5' : undefined}
                     >
                       {queueData.tokens.length === 0 ? (
                         <EmptyState
@@ -1387,13 +1433,13 @@ export default function DoctorPortalPage() {
                                 data-testid={`row-doctor-token-${t.id}`}
                                 className="flex flex-col justify-between gap-3 py-3.5 sm:flex-row sm:items-center"
                               >
-                                <div className="flex items-start gap-3">
-                                  <div className="grid h-10 w-12 shrink-0 place-items-center rounded-xl bg-[#EAF3FF] font-mono text-sm font-extrabold text-[#172C83]">
+                                <div className="flex min-w-0 flex-1 items-start gap-3">
+                                  <div className="inline-flex min-h-10 min-w-12 max-w-[120px] shrink-0 items-center justify-center rounded-xl bg-[#EAF3FF] px-2.5 py-1 text-center font-mono text-xs font-extrabold break-all text-[#172C83] sm:text-sm">
                                     {t.tokenCode}
                                   </div>
-                                  <div>
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span className="text-sm font-bold text-[#172B4D]">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                      <span className="break-words text-sm font-bold text-[#172B4D]">
                                         {t.patientName}
                                       </span>
                                       <StatusPill tone={tokenStatusTone(t.status)}>
@@ -1403,7 +1449,7 @@ export default function DoctorPortalPage() {
                                         {t.bookingSourceLabel}
                                       </span>
                                     </div>
-                                    <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-[#718096]">
+                                    <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#718096]">
                                       <span className="font-mono">{t.patientPhone}</span>
                                       <span>Est. {t.tentativeTimeDisplay}</span>
                                       {t.patientAge != null && <span>{t.patientAge}y</span>}
@@ -1411,7 +1457,7 @@ export default function DoctorPortalPage() {
                                   </div>
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
                                   {(t.status === 'booked' || t.status === 'missed') && (
                                     <Button
                                       type="button"
@@ -1505,15 +1551,19 @@ export default function DoctorPortalPage() {
               </Panel>
             ) : (
               <>
-                <Panel title="Select Clinic" subtitle="Slots and leave dates are configured separately per accepted clinic">
+                <Panel
+                  title="Select Clinic"
+                  subtitle="Slots and leave dates are configured separately per accepted clinic"
+                  bodyClass="p-4 sm:p-5"
+                >
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <Label className="text-xs font-semibold text-[#455E87]">Clinic</Label>
                       <Select
                         value={selectedClinic.clinicDoctorId}
                         onValueChange={(v) => setSelectedClinicDocId(v)}
                       >
-                        <SelectTrigger className="h-10 rounded-xl" data-testid="select-schedule-clinic">
+                        <SelectTrigger className="h-10 w-full min-w-0 rounded-xl" data-testid="select-schedule-clinic">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1527,10 +1577,10 @@ export default function DoctorPortalPage() {
                     </div>
 
                     {realBranches.length > 0 && (
-                      <div className="space-y-1">
+                      <div className="min-w-0 space-y-1">
                         <Label className="text-xs font-semibold text-[#455E87]">Branch</Label>
                         <Select value={selectedBranchId} onValueChange={setSelectedBranchId}>
-                          <SelectTrigger className="h-10 rounded-xl">
+                          <SelectTrigger className="h-10 w-full min-w-0 rounded-xl">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -1544,7 +1594,7 @@ export default function DoctorPortalPage() {
                       </div>
                     )}
 
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <Label className="text-xs font-semibold text-[#455E87]">
                         Avg Consultation Time (mins)
                       </Label>
@@ -1554,7 +1604,7 @@ export default function DoctorPortalPage() {
                         max={120}
                         value={avgMinutes}
                         onChange={(e) => setAvgMinutes(Number(e.target.value) || 15)}
-                        className="h-10 rounded-xl"
+                        className="h-10 w-full min-w-0 rounded-xl"
                         data-testid="input-doctor-avg-mins"
                       />
                     </div>
@@ -1565,6 +1615,7 @@ export default function DoctorPortalPage() {
                 <Panel
                   title={`Weekly Consultation Slots — ${selectedClinic.clinicName}`}
                   subtitle="Changes immediately update patient booking availability for this clinic"
+                  bodyClass="p-4 sm:p-5"
                 >
                   <form onSubmit={handleSaveSchedule} className="space-y-4">
                     <DoctorScheduleEditor slots={editableSlots} onChange={setEditableSlots} />
@@ -1572,7 +1623,7 @@ export default function DoctorPortalPage() {
                       <Button
                         type="submit"
                         disabled={savingSchedule}
-                        className="h-10 rounded-xl bg-[#172C83] px-5 text-xs font-bold text-white hover:bg-[#10235D]"
+                        className="h-10 w-full rounded-xl bg-[#172C83] px-5 text-xs font-bold text-white hover:bg-[#10235D] sm:w-auto"
                         data-testid="button-save-doctor-schedule"
                       >
                         {savingSchedule ? (
@@ -1592,16 +1643,17 @@ export default function DoctorPortalPage() {
                 <Panel
                   title="Mark Unavailability / Leave"
                   subtitle="Block full days, multi-day ranges, or specific slots at this clinic"
+                  bodyClass="p-4 sm:p-5"
                 >
                   <div className="grid gap-6 lg:grid-cols-2">
-                    <form onSubmit={handleAddUnavailability} className="space-y-4">
-                      <div className="flex items-center gap-2">
+                    <form onSubmit={handleAddUnavailability} className="min-w-0 space-y-4">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Button
                           type="button"
                           size="sm"
                           variant={unavailFullDay ? 'default' : 'outline'}
                           onClick={() => setUnavailFullDay(true)}
-                          className={`h-8 rounded-lg text-xs ${unavailFullDay ? 'bg-[#172C83] text-white' : ''}`}
+                          className={`h-9 flex-1 rounded-lg text-xs sm:h-8 sm:flex-none ${unavailFullDay ? 'bg-[#172C83] text-white' : ''}`}
                         >
                           Full Day / Date Range
                         </Button>
@@ -1610,14 +1662,14 @@ export default function DoctorPortalPage() {
                           size="sm"
                           variant={!unavailFullDay ? 'default' : 'outline'}
                           onClick={() => setUnavailFullDay(false)}
-                          className={`h-8 rounded-lg text-xs ${!unavailFullDay ? 'bg-[#172C83] text-white' : ''}`}
+                          className={`h-9 flex-1 rounded-lg text-xs sm:h-8 sm:flex-none ${!unavailFullDay ? 'bg-[#172C83] text-white' : ''}`}
                         >
                           Specific Slot(s)
                         </Button>
                       </div>
 
                       <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="space-y-1">
+                        <div className="min-w-0 space-y-1">
                           <Label className="text-xs font-semibold text-[#455E87]">
                             {unavailFullDay ? 'Start Date' : 'Date'}
                           </Label>
@@ -1629,12 +1681,12 @@ export default function DoctorPortalPage() {
                               setUnavailDate(e.target.value);
                               setUnavailSlotIds([]);
                             }}
-                            className="h-10 rounded-xl"
+                            className="h-10 w-full min-w-0 rounded-xl"
                             data-testid="input-doctor-unavail-date"
                           />
                         </div>
                         {unavailFullDay && (
-                          <div className="space-y-1">
+                          <div className="min-w-0 space-y-1">
                             <Label className="text-xs font-semibold text-[#455E87]">
                               End Date (Optional)
                             </Label>
@@ -1643,7 +1695,7 @@ export default function DoctorPortalPage() {
                               min={unavailDate}
                               value={unavailEndDate}
                               onChange={(e) => setUnavailEndDate(e.target.value)}
-                              className="h-10 rounded-xl"
+                              className="h-10 w-full min-w-0 rounded-xl"
                             />
                           </div>
                         )}
@@ -1673,7 +1725,7 @@ export default function DoctorPortalPage() {
                                           : [...prev, s.id],
                                       )
                                     }
-                                    className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
+                                    className={`max-w-full break-words rounded-xl border px-3 py-1.5 text-left text-xs font-semibold transition-all ${
                                       checked
                                         ? 'border-[#172C83] bg-[#EAF3FF] text-[#172C83]'
                                         : 'border-[#DCE6F7] bg-white text-[#4A5975]'
@@ -1698,7 +1750,7 @@ export default function DoctorPortalPage() {
                           value={unavailReason}
                           onChange={(e) => setUnavailReason(e.target.value)}
                           placeholder="e.g. Conference, Surgery, Personal Leave"
-                          className="h-10 rounded-xl"
+                          className="h-10 w-full min-w-0 rounded-xl"
                           data-testid="input-doctor-unavail-reason"
                         />
                       </div>
@@ -1706,7 +1758,7 @@ export default function DoctorPortalPage() {
                       <Button
                         type="submit"
                         disabled={savingUnavail}
-                        className="h-10 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700"
+                        className="h-10 w-full rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700 sm:w-auto"
                         data-testid="button-save-doctor-unavail"
                       >
                         {savingUnavail ? (
@@ -1719,7 +1771,7 @@ export default function DoctorPortalPage() {
                     </form>
 
                     {/* Existing Upcoming Unavailabilities */}
-                    <div className="space-y-2.5">
+                    <div className="min-w-0 space-y-2.5">
                       <div className="text-xs font-bold uppercase tracking-wider text-[#526B94]">
                         Upcoming Unavailabilities ({selectedScopeBranch?.upcomingUnavailabilities.length || 0})
                       </div>
@@ -1734,11 +1786,11 @@ export default function DoctorPortalPage() {
                             <div
                               key={u.id}
                               data-testid={`row-doctor-unavail-${u.id}`}
-                              className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/40 px-3.5 py-2.5"
+                              className="flex items-start justify-between gap-2.5 rounded-xl border border-rose-200 bg-rose-50/40 px-3.5 py-2.5"
                             >
-                              <div>
-                                <div className="text-xs font-bold text-[#172B4D]">
-                                  {u.date}{' '}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs font-bold text-[#172B4D]">
+                                  <span className="shrink-0">{u.date}</span>
                                   <span className="font-semibold text-rose-700">
                                     {u.isFullDay
                                       ? '(Full Day)'
@@ -1746,7 +1798,9 @@ export default function DoctorPortalPage() {
                                   </span>
                                 </div>
                                 {u.reason && (
-                                  <div className="text-[11px] text-[#526B94]">{u.reason}</div>
+                                  <div className="mt-0.5 break-words text-[11px] text-[#526B94]">
+                                    {u.reason}
+                                  </div>
                                 )}
                               </div>
                               <Button
@@ -1755,7 +1809,8 @@ export default function DoctorPortalPage() {
                                 variant="ghost"
                                 disabled={deletingUnavailId === u.id}
                                 onClick={() => handleDeleteUnavailability(u.id)}
-                                className="h-8 w-8 rounded-lg p-0 text-rose-700 hover:bg-rose-100"
+                                aria-label={`Remove unavailability on ${u.date}`}
+                                className="h-8 w-8 shrink-0 rounded-lg p-0 text-rose-700 hover:bg-rose-100"
                                 data-testid={`button-delete-unavail-${u.id}`}
                               >
                                 {deletingUnavailId === u.id ? (
@@ -1782,21 +1837,22 @@ export default function DoctorPortalPage() {
             <Panel
               title="Patients & Visit History"
               subtitle="Repeat visits are grouped per patient so you can see their active token and complete visit history"
+              bodyClass="p-4 sm:p-5"
             >
-              <div className="mb-4 grid gap-3 sm:grid-cols-3">
-                <div className="relative">
+              <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="relative min-w-0 sm:col-span-2 lg:col-span-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
                   <Input
                     value={patientSearch}
                     onChange={(e) => setPatientSearch(e.target.value)}
                     placeholder="Search name, mobile, token..."
-                    className="h-10 rounded-xl pl-9 text-xs"
+                    className="h-10 w-full min-w-0 rounded-xl pl-9 text-xs"
                     data-testid="input-doctor-patients-search"
                   />
                 </div>
 
                 <Select value={patientClinicFilter} onValueChange={setPatientClinicFilter}>
-                  <SelectTrigger className="h-10 rounded-xl text-xs">
+                  <SelectTrigger className="h-10 w-full min-w-0 rounded-xl text-xs">
                     <SelectValue placeholder="All clinics" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1809,7 +1865,7 @@ export default function DoctorPortalPage() {
                   </SelectContent>
                 </Select>
 
-                <div className="flex items-center">
+                <div className="flex min-w-0 items-center">
                   <Button
                     type="button"
                     size="sm"
@@ -1842,14 +1898,14 @@ export default function DoctorPortalPage() {
                     return (
                       <div key={p.patientKey} className="py-3.5" data-testid={`row-patient-${p.patientKey}`}>
                         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                          <div className="space-y-1">
+                          <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-bold text-[#172B4D]">
+                              <span className="break-words text-sm font-bold text-[#172B4D]">
                                 {p.patientName}
                               </span>
                               {p.currentActiveToken ? (
                                 <span
-                                  className="inline-flex items-center gap-1.5 rounded-full border border-[#B5CEFA] bg-[#EAF3FF] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#172C83]"
+                                  className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[#B5CEFA] bg-[#EAF3FF] px-2.5 py-0.5 font-mono text-[11px] font-bold break-all text-[#172C83]"
                                   data-testid={`badge-patient-active-token-${p.patientKey}`}
                                 >
                                   Active Token: {p.currentActiveToken.tokenCode} ·{' '}
@@ -1861,18 +1917,20 @@ export default function DoctorPortalPage() {
                                 </span>
                               )}
                             </div>
-                            <div className="flex flex-wrap items-center gap-3 text-xs text-[#526B94]">
-                              <span className="inline-flex items-center gap-1 font-mono">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#526B94]">
+                              <span className="inline-flex shrink-0 items-center gap-1 font-mono">
                                 <Phone className="h-3 w-3 text-[#315CEB]" />
                                 {p.patientPhone}
                               </span>
-                              <span>
+                              <span className="shrink-0">
                                 <strong>{p.visitCount}</strong> visit{p.visitCount === 1 ? '' : 's'} (
                                 {p.completedVisits} completed)
                               </span>
-                              <span>Last visit: {p.lastVisitDate}</span>
+                              <span className="shrink-0">Last visit: {p.lastVisitDate}</span>
                               {p.clinicsVisited.length > 0 && (
-                                <span>Clinics: {p.clinicsVisited.join(', ')}</span>
+                                <span className="min-w-0 break-words">
+                                  Clinics: {p.clinicsVisited.join(', ')}
+                                </span>
                               )}
                             </div>
                           </div>
@@ -1884,7 +1942,7 @@ export default function DoctorPortalPage() {
                             onClick={() =>
                               setExpandedPatientKey(expanded ? null : p.patientKey)
                             }
-                            className="h-8 shrink-0 rounded-lg border-[#DCE6F7] px-3 text-xs font-semibold text-[#172C83]"
+                            className="h-9 w-full shrink-0 rounded-lg border-[#DCE6F7] px-3 text-xs font-semibold text-[#172C83] sm:h-8 sm:w-auto"
                             data-testid={`button-expand-patient-${p.patientKey}`}
                           >
                             {expanded ? (
@@ -1908,18 +1966,18 @@ export default function DoctorPortalPage() {
                                 key={v.bookingId}
                                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-xs shadow-2xs"
                               >
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-mono font-bold text-[#172C83]">
+                                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span className="break-all font-mono font-bold text-[#172C83]">
                                     {v.tokenCode}
                                   </span>
-                                  <span className="font-semibold text-[#172B4D]">
+                                  <span className="shrink-0 font-semibold text-[#172B4D]">
                                     {v.bookingDate}
                                   </span>
-                                  <span className="text-[#526B94]">
+                                  <span className="shrink-0 text-[#526B94]">
                                     {v.slotStartTime}–{v.slotEndTime}
                                     {v.slotLabel ? ` (${v.slotLabel})` : ''}
                                   </span>
-                                  <span className="text-[#4A5975]">
+                                  <span className="min-w-0 break-words text-[#4A5975]">
                                     · {v.clinicName}
                                     {v.branchName ? ` / ${v.branchName}` : ''}
                                   </span>

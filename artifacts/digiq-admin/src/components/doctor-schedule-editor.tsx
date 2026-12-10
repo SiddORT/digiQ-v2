@@ -176,20 +176,20 @@ export function DoctorScheduleEditor({
 
   return (
     <div
-      className="space-y-4 rounded-2xl border border-[#DCE6F7] bg-[#F8FAFE] p-4"
+      className="space-y-4 rounded-2xl border border-[#DCE6F7] bg-[#F8FAFE] p-3 sm:p-4"
       data-testid="doctor-schedule-editor"
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
           <Label className="flex items-center gap-1.5 text-xs font-bold text-[#172B4D]">
-            <Calendar className="h-3.5 w-3.5 text-[#315CEB]" />
+            <Calendar className="h-3.5 w-3.5 shrink-0 text-[#315CEB]" />
             Working Days & Predefined Time Slots
           </Label>
           <p className="mt-0.5 text-[11px] text-[#718096]">
             Choose a schedule preset or pick Custom to toggle any working days (Mon–Sun) and set time slots per day.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 lg:shrink-0">
           <button
             type="button"
             onClick={() =>
@@ -199,7 +199,7 @@ export function DoctorScheduleEditor({
               ])
             }
             className={cn(
-              'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors',
+              'inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors',
               mode === 'mon-sat-split'
                 ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
                 : 'border-[#D8E5FA] bg-white text-[#172C83] hover:bg-[#EAF3FF]',
@@ -208,7 +208,7 @@ export function DoctorScheduleEditor({
           >
             <Sparkles
               className={cn(
-                'h-3 w-3',
+                'h-3 w-3 shrink-0',
                 mode === 'mon-sat-split' ? 'text-white' : 'text-[#315CEB]',
               )}
             />
@@ -222,7 +222,7 @@ export function DoctorScheduleEditor({
               ])
             }
             className={cn(
-              'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors',
+              'inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors',
               mode === 'mon-fri'
                 ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
                 : 'border-[#D8E5FA] bg-white text-[#172C83] hover:bg-[#EAF3FF]',
@@ -235,7 +235,7 @@ export function DoctorScheduleEditor({
             type="button"
             onClick={selectCustomMode}
             className={cn(
-              'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors',
+              'inline-flex min-h-[34px] items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors',
               mode === 'custom'
                 ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
                 : 'border-[#D8E5FA] bg-white text-[#172C83] hover:bg-[#EAF3FF]',
@@ -244,7 +244,7 @@ export function DoctorScheduleEditor({
           >
             <SlidersHorizontal
               className={cn(
-                'h-3 w-3',
+                'h-3 w-3 shrink-0',
                 mode === 'custom' ? 'text-white' : 'text-[#315CEB]',
               )}
             />
@@ -260,7 +260,7 @@ export function DoctorScheduleEditor({
             ? 'Custom Working Days — toggle any days of the week:'
             : 'Working Days (click any day to customize):'}
         </div>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="grid grid-cols-7 gap-1 sm:flex sm:flex-wrap sm:gap-1.5">
           {DAYS_OF_WEEK.map((day) => {
             const isOn = activeDays.has(day);
             return (
@@ -269,7 +269,7 @@ export function DoctorScheduleEditor({
                 type="button"
                 onClick={() => toggleDay(day)}
                 className={cn(
-                  'rounded-lg border px-3 py-1.5 text-xs font-bold transition-all',
+                  'min-w-0 rounded-lg border px-1 py-2 text-center text-[11px] font-bold transition-all sm:px-3 sm:py-1.5 sm:text-xs',
                   isOn
                     ? 'border-[#315CEB] bg-[#172C83] text-white shadow-sm'
                     : 'border-[#D8E2F2] bg-white text-[#4A5975] hover:bg-[#EAF3FF]',
@@ -290,14 +290,14 @@ export function DoctorScheduleEditor({
           data-testid="room-conflict-alert"
         >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-          <span>{roomConflictError}</span>
+          <span className="min-w-0 break-words">{roomConflictError}</span>
         </div>
       )}
 
       {rooms.length > 0 && slots.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2EAF7] bg-white px-3 py-2">
+        <div className="flex flex-col gap-2 rounded-xl border border-[#E2EAF7] bg-white px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:py-2">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#4A5975]">
-            <DoorOpen className="h-3.5 w-3.5 text-[#315CEB]" />
+            <DoorOpen className="h-3.5 w-3.5 shrink-0 text-[#315CEB]" />
             Quick-assign OPD Room to all slots:
           </span>
           <select
@@ -309,7 +309,7 @@ export function DoctorScheduleEditor({
                 applyRoomToAllSlots(e.target.value);
               }
             }}
-            className="h-8 rounded-lg border border-[#D8E2F2] bg-[#F8FAFE] px-2.5 text-xs font-medium text-[#172B4D] focus:border-[#315CEB] focus:outline-none"
+            className="h-9 w-full min-w-0 max-w-full rounded-lg border border-[#D8E2F2] bg-[#F8FAFE] px-2.5 text-xs font-medium text-[#172B4D] focus:border-[#315CEB] focus:outline-none sm:h-8 sm:w-auto sm:max-w-[260px]"
             data-testid="select-apply-room-all"
           >
             <option value="">Choose room to apply...</option>
@@ -339,9 +339,9 @@ export function DoctorScheduleEditor({
                 className="rounded-xl border border-[#E6ECF7] bg-white p-3"
                 data-testid={`schedule-day-${day}`}
               >
-                <div className="mb-2.5 flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#172C83]">
-                    <Clock className="h-3.5 w-3.5 text-[#315CEB]" />
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-extrabold text-[#172C83]">
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-[#315CEB]" />
                     {day}
                     <span className="font-normal text-[#718096]">
                       ({daySlots.length} slot{daySlots.length === 1 ? '' : 's'})
@@ -352,7 +352,7 @@ export function DoctorScheduleEditor({
                     variant="ghost"
                     size="sm"
                     onClick={() => addSlotForDay(day)}
-                    className="h-7 rounded-lg px-2 text-[11px] font-semibold text-[#315CEB] hover:bg-[#EAF3FF] hover:text-[#172C83]"
+                    className="h-7 shrink-0 rounded-lg px-2 text-[11px] font-semibold text-[#315CEB] hover:bg-[#EAF3FF] hover:text-[#172C83]"
                     data-testid={`button-add-slot-${day}`}
                   >
                     <Plus className="mr-1 h-3 w-3" />
@@ -364,66 +364,83 @@ export function DoctorScheduleEditor({
                   {daySlots.map((slot, idx) => (
                     <div
                       key={slot.clientKey}
-                      className="flex flex-wrap items-center gap-2"
+                      className="flex flex-col gap-2 rounded-lg border border-[#EEF2FA] bg-[#F8FAFE]/70 p-2 sm:flex-row sm:items-center sm:border-0 sm:bg-transparent sm:p-0"
                     >
-                      <Input
-                        type="time"
-                        required
-                        value={slot.startTime}
-                        onChange={(e) =>
-                          updateSlot(slot.clientKey, { startTime: e.target.value })
-                        }
-                        className="h-9 min-w-[110px] flex-1 rounded-lg px-2.5 text-xs"
-                        aria-label={`${day} slot ${idx + 1} start time`}
-                        data-testid={`input-slot-start-${day}-${idx}`}
-                      />
-                      <span className="text-xs font-semibold text-[#718096]">to</span>
-                      <Input
-                        type="time"
-                        required
-                        value={slot.endTime}
-                        onChange={(e) =>
-                          updateSlot(slot.clientKey, { endTime: e.target.value })
-                        }
-                        className="h-9 min-w-[110px] flex-1 rounded-lg px-2.5 text-xs"
-                        aria-label={`${day} slot ${idx + 1} end time`}
-                        data-testid={`input-slot-end-${day}-${idx}`}
-                      />
-                      {rooms.length > 0 && (
-                        <select
-                          value={slot.roomId || ''}
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
+                        <Input
+                          type="time"
+                          required
+                          value={slot.startTime}
                           onChange={(e) =>
-                            updateSlot(slot.clientKey, {
-                              roomId: e.target.value ? e.target.value : null,
-                            })
+                            updateSlot(slot.clientKey, { startTime: e.target.value })
                           }
-                          aria-label={`${day} slot ${idx + 1} OPD room`}
-                          className="h-9 min-w-[140px] flex-1 rounded-lg border border-input bg-white px-2.5 text-xs font-medium text-[#172B4D] focus:border-[#315CEB] focus:outline-none"
-                          data-testid={`select-slot-room-${day}-${idx}`}
-                        >
-                          <option value="">No OPD room</option>
-                          {rooms
-                            .filter((r) => r.status === 'active' || r.id === slot.roomId)
-                            .map((r) => (
-                              <option key={r.id} value={r.id}>
-                                {r.roomName}
-                                {r.roomCode ? ` (${r.roomCode})` : ''}
-                                {r.status === 'inactive' ? ' [Inactive]' : ''}
-                              </option>
-                            ))}
-                        </select>
+                          className="h-9 min-w-0 flex-1 rounded-lg bg-white px-2 text-xs sm:min-w-[110px] sm:px-2.5"
+                          aria-label={`${day} slot ${idx + 1} start time`}
+                          data-testid={`input-slot-start-${day}-${idx}`}
+                        />
+                        <span className="shrink-0 text-xs font-semibold text-[#718096]">to</span>
+                        <Input
+                          type="time"
+                          required
+                          value={slot.endTime}
+                          onChange={(e) =>
+                            updateSlot(slot.clientKey, { endTime: e.target.value })
+                          }
+                          className="h-9 min-w-0 flex-1 rounded-lg bg-white px-2 text-xs sm:min-w-[110px] sm:px-2.5"
+                          aria-label={`${day} slot ${idx + 1} end time`}
+                          data-testid={`input-slot-end-${day}-${idx}`}
+                        />
+                        {rooms.length === 0 && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => removeSlot(slot.clientKey)}
+                            className="h-9 w-9 shrink-0 rounded-lg p-0 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
+                            aria-label={`Remove ${day} slot ${idx + 1}`}
+                            data-testid={`button-remove-slot-${day}-${idx}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                      {rooms.length > 0 && (
+                        <div className="flex min-w-0 items-center gap-1.5 sm:flex-1 sm:gap-2">
+                          <select
+                            value={slot.roomId || ''}
+                            onChange={(e) =>
+                              updateSlot(slot.clientKey, {
+                                roomId: e.target.value ? e.target.value : null,
+                              })
+                            }
+                            aria-label={`${day} slot ${idx + 1} OPD room`}
+                            className="h-9 w-full min-w-0 flex-1 rounded-lg border border-input bg-white px-2.5 text-xs font-medium text-[#172B4D] focus:border-[#315CEB] focus:outline-none sm:min-w-[140px]"
+                            data-testid={`select-slot-room-${day}-${idx}`}
+                          >
+                            <option value="">No OPD room</option>
+                            {rooms
+                              .filter((r) => r.status === 'active' || r.id === slot.roomId)
+                              .map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  {r.roomName}
+                                  {r.roomCode ? ` (${r.roomCode})` : ''}
+                                  {r.status === 'inactive' ? ' [Inactive]' : ''}
+                                </option>
+                              ))}
+                          </select>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => removeSlot(slot.clientKey)}
+                            className="h-9 w-9 shrink-0 rounded-lg p-0 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
+                            aria-label={`Remove ${day} slot ${idx + 1}`}
+                            data-testid={`button-remove-slot-${day}-${idx}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       )}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => removeSlot(slot.clientKey)}
-                        className="h-9 w-9 shrink-0 rounded-lg p-0 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
-                        aria-label={`Remove ${day} slot ${idx + 1}`}
-                        data-testid={`button-remove-slot-${day}-${idx}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
                     </div>
                   ))}
                 </div>

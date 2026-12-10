@@ -238,9 +238,9 @@ export function PortalFeedbackSection({
   return (
     <div className="space-y-5" data-testid={`portal-feedback-section-${role}`}>
       {/* Header Bar */}
-      <section className={cn(surfaceClass, 'p-5')}>
+      <section className={cn(surfaceClass, 'p-4 sm:p-5')}>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
+          <div className="flex min-w-0 items-start gap-3">
             <div
               className={cn(
                 'grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white shadow-xs',
@@ -251,7 +251,7 @@ export function PortalFeedbackSection({
             >
               <MessageSquareHeart className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <h2 className="text-base font-extrabold tracking-tight text-[#172B4D] sm:text-lg">
                 {headingCopy.title}
               </h2>
@@ -259,14 +259,14 @@ export function PortalFeedbackSection({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
             <Button
               type="button"
               variant="outline"
               size="sm"
               disabled={refreshing}
               onClick={() => loadFeedback(true)}
-              className="h-9 rounded-xl border-[#DCE6F7] bg-white/85 text-xs font-semibold text-[#172C83] hover:bg-white"
+              className="h-9 flex-1 rounded-xl border-[#DCE6F7] bg-white/85 text-xs font-semibold text-[#172C83] hover:bg-white sm:flex-none"
               data-testid="button-refresh-feedback"
             >
               <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
@@ -276,7 +276,7 @@ export function PortalFeedbackSection({
               type="button"
               size="sm"
               onClick={() => setModalOpen(true)}
-              className={cn('h-9 rounded-xl px-4 text-xs font-bold shadow-xs', primaryBtnClass)}
+              className={cn('h-9 flex-1 rounded-xl px-4 text-xs font-bold shadow-xs sm:flex-none', primaryBtnClass)}
               data-testid="button-add-feedback"
             >
               <Plus className="mr-1.5 h-3.5 w-3.5" />
@@ -287,11 +287,11 @@ export function PortalFeedbackSection({
 
         {/* Summary Strip */}
         <div
-          className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4"
+          className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3"
           data-testid="feedback-summary-grid"
         >
-          <div className="rounded-xl border border-[#E4EDF9] bg-[#F8FBFF]/80 p-3.5">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+          <div className="min-w-0 rounded-xl border border-[#E4EDF9] bg-[#F8FBFF]/80 p-3 sm:p-3.5">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B] sm:text-[11px]">
               Total Reviews
             </div>
             <div
@@ -302,8 +302,8 @@ export function PortalFeedbackSection({
             </div>
           </div>
 
-          <div className="rounded-xl border border-amber-200/80 bg-amber-50/55 p-3.5">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+          <div className="min-w-0 rounded-xl border border-amber-200/80 bg-amber-50/55 p-3 sm:p-3.5">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-amber-800 sm:text-[11px]">
               Average Rating
             </div>
             <div
@@ -312,13 +312,13 @@ export function PortalFeedbackSection({
             >
               <span>{summary.averageRating != null ? summary.averageRating.toFixed(1) : '—'}</span>
               {summary.averageRating != null && (
-                <Star className="h-4.5 w-4.5 fill-amber-400 text-amber-400" />
+                <Star className="h-4.5 w-4.5 shrink-0 fill-amber-400 text-amber-400" />
               )}
             </div>
           </div>
 
-          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/55 p-3.5">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+          <div className="min-w-0 rounded-xl border border-emerald-200/80 bg-emerald-50/55 p-3 sm:p-3.5">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-800 sm:text-[11px]">
               Approved
             </div>
             <div
@@ -329,8 +329,8 @@ export function PortalFeedbackSection({
             </div>
           </div>
 
-          <div className="rounded-xl border border-sky-200/80 bg-sky-50/55 p-3.5">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-sky-800">
+          <div className="min-w-0 rounded-xl border border-sky-200/80 bg-sky-50/55 p-3 sm:p-3.5">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-sky-800 sm:text-[11px]">
               Pending Review
             </div>
             <div
@@ -349,12 +349,12 @@ export function PortalFeedbackSection({
           data-testid="feedback-section-error"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
+          <span className="min-w-0 break-words">{error}</span>
         </div>
       )}
 
       {/* Feedback List */}
-      <section className={cn(surfaceClass, 'p-5')}>
+      <section className={cn(surfaceClass, 'p-4 sm:p-5')}>
         <div className="mb-4 flex items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-extrabold text-[#172B4D]">Your Submitted Feedback</h3>
@@ -466,9 +466,9 @@ export function PortalFeedbackSection({
                   </div>
 
                   {/* Comment body */}
-                  <div className="mt-3">
+                  <div className="mt-3 min-w-0">
                     {item.comment ? (
-                      <p className="whitespace-pre-line text-sm leading-relaxed text-[#172B4D]">
+                      <p className="break-words whitespace-pre-line text-sm leading-relaxed text-[#172B4D]">
                         {item.comment}
                       </p>
                     ) : (
@@ -480,20 +480,22 @@ export function PortalFeedbackSection({
 
                   {/* Metadata footer */}
                   <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[#EEF3FA] pt-2.5 text-[11.5px] text-[#5F6F86]">
-                    <span className="inline-flex items-center gap-1">
+                    <span className="inline-flex shrink-0 items-center gap-1">
                       <Calendar className="h-3.5 w-3.5 text-[#718096]" />
                       {formatDateDisplay(item.createdAt)}
                     </span>
                     {item.clinicName && (
-                      <span className="inline-flex items-center gap-1">
-                        <Building2 className="h-3.5 w-3.5 text-[#718096]" />
-                        {item.clinicName}
-                        {item.branchName ? ` · ${item.branchName}` : ''}
+                      <span className="inline-flex min-w-0 items-center gap-1 break-words">
+                        <Building2 className="h-3.5 w-3.5 shrink-0 text-[#718096]" />
+                        <span className="break-words">
+                          {item.clinicName}
+                          {item.branchName ? ` · ${item.branchName}` : ''}
+                        </span>
                       </span>
                     )}
                     {item.bookingTokenCode && (
-                      <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#172C83]">
-                        <Ticket className="h-3.5 w-3.5 text-[#087DE5]" />
+                      <span className="inline-flex items-center gap-1 break-all font-mono font-semibold text-[#172C83]">
+                        <Ticket className="h-3.5 w-3.5 shrink-0 text-[#087DE5]" />
                         Token {item.bookingTokenCode}
                       </span>
                     )}
