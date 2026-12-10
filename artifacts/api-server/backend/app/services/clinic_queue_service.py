@@ -22,7 +22,6 @@ from app.routers.clinic_registration import normalize_phone
 from app.services.notification_jobs import enqueue_template_notifications
 from app.services.notification_service import (
     build_portal_url,
-    dispatch_template_notifications,
     notify_clinic_appointment_booked,
     notify_clinic_appointment_cancelled,
     notify_patient_appointment_rescheduled,
@@ -1492,7 +1491,7 @@ def update_queue_token_action(
     )
     waiting_pos = next((i for i, b in enumerate(refreshed_waiting, start=1) if b.id == booking.id), None)
 
-    # Dispatch active-gated patient notifications for queue token transitions
+    # Enqueue active-gated patient notifications for queue token transitions in the background
     linked_patient = (
         db.get(PatientAccount, booking.patient_id)
         if booking.patient_id
@@ -1504,6 +1503,7 @@ def update_queue_token_action(
     slot_time_display = f"{format_hhmm_12h(booking.slot_start_time)} – {format_hhmm_12h(booking.slot_end_time)}"
     portal_url = build_portal_url("/my-tokens")
 
+    notifications: list[dict] = []
     if action == "start_consultation":
         slot_session_for_alert = _fetch_queue_session(
             db,
@@ -1513,44 +1513,105 @@ def update_queue_token_action(
             slot_start_time=booking.slot_start_time,
             slot_end_time=booking.slot_end_time,
         )
-        dispatch_template_notifications(
-            db,
-            template_key="token_called",
-            owner_type="patient",
-            owner_name=booking.patient_name,
-            to_phone=booking.patient_phone,
-            send_email=False,
-            variables={
-                "patient_name": booking.patient_name,
-                "token_code": booking.token_code,
-                "doctor_name": doctor_name,
-                "clinic_name": clinic.clinic_name,
-                "branch_name": branch_label,
-                "room_name": _resolve_booking_room_label(booking, queue_session=slot_session_for_alert),
-            },
+        notifications.append(
+            dict(
+                template_key="token_called",
+                owner_type="patient",
+                owner_name=booking.patient_name,
+                to_phone=booking.patient_phone,
+                send_email=False,
+                variables={
+                    "patient_name": booking.patient_name,
+                    "token_code": booking.token_code,
+                    "doctor_name": doctor_name,
+                    "clinic_name": clinic.clinic_name,
+                    "branch_name": branch_label,
+                    "room_name": _resolve_booking_room_label(booking, queue_session=slot_session_for_alert),
+                },
+            )
         )
     elif action == "complete":
-        dispatch_template_notifications(
-            db,
-            template_key="consultation_completed",
-            owner_type="patient",
-            owner_name=booking.patient_name,
-            to_email=patient_email,
-            to_phone=booking.patient_phone,
-            variables={
-                "patient_name": booking.patient_name,
-                "token_code": booking.token_code,
-                "doctor_name": doctor_name,
-                "clinic_name": clinic.clinic_name,
-                "booking_date": booking.booking_date.isoformat(),
-                "arrival_time": format_hhmm_12h(booking.recommended_arrival_time),
-                "portal_url": portal_url,
-            },
+        notifications.append(
+            dict(
+                template_key="consultation_completed",
+                owner_type="patient",
+                owner_name=booking.patient_name,
+                to_email=patient_email,
+                to_phone=booking.patient_phone,
+                variables={
+                    "patient_name": booking.patient_name,
+                    "token_code": booking.token_code,
+                    "doctor_name": doctor_name,
+                    "clinic_name": clinic.clinic_name,
+                    "booking_date": booking.booking_date.isoformat(),
+                    "arrival_time": format_hhmm_12h(booking.recommended_arrival_time),
+                    "portal_url": portal_url,
+                },
+            )
         )
     elif action == "missed":
         if booking.status == "cancelled":
-            dispatch_template_notifications(
-                db,
+            notifications.append(
+                dict(
+                    template_key="appointment_cancelled_by_clinic",
+                    owner_type="patient",
+                    owner_name=booking.patient_name,
+                    to_email=patient_email,
+                    to_phone=booking.patient_phone,
+                    variables={
+                        "patient_name": booking.patient_name,
+                        "token_code": booking.token_code,
+                        "doctor_name": doctor_name,
+                        "clinic_name": clinic.clinic_name,
+                        "branch_name": branch_label,
+                        "booking_date": booking.booking_date.isoformat(),
+                        "slot_time": slot_time_display,
+                        "reason": booking.cancel_reason or "Auto-cancelled after 2nd missed turn",
+                        "portal_url": portal_url,
+                    },
+                )
+            )
+        else:
+            notifications.append(
+                dict(
+                    template_key="token_missed",
+                    owner_type="patient",
+                    owner_name=booking.patient_name,
+                    to_email=patient_email,
+                    to_phone=booking.patient_phone,
+                    variables={
+                        "patient_name": booking.patient_name,
+                        "token_code": booking.token_code,
+                        "doctor_name": doctor_name,
+                        "clinic_name": clinic.clinic_name,
+                        "miss_count": str(booking.miss_count or 1),
+                        "queue_position": str(waiting_pos or booking.queue_position),
+                        "tentative_time": format_hhmm_12h(booking.tentative_time),
+                        "portal_url": portal_url,
+                    },
+                )
+            )
+    elif action == "late_insert":
+        notifications.append(
+            dict(
+                template_key="token_late_inserted",
+                owner_type="patient",
+                owner_name=booking.patient_name,
+                to_phone=booking.patient_phone,
+                send_email=False,
+                variables={
+                    "patient_name": booking.patient_name,
+                    "token_code": booking.token_code,
+                    "doctor_name": doctor_name,
+                    "clinic_name": clinic.clinic_name,
+                    "queue_position": str(waiting_pos or booking.queue_position),
+                    "tentative_time": format_hhmm_12h(booking.tentative_time),
+                },
+            )
+        )
+    elif action == "cancel":
+        notifications.append(
+            dict(
                 template_key="appointment_cancelled_by_clinic",
                 owner_type="patient",
                 owner_name=booking.patient_name,
@@ -1564,66 +1625,15 @@ def update_queue_token_action(
                     "branch_name": branch_label,
                     "booking_date": booking.booking_date.isoformat(),
                     "slot_time": slot_time_display,
-                    "reason": booking.cancel_reason or "Auto-cancelled after 2nd missed turn",
+                    "reason": booking.cancel_reason or "Cancelled by clinic staff",
                     "portal_url": portal_url,
                 },
             )
-        else:
-            dispatch_template_notifications(
-                db,
-                template_key="token_missed",
-                owner_type="patient",
-                owner_name=booking.patient_name,
-                to_email=patient_email,
-                to_phone=booking.patient_phone,
-                variables={
-                    "patient_name": booking.patient_name,
-                    "token_code": booking.token_code,
-                    "doctor_name": doctor_name,
-                    "clinic_name": clinic.clinic_name,
-                    "miss_count": str(booking.miss_count or 1),
-                    "queue_position": str(waiting_pos or booking.queue_position),
-                    "tentative_time": format_hhmm_12h(booking.tentative_time),
-                    "portal_url": portal_url,
-                },
-            )
-    elif action == "late_insert":
-        dispatch_template_notifications(
-            db,
-            template_key="token_late_inserted",
-            owner_type="patient",
-            owner_name=booking.patient_name,
-            to_phone=booking.patient_phone,
-            send_email=False,
-            variables={
-                "patient_name": booking.patient_name,
-                "token_code": booking.token_code,
-                "doctor_name": doctor_name,
-                "clinic_name": clinic.clinic_name,
-                "queue_position": str(waiting_pos or booking.queue_position),
-                "tentative_time": format_hhmm_12h(booking.tentative_time),
-            },
         )
-    elif action == "cancel":
-        dispatch_template_notifications(
-            db,
-            template_key="appointment_cancelled_by_clinic",
-            owner_type="patient",
-            owner_name=booking.patient_name,
-            to_email=patient_email,
-            to_phone=booking.patient_phone,
-            variables={
-                "patient_name": booking.patient_name,
-                "token_code": booking.token_code,
-                "doctor_name": doctor_name,
-                "clinic_name": clinic.clinic_name,
-                "branch_name": branch_label,
-                "booking_date": booking.booking_date.isoformat(),
-                "slot_time": slot_time_display,
-                "reason": booking.cancel_reason or "Cancelled by clinic staff",
-                "portal_url": portal_url,
-            },
-        )
+
+    # Only primitive values cross the thread boundary; deliveries own their sessions.
+    if notifications:
+        enqueue_template_notifications(notifications)
 
     if action in ("start_consultation", "complete", "missed", "late_insert", "cancel"):
         dispatch_turn_milestone_alerts(
