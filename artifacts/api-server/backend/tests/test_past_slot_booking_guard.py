@@ -419,7 +419,18 @@ def test_reschedule_rejects_past_same_day_slots_and_existing_ended_slot_actions_
     assert future_resched.status_code == 200, future_resched.text
     assert future_resched.json()["token"]["bookingDate"] == tomorrow.isoformat()
 
-    # 4. Live queue actions on already-issued token t2 in ended Morning OPD remain allowed
+    # 4. Live queue actions on already-issued token t2 in ended Morning OPD remain allowed once session is started
+    start_morning = clinic_client.post(
+        "/api/clinic-portal/queue/session/status",
+        json={
+            "doctorId": doctor["id"],
+            "bookingDate": fixed_today.isoformat(),
+            "slotId": _slot_id(doctor, fixed_today, "Morning OPD"),
+            "action": "start",
+        },
+    )
+    assert start_morning.status_code == 200, start_morning.text
+
     checkin_res = clinic_client.post(
         f"/api/clinic-portal/queue/tokens/{t2['id']}/action",
         json={"action": "arrived"},

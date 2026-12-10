@@ -194,6 +194,17 @@ def test_public_waiting_room_display_concurrent_opds_and_privacy():
         },
     ).json()["token"]
 
+    start_session_res = client.post(
+        "/api/clinic-portal/queue/session/status",
+        json={
+            "doctorId": d1["id"],
+            "bookingDate": today_iso,
+            "slotId": d1_slot_id,
+            "action": "start",
+        },
+    )
+    assert start_session_res.status_code == 200, start_session_res.text
+
     start_res = client.post(
         f"/api/clinic-portal/queue/tokens/{t1['id']}/action",
         json={"action": "start_consultation"},
@@ -583,6 +594,15 @@ def test_public_waiting_room_display_slot_scoping_same_day_and_other_day():
             "markArrived": False,
         },
     ).json()["token"]
+    assert client.post(
+        "/api/clinic-portal/queue/session/status",
+        json={
+            "doctorId": doc["id"],
+            "bookingDate": today_iso,
+            "slotId": evening_slot_id,
+            "action": "start",
+        },
+    ).status_code == 200
     assert client.post(
         f"/api/clinic-portal/queue/tokens/{e_tok1['id']}/action",
         json={"action": "start_consultation"},

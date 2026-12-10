@@ -1451,6 +1451,50 @@ def update_queue_token_action(
             status_code=400,
         )
 
+    requires_active_session = action in ("start_consultation", "missed", "late_insert") or (
+        action == "complete" and booking.status != "in_consultation"
+    )
+    if requires_active_session:
+        slot_session = _fetch_queue_session(
+            db,
+            doctor_id=booking.doctor_id,
+            branch_id=booking.branch_id,
+            queue_date=booking.booking_date,
+            slot_start_time=booking.slot_start_time,
+            slot_end_time=booking.slot_end_time,
+        )
+        has_consultation_activity = any(
+            b.status in ("in_consultation", "completed") for b in all_bookings
+        )
+        if slot_session is None or (
+            slot_session.status == "active"
+            and slot_session.started_at is None
+            and not has_consultation_activity
+        ):
+            raise ClinicQueueError(
+                "Queue is not started yet. Start the queue before calling patients in, marking missed, or inserting late arrivals.",
+                code="QUEUE_NOT_ACTIVE",
+                status_code=400,
+            )
+        if slot_session.status == "paused":
+            raise ClinicQueueError(
+                "Queue is paused. Resume the queue before calling patients in, marking missed, or inserting late arrivals.",
+                code="QUEUE_NOT_ACTIVE",
+                status_code=400,
+            )
+        if slot_session.status == "stopped":
+            raise ClinicQueueError(
+                "Queue is stopped. Resume the queue before calling patients in, marking missed, or inserting late arrivals.",
+                code="QUEUE_NOT_ACTIVE",
+                status_code=400,
+            )
+        if slot_session.status == "ended":
+            raise ClinicQueueError(
+                "Queue has ended. Live queue progression actions are no longer available for this slot.",
+                code="QUEUE_NOT_ACTIVE",
+                status_code=400,
+            )
+
     if action == "arrived":
         if booking.status not in ("booked", "missed"):
             raise ClinicQueueError(
@@ -2235,6 +2279,8 @@ def update_queue_session_status(
     slot_id_raw: str,
     action: str,
     reason: str | None = None,
+    cancel_mode: str = "none",
+    cancel_booking_ids: list[str] | None = None,
 ) -> dict:
     if action not in ("start", "pause", "resume", "stop", "end"):
         raise ClinicQueueError(
@@ -2242,6 +2288,30 @@ def update_queue_session_status(
             code="INVALID_SESSION_ACTION",
             status_code=400,
         )
+
+    if cancel_mode not in ("none", "all", "selected"):
+        raise ClinicQueueError(
+            "cancelMode must be one of: none, all, selected.",
+            code="INVALID_CANCEL_MODE",
+            status_code=400,
+        )
+    if cancel_mode != "none" and action not in ("stop", "end"):
+        raise ClinicQueueError(
+            "Cancelling remaining patients is only supported when stopping or ending a queue.",
+            code="CANCEL_MODE_NOT_ALLOWED",
+            status_code=400,
+        )
+
+    selected_cancel_uuids: set[uuid.UUID] = set()
+    if cancel_mode == "selected":
+        raw_ids = [bid.strip() for bid in (cancel_booking_ids or []) if isinstance(bid, str) and bid.strip()]
+        if not raw_ids:
+            raise ClinicQueueError(
+                "Please select at least one remaining patient to cancel.",
+                code="CANCEL_SELECTION_REQUIRED",
+                status_code=400,
+            )
+        selected_cancel_uuids = {_parse_uuid(bid, "booking") for bid in raw_ids}
 
     clean_reason = reason.strip()[:500] if reason and reason.strip() else None
     if action in ("pause", "stop", "end") and not clean_reason:
@@ -2355,6 +2425,72 @@ def update_queue_session_status(
         session.ended_at = now
         message = "Queue ended. New public QR bookings for this slot are now closed."
 
+    cancelled_tokens_info: list[dict] = []
+    cancelled_booking_ids_set: set[uuid.UUID] = set()
+    if action in ("stop", "end") and cancel_mode in ("all", "selected"):
+        pre_slot_bookings = _fetch_slot_bookings(
+            db,
+            doctor_id=doctor.id,
+            branch_id=scope_branch_id,
+            booking_date=target_date,
+            slot_start_time=slot.start_time,
+            slot_end_time=slot.end_time,
+        )
+        pre_waiting = [b for b in pre_slot_bookings if b.status in WAITING_STATUSES]
+        if cancel_mode == "all":
+            tokens_to_cancel = list(pre_waiting)
+        else:
+            tokens_to_cancel = [b for b in pre_waiting if b.id in selected_cancel_uuids]
+            if not tokens_to_cancel:
+                raise ClinicQueueError(
+                    "None of the selected patients are currently waiting in this slot.",
+                    code="NO_MATCHING_WAITING_TOKENS",
+                    status_code=400,
+                )
+
+        if tokens_to_cancel:
+            cancel_reason_text = (clean_reason or f"Queue {'stopped' if action == 'stop' else 'ended'} by clinic")[:255]
+            doctor_display = format_doctor(doctor)
+            branch_name_opt = _branch.branch_name if _branch else None
+            for tb in tokens_to_cancel:
+                tb.status = "cancelled"
+                tb.cancelled_at = now
+                tb.cancel_reason = cancel_reason_text
+                tb.updated_at = now
+                cancelled_booking_ids_set.add(tb.id)
+                notify_clinic_appointment_cancelled(
+                    db,
+                    tb,
+                    doctor_name=doctor_display,
+                    branch_name=branch_name_opt,
+                    cancelled_by="staff",
+                    reason=cancel_reason_text,
+                )
+                cancelled_tokens_info.append(
+                    {
+                        "id": tb.id,
+                        "patient_name": tb.patient_name,
+                        "patient_phone": tb.patient_phone,
+                        "patient_email": _resolve_booking_patient_email(db, tb),
+                        "token_code": tb.token_code,
+                        "branch_name": (tb.branch.branch_name if tb.branch else branch_name_opt) or "Main Clinic",
+                        "cancel_reason": cancel_reason_text,
+                    }
+                )
+
+            remaining_waiting = sorted(
+                [b for b in pre_slot_bookings if b.status in WAITING_STATUSES and b.id not in cancelled_booking_ids_set],
+                key=lambda b: (b.queue_position, b.token_number),
+            )
+            _reindex_slot_queue(pre_slot_bookings, ordered_waiting=remaining_waiting, now=now)
+
+            cancelled_count = len(cancelled_tokens_info)
+            action_past = "stopped" if action == "stop" else "ended"
+            message = (
+                f"Queue {action_past}. Cancelled {cancelled_count} remaining "
+                f"token{'s' if cancelled_count != 1 else ''} and queued cancellation SMS/email alerts."
+            )
+
     session.updated_at = now
     db.commit()
     session = (
@@ -2369,14 +2505,14 @@ def update_queue_session_status(
         or session
     )
 
-    # Repeated controls are idempotent: do not notify again for the same state.
+    # Repeated controls are idempotent: do not notify again for the same state unless tokens were cancelled.
     if action == "start":
         if was_started and previous_status == "active":
-            return {"session": serialize_queue_session(session), "message": message}
-    elif previous_status == session.status:
-        return {"session": serialize_queue_session(session), "message": message}
+            return {"session": serialize_queue_session(session), "cancelledCount": 0, "message": message}
+    elif previous_status == session.status and not cancelled_tokens_info:
+        return {"session": serialize_queue_session(session), "cancelledCount": 0, "message": message}
 
-    # Notify active waiting patients about OPD session status change
+    # Notify active waiting patients about OPD session status change, and cancelled patients with cancellation SMS/email.
     if action == "start":
         session_status_label = "Started"
         _, _, late_start_mins = _compute_session_start_meta(session)
@@ -2394,6 +2530,7 @@ def update_queue_session_status(
         }
         session_status_label = status_label_map.get(session.status, session.status.title())
         default_status_reason = f"Queue {session_status_label.lower()} by clinic"
+
     slot_bookings = _fetch_slot_bookings(
         db,
         doctor_id=doctor.id,
@@ -2402,35 +2539,67 @@ def update_queue_session_status(
         slot_start_time=slot.start_time,
         slot_end_time=slot.end_time,
     )
-    waiting_patients = [b for b in slot_bookings if b.status in WAITING_STATUSES]
+    waiting_patients = [
+        b
+        for b in slot_bookings
+        if b.status in WAITING_STATUSES and b.id not in cancelled_booking_ids_set
+    ]
     slot_time_display = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
     portal_url = build_portal_url("/my-tokens")
+    doctor_display = format_doctor(doctor)
     notifications = []
-    for wb in waiting_patients:
-        notifications.append(dict(
-            template_key="opd_session_status_changed",
-            owner_type="patient",
-            owner_name=wb.patient_name,
-            to_email=_resolve_booking_patient_email(db, wb),
-            to_phone=wb.patient_phone,
-            variables={
-                "patient_name": wb.patient_name,
-                "token_code": wb.token_code,
-                "doctor_name": format_doctor(doctor),
-                "clinic_name": clinic.clinic_name,
-                "booking_date": target_date.isoformat(),
-                "slot_time": slot_time_display,
-                "session_status": session_status_label,
-                "reason": clean_reason or default_status_reason,
-                "portal_url": portal_url,
-            },
-        ))
+
+    for cinfo in cancelled_tokens_info:
+        notifications.append(
+            dict(
+                template_key="appointment_cancelled_by_clinic",
+                owner_type="patient",
+                owner_name=cinfo["patient_name"],
+                to_email=cinfo["patient_email"],
+                to_phone=cinfo["patient_phone"],
+                variables={
+                    "patient_name": cinfo["patient_name"],
+                    "token_code": cinfo["token_code"],
+                    "doctor_name": doctor_display,
+                    "clinic_name": clinic.clinic_name,
+                    "branch_name": cinfo["branch_name"],
+                    "booking_date": target_date.isoformat(),
+                    "slot_time": slot_time_display,
+                    "reason": cinfo["cancel_reason"],
+                    "portal_url": portal_url,
+                },
+            )
+        )
+
+    if action == "start" or previous_status != session.status:
+        for wb in waiting_patients:
+            notifications.append(dict(
+                template_key="opd_session_status_changed",
+                owner_type="patient",
+                owner_name=wb.patient_name,
+                to_email=_resolve_booking_patient_email(db, wb),
+                to_phone=wb.patient_phone,
+                variables={
+                    "patient_name": wb.patient_name,
+                    "token_code": wb.token_code,
+                    "doctor_name": doctor_display,
+                    "clinic_name": clinic.clinic_name,
+                    "booking_date": target_date.isoformat(),
+                    "slot_time": slot_time_display,
+                    "session_status": session_status_label,
+                    "reason": clean_reason or default_status_reason,
+                    "portal_url": portal_url,
+                },
+            ))
 
     # Only primitive values cross the thread boundary; deliveries own their sessions.
-    enqueue_template_notifications(notifications)
+    if notifications:
+        enqueue_template_notifications(notifications)
 
     return {
         "session": serialize_queue_session(session),
+        "cancelledCount": len(cancelled_tokens_info),
+        "cancelledTokenCodes": [c["token_code"] for c in cancelled_tokens_info],
         "message": message,
     }
 

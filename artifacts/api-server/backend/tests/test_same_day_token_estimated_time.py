@@ -244,6 +244,18 @@ def test_same_day_mid_slot_walkin_phone_and_reindexing(monkeypatch):
         assert queue_view["nextUp"]["id"] == t1["id"]
         assert queue_view["nextUp"]["tentativeTimeDisplay"] == "4:15 PM"
 
+        # Start the queue session before live progression actions
+        clinic_queue_service.update_queue_session_status(
+            db,
+            clinic=clinic,
+            scoped_branch=None,
+            doctor_id=str(doctor.id),
+            branch_id_raw=None,
+            booking_date_raw=fixed_today.isoformat(),
+            slot_id_raw=str(slot.id),
+            action="start",
+        )
+
         # Mark t1 missed (moves behind t2) -> t2 becomes 4:15 PM (arrive 4:15 PM), t1 becomes 4:35 PM (arrive 4:25 PM)
         clinic_queue_service.update_queue_token_action(
             db,

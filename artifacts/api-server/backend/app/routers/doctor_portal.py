@@ -89,6 +89,8 @@ class DoctorQueueSessionStatusInput(BaseModel):
     slotId: str = Field(..., min_length=1, max_length=64)
     action: Literal["start", "pause", "resume", "stop", "end"]
     reason: str | None = Field(default=None, max_length=500)
+    cancelMode: Literal["none", "all", "selected"] = "none"
+    cancelBookingIds: list[str] | None = Field(default=None, max_length=500)
 
 
 class DoctorPreferencesUpdateInput(BaseModel):
@@ -1004,6 +1006,8 @@ def doctor_update_session_status(
             slot_id_raw=payload.slotId,
             action=payload.action,
             reason=payload.reason,
+            cancel_mode=payload.cancelMode,
+            cancel_booking_ids=payload.cancelBookingIds,
         )
     except ClinicQueueError as exc:
         return _queue_error_response(exc)

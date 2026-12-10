@@ -14,6 +14,7 @@ import {
   type QueueSessionActionPayload,
   type QueueTokenStatus,
   type TokenActionPayload,
+  type QueueSessionActionResponse,
 } from '@/lib/clinic-api';
 import type { ClinicQueueApiAdapter } from '@/components/clinic-queue-workspace';
 import type { DoctorUnavailabilityApiAdapter } from '@/components/doctor-unavailability-dialog';
@@ -424,8 +425,8 @@ export function createAdminClinicQueueApi(clinicId: string): ClinicQueueApiAdapt
     },
     updateQueueSessionStatus(
       payload: QueueSessionActionPayload,
-    ): Promise<{ session: ClinicQueueSession; message: string }> {
-      return adminRequest<{ session: ClinicQueueSession; message: string }>(
+    ): Promise<QueueSessionActionResponse> {
+      return adminRequest<QueueSessionActionResponse>(
         `${base}/session/status`,
         {
           method: 'POST',

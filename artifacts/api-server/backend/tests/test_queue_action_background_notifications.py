@@ -280,6 +280,22 @@ def test_queue_actions_dispatch_notifications_in_background_without_blocking(mon
         miss_id = str(b_miss.id)
         late_id = str(b_late.id)
         cancel_id = str(b_cancel.id)
+        # Seed an already-started active queue session for the slot
+        from app.models import QueueSession
+        from datetime import datetime, timezone
+        db.add(
+            QueueSession(
+                clinic_id=clinic.id,
+                doctor_id=doctor.id,
+                slot_id=slot.id,
+                queue_date=today,
+                slot_start_time=slot.start_time,
+                slot_end_time=slot.end_time,
+                slot_label=slot.label,
+                status="active",
+                started_at=datetime.now(timezone.utc),
+            )
+        )
         db.commit()
 
     try:

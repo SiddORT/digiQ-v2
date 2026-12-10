@@ -69,6 +69,7 @@ import {
   type ClinicSlotQueueResponse,
   type QueueSessionStatus,
   type QueueTokenStatus,
+  type QueueSessionCancelMode,
 } from '@/lib/clinic-api';
 import {
   formatIsoDateShort,
@@ -78,6 +79,8 @@ import {
   addDaysIso,
 } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
+
+import { QueueCloseCancelOptions } from '@/components/queue-close-cancel-options';
 
 export interface QueueWorkspaceInitialSelection {
   branchId?: string | null;
@@ -373,6 +376,8 @@ export function ClinicQueueWorkspace({
   // Session control modal state
   const [sessionAction, setSessionAction] = useState<'pause' | 'stop' | 'end' | null>(null);
   const [sessionReason, setSessionReason] = useState('');
+  const [sessionCancelMode, setSessionCancelMode] = useState<QueueSessionCancelMode>('none');
+  const [sessionCancelBookingIds, setSessionCancelBookingIds] = useState<string[]>([]);
   const [savingSession, setSavingSession] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
 
@@ -1016,6 +1021,8 @@ export function ClinicQueueWorkspace({
   function openSessionActionModal(action: 'pause' | 'stop' | 'end') {
     setSessionAction(action);
     setSessionReason('');
+    setSessionCancelMode('none');
+    setSessionCancelBookingIds([]);
     setSessionError(null);
   }
 
@@ -1074,6 +1081,13 @@ export function ClinicQueueWorkspace({
       setSessionError('Please enter a reason visible to clinic staff and patients.');
       return;
     }
+    const isCloseAction = sessionAction === 'stop' || sessionAction === 'end';
+    const effectiveCancelMode: QueueSessionCancelMode =
+      isCloseAction && waitingTokens.length > 0 ? sessionCancelMode : 'none';
+    if (effectiveCancelMode === 'selected' && sessionCancelBookingIds.length === 0) {
+      setSessionError('Please select at least one remaining patient to cancel, or choose another option.');
+      return;
+    }
     setSavingSession(true);
     setSessionError(null);
     try {
@@ -1084,6 +1098,9 @@ export function ClinicQueueWorkspace({
         slotId: queueData.selectedSlot.id,
         action: sessionAction,
         reason: sessionReason.trim(),
+        cancelMode: effectiveCancelMode,
+        cancelBookingIds:
+          effectiveCancelMode === 'selected' ? sessionCancelBookingIds : undefined,
       });
       toast({ title: res.message });
       setSessionAction(null);
@@ -1173,6 +1190,15 @@ export function ClinicQueueWorkspace({
         }
       : SESSION_META[sessionStatus];
   const isQueueClosed = sessionStatus === 'stopped' || sessionStatus === 'ended';
+  const isSessionActive = sessionStatus === 'active' && isQueueStarted;
+  const inactiveSessionTooltip =
+    sessionStatus === 'paused'
+      ? 'Queue is paused — resume the queue before progressing tokens'
+      : sessionStatus === 'stopped'
+        ? 'Queue is stopped — resume the queue before progressing tokens'
+        : sessionStatus === 'ended'
+          ? 'Queue has ended — live progression actions are disabled'
+          : 'Start the queue first before progressing tokens';
   const todayIsoIst = getTodayIsoIst();
   const effectiveQueueDate = queueData?.date || selectedDate;
   const isFutureQueueDate = Boolean(effectiveQueueDate && effectiveQueueDate > todayIsoIst);
@@ -1971,14 +1997,17 @@ export function ClinicQueueWorkspace({
                       disabled={
                         actioningTokenId === queueData.nextUp.id ||
                         isFutureQueueDate ||
+                        !isSessionActive ||
                         queueData.nextUp.status !== 'checked_in'
                       }
                       title={
                         isFutureQueueDate
                           ? futureDateTooltip
-                          : queueData.nextUp.status !== 'checked_in'
-                            ? 'Mark patient as Arrived before starting consultation'
-                            : 'Start consultation (In)'
+                          : !isSessionActive
+                            ? inactiveSessionTooltip
+                            : queueData.nextUp.status !== 'checked_in'
+                              ? 'Mark patient as Arrived before starting consultation'
+                              : 'Start consultation (In)'
                       }
                       onClick={() => handleTokenAction(queueData.nextUp!, 'start_consultation')}
                       className="h-8 shrink-0 rounded-lg bg-[#315CEB] px-2.5 text-[11px] font-bold text-white hover:bg-[#172C83]"
@@ -2316,17 +2345,20 @@ export function ClinicQueueWorkspace({
                               isBusy ||
                               Boolean(queueData.currentlyServing) ||
                               isFutureQueueDate ||
+                              !isSessionActive ||
                               token.status !== 'checked_in'
                             }
                             onClick={() => handleTokenAction(token, 'start_consultation')}
                             title={
                               isFutureQueueDate
                                 ? futureDateTooltip
-                                : token.status !== 'checked_in'
-                                  ? 'Mark patient as Arrived before starting consultation'
-                                  : queueData.currentlyServing
-                                    ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
-                                    : 'Start consultation (In)'
+                                : !isSessionActive
+                                  ? inactiveSessionTooltip
+                                  : token.status !== 'checked_in'
+                                    ? 'Mark patient as Arrived before starting consultation'
+                                    : queueData.currentlyServing
+                                      ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
+                                      : 'Start consultation (In)'
                             }
                             className="h-8 rounded-lg bg-[#315CEB] px-2.5 text-xs font-bold text-white hover:bg-[#172C83]"
                             data-testid={`button-in-${token.tokenCode}`}
@@ -2340,8 +2372,18 @@ export function ClinicQueueWorkspace({
                           <Button
                             type="button"
                             size="sm"
-                            disabled={isBusy || isFutureQueueDate}
-                            title={isFutureQueueDate ? futureDateTooltip : undefined}
+                            disabled={
+                              isBusy ||
+                              isFutureQueueDate ||
+                              (!isInConsult && !isSessionActive)
+                            }
+                            title={
+                              isFutureQueueDate
+                                ? futureDateTooltip
+                                : !isInConsult && !isSessionActive
+                                  ? inactiveSessionTooltip
+                                  : undefined
+                            }
                             onClick={() => handleTokenAction(token, 'complete')}
                             className="h-8 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
                             data-testid={`button-out-${token.tokenCode}`}
@@ -2357,14 +2399,16 @@ export function ClinicQueueWorkspace({
                               type="button"
                               variant="outline"
                               size="sm"
-                              disabled={isBusy || isFutureQueueDate}
+                              disabled={isBusy || isFutureQueueDate || !isSessionActive}
                               onClick={() => handleTokenAction(token, 'missed')}
                               title={
                                 isFutureQueueDate
                                   ? futureDateTooltip
-                                  : token.missCount >= 1
-                                    ? '2nd miss will automatically cancel this appointment'
-                                    : '1st miss moves token back after 3 waiting tokens'
+                                  : !isSessionActive
+                                    ? inactiveSessionTooltip
+                                    : token.missCount >= 1
+                                      ? '2nd miss will automatically cancel this appointment'
+                                      : '1st miss moves token back after 3 waiting tokens'
                               }
                               className="h-8 rounded-lg border-amber-200 bg-amber-50 px-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
                               data-testid={`button-missed-${token.tokenCode}`}
@@ -2377,8 +2421,14 @@ export function ClinicQueueWorkspace({
                               type="button"
                               variant="outline"
                               size="sm"
-                              disabled={isBusy || isFutureQueueDate}
-                              title={isFutureQueueDate ? futureDateTooltip : undefined}
+                              disabled={isBusy || isFutureQueueDate || !isSessionActive}
+                              title={
+                                isFutureQueueDate
+                                  ? futureDateTooltip
+                                  : !isSessionActive
+                                    ? inactiveSessionTooltip
+                                    : 'Mark late and insert at a specific queue position'
+                              }
                               onClick={() => openLateInsertDialog(token)}
                               className="h-8 rounded-lg border-purple-200 bg-purple-50 px-2.5 text-xs font-bold text-purple-800 hover:bg-purple-100"
                               data-testid={`button-late-${token.tokenCode}`}
@@ -2964,7 +3014,7 @@ export function ClinicQueueWorkspace({
           if (!open) setSessionAction(null);
         }}
       >
-        <DialogContent className="max-w-md rounded-2xl">
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg font-extrabold text-[#172B4D]">
               {sessionAction === 'pause'
@@ -3011,8 +3061,29 @@ export function ClinicQueueWorkspace({
               />
             </div>
 
+            {(sessionAction === 'stop' || sessionAction === 'end') && (
+              <QueueCloseCancelOptions
+                action={sessionAction}
+                remainingTokens={waitingTokens}
+                cancelMode={sessionCancelMode}
+                onCancelModeChange={(mode) => {
+                  setSessionCancelMode(mode);
+                  setSessionError(null);
+                }}
+                selectedBookingIds={sessionCancelBookingIds}
+                onSelectedBookingIdsChange={(ids) => {
+                  setSessionCancelBookingIds(ids);
+                  setSessionError(null);
+                }}
+                disabled={savingSession}
+              />
+            )}
+
             {sessionError && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+              <div
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
+                data-testid="session-action-error"
+              >
                 {sessionError}
               </div>
             )}
@@ -3028,7 +3099,13 @@ export function ClinicQueueWorkspace({
               </Button>
               <Button
                 type="submit"
-                disabled={savingSession}
+                disabled={
+                  savingSession ||
+                  ((sessionAction === 'stop' || sessionAction === 'end') &&
+                    waitingTokens.length > 0 &&
+                    sessionCancelMode === 'selected' &&
+                    sessionCancelBookingIds.length === 0)
+                }
                 className={cn(
                   'rounded-xl font-bold text-white',
                   sessionAction === 'pause'
@@ -3039,6 +3116,15 @@ export function ClinicQueueWorkspace({
               >
                 {savingSession && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
                 Confirm {sessionAction === 'pause' ? 'Pause' : sessionAction === 'stop' ? 'Stop' : 'End'}
+                {(sessionAction === 'stop' || sessionAction === 'end') &&
+                  waitingTokens.length > 0 &&
+                  sessionCancelMode === 'all' &&
+                  ` & Cancel (${waitingTokens.length})`}
+                {(sessionAction === 'stop' || sessionAction === 'end') &&
+                  waitingTokens.length > 0 &&
+                  sessionCancelMode === 'selected' &&
+                  sessionCancelBookingIds.length > 0 &&
+                  ` & Cancel (${sessionCancelBookingIds.length})`}
               </Button>
             </DialogFooter>
           </form>

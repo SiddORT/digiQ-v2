@@ -77,6 +77,7 @@ import {
   type ClinicSlotQueueResponse,
   type DayOfWeek,
   type DoctorSlot,
+  QueueSessionCancelMode,
 } from '@/lib/clinic-api';
 import {
   DoctorApiError,
@@ -95,6 +96,8 @@ import { formatDoctorName } from '@/lib/doctor-name';
 
 import { Checkbox } from '@/components/ui/checkbox';
 import { formatSlotRange, getTodayIsoIst } from '@/lib/schedule-utils';
+
+import { QueueCloseCancelOptions } from '@/components/queue-close-cancel-options';
 
 type SectionKey =
   | 'overview'
@@ -227,6 +230,9 @@ export default function DoctorPortalPage() {
     description: string;
   } | null>(null);
   const [sessionReason, setSessionReason] = useState('');
+  const [sessionCancelMode, setSessionCancelMode] = useState<QueueSessionCancelMode>('none');
+  const [sessionCancelBookingIds, setSessionCancelBookingIds] = useState<string[]>([]);
+  const [sessionDialogError, setSessionDialogError] = useState<string | null>(null);
   const [updatingSession, setUpdatingSession] = useState(false);
   const [updatingRoom, setUpdatingRoom] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
@@ -536,12 +542,51 @@ export default function DoctorPortalPage() {
     }
   }
 
+  const waitingQueueTokens = useMemo(
+    () =>
+      (queueData?.tokens ?? []).filter(
+        (t) => t.status === 'booked' || t.status === 'checked_in' || t.status === 'missed',
+      ),
+    [queueData],
+  );
+
+  function openDoctorSessionDialog(dialog: {
+    action: 'pause' | 'stop' | 'end';
+    title: string;
+    description: string;
+  }) {
+    setSessionDialog(dialog);
+    setSessionReason('');
+    setSessionCancelMode('none');
+    setSessionCancelBookingIds([]);
+    setSessionDialogError(null);
+  }
+
   async function handleSessionStatusAction(
     action: 'start' | 'pause' | 'resume' | 'stop' | 'end',
     reason?: string,
+    cancelOptions?: {
+      cancelMode: QueueSessionCancelMode;
+      cancelBookingIds?: string[];
+    },
   ) {
     if (!selectedClinic || !queueData?.selectedSlot) return;
+    const isCloseAction = action === 'stop' || action === 'end';
+    const effectiveCancelMode: QueueSessionCancelMode =
+      isCloseAction && waitingQueueTokens.length > 0
+        ? (cancelOptions?.cancelMode ?? 'none')
+        : 'none';
+    if (
+      effectiveCancelMode === 'selected' &&
+      (!cancelOptions?.cancelBookingIds || cancelOptions.cancelBookingIds.length === 0)
+    ) {
+      setSessionDialogError(
+        'Please select at least one remaining patient to cancel, or choose another option.',
+      );
+      return;
+    }
     setUpdatingSession(true);
+    setSessionDialogError(null);
     setBanner(null);
     try {
       const res = await doctorPortalApi.updateSessionStatus({
@@ -551,17 +596,26 @@ export default function DoctorPortalPage() {
         slotId: queueData.selectedSlot.id,
         action,
         reason: reason?.trim() || null,
+        cancelMode: effectiveCancelMode,
+        cancelBookingIds:
+          effectiveCancelMode === 'selected' ? cancelOptions?.cancelBookingIds : undefined,
       });
       setBanner({ type: 'success', text: res.message });
       setSessionDialog(null);
       setSessionReason('');
+      setSessionCancelMode('none');
+      setSessionCancelBookingIds([]);
+      setSessionDialogError(null);
       await loadQueue(queueData.selectedSlot.id);
       await loadOverview(true);
     } catch (err) {
-      setBanner({
-        type: 'error',
-        text: err instanceof DoctorApiError ? err.message : 'Could not update queue status.',
-      });
+      const msg =
+        err instanceof DoctorApiError ? err.message : 'Could not update queue status.';
+      if (sessionDialog) {
+        setSessionDialogError(msg);
+      } else {
+        setBanner({ type: 'error', text: msg });
+      }
     } finally {
       setUpdatingSession(false);
     }
@@ -1308,6 +1362,22 @@ export default function DoctorPortalPage() {
                       );
                       const futureDateTooltip =
                         'Live queue actions are only available on the OPD date';
+                      const isOpdStarted = Boolean(
+                        queueData.session.isStarted ||
+                          queueData.session.startedAt ||
+                          (queueData.capacity.inConsultationCount ?? 0) > 0 ||
+                          (queueData.capacity.completedCount ?? 0) > 0,
+                      );
+                      const isSessionActive =
+                        queueData.session.status === 'active' && isOpdStarted;
+                      const inactiveSessionTooltip =
+                        queueData.session.status === 'paused'
+                          ? 'Queue is paused — resume the queue before progressing tokens'
+                          : queueData.session.status === 'stopped'
+                            ? 'Queue is stopped — resume the queue before progressing tokens'
+                            : queueData.session.status === 'ended'
+                              ? 'Queue has ended — live progression actions are disabled'
+                              : 'Start the queue first before progressing tokens';
                       return (
                         <>
                           {isFutureOpdDate && (
@@ -1485,7 +1555,7 @@ export default function DoctorPortalPage() {
                                       disabled={updatingSession || isFutureOpdDate}
                                       title={isFutureOpdDate ? futureDateTooltip : undefined}
                                       onClick={() =>
-                                        setSessionDialog({
+                                        openDoctorSessionDialog({
                                           action: 'pause',
                                           title: 'Pause Slot Queue',
                                           description:
@@ -1523,7 +1593,7 @@ export default function DoctorPortalPage() {
                                         disabled={updatingSession || isFutureOpdDate}
                                         title={isFutureOpdDate ? futureDateTooltip : undefined}
                                         onClick={() =>
-                                          setSessionDialog({
+                                          openDoctorSessionDialog({
                                             action: 'stop',
                                             title: 'Stop Slot Queue',
                                             description:
@@ -1545,7 +1615,7 @@ export default function DoctorPortalPage() {
                                       disabled={updatingSession || isFutureOpdDate}
                                       title={isFutureOpdDate ? futureDateTooltip : undefined}
                                       onClick={() =>
-                                        setSessionDialog({
+                                        openDoctorSessionDialog({
                                           action: 'end',
                                           title: 'End Slot Queue',
                                           description:
@@ -1642,16 +1712,19 @@ export default function DoctorPortalPage() {
                                       mutatingTokenId === queueData.nextUp.id ||
                                       Boolean(queueData.currentlyServing) ||
                                       isFutureOpdDate ||
+                                      !isSessionActive ||
                                       queueData.nextUp.status !== 'checked_in'
                                     }
                                     title={
                                       isFutureOpdDate
                                         ? futureDateTooltip
-                                        : queueData.nextUp.status !== 'checked_in'
-                                          ? 'Mark patient as Arrived before starting consultation'
-                                          : queueData.currentlyServing
-                                            ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
-                                            : undefined
+                                        : !isSessionActive
+                                          ? inactiveSessionTooltip
+                                          : queueData.nextUp.status !== 'checked_in'
+                                            ? 'Mark patient as Arrived before starting consultation'
+                                            : queueData.currentlyServing
+                                              ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
+                                              : undefined
                                     }
                                     onClick={() =>
                                       handleTokenAction(queueData.nextUp!, 'start_consultation')
@@ -1743,16 +1816,19 @@ export default function DoctorPortalPage() {
                                               busy ||
                                               Boolean(queueData.currentlyServing) ||
                                               isFutureOpdDate ||
+                                              !isSessionActive ||
                                               !isCheckedIn
                                             }
                                             title={
                                               isFutureOpdDate
                                                 ? futureDateTooltip
-                                                : !isCheckedIn
-                                                  ? 'Mark patient as Arrived before starting consultation'
-                                                  : queueData.currentlyServing
-                                                    ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
-                                                    : 'Start consultation (In)'
+                                                : !isSessionActive
+                                                  ? inactiveSessionTooltip
+                                                  : !isCheckedIn
+                                                    ? 'Mark patient as Arrived before starting consultation'
+                                                    : queueData.currentlyServing
+                                                      ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
+                                                      : 'Start consultation (In)'
                                             }
                                             onClick={() => handleTokenAction(t, 'start_consultation')}
                                             className="h-8 rounded-lg bg-[#172C83] px-2.5 text-xs font-semibold text-white hover:bg-[#10235D]"
@@ -1766,8 +1842,18 @@ export default function DoctorPortalPage() {
                                           <Button
                                             type="button"
                                             size="sm"
-                                            disabled={busy || isFutureOpdDate}
-                                            title={isFutureOpdDate ? futureDateTooltip : undefined}
+                                            disabled={
+                                              busy ||
+                                              isFutureOpdDate ||
+                                              (t.status !== 'in_consultation' && !isSessionActive)
+                                            }
+                                            title={
+                                              isFutureOpdDate
+                                                ? futureDateTooltip
+                                                : t.status !== 'in_consultation' && !isSessionActive
+                                                  ? inactiveSessionTooltip
+                                                  : undefined
+                                            }
                                             onClick={() => handleTokenAction(t, 'complete')}
                                             className="h-8 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
                                             data-testid={`button-token-complete-${t.id}`}
@@ -1781,13 +1867,15 @@ export default function DoctorPortalPage() {
                                             type="button"
                                             size="sm"
                                             variant="outline"
-                                            disabled={busy || isFutureOpdDate}
+                                            disabled={busy || isFutureOpdDate || !isSessionActive}
                                             title={
                                               isFutureOpdDate
                                                 ? futureDateTooltip
-                                                : t.missCount >= 1
-                                                  ? '2nd miss will automatically cancel this appointment'
-                                                  : '1st miss moves token back after 3 waiting tokens'
+                                                : !isSessionActive
+                                                  ? inactiveSessionTooltip
+                                                  : t.missCount >= 1
+                                                    ? '2nd miss will automatically cancel this appointment'
+                                                    : '1st miss moves token back after 3 waiting tokens'
                                             }
                                             onClick={() => handleTokenAction(t, 'missed')}
                                             className="h-8 rounded-lg border-amber-200 px-2.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
@@ -2546,10 +2634,13 @@ export default function DoctorPortalPage() {
           if (!open && !updatingSession) {
             setSessionDialog(null);
             setSessionReason('');
+            setSessionCancelMode('none');
+            setSessionCancelBookingIds([]);
+            setSessionDialogError(null);
           }
         }}
       >
-        <DialogContent className="rounded-2xl border-[#DCE6F7] sm:max-w-md">
+        <DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl border-[#DCE6F7] sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="text-[#172B4D]">{sessionDialog?.title}</DialogTitle>
             <DialogDescription className="text-xs text-[#4A5975]">
@@ -2593,6 +2684,33 @@ export default function DoctorPortalPage() {
                 data-testid="input-opd-session-reason"
               />
             </div>
+
+            {(sessionDialog?.action === 'stop' || sessionDialog?.action === 'end') && (
+              <QueueCloseCancelOptions
+                action={sessionDialog.action}
+                remainingTokens={waitingQueueTokens}
+                cancelMode={sessionCancelMode}
+                onCancelModeChange={(mode) => {
+                  setSessionCancelMode(mode);
+                  setSessionDialogError(null);
+                }}
+                selectedBookingIds={sessionCancelBookingIds}
+                onSelectedBookingIdsChange={(ids) => {
+                  setSessionCancelBookingIds(ids);
+                  setSessionDialogError(null);
+                }}
+                disabled={updatingSession}
+              />
+            )}
+
+            {sessionDialogError && (
+              <div
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
+                data-testid="doctor-session-dialog-error"
+              >
+                {sessionDialogError}
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button
@@ -2602,6 +2720,9 @@ export default function DoctorPortalPage() {
               onClick={() => {
                 setSessionDialog(null);
                 setSessionReason('');
+                setSessionCancelMode('none');
+                setSessionCancelBookingIds([]);
+                setSessionDialogError(null);
               }}
               className="rounded-xl text-xs"
             >
@@ -2609,10 +2730,20 @@ export default function DoctorPortalPage() {
             </Button>
             <Button
               type="button"
-              disabled={updatingSession || !sessionReason.trim()}
+              disabled={
+                updatingSession ||
+                !sessionReason.trim() ||
+                ((sessionDialog?.action === 'stop' || sessionDialog?.action === 'end') &&
+                  waitingQueueTokens.length > 0 &&
+                  sessionCancelMode === 'selected' &&
+                  sessionCancelBookingIds.length === 0)
+              }
               onClick={() =>
                 sessionDialog &&
-                handleSessionStatusAction(sessionDialog.action, sessionReason)
+                handleSessionStatusAction(sessionDialog.action, sessionReason, {
+                  cancelMode: sessionCancelMode,
+                  cancelBookingIds: sessionCancelBookingIds,
+                })
               }
               className="rounded-xl bg-[#172C83] text-xs font-semibold text-white hover:bg-[#10235D]"
               data-testid="button-confirm-opd-session-action"
@@ -2624,6 +2755,15 @@ export default function DoctorPortalPage() {
                 : sessionDialog?.action === 'stop'
                   ? 'Stop'
                   : 'End'}
+              {(sessionDialog?.action === 'stop' || sessionDialog?.action === 'end') &&
+                waitingQueueTokens.length > 0 &&
+                sessionCancelMode === 'all' &&
+                ` & Cancel (${waitingQueueTokens.length})`}
+              {(sessionDialog?.action === 'stop' || sessionDialog?.action === 'end') &&
+                waitingQueueTokens.length > 0 &&
+                sessionCancelMode === 'selected' &&
+                sessionCancelBookingIds.length > 0 &&
+                ` & Cancel (${sessionCancelBookingIds.length})`}
             </Button>
           </DialogFooter>
         </DialogContent>

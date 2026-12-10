@@ -328,6 +328,21 @@ def test_turn_alerts_3_2_next_sms_email_dedup_cabin_and_reschedule_reset(monkeyp
         db.commit()
 
         try:
+            # Start the queue session before live progression actions
+            clinic_queue_service.update_queue_session_status(
+                db,
+                clinic=clinic,
+                scoped_branch=None,
+                doctor_id=str(doctor.id),
+                branch_id_raw=None,
+                booking_date_raw=today.isoformat(),
+                slot_id_raw=str(slot_today.id),
+                action="start",
+            )
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
+            sent_emails.clear()
+            sent_sms.clear()
+
             # Step A: Check in and start consultation for T-01 -> waiting list becomes [T-02, T-03, T-04, T-05, T-06]
             # Expected milestones:
             # - T-02 (0 ahead) -> queue_turn_next (SMS + Email)
@@ -681,6 +696,23 @@ def test_turn_alerts_enqueue_asynchronously_without_blocking_queue_action(monkey
         db.commit()
 
         try:
+            # Start the queue session first so live progression actions are enabled
+            clinic_queue_service.update_queue_session_status(
+                db,
+                clinic=clinic,
+                scoped_branch=None,
+                doctor_id=str(doctor.id),
+                branch_id_raw=None,
+                booking_date_raw=today.isoformat(),
+                slot_id_raw=str(slot_today.id),
+                action="start",
+            )
+            release_delivery.set()
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
+            release_delivery.clear()
+            delivery_started.clear()
+            delivered_channels.clear()
+
             # Check in T-01 first, then start consultation; action returns immediately even while external SMS/SMTP gateways are blocked.
             clinic_queue_service.update_queue_token_action(
                 db,

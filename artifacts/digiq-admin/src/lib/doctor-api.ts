@@ -652,8 +652,15 @@ export const doctorPortalApi = {
     slotId: string;
     action: 'start' | 'pause' | 'resume' | 'stop' | 'end';
     reason?: string | null;
+    cancelMode?: 'none' | 'all' | 'selected';
+    cancelBookingIds?: string[];
   }) =>
-    doctorFetch<{ session: ClinicQueueSession; message: string }>('/queue/session/status', {
+    doctorFetch<{
+      session: ClinicQueueSession;
+      cancelledCount?: number;
+      cancelledTokenCodes?: string[];
+      message: string;
+    }>('/queue/session/status', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

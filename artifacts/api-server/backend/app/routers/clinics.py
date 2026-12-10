@@ -929,6 +929,8 @@ def admin_update_queue_session_status(
             slot_id_raw=payload.slotId,
             action=payload.action,
             reason=payload.reason,
+            cancel_mode=payload.cancelMode,
+            cancel_booking_ids=payload.cancelBookingIds,
         )
         record_audit_log(
             db,

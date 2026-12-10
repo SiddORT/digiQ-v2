@@ -816,6 +816,8 @@ export interface RescheduleTokenResponse {
   message: string;
 }
 
+export type QueueSessionCancelMode = 'none' | 'all' | 'selected';
+
 export interface QueueSessionActionPayload {
   doctorId: string;
   branchId?: string | null;
@@ -823,6 +825,15 @@ export interface QueueSessionActionPayload {
   slotId: string;
   action: 'start' | 'pause' | 'resume' | 'stop' | 'end';
   reason?: string | null;
+  cancelMode?: QueueSessionCancelMode;
+  cancelBookingIds?: string[];
+}
+
+export interface QueueSessionActionResponse {
+  session: ClinicQueueSession;
+  cancelledCount?: number;
+  cancelledTokenCodes?: string[];
+  message: string;
 }
 
 export interface QueueSessionRoomPayload {
@@ -1336,7 +1347,7 @@ export const clinicApi = {
     ),
 
   updateQueueSessionStatus: (payload: QueueSessionActionPayload) =>
-    clinicFetch<{ session: ClinicQueueSession; message: string }>('/queue/session/status', {
+    clinicFetch<QueueSessionActionResponse>('/queue/session/status', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
