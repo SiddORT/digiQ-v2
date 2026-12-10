@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { formatDoctorName } from '@/lib/doctor-name';
 import {
   Dialog,
   DialogContent,
@@ -267,14 +268,14 @@ export function DoctorUnavailabilityDialog({
         const days = countInclusiveDays(selectedDate, endDate) ?? res.created.length;
         toast({
           title: 'Unavailability range saved',
-          description: `${doctor.fullName} marked unavailable for ${days} days (${formatIsoDateLong(selectedDate)} – ${formatIsoDateLong(endDate)}).`,
+          description: `${formatDoctorName(doctor)} marked unavailable for ${days} days (${formatIsoDateLong(selectedDate)} – ${formatIsoDateLong(endDate)}).`,
         });
       } else {
         toast({
           title: 'Unavailability saved',
           description:
             isRange || mode === 'full_day'
-              ? `${doctor.fullName} marked unavailable for ${formatIsoDateLong(selectedDate)}.`
+              ? `${formatDoctorName(doctor)} marked unavailable for ${formatIsoDateLong(selectedDate)}.`
               : `Marked ${selectedSlotIds.length} slot(s) unavailable on ${formatIsoDateLong(selectedDate)}.`,
         });
       }
@@ -361,7 +362,7 @@ export function DoctorUnavailabilityDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg font-extrabold text-[#172B4D]">
             <CalendarOff className="h-5 w-5 text-rose-600" />
-            Manage Unavailability — {doctor.fullName}
+            Manage Unavailability — {formatDoctorName(doctor)}
           </DialogTitle>
           <DialogDescription>
             Mark specific dates when this doctor is unavailable for the full day or selected

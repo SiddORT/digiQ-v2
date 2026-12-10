@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { formatDoctorName } from '@/lib/doctor-name';
 import {
   Activity,
   AlertTriangle,
@@ -471,7 +472,7 @@ export function ClinicReportsView({ me, branches, doctors }: ClinicReportsViewPr
                   <SelectItem value="all">All Doctors ({filteredDoctorOptions.length})</SelectItem>
                   {filteredDoctorOptions.map((d) => (
                     <SelectItem key={d.id} value={d.id}>
-                      {d.fullName}
+                      {formatDoctorName(d)}
                     </SelectItem>
                   ))}
                 </SelectContent>

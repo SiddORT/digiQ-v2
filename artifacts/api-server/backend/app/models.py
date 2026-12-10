@@ -619,6 +619,10 @@ class DoctorAccount(Base):
     __table_args__ = (
         CheckConstraint("status IN ('pending', 'active', 'suspended')", name="ck_doctor_accounts_status"),
         CheckConstraint(
+            "salutation IS NULL OR salutation IN ('Dr.', 'Prof.', 'Prof. Dr.', 'Mr.', 'Mrs.', 'Ms.')",
+            name="ck_doctor_accounts_salutation",
+        ),
+        CheckConstraint(
             "daily_summary_hour_ist IS NULL OR (daily_summary_hour_ist >= 0 AND daily_summary_hour_ist <= 23)",
             name="ck_doctor_accounts_daily_summary_hour_ist",
         ),
@@ -626,6 +630,7 @@ class DoctorAccount(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     phone: Mapped[str] = mapped_column(String(24), unique=True, nullable=False, index=True)
+    salutation: Mapped[str | None] = mapped_column(String(24), nullable=True)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -752,6 +757,10 @@ class ClinicDoctor(Base):
     __table_args__ = (
         CheckConstraint("status IN ('active', 'inactive')", name="ck_clinic_doctors_status"),
         CheckConstraint(
+            "salutation IS NULL OR salutation IN ('Dr.', 'Prof.', 'Prof. Dr.', 'Mr.', 'Mrs.', 'Ms.')",
+            name="ck_clinic_doctors_salutation",
+        ),
+        CheckConstraint(
             "portal_link_status IN ('not_invited', 'invite_sent', 'pending_acceptance', 'accepted', 'declined')",
             name="ck_clinic_doctors_portal_link_status",
         ),
@@ -777,6 +786,7 @@ class ClinicDoctor(Base):
     )
     invited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     invite_responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    salutation: Mapped[str | None] = mapped_column(String(24), nullable=True)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False)
     token_prefix: Mapped[str | None] = mapped_column(String(12), nullable=True)
     specialization: Mapped[str] = mapped_column(String(120), nullable=False)

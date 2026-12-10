@@ -15,6 +15,8 @@ import {
   DoctorScheduleEditor,
   type EditableSlot,
 } from '@/components/doctor-schedule-editor';
+import { DoctorSalutationSelect } from '@/components/doctor-salutation-select';
+import { DEFAULT_DOCTOR_SALUTATION, formatDoctorName } from '@/lib/doctor-name';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -182,6 +184,7 @@ interface ClinicSchedulingContextResponse {
 }
 
 interface AdminDoctorSavePayload {
+  salutation: string | null;
   fullName: string;
   tokenPrefix: string | null;
   specializationId: string;
@@ -203,6 +206,7 @@ interface AdminDoctorSavePayload {
 }
 
 interface DoctorFormState {
+  salutation: string | null;
   fullName: string;
   tokenPrefix: string;
   specializationId: string;
@@ -223,6 +227,7 @@ interface DoctorFormState {
 }
 
 const EMPTY_FORM: DoctorFormState = {
+  salutation: DEFAULT_DOCTOR_SALUTATION,
   fullName: '',
   tokenPrefix: '',
   specializationId: '',
@@ -407,6 +412,7 @@ export default function DoctorEditorPage() {
       '';
 
     setForm({
+      salutation: editingDoctor.salutation ?? null,
       fullName: editingDoctor.fullName,
       tokenPrefix:
         editingDoctor.tokenPrefix || editingDoctor.effectiveTokenPrefix || '',
@@ -780,6 +786,7 @@ export default function DoctorEditorPage() {
     }
 
     const payload: AdminDoctorSavePayload = {
+      salutation: form.salutation,
       fullName: form.fullName.trim(),
       tokenPrefix: rawTokenPrefix || null,
       specializationId: form.specializationId,
@@ -927,7 +934,7 @@ export default function DoctorEditorPage() {
         title={isEditMode ? 'Edit Doctor' : 'Add Doctor'}
         description={
           isEditMode
-            ? `Update profile details, token short code, OPD room assignments, and weekly schedule for ${editingDoctor?.fullName || 'this doctor'}.`
+            ? `Update profile details, token short code, OPD room assignments, and weekly schedule for ${editingDoctor ? formatDoctorName(editingDoctor) : 'this doctor'}.`
             : 'Register a doctor with full credentials, token short code, clinic assignment, and weekly consultation slots.'
         }
         actions={
@@ -962,8 +969,25 @@ export default function DoctorEditorPage() {
           subtitle="Basic credentials, consultation settings, clinic assignment, and patient-facing details."
         >
           <div className="space-y-5 p-5 sm:p-6">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
+            <div className="grid gap-4 sm:grid-cols-12">
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label
+                  htmlFor="doc-salutation"
+                  className="text-xs font-semibold text-[#172B4D]"
+                >
+                  Salutation
+                </Label>
+                <DoctorSalutationSelect
+                  id="doc-salutation"
+                  value={form.salutation}
+                  onChange={(next) =>
+                    setForm((f) => ({ ...f, salutation: next }))
+                  }
+                  testId="select-doctor-salutation"
+                />
+              </div>
+
+              <div className="space-y-1.5 sm:col-span-5">
                 <Label
                   htmlFor="doc-name"
                   className="text-xs font-semibold text-[#172B4D]"
@@ -978,13 +1002,13 @@ export default function DoctorEditorPage() {
                   onChange={(e) =>
                     setForm((f) => ({ ...f, fullName: e.target.value }))
                   }
-                  placeholder="Dr. Ananya Sharma"
+                  placeholder="Ananya Sharma"
                   className="h-10 rounded-xl"
                   data-testid="input-doctor-name"
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 sm:col-span-4">
                 <Label
                   htmlFor="doc-spec"
                   className="text-xs font-semibold text-[#172B4D]"

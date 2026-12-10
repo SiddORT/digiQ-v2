@@ -52,6 +52,8 @@ import { ClinicQrCard } from '@/components/clinic-qr-card';
 import { ClinicReportsView } from '@/components/clinic-reports-view';
 import { ClinicSupportView } from '@/components/clinic-support-view';
 import { DailySummaryPreferencesCard } from '@/components/daily-summary-preferences-card';
+import { DoctorSalutationSelect } from '@/components/doctor-salutation-select';
+import { DEFAULT_DOCTOR_SALUTATION, formatDoctorName } from '@/lib/doctor-name';
 import { GlassPortalShell, type GlassPortalNavGroup } from '@/components/glass-portal-shell';
 import { IndiaLocationFields } from '@/components/india-location-fields';
 import { NotificationsBell } from '@/components/notifications-bell';
@@ -165,6 +167,7 @@ const SPECIALIZATIONS = [
 ];
 
 interface DoctorFormState {
+  salutation: string | null;
   fullName: string;
   tokenPrefix: string;
   specialization: string;
@@ -184,6 +187,7 @@ interface DoctorFormState {
 }
 
 const EMPTY_DOCTOR_FORM: DoctorFormState = {
+  salutation: DEFAULT_DOCTOR_SALUTATION,
   fullName: '',
   tokenPrefix: '',
   specialization: '',
@@ -880,6 +884,7 @@ export default function ClinicPortalPage() {
         .join(' ');
       return (
         doc.fullName.toLowerCase().includes(q) ||
+        formatDoctorName(doc).toLowerCase().includes(q) ||
         doc.specialization.toLowerCase().includes(q) ||
         (doc.qualification || '').toLowerCase().includes(q) ||
         (doc.registrationNumber || '').toLowerCase().includes(q) ||
@@ -989,6 +994,7 @@ export default function ClinicPortalPage() {
     setActiveMappingBranchId(mappedBranchIds[0] || '');
     setDoctorTokenPrefixManuallyEdited(true);
     setDoctorForm({
+      salutation: doc.salutation ?? null,
       fullName: doc.fullName,
       tokenPrefix: doc.tokenPrefix || doc.effectiveTokenPrefix || '',
       specialization: doc.specialization,
@@ -1299,6 +1305,7 @@ export default function ClinicPortalPage() {
     }
 
     const payload: DoctorPayload = {
+      salutation: doctorForm.salutation,
       fullName: doctorForm.fullName.trim(),
       tokenPrefix: doctorForm.tokenPrefix.trim() ? doctorForm.tokenPrefix.trim().toUpperCase() : null,
       specialization: doctorForm.specialization.trim(),
@@ -1373,8 +1380,8 @@ export default function ClinicPortalPage() {
         title: nextStatus === 'inactive' ? 'Doctor marked inactive' : 'Doctor marked active',
         description:
           nextStatus === 'inactive'
-            ? `${doc.fullName} is now inactive. Their historical schedules and booking records remain preserved.`
-            : `${doc.fullName} is now active and available for scheduling.`,
+            ? `${formatDoctorName(doc)} is now inactive. Their historical schedules and booking records remain preserved.`
+            : `${formatDoctorName(doc)} is now active and available for scheduling.`,
       });
     } catch (err) {
       toast({
@@ -1666,7 +1673,7 @@ export default function ClinicPortalPage() {
       const res = await clinicApi.inviteDoctor(doc.id);
       setDoctors((prev) => prev.map((d) => (d.id === doc.id ? res.doctor : d)));
       setInviteResultDialog({
-        doctorName: res.doctor.fullName,
+        doctorName: formatDoctorName(res.doctor),
         phone: res.phone,
         portalLinkStatus: res.portalLinkStatus,
         accountExists: res.accountExists,
@@ -2177,13 +2184,13 @@ export default function ClinicPortalPage() {
               {isBranchSession && scopedBranch ? (
                 <Panel
                   title={scopedBranch.branchName}
-                  subtitle={`${doctorForm.fullName} · ${doctorForm.specialization}`}
+                  subtitle={`${formatDoctorName(doctorForm)} · ${doctorForm.specialization}`}
                 >
                   <div className="space-y-4 p-5 sm:p-6">
                     <div className="flex items-center gap-2 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3.5 py-2.5 text-xs font-semibold text-[#172C83]">
                       <Building2 className="h-4 w-4 text-[#315CEB]" />
                       <span>
-                        {scopedBranch.branchName} · {doctorForm.fullName} ({doctorForm.specialization})
+                        {scopedBranch.branchName} · {formatDoctorName(doctorForm)} ({doctorForm.specialization})
                       </span>
                     </div>
                     <DoctorScheduleEditor
@@ -2201,8 +2208,22 @@ export default function ClinicPortalPage() {
                     subtitle="Basic credentials, consultation settings, and patient-facing details."
                   >
                     <div className="space-y-5 p-5 sm:p-6">
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="space-y-1.5">
+                      <div className="grid gap-4 sm:grid-cols-12">
+                        <div className="space-y-1.5 sm:col-span-3">
+                          <Label htmlFor="doc-salutation" className="text-xs font-semibold text-[#172B4D]">
+                            Salutation
+                          </Label>
+                          <DoctorSalutationSelect
+                            id="doc-salutation"
+                            value={doctorForm.salutation}
+                            onChange={(next) =>
+                              setDoctorForm((f) => ({ ...f, salutation: next }))
+                            }
+                            testId="select-doctor-salutation"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5 sm:col-span-5">
                           <Label htmlFor="doc-name" className="text-xs font-semibold text-[#172B4D]">
                             Doctor Full Name <span className="text-red-500">*</span>
                           </Label>
@@ -2213,13 +2234,13 @@ export default function ClinicPortalPage() {
                             onChange={(e) =>
                               setDoctorForm((f) => ({ ...f, fullName: e.target.value }))
                             }
-                            placeholder="Dr. Ananya Sharma"
+                            placeholder="Ananya Sharma"
                             className="h-10 rounded-xl"
                             data-testid="input-doctor-name"
                           />
                         </div>
 
-                        <div className="space-y-1.5">
+                        <div className="space-y-1.5 sm:col-span-4">
                           <Label htmlFor="doc-spec" className="text-xs font-semibold text-[#172B4D]">
                             Specialization <span className="text-red-500">*</span>
                           </Label>
@@ -2890,7 +2911,7 @@ export default function ClinicPortalPage() {
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[15px] font-bold text-[#172B4D]">
-                            {doc.fullName}
+                            {formatDoctorName(doc)}
                           </span>
                           <span className="rounded-full bg-[#EAF3FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#172C83]">
                             {doc.specialization}
@@ -3719,7 +3740,7 @@ export default function ClinicPortalPage() {
             <DialogTitle className="flex items-start gap-2 text-base font-extrabold leading-snug text-[#172B4D] sm:items-center sm:text-lg">
               <QrCode className="mt-0.5 h-5 w-5 shrink-0 text-[#315CEB] sm:mt-0" />
               <span className="min-w-0 break-words">
-                Doctor QR Code — {qrModalDoctor?.fullName}
+                Doctor QR Code — {formatDoctorName(qrModalDoctor)}
               </span>
             </DialogTitle>
             <DialogDescription className="text-left text-xs sm:text-sm">

@@ -43,6 +43,7 @@ from app.services.notification_service import (
     notify_clinic_appointment_booked,
     notify_clinic_appointment_cancelled,
 )
+from app.services.doctor_name_service import format_doctor
 from app.services.token_code_service import allocate_next_token
 
 logger = logging.getLogger("digiq.patient_booking")
@@ -1176,7 +1177,9 @@ def get_doctor_booking_availability(
         "mappedBranches": [_serialize_branch_public(b) for b in mapped_branches],
         "doctor": {
             "id": str(doctor.id),
+            "salutation": doctor.salutation,
             "fullName": doctor.full_name,
+            "displayName": format_doctor(doctor),
             "specialization": doctor.specialization,
             "qualification": doctor.qualification,
             "consultationFee": doctor.consultation_fee,
@@ -1478,7 +1481,9 @@ def serialize_booking(
         else None,
         "doctor": {
             "id": str(doctor.id),
+            "salutation": doctor.salutation,
             "fullName": doctor.full_name,
+            "displayName": format_doctor(doctor),
             "specialization": doctor.specialization,
             "qualification": doctor.qualification,
             "consultationFee": doctor.consultation_fee,
@@ -1662,7 +1667,7 @@ def create_slot_booking(
     full_day_u = next((u for u in day_unavails if u.is_full_day), None)
     if full_day_u is not None:
         raise PatientBookingError(
-            f"Dr. {doctor.full_name} is unavailable on {target_date.isoformat()}"
+            f"{format_doctor(doctor)} is unavailable on {target_date.isoformat()}"
             + (f" ({full_day_u.reason})." if full_day_u.reason else "."),
             code="DOCTOR_UNAVAILABLE",
             status_code=409,
@@ -1859,7 +1864,7 @@ def create_slot_booking(
     notify_clinic_appointment_booked(
         db,
         booking,
-        doctor_name=doctor.full_name,
+        doctor_name=format_doctor(doctor),
         branch_name=selected_branch.branch_name if selected_branch else None,
     )
     db.commit()
@@ -1915,7 +1920,7 @@ def create_slot_booking(
         variables={
             "patient_name": booking.patient_name,
             "token_code": booking.token_code,
-            "doctor_name": doctor.full_name,
+            "doctor_name": format_doctor(doctor),
             "clinic_name": clinic.clinic_name,
             "branch_name": branch_label,
             "booking_date": booking.booking_date.isoformat(),
@@ -1938,7 +1943,7 @@ def create_slot_booking(
         variables={
             "clinic_name": clinic.clinic_name,
             "branch_name": branch_label,
-            "doctor_name": doctor.full_name,
+            "doctor_name": format_doctor(doctor),
             "patient_name": booking.patient_name,
             "patient_phone": booking.patient_phone,
             "token_code": booking.token_code,
@@ -2168,10 +2173,11 @@ def cancel_patient_booking(
             peer.recommended_arrival_time = new_arrival
             peer.updated_at = now
 
+    booking_doctor_display = format_doctor(booking.doctor)
     notify_clinic_appointment_cancelled(
         db,
         booking,
-        doctor_name=booking.doctor.full_name if booking.doctor else "Doctor",
+        doctor_name=booking_doctor_display,
         branch_name=booking.branch.branch_name if booking.branch else None,
         cancelled_by="patient",
         reason=booking.cancel_reason,
@@ -2195,7 +2201,7 @@ def cancel_patient_booking(
             variables={
                 "clinic_name": clinic_obj.clinic_name,
                 "branch_name": branch_obj.branch_name if branch_obj else "Main Clinic",
-                "doctor_name": booking.doctor.full_name if booking.doctor else "Doctor",
+                "doctor_name": booking_doctor_display,
                 "patient_name": booking.patient_name,
                 "patient_phone": booking.patient_phone,
                 "token_code": booking.token_code,

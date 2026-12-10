@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { formatDoctorName } from '@/lib/doctor-name';
 import { Link, useLocation, useRoute, useSearch } from 'wouter';
 import {
   AlertCircle,
@@ -469,7 +470,7 @@ export default function PatientTokensPage() {
         map.set(key, {
           key,
           doctorId: b.doctor.id,
-          doctorName: b.doctor.fullName,
+          doctorName: formatDoctorName(b.doctor),
           specialization: b.doctor.specialization,
           clinicSlug: b.clinic.slug,
           clinicName: b.clinic.clinicName,

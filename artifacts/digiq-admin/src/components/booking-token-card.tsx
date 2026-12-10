@@ -14,6 +14,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { formatDoctorName } from '@/lib/doctor-name';
 import type { QueueBookingItem } from '@/lib/patient-api';
 import { formatIsoDateLong, formatSlotRange } from '@/lib/schedule-utils';
 
@@ -162,7 +163,7 @@ export function BookingTokenCard({
             </div>
             <div className="flex items-center gap-2 font-bold text-[#172B4D]">
               <Stethoscope className="h-3.5 w-3.5 text-[#315CEB]" />
-              <span>{booking.doctor?.fullName}</span>
+              <span>{formatDoctorName(booking.doctor)}</span>
             </div>
             {booking.doctor?.specialization && (
               <div className="pl-5.5 text-[#4A5975]">{booking.doctor.specialization}</div>

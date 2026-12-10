@@ -48,6 +48,10 @@ from app.services.clinic_queue_service import (
     update_queue_token_action,
 )
 from app.services.doctor_auth_service import serialize_doctor_account, try_normalize_doctor_phone
+from app.services.doctor_name_service import (
+    format_doctor,
+    split_and_normalize_doctor_name,
+)
 from app.services.patient_booking_service import today_ist
 
 router = APIRouter(prefix="/doctor-portal", tags=["doctor-portal"])
@@ -90,6 +94,11 @@ class DoctorQueueSessionStatusInput(BaseModel):
 class DoctorPreferencesUpdateInput(BaseModel):
     dailySummaryEnabled: bool | None = None
     dailySummaryHourIst: int | None = Field(default=None, ge=0, le=23)
+
+
+class DoctorProfileUpdateInput(BaseModel):
+    salutation: str | None = Field(default=None, max_length=24)
+    fullName: str = Field(..., min_length=2, max_length=160)
 
 
 class DoctorQueueSessionRoomInput(BaseModel):
@@ -388,7 +397,9 @@ def get_doctor_portal_overview(
                 "clinicState": clinic.state,
                 "clinicPhone": clinic.phone,
                 "clinicStatus": clinic.status,
-                "doctorName": d.full_name,
+                "doctorSalutation": d.salutation,
+                "doctorFullName": d.full_name,
+                "doctorName": format_doctor(d),
                 "specialization": d.specialization,
                 "qualification": d.qualification,
                 "consultationFee": d.consultation_fee,
@@ -473,6 +484,65 @@ def update_doctor_preferences(
     return {
         "doctor": serialize_doctor_account(ctx.account),
         "message": "Daily summary preferences updated.",
+    }
+
+
+@router.get("/profile")
+def get_doctor_profile(
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+) -> dict:
+    return {
+        "doctor": serialize_doctor_account(ctx.account),
+    }
+
+
+@router.patch("/profile")
+@router.put("/profile")
+def update_doctor_profile(
+    payload: DoctorProfileUpdateInput,
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        salutation, full_name = split_and_normalize_doctor_name(
+            payload.fullName,
+            payload.salutation,
+            salutation_provided="salutation" in payload.model_fields_set,
+            fallback_salutation=ctx.account.salutation,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_SALUTATION"},
+        )
+    if len(full_name) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Doctor name must be at least 2 characters.", "code": "VALIDATION_ERROR"},
+        )
+
+    now = utcnow()
+    ctx.account.salutation = salutation
+    ctx.account.full_name = full_name
+    ctx.account.updated_at = now
+
+    linked_doctors = db.scalars(
+        select(ClinicDoctor).where(
+            ClinicDoctor.doctor_account_id == ctx.account.id,
+            ClinicDoctor.portal_link_status == "accepted",
+        )
+    ).all()
+    for linked in linked_doctors:
+        linked.salutation = salutation
+        linked.full_name = full_name
+        linked.updated_at = now
+
+    db.commit()
+    db.refresh(ctx.account)
+    return {
+        "doctor": serialize_doctor_account(ctx.account),
+        "syncedClinicCount": len(linked_doctors),
+        "message": "Profile updated.",
     }
 
 

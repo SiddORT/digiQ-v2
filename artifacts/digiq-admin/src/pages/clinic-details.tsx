@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { formatDoctorName } from '@/lib/doctor-name';
 import { useLocation, useRoute } from 'wouter';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -776,7 +777,7 @@ export default function ClinicDetailsPage() {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-sm font-extrabold text-[#172B4D]">
-                            {doctor.fullName}
+                            {formatDoctorName(doctor)}
                           </h3>
                           <span className="rounded-md bg-[#EEF4FF] px-2 py-0.5 text-[11px] font-semibold text-[#315CEB]">
                             {doctor.specialization}

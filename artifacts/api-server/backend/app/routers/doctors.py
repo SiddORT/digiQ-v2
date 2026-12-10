@@ -39,6 +39,10 @@ from app.services.doctor_auth_service import (
     auto_link_doctor_if_active_account,
     invite_doctor_to_portal,
 )
+from app.services.doctor_name_service import (
+    format_doctor,
+    split_and_normalize_doctor_name,
+)
 from app.services.rbac_service import get_scoped_clinic_ids, is_clinic_in_scope
 from app.services.token_code_service import (
     derive_clinic_token_prefix,
@@ -57,6 +61,7 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class AdminDoctorInput(BaseModel):
+    salutation: str | None = Field(default=None, max_length=24)
     fullName: str = Field(..., min_length=2, max_length=160)
     tokenPrefix: str | None = Field(default=None, max_length=12)
     email: str | None = Field(default=None, max_length=255)
@@ -298,7 +303,9 @@ def _serialize(
 
     return {
         "id": str(doctor.id),
+        "salutation": doctor.salutation,
         "fullName": doctor.full_name,
+        "displayName": format_doctor(doctor),
         "tokenPrefix": doctor.token_prefix,
         "effectiveTokenPrefix": computed_token_prefix,
         "email": doctor.email,
@@ -510,6 +517,7 @@ def list_admin_doctors(
         query = query.outerjoin(ClinicRegistration, ClinicDoctor.clinic_id == ClinicRegistration.id).filter(
             or_(
                 ClinicDoctor.full_name.ilike(like),
+                func.concat_ws(" ", ClinicDoctor.salutation, ClinicDoctor.full_name).ilike(like),
                 ClinicDoctor.email.ilike(like),
                 ClinicDoctor.phone.ilike(like),
                 ClinicDoctor.specialization.ilike(like),
@@ -687,7 +695,17 @@ def create_admin_doctor(
     ctx: AuthContext = Depends(require_permission("doctors", "add")),
     db: Session = Depends(get_db),
 ) -> dict:
-    full_name = payload.fullName.strip()
+    try:
+        salutation, full_name = split_and_normalize_doctor_name(
+            payload.fullName,
+            payload.salutation,
+            salutation_provided="salutation" in payload.model_fields_set,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_SALUTATION"},
+        )
     if len(full_name) < 2:
         raise HTTPException(
             status_code=400,
@@ -716,6 +734,7 @@ def create_admin_doctor(
         clinic_id=clinic.id if clinic else None,
         branch_id=None,
         specialization_id=spec.id,
+        salutation=salutation,
         full_name=full_name,
         token_prefix=token_prefix,
         specialization=spec.name,
@@ -742,6 +761,7 @@ def create_admin_doctor(
     )
     auto_link_doctor_if_active_account(db, clinic_doctor=doctor)
 
+    display_name = format_doctor(doctor)
     clinic_note = f" at clinic '{clinic.clinic_name}'" if clinic else " (unassigned clinic)"
     contact_note = f", {country_code} {phone}" if phone else ""
     record_audit_log(
@@ -750,7 +770,7 @@ def create_admin_doctor(
         status="success",
         admin_user_id=ctx.user.id,
         description=(
-            f"Created doctor '{doctor.full_name}' ({spec.name}{contact_note}){clinic_note}."
+            f"Created doctor '{display_name}' ({spec.name}{contact_note}){clinic_note}."
         ),
         ip_address=ctx.metadata.ip_address,
         user_agent=ctx.metadata.user_agent,
@@ -770,7 +790,7 @@ def create_admin_doctor(
     )
     return {
         "doctor": _serialize(created or doctor, effective_token_prefix=effective_prefix),
-        "message": f"Doctor '{doctor.full_name}' added.",
+        "message": f"Doctor '{display_name}' added.",
     }
 
 
@@ -799,7 +819,18 @@ def update_admin_doctor(
             detail={"error": "This doctor belongs to a clinic outside your assigned scope.", "code": "CLINIC_OUT_OF_SCOPE"},
         )
 
-    full_name = payload.fullName.strip()
+    try:
+        salutation, full_name = split_and_normalize_doctor_name(
+            payload.fullName,
+            payload.salutation,
+            salutation_provided="salutation" in payload.model_fields_set,
+            fallback_salutation=doctor.salutation,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_SALUTATION"},
+        )
     if len(full_name) < 2:
         raise HTTPException(
             status_code=400,
@@ -832,7 +863,7 @@ def update_admin_doctor(
     prev_clinic_id = doctor.clinic_id
     new_clinic_id = clinic.id if clinic else None
     clinic_changed = prev_clinic_id != new_clinic_id
-
+    doctor.salutation = salutation
     doctor.full_name = full_name
     doctor.token_prefix = token_prefix
     doctor.email = email
@@ -859,13 +890,14 @@ def update_admin_doctor(
     )
     auto_link_doctor_if_active_account(db, clinic_doctor=doctor)
 
+    display_name = format_doctor(doctor)
     record_audit_log(
         db,
         action="DOCTOR_UPDATED",
         status="success",
         admin_user_id=ctx.user.id,
         description=(
-            f"Updated doctor '{doctor.full_name}' ({spec.name}, status: '{doctor.status}')."
+            f"Updated doctor '{display_name}' ({spec.name}, status: '{doctor.status}')."
         ),
         ip_address=ctx.metadata.ip_address,
         user_agent=ctx.metadata.user_agent,
@@ -885,7 +917,7 @@ def update_admin_doctor(
     )
     return {
         "doctor": _serialize(updated or doctor, effective_token_prefix=effective_prefix),
-        "message": f"Doctor '{doctor.full_name}' updated.",
+        "message": f"Doctor '{display_name}' updated.",
     }
 
 
@@ -930,12 +962,13 @@ def invite_admin_doctor_portal(
             detail={"error": exc.message, "code": exc.code},
         )
 
+    display_name = format_doctor(doctor)
     record_audit_log(
         db,
         action="DOCTOR_PORTAL_INVITED",
         status="success",
         admin_user_id=ctx.user.id,
-        description=f"Sent Doctor Portal invite to '{doctor.full_name}' ({invite_result.get('phone')}).",
+        description=f"Sent Doctor Portal invite to '{display_name}' ({invite_result.get('phone')}).",
         ip_address=ctx.metadata.ip_address,
         user_agent=ctx.metadata.user_agent,
     )
@@ -978,6 +1011,7 @@ def update_admin_doctor_status(
         )
 
     prev_status = doctor.status
+    display_name = format_doctor(doctor)
     if prev_status != payload.status:
         doctor.status = payload.status
         doctor.updated_at = utcnow()
@@ -987,7 +1021,7 @@ def update_admin_doctor_status(
             status="success",
             admin_user_id=ctx.user.id,
             description=(
-                f"Updated doctor '{doctor.full_name}' status from '{prev_status}' to '{payload.status}'."
+                f"Updated doctor '{display_name}' status from '{prev_status}' to '{payload.status}'."
             ),
             ip_address=ctx.metadata.ip_address,
             user_agent=ctx.metadata.user_agent,
@@ -1000,11 +1034,11 @@ def update_admin_doctor_status(
             db,
             template_key="doctor_status_changed",
             owner_type="doctor",
-            owner_name=doctor.full_name,
+            owner_name=display_name,
             to_email=doctor.email,
             to_phone=doctor.phone,
             variables={
-                "doctor_name": doctor.full_name,
+                "doctor_name": display_name,
                 "clinic_name": clinic_name,
                 "status_label": "Active" if doctor.status == "active" else "Inactive",
                 "login_url": build_portal_url("/doctor-login"),
@@ -1016,6 +1050,6 @@ def update_admin_doctor_status(
         "message": (
             f"Doctor is already {payload.status}."
             if prev_status == payload.status
-            else f"Doctor '{doctor.full_name}' marked as {payload.status}."
+            else f"Doctor '{display_name}' marked as {payload.status}."
         ),
     }

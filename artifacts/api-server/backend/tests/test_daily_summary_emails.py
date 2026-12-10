@@ -583,7 +583,7 @@ def test_daily_summary_aggregation_deduplication_and_idempotency(monkeypatch):
             multi_msgs = [m for m in ours if m["to_email"] == multi_doc_email]
             assert len(multi_msgs) == 1
             multi_vars = multi_msgs[0]["variables"]
-            assert multi_vars["doctor_name"] == "Meera Iyer"
+            assert multi_vars["doctor_name"] == "Dr. Meera Iyer"
             assert multi_vars["opds_run"] == "3"  # 2 at Sunrise + 1 at Metro North Wing
             assert multi_vars["clinics_count"] == "2"
             assert multi_vars["total_tokens"] == "6"  # 4 + 2
@@ -596,7 +596,7 @@ def test_daily_summary_aggregation_deduplication_and_idempotency(monkeypatch):
 
             # Standalone doctor digest
             solo_vars = by_email_and_tpl[(solo_doc_email, DOCTOR_DAILY_SUMMARY_KEY)]
-            assert solo_vars["doctor_name"] == "Rohan Verma"
+            assert solo_vars["doctor_name"] == "Dr. Rohan Verma"
             assert solo_vars["opds_run"] == "1"
             assert solo_vars["total_tokens"] == "2"
             assert solo_vars["active_tokens"] == "1"

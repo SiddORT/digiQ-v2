@@ -42,6 +42,7 @@ from app.services.patient_booking_service import (
     now_ist_hhmm,
     today_ist,
 )
+from app.services.doctor_name_service import format_doctor
 from app.services.token_code_service import allocate_next_token
 
 logger = logging.getLogger("digiq.clinic_queue")
@@ -516,7 +517,7 @@ def dispatch_turn_milestone_alerts(
                 select(PatientAccount).where(PatientAccount.phone == w_booking.patient_phone)
             )
         patient_email = linked_patient.email if linked_patient else None
-        doctor_name = w_booking.doctor.full_name if w_booking.doctor else "Doctor"
+        doctor_name = format_doctor(w_booking.doctor)
         room_name = _resolve_booking_room_label(w_booking, queue_session=qs)
         est_time_display = metrics.get("liveEstimatedTimeDisplay") or format_hhmm_12h(w_booking.tentative_time)
 
@@ -752,7 +753,9 @@ def get_clinic_slot_queue(
         return {
             "doctor": {
                 "id": str(doctor.id),
+                "salutation": doctor.salutation,
                 "fullName": doctor.full_name,
+                "displayName": format_doctor(doctor),
                 "specialization": doctor.specialization,
                 "avgConsultationMinutes": avg_mins,
                 "status": doctor.status,
@@ -840,7 +843,9 @@ def get_clinic_slot_queue(
     return {
         "doctor": {
             "id": str(doctor.id),
+            "salutation": doctor.salutation,
             "fullName": doctor.full_name,
+            "displayName": format_doctor(doctor),
             "specialization": doctor.specialization,
             "avgConsultationMinutes": avg_mins,
             "status": doctor.status,
@@ -1067,7 +1072,7 @@ def create_manual_queue_token(
     notify_clinic_appointment_booked(
         db,
         booking,
-        doctor_name=doctor.full_name,
+        doctor_name=format_doctor(doctor),
         branch_name=_branch.branch_name if _branch else None,
     )
     db.commit()
@@ -1087,7 +1092,7 @@ def create_manual_queue_token(
         variables={
             "patient_name": booking.patient_name,
             "token_code": booking.token_code,
-            "doctor_name": doctor.full_name,
+            "doctor_name": format_doctor(doctor),
             "clinic_name": clinic.clinic_name,
             "branch_name": branch_label,
             "booking_date": booking.booking_date.isoformat(),
@@ -1109,7 +1114,7 @@ def create_manual_queue_token(
         variables={
             "clinic_name": clinic.clinic_name,
             "branch_name": branch_label,
-            "doctor_name": doctor.full_name,
+            "doctor_name": format_doctor(doctor),
             "patient_name": booking.patient_name,
             "patient_phone": booking.patient_phone,
             "token_code": booking.token_code,
@@ -1257,7 +1262,7 @@ def update_queue_token_action(
             notify_clinic_appointment_cancelled(
                 db,
                 booking,
-                doctor_name=booking.doctor.full_name if booking.doctor else "Doctor",
+                doctor_name=format_doctor(booking.doctor),
                 branch_name=booking.branch.branch_name if booking.branch else None,
                 cancelled_by="system",
                 reason=booking.cancel_reason,
@@ -1326,7 +1331,7 @@ def update_queue_token_action(
         notify_clinic_appointment_cancelled(
             db,
             booking,
-            doctor_name=booking.doctor.full_name if booking.doctor else "Doctor",
+            doctor_name=format_doctor(booking.doctor),
             branch_name=booking.branch.branch_name if booking.branch else None,
             cancelled_by="staff",
             reason=booking.cancel_reason,
@@ -1367,7 +1372,7 @@ def update_queue_token_action(
         else db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
     )
     patient_email = linked_patient.email if linked_patient else None
-    doctor_name = booking.doctor.full_name if booking.doctor else "Doctor"
+    doctor_name = format_doctor(booking.doctor)
     branch_label = booking.branch.branch_name if booking.branch else "Main Clinic"
     slot_time_display = f"{format_hhmm_12h(booking.slot_start_time)} – {format_hhmm_12h(booking.slot_end_time)}"
     portal_url = build_portal_url("/my-tokens")
@@ -1619,7 +1624,7 @@ def reschedule_queue_token(
     if full_day_u is not None:
         reason_suffix = f" ({full_day_u.reason})" if full_day_u.reason else ""
         raise ClinicQueueError(
-            f"{doctor.full_name} is marked unavailable for the full day on {target_date.isoformat()}{reason_suffix}.",
+            f"{format_doctor(doctor)} is marked unavailable for the full day on {target_date.isoformat()}{reason_suffix}.",
             code="DOCTOR_UNAVAILABLE",
             status_code=409,
         )
@@ -1627,7 +1632,7 @@ def reschedule_queue_token(
     if slot_u is not None:
         reason_suffix = f" ({slot_u.reason})" if slot_u.reason else ""
         raise ClinicQueueError(
-            f"{doctor.full_name} is marked unavailable for this slot on {target_date.isoformat()}{reason_suffix}.",
+            f"{format_doctor(doctor)} is marked unavailable for this slot on {target_date.isoformat()}{reason_suffix}.",
             code="DOCTOR_UNAVAILABLE",
             status_code=409,
         )
@@ -1799,7 +1804,7 @@ def reschedule_queue_token(
             db,
             booking,
             patient_id=linked_patient.id,
-            doctor_name=doctor.full_name,
+            doctor_name=format_doctor(doctor),
             clinic_name=clinic.clinic_name,
             branch_name=branch_name,
             previous_schedule_summary=previous_summary,
@@ -1825,7 +1830,7 @@ def reschedule_queue_token(
                 variables={
                     "patient_name": booking.patient_name,
                     "token_code": booking.token_code,
-                    "doctor_name": doctor.full_name,
+                    "doctor_name": format_doctor(doctor),
                     "clinic_name": clinic.clinic_name,
                     "branch_name": branch_name or "Main Clinic",
                     "booking_date": booking.booking_date.isoformat(),
@@ -2030,7 +2035,7 @@ def update_queue_session_status(
             variables={
                 "patient_name": wb.patient_name,
                 "token_code": wb.token_code,
-                "doctor_name": doctor.full_name,
+                "doctor_name": format_doctor(doctor),
                 "clinic_name": clinic.clinic_name,
                 "booking_date": target_date.isoformat(),
                 "slot_time": slot_time_display,
@@ -2161,7 +2166,7 @@ def update_queue_session_room(
             if other_sess.status == "ended" or other_sess.room_id != target_room.id:
                 continue
             if other_sess.slot_start_time < slot.end_time and slot.start_time < other_sess.slot_end_time:
-                other_doc_name = other_sess.doctor.full_name if other_sess.doctor else "another doctor"
+                other_doc_name = format_doctor(other_sess.doctor, fallback="another doctor")
                 raise ClinicQueueError(
                     (
                         f"{target_room.room_name} is already occupied on {target_date.isoformat()} "
@@ -2229,7 +2234,7 @@ def update_queue_session_room(
                         break
             if is_other_unavail:
                 continue
-            other_doc_name = other_doc.full_name if other_doc else "another doctor"
+            other_doc_name = format_doctor(other_doc, fallback="another doctor")
             raise ClinicQueueError(
                 (
                     f"{target_room.room_name} is already assigned on {target_date.isoformat()} "
@@ -2324,7 +2329,7 @@ def update_queue_session_room(
                     db,
                     wb,
                     patient_id=linked_patient.id,
-                    doctor_name=doctor.full_name,
+                    doctor_name=format_doctor(doctor),
                     clinic_name=clinic.clinic_name,
                     room_name=target_room.room_name,
                     previous_room_name=previous_room_name,
@@ -2340,7 +2345,7 @@ def update_queue_session_room(
                     variables={
                         "patient_name": wb.patient_name,
                         "token_code": wb.token_code,
-                        "doctor_name": doctor.full_name,
+                        "doctor_name": format_doctor(doctor),
                         "clinic_name": clinic.clinic_name,
                         "booking_date": target_date.isoformat(),
                         "slot_time": slot_time_display,
@@ -2548,7 +2553,7 @@ def list_clinic_active_opds(
             {
                 "key": f"{doc.id}:{b_id or 'main'}:{slot.id}",
                 "doctorId": str(doc.id),
-                "doctorName": doc.full_name,
+                "doctorName": format_doctor(doc),
                 "specialization": doc.specialization,
                 "branchId": str(b_id) if b_id else None,
                 "branchName": branch_obj.branch_name if branch_obj else None,
@@ -2822,7 +2827,7 @@ def get_public_waiting_room_display(
                 "key": f"{doc.id}:{b_id or 'main'}:{slot.id}",
                 "slotId": str(slot.id),
                 "doctorId": str(doc.id),
-                "doctorName": doc.full_name,
+                "doctorName": format_doctor(doc),
                 "specialization": doc.specialization,
                 "qualification": doc.qualification,
                 "branchId": str(b_id) if b_id else None,

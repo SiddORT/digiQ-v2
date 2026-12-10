@@ -22,6 +22,7 @@ from app.services.clinic_queue_service import (
     serialize_clinic_queue_token,
     serialize_queue_session,
 )
+from app.services.doctor_name_service import format_doctor
 from app.services.patient_booking_service import (
     ACTIVE_CAPACITY_EXCLUDED_STATUSES,
     DAY_INDEX,
@@ -459,7 +460,7 @@ def get_clinic_dashboard(
                 {
                     "key": f"{doc.id}:{b_id or 'main'}:{slot.id}",
                     "doctorId": str(doc.id),
-                    "doctorName": doc.full_name,
+                    "doctorName": format_doctor(doc),
                     "specialization": doc.specialization,
                     "avgConsultationMinutes": doc.avg_consultation_minutes or 15,
                     "branchId": str(branch_obj.id) if branch_obj else None,

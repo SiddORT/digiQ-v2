@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { formatDoctorName } from '@/lib/doctor-name';
 import {
   Building2,
   Headphones,
@@ -553,7 +554,7 @@ export function PatientSupportView({
                     <SelectItem value="none">Not tied to a specific appointment</SelectItem>
                     {bookings.slice(0, 15).map((b) => (
                       <SelectItem key={b.id} value={b.id}>
-                        {b.tokenCode} · {b.doctor?.fullName || 'Doctor'} ({b.bookingDate})
+                        {b.tokenCode} · {formatDoctorName(b.doctor)} ({b.bookingDate})
                       </SelectItem>
                     ))}
                   </SelectContent>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { formatDoctorName } from '@/lib/doctor-name';
 import {
   AlertCircle,
   AlertTriangle,
@@ -1014,7 +1015,7 @@ export function ClinicQueueWorkspace({
               <SelectContent>
                 {scopedDoctors.map((doc) => (
                   <SelectItem key={doc.id} value={doc.id}>
-                    {doc.fullName} · {doc.specialization}
+                    {formatDoctorName(doc)} · {doc.specialization}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -1165,7 +1166,7 @@ export function ClinicQueueWorkspace({
         <Panel title="No OPD Slots Scheduled">
           <EmptyState
             icon={<Calendar className="h-8 w-8 text-[#9AA8C2]" />}
-            title={`No slots configured for ${queueData.doctor.fullName} on ${queueData.dayOfWeek}`}
+            title={`No slots configured for ${formatDoctorName(queueData.doctor)} on ${queueData.dayOfWeek}`}
             description="Choose another date when this doctor has OPD hours, or update the doctor's weekly schedule."
           />
         </Panel>
@@ -1854,7 +1855,7 @@ export function ClinicQueueWorkspace({
             </DialogTitle>
             <DialogDescription className="text-xs text-[#5F6F86]">
               Register a walk-in or phone-call patient into{' '}
-              {queueData?.doctor.fullName} ·{' '}
+              {formatDoctorName(queueData?.doctor)} ·{' '}
               {queueData?.selectedSlot
                 ? formatSlotRange(
                     queueData.selectedSlot.startTime,
@@ -2245,7 +2246,7 @@ export function ClinicQueueWorkspace({
             <DialogDescription className="text-xs text-[#5F6F86]">
               Move <strong>{rescheduleToken?.tokenCode}</strong> ({rescheduleToken?.patientName}) to
               a new date and available OPD slot for{' '}
-              <strong>{queueData?.doctor.fullName}</strong>. A new token number and updated
+              <strong>{formatDoctorName(queueData?.doctor)}</strong>. A new token number and updated
               tentative time will be assigned and sent to the patient.
             </DialogDescription>
           </DialogHeader>

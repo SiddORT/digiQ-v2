@@ -30,6 +30,10 @@ from app.services.doctor_auth_service import (
     auto_link_doctor_if_active_account,
     invite_doctor_to_portal,
 )
+from app.services.doctor_name_service import (
+    format_doctor,
+    split_and_normalize_doctor_name,
+)
 from app.security import (
     ClientMetadata,
     SlidingWindowRateLimiter,
@@ -144,6 +148,7 @@ class DoctorBranchMappingInput(BaseModel):
 
 
 class DoctorInput(BaseModel):
+    salutation: str | None = Field(default=None, max_length=24)
     fullName: str = Field(..., min_length=2, max_length=160)
     tokenPrefix: str | None = Field(default=None, max_length=12)
     specialization: str = Field(..., min_length=2, max_length=120)
@@ -631,7 +636,7 @@ def _validate_slot_rooms_and_conflicts(
             if other.room_id != r_id or other.day_of_week != item["day_of_week"]:
                 continue
             if other.start_time < item["end_time"] and item["start_time"] < other.end_time:
-                other_doc_name = other.doctor.full_name if other.doctor else "another doctor"
+                other_doc_name = format_doctor(other.doctor, fallback="another doctor")
                 raise HTTPException(
                     status_code=409,
                     detail={
@@ -1231,7 +1236,9 @@ def _serialize_doctor(
         "branchName": resolved_branch_name,
         "branchMappings": serialized_mappings,
         "scheduleOverlaps": schedule_overlaps,
+        "salutation": doctor.salutation,
         "fullName": doctor.full_name,
+        "displayName": format_doctor(doctor),
         "tokenPrefix": doctor.token_prefix,
         "effectiveTokenPrefix": effective_token_prefix or doctor.token_prefix,
         "specialization": doctor.specialization,
@@ -2225,6 +2232,7 @@ def list_clinic_doctors(
             d
             for d in filtered
             if q in d.full_name.lower()
+            or q in format_doctor(d).lower()
             or q in d.specialization.lower()
             or (d.qualification and q in d.qualification.lower())
             or (d.registration_number and q in d.registration_number.lower())
@@ -2264,7 +2272,17 @@ def create_clinic_doctor(
                 "code": "GROUP_ADMIN_REQUIRED",
             },
         )
-    full_name = payload.fullName.strip()
+    try:
+        salutation, full_name = split_and_normalize_doctor_name(
+            payload.fullName,
+            payload.salutation,
+            salutation_provided="salutation" in payload.model_fields_set,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_SALUTATION"},
+        )
     specialization = payload.specialization.strip()
     if len(full_name) < 2:
         raise HTTPException(
@@ -2297,7 +2315,7 @@ def create_clinic_doctor(
             raise HTTPException(
                 status_code=409,
                 detail={
-                    "error": f"Token prefix '{token_prefix}' is already assigned to {dup_doc.full_name}. Choose a different short code.",
+                    "error": f"Token prefix '{token_prefix}' is already assigned to {format_doctor(dup_doc)}. Choose a different short code.",
                     "code": "DUPLICATE_DOCTOR_TOKEN_PREFIX",
                 },
             )
@@ -2316,6 +2334,7 @@ def create_clinic_doctor(
     doctor = ClinicDoctor(
         clinic_id=ctx.clinic.id,
         branch_id=branch_id,
+        salutation=salutation,
         full_name=full_name,
         token_prefix=token_prefix,
         specialization=specialization,
@@ -2463,7 +2482,18 @@ def update_clinic_doctor(
             detail={"error": "Doctor is not mapped to this clinic.", "code": "DOCTOR_NOT_FOUND"},
         )
 
-    full_name = payload.fullName.strip()
+    try:
+        salutation, full_name = split_and_normalize_doctor_name(
+            payload.fullName,
+            payload.salutation,
+            salutation_provided="salutation" in payload.model_fields_set,
+            fallback_salutation=doctor.salutation,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_SALUTATION"},
+        )
     specialization = payload.specialization.strip()
     if len(full_name) < 2 or len(specialization) < 2:
         raise HTTPException(
@@ -2490,7 +2520,7 @@ def update_clinic_doctor(
             raise HTTPException(
                 status_code=409,
                 detail={
-                    "error": f"Token prefix '{token_prefix}' is already assigned to {dup_doc.full_name}. Choose a different short code.",
+                    "error": f"Token prefix '{token_prefix}' is already assigned to {format_doctor(dup_doc)}. Choose a different short code.",
                     "code": "DUPLICATE_DOCTOR_TOKEN_PREFIX",
                 },
             )
@@ -2502,6 +2532,7 @@ def update_clinic_doctor(
         }
         token_prefix = generate_unique_doctor_token_prefix(full_name, existing_prefixes)
 
+    doctor.salutation = salutation
     doctor.full_name = full_name
     doctor.token_prefix = token_prefix
     doctor.specialization = specialization
@@ -2830,15 +2861,16 @@ def update_clinic_doctor_status(
     db.commit()
 
     if prev_status != payload.status:
+        display_name = format_doctor(doctor)
         dispatch_template_notifications(
             db,
             template_key="doctor_status_changed",
             owner_type="doctor",
-            owner_name=doctor.full_name,
+            owner_name=display_name,
             to_email=doctor.email,
             to_phone=doctor.phone,
             variables={
-                "doctor_name": doctor.full_name,
+                "doctor_name": display_name,
                 "clinic_name": ctx.clinic.clinic_name,
                 "status_label": "Active" if doctor.status == "active" else "Inactive",
                 "login_url": build_portal_url("/doctor-login"),
@@ -4230,7 +4262,9 @@ def get_public_clinic_profile(
 
         return {
             "id": str(d.id),
+            "salutation": d.salutation,
             "fullName": d.full_name,
+            "displayName": format_doctor(d),
             "specialization": d.specialization,
             "qualification": d.qualification,
             "experienceYears": d.experience_years,
@@ -4386,7 +4420,9 @@ def get_public_doctor_profile(
         ],
         "doctor": {
             "id": str(doctor.id),
+            "salutation": doctor.salutation,
             "fullName": doctor.full_name,
+            "displayName": format_doctor(doctor),
             "specialization": doctor.specialization,
             "qualification": doctor.qualification,
             "experienceYears": doctor.experience_years,

@@ -30,6 +30,7 @@ from app.models import (
     QueueSession,
     utcnow,
 )
+from app.services.doctor_name_service import format_doctor
 from app.services.messaging_service import ensure_default_templates
 from app.services.notification_service import (
     build_portal_url,
@@ -111,8 +112,8 @@ def _format_summary_date(d: date) -> str:
 
 
 def _format_doctor_label(name: str) -> str:
-    base = _strip_dr_prefix(name)
-    return f"Dr. {base}"
+    cleaned = (name or "").strip()
+    return cleaned or "Doctor"
 
 
 def _render_four_col_rows(
@@ -553,7 +554,7 @@ def _collect_doctor_digest_groups(
         norm_email = email.lower()
         group = DoctorDigestGroup(
             recipient_id=f"account:{acc.id}",
-            display_name=_strip_dr_prefix(acc.full_name or docs[0].full_name),
+            display_name=format_doctor(acc) if (acc.full_name or "").strip() else format_doctor(docs[0]),
             email=email,
             daily_summary_enabled=bool(acc.daily_summary_enabled),
             daily_summary_hour_ist=acc.daily_summary_hour_ist,
@@ -580,7 +581,7 @@ def _collect_doctor_digest_groups(
                 digest = hashlib.sha256(norm_email.encode("utf-8")).hexdigest()[:32]
                 target = DoctorDigestGroup(
                     recipient_id=f"email:{digest}",
-                    display_name=_strip_dr_prefix(d.full_name),
+                    display_name=format_doctor(d),
                     email=email,
                 )
                 standalone_by_email[norm_email] = target
@@ -751,7 +752,7 @@ def process_daily_summaries(
             active_branches_by_clinic[br.clinic_id].append(br)
 
     all_doctors = db.scalars(select(ClinicDoctor)).all()
-    doctor_names = {d.id: d.full_name for d in all_doctors}
+    doctor_names = {d.id: format_doctor(d) for d in all_doctors}
 
     clinic_portal_url = build_portal_url("/clinic-portal/dashboard")
     doctor_portal_url = build_portal_url("/doctor-portal/dashboard")
@@ -982,7 +983,7 @@ def process_daily_summaries(
                 claimed_id,
                 template_key=DOCTOR_DAILY_SUMMARY_KEY,
                 owner_type="doctor",
-                owner_name=f"Dr. {group.display_name}",
+                owner_name=group.display_name,
                 to_email=group.email,
                 variables=variables,
             )

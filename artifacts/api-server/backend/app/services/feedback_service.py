@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.routers.clinic_registration import normalize_phone
 from app.services.audit_service import record_audit_log
+from app.services.doctor_name_service import format_doctor
 from app.services.patient_booking_service import today_ist
 from app.services.rbac_service import get_scoped_clinic_ids
 
@@ -807,7 +808,7 @@ def create_doctor_feedback(
         doctor_account_id=doctor_account.id,
         clinic_id=linked_clinic.id if linked_clinic else None,
         clinic_doctor_id=linked_clinic_doctor.id if linked_clinic_doctor else None,
-        author_name=(doctor_account.full_name or "").strip() or "DigiQ Doctor",
+        author_name=format_doctor(doctor_account, fallback="DigiQ Doctor"),
         author_phone=doctor_account.phone,
         author_city=author_city,
         source=clean_source,

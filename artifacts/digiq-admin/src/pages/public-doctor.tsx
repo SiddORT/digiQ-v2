@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 import { BookingTokenCard } from '@/components/booking-token-card';
+import { formatDoctorName } from '@/lib/doctor-name';
 import { DigiQFeedbackModal } from '@/components/digiq-feedback-modal';
 import { GdprDpdpConsentCheckbox } from '@/components/gdpr-dpdp-consent-checkbox';
 import { PublicBookingHero, PublicBookingShell } from '@/components/public-booking-shell';
@@ -482,7 +483,7 @@ export default function PublicDoctorPage() {
                 className="pt-1 text-2xl font-extrabold tracking-tight text-white drop-shadow-xs sm:text-3xl"
                 data-testid="public-doctor-name"
               >
-                {availability.doctor.fullName}
+                {formatDoctorName(availability.doctor)}
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-sm text-white/90">
                 <span className="font-semibold text-[#A5F3FC]">

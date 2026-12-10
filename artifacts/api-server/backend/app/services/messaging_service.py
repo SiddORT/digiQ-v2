@@ -208,12 +208,12 @@ DEFAULT_SUPPORT_TICKET_RESOLVED_SMS_BODY = (
 )
 
 DEFAULT_DOCTOR_PORTAL_INVITE_SMS_BODY = (
-    "Hello Dr. {{doctor_name}}, {{clinic_name}} has invited you to activate your DigiQ Doctor Portal. "
+    "Hello {{doctor_name}}, {{clinic_name}} has invited you to activate your DigiQ Doctor Portal. "
     "Complete setup here: {{setup_url}} - DigiQ Doctors"
 )
 
 DEFAULT_DOCTOR_CLINIC_LINKED_SMS_BODY = (
-    "Hello Dr. {{doctor_name}}, {{clinic_name}} has added you as a doctor on DigiQ. "
+    "Hello {{doctor_name}}, {{clinic_name}} has added you as a doctor on DigiQ. "
     "Sign in to your Doctor Portal to accept the invitation: {{login_url}} - DigiQ Doctors"
 )
 
@@ -666,7 +666,7 @@ DEFAULT_DOCTOR_LOGIN_OTP_EMAIL_HTML = _branded_email_html(
     title="DigiQ Doctor Portal Login OTP",
     header_title="DigiQ Doctor Portal",
     header_subtitle="Doctor Portal Sign-In Verification",
-    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{doctor_name}}</strong>,</p>
               <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#4A5975;">
                 Use the 6-digit one-time verification code below to sign in to your <strong>DigiQ Doctor Portal</strong>.
               </p>
@@ -686,7 +686,7 @@ DEFAULT_DOCTOR_PASSWORD_RESET_LINK_EMAIL_HTML = _branded_email_html(
     title="DigiQ Doctor Portal Password Reset OTP",
     header_title="DigiQ Doctor Portal",
     header_subtitle="Password Reset Verification",
-    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{doctor_name}}</strong>,</p>
               <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#4A5975;">
                 We received a request to reset your <strong>DigiQ Doctor Portal</strong> password. Enter the 6-digit one-time verification code below to continue.
               </p>
@@ -706,7 +706,7 @@ DEFAULT_DOCTOR_PASSWORD_CHANGED_EMAIL_HTML = _branded_email_html(
     title="DigiQ Doctor Portal Password Changed",
     header_title="DigiQ Doctor Portal",
     header_subtitle="Security Confirmation",
-    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{doctor_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
                 Your <strong>DigiQ Doctor Portal</strong> password was updated on <strong>{{changed_at}}</strong>. All previous active sessions have been signed out.
               </p>
@@ -735,7 +735,7 @@ DEFAULT_DOCTOR_ACTIVATION_WELCOME_EMAIL_HTML = _branded_email_html(
     title="Welcome to DigiQ Doctor Portal",
     header_title="DigiQ Doctor Portal",
     header_subtitle="Account Activated",
-    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{doctor_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
                 Your <strong>DigiQ Doctor Portal</strong> account is now active and linked with <strong>{{clinic_name}}</strong>. You can now manage live OPD queues, consultation slots, unavailabilities, and patient lists from one place.
               </p>
@@ -748,7 +748,7 @@ DEFAULT_DOCTOR_CLINIC_LINKED_EMAIL_HTML = _branded_email_html(
     title="New Clinic Invitation on DigiQ",
     header_title="DigiQ Doctor Portal",
     header_subtitle="Multi-Clinic Invitation",
-    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{doctor_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
                 <strong>{{clinic_name}}</strong> has added you as a consulting doctor on <strong>DigiQ</strong>. Sign in to your Doctor Portal to review and accept this clinic invitation.
               </p>
@@ -776,13 +776,13 @@ DEFAULT_APPOINTMENT_BOOKED_PATIENT_EMAIL_HTML = _branded_email_html(
     header_subtitle="Appointment Confirmed · {{token_code}}",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                Your appointment token with <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> is confirmed.
+                Your appointment token with <strong>{{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> is confirmed.
               </p>
               <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
                 <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#315CEB;margin-bottom:10px;">Token Details</div>
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13.5px;color:#172B4D;">
                   <tr><td style="padding:4px 0;color:#4A5975;width:140px;">Token Number:</td><td style="padding:4px 0;font-weight:800;color:#10235D;">{{token_code}}</td></tr>
-                  <tr><td style="padding:4px 0;color:#4A5975;">Doctor:</td><td style="padding:4px 0;font-weight:700;">Dr. {{doctor_name}}</td></tr>
+                  <tr><td style="padding:4px 0;color:#4A5975;">Doctor:</td><td style="padding:4px 0;font-weight:700;">{{doctor_name}}</td></tr>
                   <tr><td style="padding:4px 0;color:#4A5975;">Clinic / Branch:</td><td style="padding:4px 0;font-weight:700;">{{clinic_name}} ({{branch_name}})</td></tr>
                   <tr><td style="padding:4px 0;color:#4A5975;">Date &amp; Slot:</td><td style="padding:4px 0;font-weight:700;">{{booking_date}} · {{slot_time}}</td></tr>
                   <tr><td style="padding:4px 0;color:#4A5975;">Tentative Turn:</td><td style="padding:4px 0;font-weight:700;">{{tentative_time}} (Arrive by {{arrival_time}})</td></tr>
@@ -799,13 +799,13 @@ DEFAULT_APPOINTMENT_BOOKED_CLINIC_EMAIL_HTML = _branded_email_html(
     header_subtitle="New Booking · {{token_code}}",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong> team,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                A new <strong>{{booking_source}}</strong> appointment has been booked for <strong>Dr. {{doctor_name}}</strong>.
+                A new <strong>{{booking_source}}</strong> appointment has been booked for <strong>{{doctor_name}}</strong>.
               </p>
               <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13.5px;color:#172B4D;">
                   <tr><td style="padding:4px 0;color:#4A5975;width:130px;">Token:</td><td style="padding:4px 0;font-weight:800;color:#10235D;">{{token_code}}</td></tr>
                   <tr><td style="padding:4px 0;color:#4A5975;">Patient:</td><td style="padding:4px 0;font-weight:700;">{{patient_name}} ({{patient_phone}})</td></tr>
-                  <tr><td style="padding:4px 0;color:#4A5975;">Doctor:</td><td style="padding:4px 0;font-weight:700;">Dr. {{doctor_name}}</td></tr>
+                  <tr><td style="padding:4px 0;color:#4A5975;">Doctor:</td><td style="padding:4px 0;font-weight:700;">{{doctor_name}}</td></tr>
                   <tr><td style="padding:4px 0;color:#4A5975;">Branch:</td><td style="padding:4px 0;font-weight:700;">{{branch_name}}</td></tr>
                   <tr><td style="padding:4px 0;color:#4A5975;">Date &amp; Slot:</td><td style="padding:4px 0;font-weight:700;">{{booking_date}} · {{slot_time}}</td></tr>
                 </table>
@@ -821,7 +821,7 @@ DEFAULT_APPOINTMENT_RESCHEDULED_EMAIL_HTML = _branded_email_html(
     header_subtitle="Appointment Rescheduled",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                Your appointment with <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> has been rescheduled.
+                Your appointment with <strong>{{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> has been rescheduled.
               </p>
               <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13.5px;line-height:1.7;color:#172B4D;">
                 <strong>New Token:</strong> {{token_code}}<br/>
@@ -839,7 +839,7 @@ DEFAULT_APPOINTMENT_CANCELLED_BY_PATIENT_EMAIL_HTML = _branded_email_html(
     header_subtitle="Appointment Cancelled by Patient",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong> team,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                <strong>{{patient_name}}</strong> ({{patient_phone}}) cancelled Token <strong>{{token_code}}</strong> with <strong>Dr. {{doctor_name}}</strong> for {{booking_date}} ({{slot_time}}).
+                <strong>{{patient_name}}</strong> ({{patient_phone}}) cancelled Token <strong>{{token_code}}</strong> with <strong>{{doctor_name}}</strong> for {{booking_date}} ({{slot_time}}).
               </p>
               <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#FEF2F2;border:1px solid #FECACA;font-size:13px;line-height:1.6;color:#991B1B;">
                 <strong>Branch:</strong> {{branch_name}}<br/>
@@ -856,7 +856,7 @@ DEFAULT_APPOINTMENT_CANCELLED_BY_CLINIC_EMAIL_HTML = _branded_email_html(
     header_subtitle="Appointment Cancelled",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                Your Token <strong>{{token_code}}</strong> with <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> ({{branch_name}}) on {{booking_date}} ({{slot_time}}) has been cancelled.
+                Your Token <strong>{{token_code}}</strong> with <strong>{{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> ({{branch_name}}) on {{booking_date}} ({{slot_time}}) has been cancelled.
               </p>
               <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#FEF2F2;border:1px solid #FECACA;font-size:13px;line-height:1.6;color:#991B1B;">
                 <strong>Reason:</strong> {{reason}}
@@ -872,7 +872,7 @@ DEFAULT_APPOINTMENT_REMINDER_EMAIL_HTML = _branded_email_html(
     header_subtitle="Upcoming Appointment Reminder",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                This is a reminder for your upcoming appointment with <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong>.
+                This is a reminder for your upcoming appointment with <strong>{{doctor_name}}</strong> at <strong>{{clinic_name}}</strong>.
               </p>
               <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13.5px;line-height:1.7;color:#172B4D;">
                 <strong>Token:</strong> {{token_code}}<br/>
@@ -890,7 +890,7 @@ DEFAULT_QUEUE_TURN_APPROACHING_EMAIL_HTML = _branded_email_html(
     header_subtitle="Turn Approaching Alert",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                Your turn for <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> is approaching. Only <strong>{{patients_ahead}}</strong> waiting patients are ahead of you.
+                Your turn for <strong>{{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> is approaching. Only <strong>{{patients_ahead}}</strong> waiting patients are ahead of you.
               </p>
               <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#ECFEFF;border:1px solid #A5F3FC;font-size:13.5px;line-height:1.7;color:#155E75;">
                 <strong>Your Token:</strong> {{token_code}}<br/>
@@ -909,7 +909,7 @@ DEFAULT_QUEUE_TURN_NEXT_EMAIL_HTML = _branded_email_html(
     header_subtitle="You Are Up Next",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                You are <strong>next in line</strong> to see <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong>. Please wait near the OPD room so you do not miss your call.
+                You are <strong>next in line</strong> to see <strong>{{doctor_name}}</strong> at <strong>{{clinic_name}}</strong>. Please wait near the OPD room so you do not miss your call.
               </p>
               <div style="margin:0 0 24px;padding:18px 20px;border-radius:14px;background-color:#ECFDF5;border:1px solid #A7F3D0;font-size:13.5px;line-height:1.7;color:#065F46;">
                 <strong>Your Token:</strong> {{token_code}}<br/>
@@ -928,7 +928,7 @@ DEFAULT_TOKEN_MISSED_EMAIL_HTML = _branded_email_html(
     header_subtitle="OPD Queue Update",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                Your turn for Token <strong>{{token_code}}</strong> with <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> was marked as missed (miss #{{miss_count}}).
+                Your turn for Token <strong>{{token_code}}</strong> with <strong>{{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> was marked as missed (miss #{{miss_count}}).
               </p>
               <div style="margin:0 0 24px;padding:16px 20px;border-radius:14px;background-color:#FFFBEB;border:1px solid #FDE68A;font-size:13.5px;line-height:1.65;color:#92400E;">
                 You have been repositioned to waiting position <strong>#{{queue_position}}</strong> (tentative time <strong>{{tentative_time}}</strong>). Please check in at the clinic desk to avoid automatic cancellation on a second miss.
@@ -944,7 +944,7 @@ DEFAULT_OPD_SESSION_STATUS_EMAIL_HTML = _branded_email_html(
     header_subtitle="OPD Session {{session_status}}",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                The OPD queue for <strong>Dr. {{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> ({{booking_date}}, {{slot_time}}) has been updated to <strong>{{session_status}}</strong>.
+                The OPD queue for <strong>{{doctor_name}}</strong> at <strong>{{clinic_name}}</strong> ({{booking_date}}, {{slot_time}}) has been updated to <strong>{{session_status}}</strong>.
               </p>
               <div style="margin:0 0 24px;padding:16px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13.5px;line-height:1.65;color:#172B4D;">
                 <strong>Your Token:</strong> {{token_code}}<br/>
@@ -961,7 +961,7 @@ DEFAULT_OPD_ROOM_CHANGED_EMAIL_HTML = _branded_email_html(
     header_subtitle="OPD Room Update",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                Please note that <strong>Dr. {{doctor_name}}</strong>'s OPD session at <strong>{{clinic_name}}</strong> ({{booking_date}}, {{slot_time}}) has moved to a new consultation room.
+                Please note that <strong>{{doctor_name}}</strong>'s OPD session at <strong>{{clinic_name}}</strong> ({{booking_date}}, {{slot_time}}) has moved to a new consultation room.
               </p>
               <div style="margin:0 0 24px;padding:16px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13.5px;line-height:1.65;color:#172B4D;">
                 <strong>Your Token:</strong> {{token_code}}<br/>
@@ -979,7 +979,7 @@ DEFAULT_CONSULTATION_COMPLETED_EMAIL_HTML = _branded_email_html(
     header_subtitle="Visit Completed",
     body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
-                Thank you for visiting <strong>{{clinic_name}}</strong>. Your consultation (Token <strong>{{token_code}}</strong>) with <strong>Dr. {{doctor_name}}</strong> on {{booking_date}} is marked complete.
+                Thank you for visiting <strong>{{clinic_name}}</strong>. Your consultation (Token <strong>{{token_code}}</strong>) with <strong>{{doctor_name}}</strong> on {{booking_date}} is marked complete.
               </p>
               <div style="margin:0 0 24px;text-align:center;">
                 <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Visit History</a>
@@ -1022,7 +1022,7 @@ DEFAULT_DOCTOR_STATUS_CHANGED_EMAIL_HTML = _branded_email_html(
     title="Doctor Profile Status Updated — {{status_label}}",
     header_title="DigiQ Doctor Portal",
     header_subtitle="Profile Status Update",
-    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{doctor_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
                 Your doctor profile at <strong>{{clinic_name}}</strong> has been marked as <strong>{{status_label}}</strong> on DigiQ.
               </p>
@@ -1054,11 +1054,11 @@ DEFAULT_CLINIC_PASSWORD_CHANGED_SMS_BODY = (
     "If you did not do this, reset your password immediately. - DigiQ"
 )
 DEFAULT_DOCTOR_LOGIN_OTP_SMS_BODY = (
-    "Your DigiQ Doctor Portal login OTP for Dr. {{doctor_name}} is {{otp}}. "
+    "Your DigiQ Doctor Portal login OTP for {{doctor_name}} is {{otp}}. "
     "Valid for {{expiry_minutes}} minutes. Do not share this code. - DigiQ Doctors"
 )
 DEFAULT_DOCTOR_PASSWORD_CHANGED_SMS_BODY = (
-    "DigiQ Security: Your Doctor Portal password (Dr. {{doctor_name}}) was changed on {{changed_at}}. "
+    "DigiQ Security: Your Doctor Portal password ({{doctor_name}}) was changed on {{changed_at}}. "
     "If you did not do this, contact DigiQ Support immediately."
 )
 DEFAULT_CLINIC_WELCOME_SMS_BODY = (
@@ -1074,66 +1074,66 @@ DEFAULT_BRANCH_CREDENTIALS_SMS_BODY = (
     "Password {{password}}. Sign in at {{login_url}} - DigiQ Doctors"
 )
 DEFAULT_DOCTOR_ACTIVATION_WELCOME_SMS_BODY = (
-    "Welcome Dr. {{doctor_name}}! Your DigiQ Doctor Portal is active and linked to {{clinic_name}}. "
+    "Welcome {{doctor_name}}! Your DigiQ Doctor Portal is active and linked to {{clinic_name}}. "
     "Sign in at {{login_url}} - DigiQ Doctors"
 )
 DEFAULT_PATIENT_WELCOME_SMS_BODY = (
     "Welcome to DigiQ, {{patient_name}}! Track your live OPD queue tokens anytime at {{portal_url}} - DigiQ Doctors"
 )
 DEFAULT_APPOINTMENT_BOOKED_PATIENT_SMS_BODY = (
-    "Confirmed: Token {{token_code}} for {{patient_name}} with Dr. {{doctor_name}} at {{clinic_name}} "
+    "Confirmed: Token {{token_code}} for {{patient_name}} with {{doctor_name}} at {{clinic_name}} "
     "on {{booking_date}} ({{slot_time}}). Arrive by {{arrival_time}}. - DigiQ"
 )
 DEFAULT_APPOINTMENT_BOOKED_CLINIC_SMS_BODY = (
     "New {{booking_source}} booking: Token {{token_code}} for {{patient_name}} ({{patient_phone}}) "
-    "with Dr. {{doctor_name}} on {{booking_date}} ({{slot_time}}). - DigiQ"
+    "with {{doctor_name}} on {{booking_date}} ({{slot_time}}). - DigiQ"
 )
 DEFAULT_APPOINTMENT_RESCHEDULED_SMS_BODY = (
-    "Rescheduled: Token {{token_code}} for {{patient_name}} with Dr. {{doctor_name}} at {{clinic_name}} "
+    "Rescheduled: Token {{token_code}} for {{patient_name}} with {{doctor_name}} at {{clinic_name}} "
     "is now on {{booking_date}} ({{slot_time}}), est. {{tentative_time}}. - DigiQ"
 )
 DEFAULT_APPOINTMENT_CANCELLED_BY_PATIENT_SMS_BODY = (
-    "Cancelled by patient: Token {{token_code}} ({{patient_name}}) with Dr. {{doctor_name}} "
+    "Cancelled by patient: Token {{token_code}} ({{patient_name}}) with {{doctor_name}} "
     "on {{booking_date}} ({{slot_time}}) has been cancelled. - DigiQ"
 )
 DEFAULT_APPOINTMENT_CANCELLED_BY_CLINIC_SMS_BODY = (
-    "Appointment cancelled: Token {{token_code}} with Dr. {{doctor_name}} at {{clinic_name}} "
+    "Appointment cancelled: Token {{token_code}} with {{doctor_name}} at {{clinic_name}} "
     "on {{booking_date}} ({{slot_time}}) was cancelled. Reason: {{reason}} - DigiQ"
 )
 DEFAULT_APPOINTMENT_REMINDER_SMS_BODY = (
-    "Reminder: Token {{token_code}} with Dr. {{doctor_name}} at {{clinic_name}} on {{booking_date}} "
+    "Reminder: Token {{token_code}} with {{doctor_name}} at {{clinic_name}} on {{booking_date}} "
     "({{slot_time}}). Recommended arrival: {{arrival_time}}. - DigiQ"
 )
 DEFAULT_QUEUE_TURN_APPROACHING_SMS_BODY = (
-    "Almost your turn, {{patient_name}}! Token {{token_code}} for Dr. {{doctor_name}} at {{clinic_name}} "
+    "Almost your turn, {{patient_name}}! Token {{token_code}} for {{doctor_name}} at {{clinic_name}} "
     "({{room_name}}) has {{patients_ahead}} ahead. Est. time: {{tentative_time}}. - DigiQ"
 )
 DEFAULT_QUEUE_TURN_NEXT_SMS_BODY = (
-    "You are next, {{patient_name}}! Token {{token_code}} for Dr. {{doctor_name}} at {{clinic_name}}. "
+    "You are next, {{patient_name}}! Token {{token_code}} for {{doctor_name}} at {{clinic_name}}. "
     "Please wait near {{room_name}} (est. {{tentative_time}}). - DigiQ"
 )
 DEFAULT_TOKEN_CALLED_SMS_BODY = (
-    "Your turn now! Token {{token_code}} ({{patient_name}}) is called by Dr. {{doctor_name}} "
+    "Your turn now! Token {{token_code}} ({{patient_name}}) is called by {{doctor_name}} "
     "at {{clinic_name}}. Please proceed to {{room_name}}. - DigiQ"
 )
 DEFAULT_TOKEN_MISSED_SMS_BODY = (
-    "Missed turn #{{miss_count}} for Token {{token_code}} with Dr. {{doctor_name}} at {{clinic_name}}. "
+    "Missed turn #{{miss_count}} for Token {{token_code}} with {{doctor_name}} at {{clinic_name}}. "
     "Moved to pos #{{queue_position}} (est. {{tentative_time}}). Check in at desk. - DigiQ"
 )
 DEFAULT_TOKEN_LATE_INSERTED_SMS_BODY = (
-    "Queue updated: Token {{token_code}} with Dr. {{doctor_name}} at {{clinic_name}} was reinserted "
+    "Queue updated: Token {{token_code}} with {{doctor_name}} at {{clinic_name}} was reinserted "
     "at pos #{{queue_position}} (est. {{tentative_time}}). - DigiQ"
 )
 DEFAULT_OPD_SESSION_STATUS_SMS_BODY = (
-    "OPD Update ({{clinic_name}}): Dr. {{doctor_name}}'s {{slot_time}} queue on {{booking_date}} "
+    "OPD Update ({{clinic_name}}): {{doctor_name}}'s {{slot_time}} queue on {{booking_date}} "
     "is {{session_status}}. Token {{token_code}}. Note: {{reason}} - DigiQ"
 )
 DEFAULT_OPD_ROOM_CHANGED_SMS_BODY = (
-    "OPD Room Update ({{clinic_name}}): Dr. {{doctor_name}}'s {{slot_time}} consultation has moved "
+    "OPD Room Update ({{clinic_name}}): {{doctor_name}}'s {{slot_time}} consultation has moved "
     "to {{room_name}} (was {{previous_room_name}}). Token {{token_code}} - DigiQ"
 )
 DEFAULT_CONSULTATION_COMPLETED_SMS_BODY = (
-    "Thank you {{patient_name}}! Your consultation (Token {{token_code}}) with Dr. {{doctor_name}} "
+    "Thank you {{patient_name}}! Your consultation (Token {{token_code}}) with {{doctor_name}} "
     "at {{clinic_name}} is complete. View history: {{portal_url}} - DigiQ"
 )
 DEFAULT_CLINIC_ACTIVATED_SMS_BODY = (
@@ -1145,7 +1145,7 @@ DEFAULT_CLINIC_SUSPENDED_SMS_BODY = (
     "Reason: {{reason}}. Contact DigiQ Support for help."
 )
 DEFAULT_DOCTOR_STATUS_CHANGED_SMS_BODY = (
-    "DigiQ Update: Dr. {{doctor_name}}, your profile at {{clinic_name}} is now {{status_label}}. "
+    "DigiQ Update: {{doctor_name}}, your profile at {{clinic_name}} is now {{status_label}}. "
     "Check details at {{login_url}} - DigiQ"
 )
 DEFAULT_SUPPORT_TICKET_CREATED_SMS_BODY = (
@@ -1288,7 +1288,7 @@ DEFAULT_DOCTOR_DAILY_SUMMARY_EMAIL_HTML = _branded_email_html(
     title="Doctor Daily OPD & Token Summary",
     header_title="DigiQ Doctors",
     header_subtitle="Doctor Daily Summary",
-    body_html="""<p style="margin:0 0 6px;font-size:15px;line-height:1.5;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+    body_html="""<p style="margin:0 0 6px;font-size:15px;line-height:1.5;color:#172B4D;">Hello <strong>{{doctor_name}}</strong>,</p>
               <p style="margin:0 0 20px;font-size:13px;line-height:1.6;color:#4A5975;">
                 Here is your consolidated end-of-day OPD and token summary for <strong>{{summary_date}}</strong>.
               </p>
@@ -1713,7 +1713,7 @@ DEFAULT_TEMPLATES = [
         "template_key": "doctor_activation_welcome",
         "name": "Doctor Activation Welcome",
         "description": "Sent to a doctor's email after they verify OTP and activate their Doctor Portal account.",
-        "subject": "Welcome to DigiQ Doctor Portal, Dr. {{doctor_name}}",
+        "subject": "Welcome to DigiQ Doctor Portal, {{doctor_name}}",
         "body": DEFAULT_DOCTOR_ACTIVATION_WELCOME_EMAIL_HTML,
         "dlt_template_id": None,
         "variables": ["doctor_name", "clinic_name", "login_url"],
@@ -1769,7 +1769,7 @@ DEFAULT_TEMPLATES = [
         "template_key": "appointment_booked_patient",
         "name": "Appointment Booked (Patient)",
         "description": "Booking confirmation email sent to a patient with token number, slot timing, and arrival time.",
-        "subject": "Appointment Confirmed — Token {{token_code}} with Dr. {{doctor_name}}",
+        "subject": "Appointment Confirmed — Token {{token_code}} with {{doctor_name}}",
         "body": DEFAULT_APPOINTMENT_BOOKED_PATIENT_EMAIL_HTML,
         "dlt_template_id": None,
         "variables": [
@@ -1963,7 +1963,7 @@ DEFAULT_TEMPLATES = [
         "template_key": "appointment_reminder",
         "name": "Appointment Reminder",
         "description": "Pre-visit reminder email sent to patients ahead of their scheduled appointment slot.",
-        "subject": "Reminder: Token {{token_code}} with Dr. {{doctor_name}} on {{booking_date}}",
+        "subject": "Reminder: Token {{token_code}} with {{doctor_name}} on {{booking_date}}",
         "body": DEFAULT_APPOINTMENT_REMINDER_EMAIL_HTML,
         "dlt_template_id": None,
         "variables": [
@@ -2138,7 +2138,7 @@ DEFAULT_TEMPLATES = [
         "template_key": "opd_session_status_changed",
         "name": "OPD Session Paused / Stopped / Resumed",
         "description": "Email sent to waiting patients when an OPD queue session is paused, resumed, stopped, or ended.",
-        "subject": "OPD Queue {{session_status}} — Dr. {{doctor_name}} ({{clinic_name}})",
+        "subject": "OPD Queue {{session_status}} — {{doctor_name}} ({{clinic_name}})",
         "body": DEFAULT_OPD_SESSION_STATUS_EMAIL_HTML,
         "dlt_template_id": None,
         "variables": [
@@ -2178,7 +2178,7 @@ DEFAULT_TEMPLATES = [
         "template_key": "opd_room_changed",
         "name": "OPD Room Changed",
         "description": "Optional email alert sent to waiting patients when a doctor switches OPD rooms during a live session.",
-        "subject": "OPD Room Updated: {{room_name}} — Dr. {{doctor_name}} ({{clinic_name}})",
+        "subject": "OPD Room Updated: {{room_name}} — {{doctor_name}} ({{clinic_name}})",
         "body": DEFAULT_OPD_ROOM_CHANGED_EMAIL_HTML,
         "dlt_template_id": None,
         "variables": [
@@ -2391,7 +2391,7 @@ DEFAULT_TEMPLATES = [
         "template_key": "doctor_daily_summary",
         "name": "Doctor Daily Summary",
         "description": "Concise end-of-day OPD and token summary sent to each doctor across their clinics and branches.",
-        "subject": "Daily OPD & Token Summary — Dr. {{doctor_name}} ({{summary_date}})",
+        "subject": "Daily OPD & Token Summary — {{doctor_name}} ({{summary_date}})",
         "body": DEFAULT_DOCTOR_DAILY_SUMMARY_EMAIL_HTML,
         "dlt_template_id": None,
         "variables": [
@@ -2507,10 +2507,22 @@ class DeliveryResult:
 
 
 def render_template_text(text: str | None, variables: dict[str, str]) -> str:
+    raw = text or ""
+    doctor_name_val = variables.get("doctor_name")
+    if doctor_name_val:
+        from app.services.doctor_name_service import has_leading_salutation
+
+        if has_leading_salutation(str(doctor_name_val)):
+            raw = re.sub(
+                r"\bDr\.\s+(\{\{\s*doctor_name\s*\}\})",
+                r"\1",
+                raw,
+                flags=re.IGNORECASE,
+            )
     return re.sub(
         r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}",
         lambda m: str(variables.get(m.group(1), m.group(0))),
-        text or "",
+        raw,
     )
 
 

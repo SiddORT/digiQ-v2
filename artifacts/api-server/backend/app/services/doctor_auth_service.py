@@ -34,6 +34,7 @@ from app.security import (
     verify_password,
 )
 from app.services.communication_log_service import record_communication_log
+from app.services.doctor_name_service import format_doctor
 from app.services.messaging_service import send_template_email, send_template_sms
 from app.services.notification_service import (
     build_portal_url,
@@ -212,7 +213,9 @@ def serialize_doctor_account(account: DoctorAccount) -> dict:
     return {
         "id": str(account.id),
         "phone": account.phone,
+        "salutation": account.salutation,
         "fullName": account.full_name,
+        "displayName": format_doctor(account),
         "email": account.email,
         "status": account.status,
         "dailySummaryEnabled": bool(account.daily_summary_enabled),
@@ -432,15 +435,16 @@ def change_doctor_password(
     )
     db.commit()
 
+    doctor_display = format_doctor(account)
     dispatch_template_notifications(
         db,
         template_key="doctor_password_changed",
         owner_type="doctor",
-        owner_name=account.full_name,
+        owner_name=doctor_display,
         to_email=_resolve_doctor_email(db, account),
         to_phone=account.phone,
         variables={
-            "doctor_name": account.full_name,
+            "doctor_name": doctor_display,
             "changed_at": format_ist_timestamp(now),
             "login_url": build_portal_url("/doctor-login"),
         },
@@ -530,12 +534,13 @@ def invite_doctor_to_portal(
         clinic_doctor.updated_at = now
         db.flush()
 
+        doctor_display = format_doctor(clinic_doctor)
         sms_result = send_template_sms(
             db,
             template_key="doctor_clinic_linked_invite",
             to_phone=norm_phone,
             variables={
-                "doctor_name": clinic_doctor.full_name,
+                "doctor_name": doctor_display,
                 "clinic_name": clinic_name,
                 "login_url": login_url_base,
             },
@@ -544,7 +549,7 @@ def invite_doctor_to_portal(
             db,
             channel="sms",
             recipient=norm_phone,
-            owner_name=clinic_doctor.full_name,
+            owner_name=doctor_display,
             owner_type="doctor",
             template_key="doctor_clinic_linked_invite",
             message_preview=f"Clinic invitation from {clinic_name} — sign in at {login_url_base}",
@@ -561,7 +566,7 @@ def invite_doctor_to_portal(
                 template_key="doctor_clinic_linked_invite",
                 to_email=target_email,
                 variables={
-                    "doctor_name": clinic_doctor.full_name,
+                    "doctor_name": doctor_display,
                     "clinic_name": clinic_name,
                     "login_url": login_url_base,
                 },
@@ -571,7 +576,7 @@ def invite_doctor_to_portal(
                     db,
                     channel="email",
                     recipient=target_email,
-                    owner_name=clinic_doctor.full_name,
+                    owner_name=doctor_display,
                     owner_type="doctor",
                     template_key="doctor_clinic_linked_invite",
                     subject=f"{clinic_name} invited you to join on DigiQ",
@@ -605,9 +610,9 @@ def invite_doctor_to_portal(
                 "email": email_result_dict,
             },
             "message": (
-                f"Dr. {clinic_doctor.full_name} is already linked and active at {clinic_name}."
+                f"{doctor_display} is already linked and active at {clinic_name}."
                 if already_accepted
-                else f"Dr. {clinic_doctor.full_name} already has an active Doctor Portal account. An invitation to join {clinic_name} is now pending their acceptance."
+                else f"{doctor_display} already has an active Doctor Portal account. An invitation to join {clinic_name} is now pending their acceptance."
             ),
         }
 
@@ -615,6 +620,7 @@ def invite_doctor_to_portal(
     if account is None:
         account = DoctorAccount(
             phone=norm_phone,
+            salutation=clinic_doctor.salutation,
             full_name=clinic_doctor.full_name,
             email=clinic_doctor.email,
             status="pending",
@@ -622,6 +628,7 @@ def invite_doctor_to_portal(
         db.add(account)
         db.flush()
     else:
+        account.salutation = account.salutation or clinic_doctor.salutation
         account.full_name = account.full_name or clinic_doctor.full_name
         if not account.email and clinic_doctor.email:
             account.email = clinic_doctor.email
@@ -663,13 +670,14 @@ def invite_doctor_to_portal(
     db.flush()
 
     setup_url = f"{setup_url_base}?token={raw_invite_token}"
+    doctor_display = format_doctor(clinic_doctor)
 
     sms_result = send_template_sms(
         db,
         template_key="doctor_portal_invite",
         to_phone=norm_phone,
         variables={
-            "doctor_name": clinic_doctor.full_name,
+            "doctor_name": doctor_display,
             "clinic_name": clinic_name,
             "setup_url": setup_url,
         },
@@ -678,7 +686,7 @@ def invite_doctor_to_portal(
         db,
         channel="sms",
         recipient=norm_phone,
-        owner_name=clinic_doctor.full_name,
+        owner_name=doctor_display,
         owner_type="doctor",
         template_key="doctor_portal_invite",
         message_preview=f"Doctor Portal activation invite from {clinic_name}",
@@ -694,7 +702,7 @@ def invite_doctor_to_portal(
             template_key="doctor_portal_invite",
             to_email=clinic_doctor.email,
             variables={
-                "doctor_name": clinic_doctor.full_name,
+                "doctor_name": doctor_display,
                 "clinic_name": clinic_name,
                 "setup_url": setup_url,
             },
@@ -703,7 +711,7 @@ def invite_doctor_to_portal(
             db,
             channel="email",
             recipient=clinic_doctor.email,
-            owner_name=clinic_doctor.full_name,
+            owner_name=doctor_display,
             owner_type="doctor",
             template_key="doctor_portal_invite",
             subject=f"{clinic_name} invited you to DigiQ Doctor Portal",
@@ -737,7 +745,7 @@ def invite_doctor_to_portal(
             },
             "email": email_result_dict,
         },
-        "message": f"Activation invite created for {clinic_doctor.full_name}. Share the setup link or wait for them to verify via mobile OTP.",
+        "message": f"Activation invite created for {doctor_display}. Share the setup link or wait for them to verify via mobile OTP.",
     }
 
 
@@ -797,7 +805,7 @@ def validate_doctor_invite_token(db: Session, *, invite_token: str) -> dict:
     clinic_name = cd.clinic.clinic_name if (cd and cd.clinic) else "DigiQ Clinic"
     return {
         "valid": True,
-        "doctorName": cd.full_name if cd else account.full_name,
+        "doctorName": format_doctor(cd) if cd else format_doctor(account),
         "specialization": cd.specialization if cd else None,
         "clinicName": clinic_name,
         "phone": account.phone,
@@ -881,8 +889,9 @@ def send_doctor_invite_otp(
     db.flush()
 
     used_template_key = "doctor_activation_otp"
+    doctor_display = format_doctor(account)
     otp_variables = {
-        "doctor_name": account.full_name,
+        "doctor_name": doctor_display,
         "otp": otp,
         "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
     }
@@ -907,7 +916,7 @@ def send_doctor_invite_otp(
         db,
         channel="sms",
         recipient=account.phone,
-        owner_name=account.full_name,
+        owner_name=doctor_display,
         owner_type="doctor",
         template_key=used_template_key,
         message_preview=f"Doctor activation OTP sent to {mask_phone(account.phone)}",
@@ -1138,15 +1147,16 @@ def complete_doctor_invite_activation(
         else "DigiQ Clinic"
     )
     target_email = account.email or (invite_challenge.clinic_doctor.email if invite_challenge.clinic_doctor else None)
+    doctor_display = format_doctor(account)
     dispatch_template_notifications(
         db,
         template_key="doctor_activation_welcome",
         owner_type="doctor",
-        owner_name=account.full_name,
+        owner_name=doctor_display,
         to_email=target_email,
         to_phone=account.phone,
         variables={
-            "doctor_name": account.full_name,
+            "doctor_name": doctor_display,
             "clinic_name": clinic_name,
             "login_url": build_portal_url("/doctor-login"),
         },
@@ -1373,8 +1383,9 @@ def send_doctor_login_otp(
     db.add(challenge)
     db.flush()
 
+    doctor_display = format_doctor(account)
     otp_variables = {
-        "doctor_name": account.full_name,
+        "doctor_name": doctor_display,
         "otp": otp,
         "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
     }
@@ -1389,7 +1400,7 @@ def send_doctor_login_otp(
         db,
         channel="sms",
         recipient=norm_phone,
-        owner_name=account.full_name,
+        owner_name=doctor_display,
         owner_type="doctor",
         template_key="doctor_login_otp",
         message_preview=f"Doctor login OTP sent to {masked_phone}",
@@ -1412,7 +1423,7 @@ def send_doctor_login_otp(
             db,
             channel="email",
             recipient=doctor_email,
-            owner_name=account.full_name,
+            owner_name=doctor_display,
             owner_type="doctor",
             template_key="doctor_login_otp",
             subject="Your DigiQ Doctor Portal Login OTP",
@@ -1659,12 +1670,13 @@ def send_doctor_password_reset_otp(
     db.add(challenge)
     db.flush()
 
+    doctor_display = format_doctor(account)
     sms_result = send_template_sms(
         db,
         template_key="doctor_password_reset_otp",
         to_phone=norm_phone,
         variables={
-            "doctor_name": account.full_name,
+            "doctor_name": doctor_display,
             "otp": otp,
             "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
         },
@@ -1674,7 +1686,7 @@ def send_doctor_password_reset_otp(
         db,
         channel="sms",
         recipient=norm_phone,
-        owner_name=account.full_name,
+        owner_name=doctor_display,
         owner_type="doctor",
         template_key="doctor_password_reset_otp",
         message_preview=f"Doctor password reset OTP sent to {masked_phone}",
@@ -1692,7 +1704,7 @@ def send_doctor_password_reset_otp(
             template_key="doctor_password_reset_link",
             to_email=doctor_email,
             variables={
-                "doctor_name": account.full_name,
+                "doctor_name": doctor_display,
                 "otp": otp,
                 "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
             },
@@ -1701,7 +1713,7 @@ def send_doctor_password_reset_otp(
             db,
             channel="email",
             recipient=doctor_email,
-            owner_name=account.full_name,
+            owner_name=doctor_display,
             owner_type="doctor",
             template_key="doctor_password_reset_link",
             subject="Your DigiQ Doctor Portal password reset OTP",
@@ -1850,7 +1862,7 @@ def verify_doctor_password_reset_otp(
         "verified": True,
         "resetToken": raw_reset_token,
         "phone": challenge.destination,
-        "doctorName": challenge.doctor_account.full_name,
+        "doctorName": format_doctor(challenge.doctor_account),
         "expiresInSeconds": DOCTOR_RESET_TOKEN_EXPIRY_MINUTES * 60,
     }
 
@@ -1913,15 +1925,16 @@ def complete_doctor_password_reset(
     revoke_all_doctor_sessions(db, doctor_account_id=account.id, now=now)
     db.commit()
 
+    doctor_display = format_doctor(account)
     dispatch_template_notifications(
         db,
         template_key="doctor_password_changed",
         owner_type="doctor",
-        owner_name=account.full_name,
+        owner_name=doctor_display,
         to_email=account.email,
         to_phone=account.phone,
         variables={
-            "doctor_name": account.full_name,
+            "doctor_name": doctor_display,
             "changed_at": format_ist_timestamp(now),
             "login_url": build_portal_url("/doctor-login"),
         },

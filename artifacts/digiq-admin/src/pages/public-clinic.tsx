@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { formatDoctorName } from '@/lib/doctor-name';
 import { Link, useParams, useSearch } from 'wouter';
 import {
   ArrowLeft,
@@ -129,7 +130,7 @@ export default function PublicClinicPage() {
       }
       if (normalizedQuery) {
         const haystack = [
-          doc.fullName,
+          formatDoctorName(doc),
           doc.specialization,
           doc.qualification,
           doc.bio,
@@ -548,7 +549,7 @@ export default function PublicClinicPage() {
                                     href={bookingHref}
                                     className="text-[15px] font-extrabold text-[#172B4D] transition-colors hover:text-[#087DE5]"
                                   >
-                                    {doc.fullName}
+                                    {formatDoctorName(doc)}
                                   </Link>
                                   <p className="text-xs font-semibold text-[#0A7D8C]">
                                     {doc.specialization}

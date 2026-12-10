@@ -15,6 +15,7 @@ import {
   Tv,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { formatDoctorName } from '@/lib/doctor-name';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -357,7 +358,7 @@ export function ClinicQrCard({
 
   function buildDownloadBaseName(): string {
     if (isDoctorMode && activeDoctor) {
-      return `${clinic.slug}-${slugifyFilename(activeDoctor.fullName)}-digiq-qr`;
+      return `${clinic.slug}-${slugifyFilename(formatDoctorName(activeDoctor))}-digiq-qr`;
     }
     const suffix = selectedBranch?.branchCode
       ? `-${selectedBranch.branchCode.toLowerCase()}`
@@ -475,7 +476,7 @@ export function ClinicQrCard({
         // Doctor Name
         ctx.fillStyle = '#172B4D';
         ctx.font = '800 46px Inter, system-ui, -apple-system, sans-serif';
-        const docLines = wrapCanvasText(ctx, activeDoctor.fullName, cardW - 120).slice(0, 2);
+        const docLines = wrapCanvasText(ctx, formatDoctorName(activeDoctor), cardW - 120).slice(0, 2);
         for (const line of docLines) {
           ctx.fillText(line, width / 2, cursorY);
           cursorY += 54;
@@ -646,7 +647,7 @@ export function ClinicQrCard({
                     className="w-full break-words text-base font-extrabold tracking-tight text-[#172B4D] sm:text-lg"
                     data-testid="qr-poster-doctor-name"
                   >
-                    {activeDoctor.fullName}
+                    {formatDoctorName(activeDoctor)}
                   </h3>
                   <span className="mt-1.5 inline-flex max-w-full flex-wrap items-center justify-center gap-1 rounded-full bg-[#EAF3FF] px-3 py-1 text-[11px] font-bold text-[#172C83] break-words">
                     <Stethoscope className="h-3 w-3 shrink-0" />
@@ -691,7 +692,7 @@ export function ClinicQrCard({
                     src={qrDataUrl}
                     alt={
                       isDoctorMode && activeDoctor
-                        ? `QR code for ${activeDoctor.fullName}`
+                        ? `QR code for ${formatDoctorName(activeDoctor)}`
                         : `QR code for ${clinic.clinicName}`
                     }
                     className="h-44 w-44 max-w-full object-contain sm:h-52 sm:w-52"
@@ -736,7 +737,7 @@ export function ClinicQrCard({
             <div className="min-w-0 flex-1">
               <h3 className="break-words text-[15px] font-bold leading-snug text-[#172B4D]">
                 {isDoctorMode && activeDoctor
-                  ? `Doctor QR Code — ${activeDoctor.fullName}`
+                  ? `Doctor QR Code — ${formatDoctorName(activeDoctor)}`
                   : 'Shareable Clinic QR Code'}
               </h3>
               <p className="break-words text-xs text-[#718096]">
@@ -805,7 +806,7 @@ export function ClinicQrCard({
                   <SelectContent>
                     {doctors.map((d) => (
                       <SelectItem key={d.id} value={d.id}>
-                        {d.fullName} — {d.specialization}
+                        {formatDoctorName(d)} — {d.specialization}
                         {d.status === 'inactive' ? ' (Inactive)' : ''}
                       </SelectItem>
                     ))}
@@ -873,7 +874,7 @@ export function ClinicQrCard({
                   </SelectContent>
                 </Select>
                 <p className="text-[11px] text-[#718096]">
-                  Patients scanning this QR see {activeDoctor?.fullName}&apos;s slots and availability specifically at this clinic.
+                  Patients scanning this QR see {formatDoctorName(activeDoctor)}&apos;s slots and availability specifically at this clinic.
                 </p>
               </div>
             )}
@@ -1012,7 +1013,7 @@ export function ClinicQrCard({
               <ExternalLink className="h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0 break-words">
                 {isDoctorMode && activeDoctor
-                  ? `Preview ${activeDoctor.fullName}'s Public Page`
+                  ? `Preview ${formatDoctorName(activeDoctor)}'s Public Page`
                   : `Preview Patient QR Landing Page (/c/${clinic.slug})`}
               </span>
             </a>
@@ -1111,7 +1112,7 @@ export function ClinicQrCard({
                 </div>
                 <p className="mt-1 leading-relaxed">
                   {isDoctorMode && activeDoctor
-                    ? `Place ${activeDoctor.fullName}'s individual QR on their consultation room door or share it on WhatsApp so patients see live slot availability immediately.`
+                    ? `Place ${formatDoctorName(activeDoctor)}'s individual QR on their consultation room door or share it on WhatsApp so patients see live slot availability immediately.`
                     : activeDoctorCount === 0
                       ? 'Add at least one active doctor so patients see your care team immediately after scanning.'
                       : `${activeDoctorCount} active doctor${activeDoctorCount === 1 ? '' : 's'} will appear when patients scan your clinic QR code.`}

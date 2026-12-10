@@ -17,6 +17,7 @@ from app.models import (
     SupportTicketReply,
     utcnow,
 )
+from app.services.doctor_name_service import format_doctor
 from app.services.notification_service import (
     EVENT_SUPPORT_TICKET_CREATED,
     EVENT_SUPPORT_TICKET_REPLIED,
@@ -163,7 +164,7 @@ def serialize_ticket(ticket: SupportTicket, *, include_replies: bool = False) ->
             "id": str(ticket.booking.id),
             "tokenCode": ticket.booking.token_code,
             "bookingDate": ticket.booking.booking_date.isoformat() if ticket.booking.booking_date else None,
-            "doctorName": ticket.booking.doctor.full_name if ticket.booking.doctor else None,
+            "doctorName": format_doctor(ticket.booking.doctor) if ticket.booking.doctor else None,
         }
 
     data: dict[str, Any] = {

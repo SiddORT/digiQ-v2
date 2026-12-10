@@ -27,6 +27,7 @@ import {
   type DoctorInviteDialogData,
 } from '@/components/doctor-invite-dialog';
 import type { PortalLinkStatus } from '@/lib/doctor-api';
+import { formatDoctorName } from '@/lib/doctor-name';
 import type {
   CrossClinicScheduleOverlap,
   DoctorSlot,
@@ -81,7 +82,9 @@ export interface AdminDoctorBranchMapping {
 
 export interface AdminDoctorItem {
   id: string;
+  salutation?: string | null;
   fullName: string;
+  displayName?: string;
   tokenPrefix?: string | null;
   effectiveTokenPrefix?: string | null;
   email: string | null;
@@ -265,7 +268,6 @@ export default function DoctorsPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 25;
-
   const [inviteDialog, setInviteDialog] = useState<DoctorInviteDialogData | null>(null);
   const [invitingDoctorId, setInvitingDoctorId] = useState<string | null>(null);
 
@@ -301,7 +303,7 @@ export default function DoctorsPage() {
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['superadmin-doctors'] });
       setInviteDialog({
-        doctorName: res.doctor.fullName,
+        doctorName: formatDoctorName(res.doctor),
         phone: res.phone,
         portalLinkStatus: res.portalLinkStatus,
         accountExists: res.accountExists,
@@ -603,7 +605,7 @@ export default function DoctorsPage() {
                     >
                       <td className="px-4 py-3.5">
                         <div className="font-semibold text-[#172B4D]" data-testid={`text-doctor-name-${doc.id}`}>
-                          {doc.fullName}
+                          {formatDoctorName(doc)}
                         </div>
                         {doc.email && (
                           <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[#718096]">

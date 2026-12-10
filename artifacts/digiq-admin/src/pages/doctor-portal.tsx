@@ -29,6 +29,7 @@ import {
   Stethoscope,
   StopCircle,
   Trash2,
+  User,
   UserCheck,
   Users,
   X,
@@ -81,6 +82,8 @@ import {
 import { doctorFeedbackApi } from '@/lib/feedback-api';
 
 import { DailySummaryPreferencesCard } from '@/components/daily-summary-preferences-card';
+import { DoctorSalutationSelect } from '@/components/doctor-salutation-select';
+import { formatDoctorName } from '@/lib/doctor-name';
 
 import { Checkbox } from '@/components/ui/checkbox';
 import { getTodayIsoIst } from '@/lib/schedule-utils';
@@ -92,6 +95,7 @@ type SectionKey =
   | 'patients'
   | 'analytics'
   | 'feedback'
+  | 'profile'
   | 'settings'
   | 'change-password';
 
@@ -156,6 +160,7 @@ export default function DoctorPortalPage() {
       raw === 'patients' ||
       raw === 'analytics' ||
       raw === 'feedback' ||
+      raw === 'profile' ||
       raw === 'settings' ||
       raw === 'change-password' ||
       raw === 'overview'
@@ -170,6 +175,13 @@ export default function DoctorPortalPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Doctor Profile form state
+  const [profileSalutation, setProfileSalutation] = useState<string | null>(null);
+  const [profileFullName, setProfileFullName] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
 
   // Invitation action state
   const [respondingInviteId, setRespondingInviteId] = useState<string | null>(null);
@@ -236,6 +248,8 @@ export default function DoctorPortalPage() {
       try {
         const data = await doctorPortalApi.getOverview();
         setOverview(data);
+        setProfileSalutation(data.doctor.salutation ?? null);
+        setProfileFullName(data.doctor.fullName);
         if (data.clinics.length > 0) {
           setSelectedClinicDocId((prev) => {
             if (prev && data.clinics.some((c) => c.clinicDoctorId === prev)) return prev;
@@ -658,6 +672,12 @@ export default function DoctorPortalPage() {
       icon: MessageSquareHeart,
     },
     {
+      key: 'profile',
+      label: 'Profile',
+      href: '/doctor-portal/profile',
+      icon: User,
+    },
+    {
       key: 'settings',
       label: 'Email Preferences',
       href: '/doctor-portal/settings',
@@ -727,7 +747,7 @@ export default function DoctorPortalPage() {
           <div className="order-3 flex w-full min-w-0 items-center justify-between gap-2 border-t border-[#EEF2FA] pt-2 sm:order-2 sm:mr-auto sm:w-auto sm:flex-1 sm:flex-col sm:items-start sm:justify-center sm:gap-0 sm:border-t-0 sm:pt-0">
             <div className="flex min-w-0 items-center gap-1.5 text-xs font-bold text-[#172B4D] sm:text-sm">
               <Stethoscope className="h-3.5 w-3.5 shrink-0 text-[#315CEB] sm:h-4 sm:w-4" />
-              <span className="truncate" data-testid="text-doctor-portal-name">{overview.doctor.fullName}</span>
+              <span className="truncate" data-testid="text-doctor-portal-name">{formatDoctorName(overview.doctor)}</span>
             </div>
             <div className="shrink-0 font-mono text-[11px] text-[#718096]">{overview.doctor.phone}</div>
           </div>
@@ -2037,12 +2057,198 @@ export default function DoctorPortalPage() {
             theme="doctor"
             contextLabel={
               selectedClinic
-                ? `${overview.doctor.fullName} · ${selectedClinic.clinicName}`
-                : overview.doctor.fullName
+                ? `${formatDoctorName(overview.doctor)} · ${selectedClinic.clinicName}`
+                : formatDoctorName(overview.doctor)
             }
             refreshSignal={feedbackRefreshSignal}
             onUnauthorized={() => setLocation('/doctor-login')}
           />
+        )}
+
+        {/* -------------------- PROFILE SECTION -------------------- */}
+        {activeSection === 'profile' && (
+          <div className="mx-auto max-w-2xl space-y-5" data-testid="doctor-profile-section">
+            <Panel
+              title="Account Summary"
+              subtitle="Your Doctor Portal identity across all linked clinics."
+            >
+              <div className="grid gap-4 p-5 sm:grid-cols-2 sm:p-6">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#718096]">
+                    Display Name
+                  </div>
+                  <div
+                    className="mt-1 text-sm font-bold text-[#172B4D]"
+                    data-testid="text-doctor-profile-display-name"
+                  >
+                    {formatDoctorName(overview.doctor)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#718096]">
+                    Registered Mobile
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-semibold text-[#172B4D]">
+                    {overview.doctor.phone}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#718096]">
+                    Email Address
+                  </div>
+                  <div className="mt-1 text-sm text-[#172B4D]">
+                    {overview.doctor.email || 'Not set'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#718096]">
+                    Linked Clinics
+                  </div>
+                  <div className="mt-1 flex items-center gap-2 text-sm text-[#172B4D]">
+                    <span className="font-semibold">
+                      {overview.summary.acceptedClinicCount}{' '}
+                      {overview.summary.acceptedClinicCount === 1 ? 'clinic' : 'clinics'}
+                    </span>
+                    <StatusPill tone={overview.doctor.status === 'active' ? 'active' : 'warning'}>
+                      {overview.doctor.status}
+                    </StatusPill>
+                  </div>
+                </div>
+              </div>
+            </Panel>
+
+            <Panel
+              title="Salutation & Full Name"
+              subtitle="Changes update your Doctor Portal header and sync automatically to your linked clinic records."
+            >
+              <form
+                onSubmit={async (e: FormEvent) => {
+                  e.preventDefault();
+                  const trimmed = profileFullName.trim();
+                  if (trimmed.length < 2) {
+                    setProfileError('Doctor name must be at least 2 characters.');
+                    setProfileSuccess(null);
+                    return;
+                  }
+                  setSavingProfile(true);
+                  setProfileError(null);
+                  setProfileSuccess(null);
+                  try {
+                    const res = await doctorPortalApi.updateProfile({
+                      salutation: profileSalutation,
+                      fullName: trimmed,
+                    });
+                    const updatedDisplay = formatDoctorName(res.doctor);
+                    setProfileSalutation(res.doctor.salutation ?? null);
+                    setProfileFullName(res.doctor.fullName);
+                    setOverview((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            doctor: res.doctor,
+                            clinics: prev.clinics.map((c) => ({
+                              ...c,
+                              doctorName: updatedDisplay,
+                            })),
+                          }
+                        : prev,
+                    );
+                    setProfileSuccess(
+                      res.syncedClinicCount > 0
+                        ? `Profile saved as "${updatedDisplay}" and synced across ${res.syncedClinicCount} linked ${res.syncedClinicCount === 1 ? 'clinic' : 'clinics'}.`
+                        : `Profile saved as "${updatedDisplay}".`,
+                    );
+                  } catch (err) {
+                    if (err instanceof DoctorApiError && err.status === 401) {
+                      setLocation('/doctor-login');
+                      return;
+                    }
+                    setProfileError(
+                      err instanceof Error ? err.message : 'Could not update profile.',
+                    );
+                  } finally {
+                    setSavingProfile(false);
+                  }
+                }}
+                className="space-y-5 p-5 sm:p-6"
+              >
+                {profileError && (
+                  <div
+                    className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
+                    data-testid="text-doctor-profile-error"
+                  >
+                    {profileError}
+                  </div>
+                )}
+                {profileSuccess && (
+                  <div
+                    className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-700"
+                    data-testid="text-doctor-profile-success"
+                  >
+                    {profileSuccess}
+                  </div>
+                )}
+
+                <div className="grid gap-4 sm:grid-cols-12">
+                  <div className="space-y-1.5 sm:col-span-4">
+                    <Label
+                      htmlFor="doctor-profile-salutation"
+                      className="text-xs font-semibold text-[#172B4D]"
+                    >
+                      Salutation
+                    </Label>
+                    <DoctorSalutationSelect
+                      id="doctor-profile-salutation"
+                      value={profileSalutation}
+                      onChange={setProfileSalutation}
+                      disabled={savingProfile}
+                      testId="select-doctor-profile-salutation"
+                    />
+                  </div>
+                  <div className="space-y-1.5 sm:col-span-8">
+                    <Label
+                      htmlFor="doctor-profile-name"
+                      className="text-xs font-semibold text-[#172B4D]"
+                    >
+                      Full Name <span className="text-rose-500">*</span>
+                    </Label>
+                    <Input
+                      id="doctor-profile-name"
+                      value={profileFullName}
+                      onChange={(e) => setProfileFullName(e.target.value)}
+                      placeholder="Ananya Sharma"
+                      maxLength={160}
+                      required
+                      disabled={savingProfile}
+                      className="h-10 rounded-xl"
+                      data-testid="input-doctor-profile-name"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-2.5">
+                  <span className="text-xs text-[#5A6B89]">
+                    Display preview:{' '}
+                    <strong className="text-[#172B4D]" data-testid="text-doctor-profile-preview">
+                      {formatDoctorName({
+                        salutation: profileSalutation,
+                        fullName: profileFullName,
+                      })}
+                    </strong>
+                  </span>
+                  <Button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="h-9 rounded-xl bg-[#315CEB] px-4 text-xs font-semibold text-white hover:bg-[#2448C7]"
+                    data-testid="button-save-doctor-profile"
+                  >
+                    {savingProfile && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                    Save Profile
+                  </Button>
+                </div>
+              </form>
+            </Panel>
+          </div>
         )}
 
         {/* -------------------- EMAIL PREFERENCES / SETTINGS SECTION -------------------- */}
@@ -2077,7 +2283,7 @@ export default function DoctorPortalPage() {
         {activeSection === 'change-password' && (
           <PortalChangePasswordSection
             portalLabel="Doctor Portal"
-            accountLabel={overview.doctor.fullName}
+            accountLabel={formatDoctorName(overview.doctor)}
             accountDetail={[overview.doctor.phone, overview.doctor.email].filter(Boolean).join(' · ')}
             onSubmitPassword={(payload) => doctorAuthApi.changePassword(payload)}
             onUnauthorized={() => setLocation('/doctor-login')}
@@ -2150,8 +2356,8 @@ export default function DoctorPortalPage() {
         subtitle="Quick daily check-in — your feedback helps us improve your Doctor Portal."
         contextLabel={
           selectedClinic
-            ? `${overview.doctor.fullName} · ${selectedClinic.clinicName}`
-            : overview.doctor.fullName
+            ? `${formatDoctorName(overview.doctor)} · ${selectedClinic.clinicName}`
+            : formatDoctorName(overview.doctor)
         }
         dismissLabel="Not Today"
         onDismiss={() => {

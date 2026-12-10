@@ -15,6 +15,7 @@ from app.csv_utils import (
 )
 from app.database import get_db
 from app.dependencies import AuthContext, require_any_permission, require_permission
+from app.services.doctor_name_service import format_doctor
 from app.models import (
     ClinicBranch,
     ClinicDoctor,
@@ -400,7 +401,7 @@ def _serialize_booking_record(booking: QueueBooking) -> dict:
         "slotEndTime": booking.slot_end_time,
         "slotLabel": booking.slot_label,
         "doctorId": str(booking.doctor_id),
-        "doctorName": doctor.full_name if doctor else "Doctor",
+        "doctorName": format_doctor(doctor),
         "doctorSpecialization": doctor.specialization if doctor else None,
         "branchId": str(booking.branch_id) if booking.branch_id else None,
         "branchName": branch.branch_name if branch else None,
@@ -741,7 +742,7 @@ def export_clinic_token_history_csv(
                 b.token_number,
                 b.token_code,
                 b.queue_position,
-                b.doctor.full_name if b.doctor else "Doctor",
+                format_doctor(b.doctor),
                 b.doctor.specialization if b.doctor else "",
                 b.branch.branch_name if b.branch else "",
                 slot_window,
@@ -859,7 +860,7 @@ def _query_clinic_patients(
         if b.booking_date and (entry["lastBookingDate"] is None or b.booking_date > entry["lastBookingDate"]):
             entry["lastBookingDate"] = b.booking_date
         if b.doctor:
-            entry["_doctors"].add(b.doctor.full_name)
+            entry["_doctors"].add(format_doctor(b.doctor))
         if b.branch:
             entry["_branches"].add(b.branch.branch_name)
 

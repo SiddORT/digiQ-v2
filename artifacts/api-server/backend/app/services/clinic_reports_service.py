@@ -25,6 +25,7 @@ from app.services.clinic_dashboard_service import (
     _slot_is_unavailable_on_date,
     _slots_for_doctor_in_scope,
 )
+from app.services.doctor_name_service import format_doctor
 from app.services.patient_booking_service import (
     ACTIVE_CAPACITY_EXCLUDED_STATUSES,
     DATE_ISO_RE,
@@ -328,7 +329,7 @@ class _ReportContext:
             "branchId": str(self.filter_branch_id) if self.filter_branch_id else None,
             "branchName": self.filter_branch.branch_name if self.filter_branch else None,
             "doctorId": str(self.filter_doctor_id) if self.filter_doctor_id else None,
-            "doctorName": self.filter_doctor.full_name if self.filter_doctor else None,
+            "doctorName": format_doctor(self.filter_doctor) if self.filter_doctor else None,
             "bookingSource": self.booking_source or "all",
             "isGroup": self.is_group,
             "isBranchSession": self.is_branch_session,
@@ -996,7 +997,7 @@ def get_wait_time_report(
         if sg is None:
             sg = {
                 "doctorId": str(b.doctor_id),
-                "doctorName": doc.full_name if doc else "Unknown Doctor",
+                "doctorName": format_doctor(doc, fallback="Unknown Doctor") if doc else "Unknown Doctor",
                 "slotLabel": b.slot_label or "OPD Slot",
                 "slotStartTime": b.slot_start_time,
                 "slotEndTime": b.slot_end_time,
@@ -1057,7 +1058,7 @@ def get_wait_time_report(
         by_doctor.append(
             {
                 "doctorId": str(doc.id),
-                "doctorName": doc.full_name,
+                "doctorName": format_doctor(doc),
                 "specialization": doc.specialization,
                 "totalTokens": doc_total.get(doc.id, 0),
                 "completedTokens": doc_completed.get(doc.id, 0),
@@ -1264,7 +1265,7 @@ def get_doctor_performance_report(
         doctor_rows.append(
             {
                 "doctorId": str(doc.id),
-                "doctorName": doc.full_name,
+                "doctorName": format_doctor(doc),
                 "specialization": doc.specialization,
                 "status": doc.status,
                 "opdRooms": sorted(doc_room_names),

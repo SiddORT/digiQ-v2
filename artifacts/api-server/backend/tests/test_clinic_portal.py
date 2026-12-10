@@ -184,7 +184,9 @@ def test_individual_clinic_doctor_crud_and_branch_guard():
     )
     assert create_res.status_code == 201, create_res.text
     doc = create_res.json()["doctor"]
-    assert doc["fullName"] == "Dr. Meera Nair"
+    assert doc["salutation"] == "Dr."
+    assert doc["fullName"] == "Meera Nair"
+    assert doc["displayName"] == "Dr. Meera Nair"
     assert doc["phone"] == "+919876543210"
     doc_id = doc["id"]
 
@@ -208,7 +210,9 @@ def test_individual_clinic_doctor_crud_and_branch_guard():
         },
     )
     assert edit_res.status_code == 200, edit_res.text
-    assert edit_res.json()["doctor"]["fullName"] == "Dr. Meera S. Nair"
+    assert edit_res.json()["doctor"]["salutation"] == "Dr."
+    assert edit_res.json()["doctor"]["fullName"] == "Meera S. Nair"
+    assert edit_res.json()["doctor"]["displayName"] == "Dr. Meera S. Nair"
     assert edit_res.json()["doctor"]["consultationFee"] == 850
 
     # QR metadata & public page

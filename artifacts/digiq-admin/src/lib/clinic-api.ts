@@ -186,7 +186,9 @@ export interface ClinicDoctor {
   branchName: string | null;
   branchMappings: DoctorBranchMapping[];
   scheduleOverlaps?: CrossClinicScheduleOverlap[];
+  salutation?: string | null;
   fullName: string;
+  displayName?: string;
   tokenPrefix?: string | null;
   effectiveTokenPrefix?: string | null;
   specialization: string;
@@ -234,6 +236,7 @@ export interface DoctorPortalInviteResponse {
 }
 
 export interface DoctorPayload {
+  salutation?: string | null;
   fullName: string;
   tokenPrefix?: string | null;
   specialization: string;
@@ -339,7 +342,9 @@ export interface PincodeLookupResponse {
 
 export interface PublicDoctorSummary {
   id: string;
+  salutation?: string | null;
   fullName: string;
+  displayName?: string;
   specialization: string;
   qualification: string | null;
   experienceYears: number | null;
@@ -688,7 +693,9 @@ export interface ClinicQueueToken {
 export interface ClinicSlotQueueResponse {
   doctor: {
     id: string;
+    salutation?: string | null;
     fullName: string;
+    displayName?: string;
     specialization: string;
     avgConsultationMinutes: number;
     status: string;

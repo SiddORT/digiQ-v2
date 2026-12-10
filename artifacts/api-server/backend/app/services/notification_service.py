@@ -246,8 +246,11 @@ def notify_super_admin_doctor_added(
     *,
     branch_name: str | None = None,
 ) -> InAppNotification | None:
+    from app.services.doctor_name_service import format_doctor
+
     branch_suffix = f" ({branch_name})" if branch_name else ""
     spec_text = doctor.specialization or "General"
+    doctor_display = format_doctor(doctor)
     return create_notification(
         db,
         recipient_scope=SCOPE_SUPER_ADMIN,
@@ -256,14 +259,14 @@ def notify_super_admin_doctor_added(
         event_type=EVENT_CLINIC_DOCTOR_ADDED,
         title=f"New doctor added at {clinic.clinic_name}",
         message=(
-            f"{doctor.full_name} ({spec_text}) was onboarded at {clinic.clinic_name}{branch_suffix}."
+            f"{doctor_display} ({spec_text}) was onboarded at {clinic.clinic_name}{branch_suffix}."
         ),
         metadata={
             "clinicId": str(clinic.id),
             "clinicName": clinic.clinic_name,
             "clinicSlug": clinic.slug,
             "doctorId": str(doctor.id),
-            "doctorName": doctor.full_name,
+            "doctorName": doctor_display,
             "specialization": spec_text,
             "branchId": str(doctor.branch_id) if doctor.branch_id else None,
             "branchName": branch_name,
@@ -503,7 +506,7 @@ def notify_patient_opd_room_changed(
 
     title = f"OPD room changed: {room_name} (Token {booking.token_code})"
     message = (
-        f"Dr. {doctor_name}'s OPD session at {clinic_name}{branch_suffix} "
+        f"{doctor_name}'s OPD session at {clinic_name}{branch_suffix} "
         f"({date_text}, {slot_text}) is now in {room_name}{prev_suffix}. "
         f"Please proceed to {room_name} for Token {booking.token_code}."
     )

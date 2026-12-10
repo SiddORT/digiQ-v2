@@ -26,7 +26,9 @@ export type PortalLinkStatus =
 export interface DoctorAccount {
   id: string;
   phone: string;
+  salutation?: string | null;
   fullName: string;
+  displayName?: string;
   email: string | null;
   status: 'pending' | 'active' | 'suspended';
   dailySummaryEnabled?: boolean;
@@ -543,6 +545,15 @@ export const doctorPortalApi = {
     dailySummaryHourIst?: number | null;
   }) =>
     doctorFetch<{ doctor: DoctorAccount; message: string }>('/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  updateProfile: (payload: {
+    salutation: string | null;
+    fullName: string;
+  }) =>
+    doctorFetch<{ doctor: DoctorAccount; syncedClinicCount: number; message: string }>('/profile', {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),

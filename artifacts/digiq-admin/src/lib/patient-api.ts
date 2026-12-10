@@ -140,7 +140,9 @@ export interface DoctorAvailabilityResponse {
   mappedBranches: PublicBranchSummary[];
   doctor: {
     id: string;
+    salutation?: string | null;
     fullName: string;
+    displayName?: string;
     specialization: string;
     qualification: string | null;
     consultationFee: number | null;
@@ -242,7 +244,9 @@ export interface QueueBookingItem {
   } | null;
   doctor: {
     id: string;
+    salutation?: string | null;
     fullName: string;
+    displayName?: string;
     specialization: string;
     qualification: string | null;
     consultationFee: number | null;

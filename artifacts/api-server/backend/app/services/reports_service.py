@@ -23,6 +23,7 @@ from app.models import (
     QueueSession,
 )
 from app.services.clinic_queue_service import BOOKING_SOURCE_LABELS
+from app.services.doctor_name_service import format_doctor
 from app.services.patient_booking_service import (
     ACTIVE_CAPACITY_EXCLUDED_STATUSES,
     DATE_ISO_RE,
@@ -986,7 +987,7 @@ def build_efficiency_report(
                     "queueDate": s.queue_date.isoformat(),
                     "clinicId": str(s.clinic_id),
                     "clinicName": s.clinic.clinic_name if s.clinic else "Clinic",
-                    "doctorName": s.doctor.full_name if s.doctor else "Doctor",
+                    "doctorName": format_doctor(s.doctor),
                     "specialization": s.doctor.specialization if s.doctor else "",
                     "slotWindow": f"{format_hhmm_12h(s.slot_start_time)} - {format_hhmm_12h(s.slot_end_time)}",
                     "status": s.status,

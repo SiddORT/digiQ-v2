@@ -188,10 +188,12 @@ def process_due_appointment_reminders(
         slot_time_display = (
             f"{format_hhmm_12h(booking.slot_start_time)} – {format_hhmm_12h(booking.slot_end_time)}"
         )
+        from app.services.doctor_name_service import format_doctor
+
         variables = {
             "patient_name": booking.patient_name,
             "token_code": booking.token_code,
-            "doctor_name": doctor.full_name,
+            "doctor_name": format_doctor(doctor),
             "clinic_name": clinic.clinic_name,
             "booking_date": booking.booking_date.isoformat(),
             "slot_time": slot_time_display,
