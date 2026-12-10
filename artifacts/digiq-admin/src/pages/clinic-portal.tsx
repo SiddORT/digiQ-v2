@@ -40,6 +40,7 @@ import {
   Trash2,
   ListOrdered,
   UserCheck,
+  Users,
   UserX,
   X,
   MessageSquareHeart,
@@ -48,6 +49,7 @@ import { DigiQLogo } from '@/components/brand-logo';
 import { useQuery } from '@tanstack/react-query';
 import { ClinicNotificationsView } from '@/components/clinic-notifications-view';
 import { ClinicOpdRoomsPanel } from '@/components/clinic-opd-rooms-panel';
+import { ClinicPatientsView } from '@/components/clinic-patients-view';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
 import { ClinicReportsView } from '@/components/clinic-reports-view';
 import { ClinicSupportView } from '@/components/clinic-support-view';
@@ -455,6 +457,7 @@ export default function ClinicPortalPage() {
   const [isAddDoctorRoute] = useRoute('/clinic-portal/doctors/new');
   const [isEditDoctorRoute, editDoctorParams] = useRoute('/clinic-portal/doctors/:doctorId/edit');
   const [isDoctorsListRoute] = useRoute('/clinic-portal/doctors');
+  const [isPatientsRoute] = useRoute('/clinic-portal/patients');
   const [isReportsRoute] = useRoute('/clinic-portal/reports');
   const [isNotificationsRoute] = useRoute('/clinic-portal/notifications');
   const [isSupportRoute] = useRoute('/clinic-portal/support');
@@ -1798,6 +1801,7 @@ export default function ClinicPortalPage() {
 
   const isMainWorkspace =
     !isDoctorsSection &&
+    !isPatientsRoute &&
     !isReportsRoute &&
     !isNotificationsRoute &&
     !isSupportRoute &&
@@ -1843,6 +1847,15 @@ export default function ClinicPortalPage() {
           badge: doctors.length,
           testId: 'button-header-doctors',
           mobileTestId: 'mobile-button-header-doctors',
+        },
+        {
+          key: 'patients',
+          label: 'Patient Records',
+          icon: Users,
+          active: isPatientsRoute,
+          onClick: () => setLocation('/clinic-portal/patients'),
+          testId: 'button-header-patients',
+          mobileTestId: 'mobile-button-header-patients',
         },
         {
           key: 'reports',
@@ -1962,6 +1975,15 @@ export default function ClinicPortalPage() {
           title: isBranchSession && scopedBranch ? `Doctors at ${scopedBranch.branchName}` : 'Clinic Doctors',
           subtitle: 'Manage doctor profiles, weekly schedules, unavailability, and QR codes.',
         }
+      : isPatientsRoute
+        ? {
+            title:
+              isBranchSession && scopedBranch
+                ? `Patient Records · ${scopedBranch.branchName}`
+                : 'Patient Records',
+            subtitle:
+              'Search clinic patients, inspect appointment and token history, and export records.',
+          }
       : isReportsRoute
         ? {
             title: 'Reports & Analytics',
@@ -3141,6 +3163,8 @@ export default function ClinicPortalPage() {
             )}
           </Panel>
         </div>
+      ) : isPatientsRoute ? (
+        <ClinicPatientsView me={me} branches={branches} doctors={doctors} />
       ) : isReportsRoute ? (
         <ClinicReportsView me={me} branches={branches} doctors={doctors} />
       ) : isNotificationsRoute ? (

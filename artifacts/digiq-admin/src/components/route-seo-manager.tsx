@@ -68,6 +68,7 @@ function resolveRouteMeta(pathname: string): RouteMeta {
     '/clinic-login': 'Clinic Sign In | DigiQ',
     '/clinic-reset-password': 'Reset Clinic Password | DigiQ',
     '/clinic-portal': 'Clinic Portal | DigiQ',
+    '/clinic-portal/patients': 'Patient Records | DigiQ',
     '/doctor-login': 'Doctor Sign In | DigiQ',
     '/doctor-activate': 'Activate Doctor Account | DigiQ',
     '/doctor-portal': 'Doctor Portal | DigiQ',

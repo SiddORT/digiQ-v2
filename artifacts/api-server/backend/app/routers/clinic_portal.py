@@ -51,6 +51,11 @@ from app.services.clinic_auth_service import (
     authenticate_clinic,
 )
 from app.services.clinic_dashboard_service import get_clinic_dashboard
+from app.services.clinic_patients_service import (
+    build_clinic_patients_csv_response,
+    get_clinic_patient_detail,
+    query_clinic_patients,
+)
 from app.services.clinic_queue_service import (
     ClinicQueueError,
     get_public_waiting_room_display,
@@ -2167,6 +2172,83 @@ def export_clinic_report_csv(
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
         },
+    )
+
+
+# ---------------------------------------------------------------------------
+# Patient Records
+# ---------------------------------------------------------------------------
+
+
+@router.get("/patients")
+def list_clinic_portal_patients(
+    branchId: str | None = Query(default=None, max_length=64),
+    doctorId: str | None = Query(default=None, max_length=64),
+    search: str | None = Query(default=None, max_length=160),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=25, ge=1, le=100),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    items = query_clinic_patients(
+        db,
+        clinic=ctx.clinic,
+        branch_id=branchId,
+        scoped_branch=ctx.branch,
+        doctor_id=doctorId,
+        search=search,
+        include_admin_fields=False,
+    )
+    total = len(items)
+    offset = (page - 1) * pageSize
+    return {
+        "items": items[offset : offset + pageSize],
+        "total": total,
+        "page": page,
+        "pageSize": pageSize,
+    }
+
+
+@router.get("/patients/export")
+def export_clinic_portal_patients_csv(
+    branchId: str | None = Query(default=None, max_length=64),
+    doctorId: str | None = Query(default=None, max_length=64),
+    search: str | None = Query(default=None, max_length=160),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> Response:
+    items = query_clinic_patients(
+        db,
+        clinic=ctx.clinic,
+        branch_id=branchId,
+        scoped_branch=ctx.branch,
+        doctor_id=doctorId,
+        search=search,
+        include_admin_fields=False,
+    )
+    return build_clinic_patients_csv_response(
+        clinic=ctx.clinic,
+        items=items,
+        include_admin_fields=False,
+    )
+
+
+@router.get("/patients/{patient_key}")
+def get_clinic_portal_patient_detail(
+    patient_key: str,
+    branchId: str | None = Query(default=None, max_length=64),
+    doctorId: str | None = Query(default=None, max_length=64),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_clinic_patient_detail(
+        db,
+        clinic=ctx.clinic,
+        patient_key=patient_key,
+        branch_id=branchId,
+        scoped_branch=ctx.branch,
+        doctor_id=doctorId,
+        include_sessions=False,
     )
 
 

@@ -1318,7 +1318,182 @@ export const clinicApi = {
     reportType: ClinicReportCsvType,
     params: ClinicReportQueryParams,
   ): string => `${PORTAL_API}/reports/${reportType}/export.csv${buildReportQueryString(params)}`,
+
+  listPatients: (params?: ClinicPatientsQueryParams) => {
+    const qs = new URLSearchParams();
+    if (params?.branchId && params.branchId !== 'all') qs.set('branchId', params.branchId);
+    if (params?.doctorId && params.doctorId !== 'all') qs.set('doctorId', params.doctorId);
+    if (params?.search && params.search.trim()) qs.set('search', params.search.trim());
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return clinicFetch<ClinicPatientsResponse>(`/patients${suffix}`);
+  },
+
+  getPatientDetail: (
+    patientKey: string,
+    params?: { branchId?: string | null; doctorId?: string | null },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.branchId && params.branchId !== 'all') qs.set('branchId', params.branchId);
+    if (params?.doctorId && params.doctorId !== 'all') qs.set('doctorId', params.doctorId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return clinicFetch<ClinicPatientDetailResponse>(
+      `/patients/${encodeURIComponent(patientKey)}${suffix}`,
+    );
+  },
+
+  exportPatientsCsv: async (
+    params?: {
+      branchId?: string | null;
+      doctorId?: string | null;
+      search?: string | null;
+    },
+    fallbackFilename = 'clinic-patients.csv',
+  ): Promise<string> => {
+    const qs = new URLSearchParams();
+    if (params?.branchId && params.branchId !== 'all') qs.set('branchId', params.branchId);
+    if (params?.doctorId && params.doctorId !== 'all') qs.set('doctorId', params.doctorId);
+    if (params?.search && params.search.trim()) qs.set('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(`${PORTAL_API}/patients/export${suffix}`, {
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new ClinicApiError(
+        body?.error || 'Failed to export patient records CSV.',
+        res.status,
+        body?.code,
+        body,
+      );
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match?.[1] || fallbackFilename;
+
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(objectUrl);
+    return filename;
+  },
 };
+
+export interface ClinicPatientsQueryParams {
+  branchId?: string | null;
+  doctorId?: string | null;
+  search?: string | null;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface ClinicPatientItem {
+  patientKey: string;
+  patientId: string | null;
+  fullName: string;
+  phone: string;
+  email: string | null;
+  age: number | null;
+  gender: string | null;
+  hasAccount: boolean;
+  accountStatus: string;
+  firstBookedAt: string | null;
+  lastBookedAt: string | null;
+  lastBookingDate: string | null;
+  totalBookings: number;
+  completedBookings: number;
+  activeBookings: number;
+  missedBookings: number;
+  cancelledBookings: number;
+  doctorsVisited: string[];
+  branchesVisited: string[];
+}
+
+export interface ClinicPatientsResponse {
+  items: ClinicPatientItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface ClinicPatientAppointment {
+  id: string;
+  tokenNumber: number;
+  tokenCode: string;
+  queuePosition: number;
+  bookingDate: string;
+  slotId: string | null;
+  slotStartTime: string | null;
+  slotEndTime: string | null;
+  slotLabel: string | null;
+  doctorId: string;
+  doctorName: string;
+  doctorSpecialization: string | null;
+  branchId: string | null;
+  branchName: string | null;
+  patientId: string | null;
+  patientName: string;
+  patientPhone: string;
+  patientAge: number | null;
+  patientGender: string | null;
+  notes: string | null;
+  bookingSource: string;
+  bookingSourceLabel: string;
+  status: QueueTokenStatus;
+  isOverbooked: boolean;
+  overbookReason: string | null;
+  missCount: number;
+  lastMissedAt: string | null;
+  isLate: boolean;
+  lateInsertedAt: string | null;
+  isRescheduled: boolean;
+  rescheduledAt: string | null;
+  rescheduleCount: number;
+  previousScheduleSummary: string | null;
+  rescheduleReason: string | null;
+  tentativeTime: string | null;
+  tentativeTimeDisplay: string | null;
+  recommendedArrivalTime: string | null;
+  recommendedArrivalTimeDisplay: string | null;
+  checkedInAt: string | null;
+  consultationStartedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  createdAt: string | null;
+}
+
+export interface ClinicPatientDetailResponse {
+  patient: {
+    patientKey: string;
+    patientId: string | null;
+    fullName: string;
+    phone: string;
+    email: string | null;
+    age: number | null;
+    gender: string | null;
+    hasAccount: boolean;
+    accountStatus: string;
+    firstBookedAt: string | null;
+    lastBookedAt: string | null;
+  };
+  summary: {
+    totalBookings: number;
+    completed: number;
+    active: number;
+    missed: number;
+    cancelled: number;
+    uniqueDoctors: number;
+    uniqueBranches: number;
+  };
+  appointments: ClinicPatientAppointment[];
+}
 
 export type ClinicReportType = 'opd' | 'wait-time' | 'doctors' | 'branches' | 'patients';
 export type ClinicReportCsvType = ClinicReportType | 'rooms';
