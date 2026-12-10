@@ -43,6 +43,7 @@ from app.services.clinic_queue_service import (
     WAITING_STATUSES,
     ClinicQueueError,
     get_clinic_slot_queue,
+    update_queue_session_room,
     update_queue_session_status,
     update_queue_token_action,
 )
@@ -84,6 +85,14 @@ class DoctorQueueSessionStatusInput(BaseModel):
     slotId: str = Field(..., min_length=1, max_length=64)
     action: Literal["pause", "resume", "stop", "end"]
     reason: str | None = Field(default=None, max_length=500)
+
+
+class DoctorQueueSessionRoomInput(BaseModel):
+    clinicDoctorId: str = Field(..., min_length=1, max_length=64)
+    branchId: str | None = Field(default=None, max_length=64)
+    bookingDate: str = Field(..., min_length=10, max_length=10)
+    slotId: str = Field(..., min_length=1, max_length=64)
+    roomId: str | None = Field(default=None, max_length=64)
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -884,6 +893,31 @@ def doctor_update_session_status(
             slot_id_raw=payload.slotId,
             action=payload.action,
             reason=payload.reason,
+        )
+    except ClinicQueueError as exc:
+        return _queue_error_response(exc)
+
+
+@router.post("/queue/session/room")
+def doctor_update_session_room(
+    payload: DoctorQueueSessionRoomInput,
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+):
+    doctor = _load_accepted_clinic_doctor(
+        db, account_id=ctx.account.id, clinic_doctor_id_raw=payload.clinicDoctorId
+    )
+    assert doctor.clinic is not None
+    try:
+        return update_queue_session_room(
+            db,
+            clinic=doctor.clinic,
+            scoped_branch=None,
+            doctor_id=str(doctor.id),
+            branch_id_raw=payload.branchId,
+            booking_date_raw=payload.bookingDate,
+            slot_id_raw=payload.slotId,
+            room_id_raw=payload.roomId,
         )
     except ClinicQueueError as exc:
         return _queue_error_response(exc)

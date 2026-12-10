@@ -223,17 +223,52 @@ def _fetch_queue_session(
     slot_start_time: str,
     slot_end_time: str,
 ) -> QueueSession | None:
-    stmt = select(QueueSession).where(
-        QueueSession.doctor_id == doctor_id,
-        QueueSession.queue_date == queue_date,
-        QueueSession.slot_start_time == slot_start_time,
-        QueueSession.slot_end_time == slot_end_time,
+    stmt = (
+        select(QueueSession)
+        .options(joinedload(QueueSession.room))
+        .where(
+            QueueSession.doctor_id == doctor_id,
+            QueueSession.queue_date == queue_date,
+            QueueSession.slot_start_time == slot_start_time,
+            QueueSession.slot_end_time == slot_end_time,
+        )
     )
     if branch_id is not None:
         stmt = stmt.where(QueueSession.branch_id == branch_id)
     else:
         stmt = stmt.where(QueueSession.branch_id.is_(None))
     return db.scalar(stmt)
+
+
+def _resolve_effective_session_room(
+    slot: ClinicDoctorSlot | None,
+    session: QueueSession | None,
+) -> ClinicOpdRoom | None:
+    """Prefer the live QueueSession's room (including an explicit None/cleared room) over the weekly slot's default."""
+    if session is not None:
+        return getattr(session, "room", None)
+    return getattr(slot, "room", None) if slot is not None else None
+
+
+def _list_active_branch_rooms(
+    db: Session,
+    *,
+    clinic_id: uuid.UUID,
+    branch_id: uuid.UUID | None,
+) -> list[ClinicOpdRoom]:
+    stmt = (
+        select(ClinicOpdRoom)
+        .where(
+            ClinicOpdRoom.clinic_id == clinic_id,
+            ClinicOpdRoom.status == "active",
+        )
+        .order_by(ClinicOpdRoom.room_name.asc())
+    )
+    if branch_id is not None:
+        stmt = stmt.where(ClinicOpdRoom.branch_id == branch_id)
+    else:
+        stmt = stmt.where(ClinicOpdRoom.branch_id.is_(None))
+    return list(db.scalars(stmt).all())
 
 
 def _serialize_room_brief(room: ClinicOpdRoom | None) -> dict | None:
@@ -248,12 +283,20 @@ def _serialize_room_brief(room: ClinicOpdRoom | None) -> dict | None:
     }
 
 
-def serialize_queue_session(session: QueueSession | None) -> dict:
+def serialize_queue_session(
+    session: QueueSession | None,
+    *,
+    default_room: ClinicOpdRoom | None = None,
+) -> dict:
     if session is None:
+        room = default_room
         return {
             "id": None,
-            "roomId": None,
-            "roomName": None,
+            "roomId": str(room.id) if room else None,
+            "roomName": room.room_name if room else None,
+            "roomCode": room.room_code if room else None,
+            "floorOrWing": room.floor_or_wing if room else None,
+            "room": _serialize_room_brief(room),
             "status": "active",
             "statusReason": None,
             "pausedAt": None,
@@ -262,11 +305,14 @@ def serialize_queue_session(session: QueueSession | None) -> dict:
             "endedAt": None,
             "updatedAt": None,
         }
-    room = getattr(session, "room", None)
+    room = getattr(session, "room", None) if session.room_id else None
     return {
         "id": str(session.id),
         "roomId": str(session.room_id) if session.room_id else None,
         "roomName": room.room_name if room else None,
+        "roomCode": room.room_code if room else None,
+        "floorOrWing": room.floor_or_wing if room else None,
+        "room": _serialize_room_brief(room),
         "status": session.status,
         "statusReason": session.status_reason,
         "pausedAt": _iso(session.paused_at),
@@ -300,6 +346,7 @@ def serialize_clinic_queue_token(
         "roomId": str(booking.room_id) if booking.room_id else (str(room_obj.id) if room_obj else None),
         "roomName": resolved_room_name,
         "roomCode": room_obj.room_code if room_obj else None,
+        "floorOrWing": room_obj.floor_or_wing if room_obj else None,
         "bookingSource": booking.booking_source,
         "bookingSourceLabel": BOOKING_SOURCE_LABELS.get(booking.booking_source, booking.booking_source),
         "patientName": booking.patient_name,
@@ -353,7 +400,17 @@ def _format_turn_alerts_sent(milestones: set[str]) -> str | None:
     return ",".join(ordered + extras)
 
 
-def _resolve_booking_room_label(booking: QueueBooking) -> str:
+def _resolve_booking_room_label(
+    booking: QueueBooking,
+    *,
+    queue_session: QueueSession | None = None,
+) -> str:
+    if queue_session is not None:
+        sess_room = getattr(queue_session, "room", None)
+        if sess_room is not None and sess_room.room_name:
+            return sess_room.room_name.strip()
+        if queue_session.room_id is None:
+            return "Consultation Room"
     if booking.room_name and booking.room_name.strip():
         return booking.room_name.strip()
     room_obj = getattr(booking, "room", None)
@@ -459,7 +516,7 @@ def dispatch_turn_milestone_alerts(
             )
         patient_email = linked_patient.email if linked_patient else None
         doctor_name = w_booking.doctor.full_name if w_booking.doctor else "Doctor"
-        room_name = _resolve_booking_room_label(w_booking)
+        room_name = _resolve_booking_room_label(w_booking, queue_session=qs)
         est_time_display = metrics.get("liveEstimatedTimeDisplay") or format_hhmm_12h(w_booking.tentative_time)
 
         notifications.append(
@@ -613,13 +670,21 @@ def get_clinic_slot_queue(
     slot_unavail_map = {u.slot_id: u for u in day_unavails if not u.is_full_day and u.slot_id}
 
     # Fetch all bookings & queue sessions for this doctor/branch/date
-    day_bookings_stmt = select(QueueBooking).where(
-        QueueBooking.doctor_id == doctor.id,
-        QueueBooking.booking_date == target_date,
+    day_bookings_stmt = (
+        select(QueueBooking)
+        .options(joinedload(QueueBooking.room))
+        .where(
+            QueueBooking.doctor_id == doctor.id,
+            QueueBooking.booking_date == target_date,
+        )
     )
-    day_sessions_stmt = select(QueueSession).where(
-        QueueSession.doctor_id == doctor.id,
-        QueueSession.queue_date == target_date,
+    day_sessions_stmt = (
+        select(QueueSession)
+        .options(joinedload(QueueSession.room))
+        .where(
+            QueueSession.doctor_id == doctor.id,
+            QueueSession.queue_date == target_date,
+        )
     )
     if scope_branch_id is not None:
         day_bookings_stmt = day_bookings_stmt.where(QueueBooking.branch_id == scope_branch_id)
@@ -631,6 +696,10 @@ def get_clinic_slot_queue(
     day_bookings = list(db.scalars(day_bookings_stmt).all())
     day_sessions = list(db.scalars(day_sessions_stmt).all())
     sessions_by_key = {(qs.slot_start_time, qs.slot_end_time): qs for qs in day_sessions}
+    available_rooms_out = [
+        _serialize_room_brief(r)
+        for r in _list_active_branch_rooms(db, clinic_id=clinic.id, branch_id=scope_branch_id)
+    ]
 
     bookings_by_slot_key: dict[tuple[str, str], list[QueueBooking]] = {}
     for b in day_bookings:
@@ -646,6 +715,7 @@ def get_clinic_slot_queue(
         qs = sessions_by_key.get(key)
         slot_u = slot_unavail_map.get(s.id)
         total_spots = compute_slot_capacity(s.start_time, s.end_time, avg_mins)
+        effective_room = _resolve_effective_session_room(s, qs)
         available_slots_out.append(
             {
                 "id": str(s.id),
@@ -653,10 +723,10 @@ def get_clinic_slot_queue(
                 "startTime": s.start_time,
                 "endTime": s.end_time,
                 "label": s.label,
-                "roomId": str(s.room_id) if s.room_id else None,
-                "roomName": s.room.room_name if s.room else None,
-                "roomCode": s.room.room_code if s.room else None,
-                "room": _serialize_room_brief(s.room),
+                "roomId": str(effective_room.id) if effective_room else None,
+                "roomName": effective_room.room_name if effective_room else None,
+                "roomCode": effective_room.room_code if effective_room else None,
+                "room": _serialize_room_brief(effective_room),
                 "totalSpots": total_spots,
                 "bookedCount": len(active_b),
                 "waitingCount": len(waiting_b),
@@ -696,6 +766,7 @@ def get_clinic_slot_queue(
             "date": target_date.isoformat(),
             "dayOfWeek": target_dow,
             "availableSlots": available_slots_out,
+            "availableRooms": available_rooms_out,
             "selectedSlot": None,
             "session": serialize_queue_session(None),
             "capacity": {
@@ -783,8 +854,12 @@ def get_clinic_slot_queue(
         "date": target_date.isoformat(),
         "dayOfWeek": target_dow,
         "availableSlots": available_slots_out,
+        "availableRooms": available_rooms_out,
         "selectedSlot": selected_slot_summary,
-        "session": serialize_queue_session(slot_session),
+        "session": serialize_queue_session(
+            slot_session,
+            default_room=selected_slot.room if slot_session is None else None,
+        ),
         "capacity": {
             "totalSpots": total_spots,
             "activeCount": len(active_non_cancelled),
@@ -945,13 +1020,14 @@ def create_manual_queue_token(
     )
 
     initial_status = "checked_in" if mark_arrived else "booked"
+    effective_room = _resolve_effective_session_room(slot, slot_session)
     booking = QueueBooking(
         clinic_id=clinic.id,
         branch_id=scope_branch_id,
         doctor_id=doctor.id,
         slot_id=slot.id,
-        room_id=slot.room_id,
-        room_name=slot.room.room_name if slot.room else None,
+        room_id=effective_room.id if effective_room else None,
+        room_name=effective_room.room_name if effective_room else None,
         patient_id=None,
         booking_date=target_date,
         slot_start_time=slot.start_time,
@@ -1297,6 +1373,14 @@ def update_queue_token_action(
     portal_url = build_portal_url("/my-tokens")
 
     if action == "start_consultation":
+        slot_session_for_alert = _fetch_queue_session(
+            db,
+            doctor_id=booking.doctor_id,
+            branch_id=booking.branch_id,
+            queue_date=booking.booking_date,
+            slot_start_time=booking.slot_start_time,
+            slot_end_time=booking.slot_end_time,
+        )
         dispatch_template_notifications(
             db,
             template_key="token_called",
@@ -1310,7 +1394,7 @@ def update_queue_token_action(
                 "doctor_name": doctor_name,
                 "clinic_name": clinic.clinic_name,
                 "branch_name": branch_label,
-                "room_name": _resolve_booking_room_label(booking),
+                "room_name": _resolve_booking_room_label(booking, queue_session=slot_session_for_alert),
             },
         )
     elif action == "complete":
@@ -1644,9 +1728,10 @@ def reschedule_queue_token(
         slot.start_time, next_queue_position, avg_mins
     )
 
+    effective_target_room = _resolve_effective_session_room(slot, target_session)
     booking.slot_id = slot.id
-    booking.room_id = slot.room_id
-    booking.room_name = slot.room.room_name if slot.room else None
+    booking.room_id = effective_target_room.id if effective_target_room else None
+    booking.room_name = effective_target_room.room_name if effective_target_room else None
     booking.booking_date = target_date
     booking.slot_start_time = slot.start_time
     booking.slot_end_time = slot.end_time
@@ -1862,8 +1947,6 @@ def update_queue_session_status(
         )
         db.add(session)
         db.flush()
-    elif slot_room_id is not None and getattr(session, "room_id", None) != slot_room_id:
-        session.room_id = slot_room_id
 
     if session.status == "ended" and action != "end":
         raise ClinicQueueError(
@@ -1896,7 +1979,17 @@ def update_queue_session_status(
 
     session.updated_at = now
     db.commit()
-    db.refresh(session)
+    session = (
+        _fetch_queue_session(
+            db,
+            doctor_id=doctor.id,
+            branch_id=scope_branch_id,
+            queue_date=target_date,
+            slot_start_time=slot.start_time,
+            slot_end_time=slot.end_time,
+        )
+        or session
+    )
 
     # Repeated controls are idempotent: do not notify again for the same state.
     if previous_status == session.status:
@@ -1952,6 +2045,275 @@ def update_queue_session_status(
 
     return {
         "session": serialize_queue_session(session),
+        "message": message,
+    }
+
+
+def update_queue_session_room(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    scoped_branch: ClinicBranch | None,
+    doctor_id: str,
+    branch_id_raw: str | None,
+    booking_date_raw: str,
+    slot_id_raw: str,
+    room_id_raw: str | None,
+) -> dict:
+    """Switch or clear the OPD room for a live date/slot QueueSession without modifying the weekly schedule."""
+    target_date = _parse_date(booking_date_raw)
+    target_dow = VALID_DAYS[target_date.weekday()]
+    s_uuid = _parse_uuid(slot_id_raw, "slot")
+
+    doctor, _branch, scope_branch_id = _resolve_clinic_doctor_and_branch(
+        db,
+        clinic=clinic,
+        scoped_branch=scoped_branch,
+        doctor_id_raw=doctor_id,
+        branch_id_raw=branch_id_raw,
+        lock_doctor=True,
+    )
+    slots = _get_doctor_slots_for_scope(doctor, scope_branch_id)
+    slot = next((s for s in slots if s.id == s_uuid), None)
+    if slot is None:
+        raise ClinicQueueError("Selected time slot was not found.", code="SLOT_NOT_FOUND", status_code=404)
+    if slot.day_of_week != target_dow:
+        raise ClinicQueueError(
+            f"Selected slot is for {slot.day_of_week}, which does not match {target_date.isoformat()} ({target_dow}).",
+            code="SLOT_DAY_MISMATCH",
+            status_code=400,
+        )
+
+    session = _fetch_queue_session(
+        db,
+        doctor_id=doctor.id,
+        branch_id=scope_branch_id,
+        queue_date=target_date,
+        slot_start_time=slot.start_time,
+        slot_end_time=slot.end_time,
+    )
+    if session is not None and session.status == "ended":
+        raise ClinicQueueError(
+            "This OPD session has already ended and its room can no longer be changed.",
+            code="QUEUE_ALREADY_ENDED",
+            status_code=409,
+        )
+
+    target_room: ClinicOpdRoom | None = None
+    clean_room_id = room_id_raw.strip() if isinstance(room_id_raw, str) and room_id_raw.strip() else None
+    if clean_room_id is not None:
+        r_uuid = _parse_uuid(clean_room_id, "room")
+        target_room = db.scalar(
+            select(ClinicOpdRoom)
+            .where(
+                ClinicOpdRoom.id == r_uuid,
+                ClinicOpdRoom.clinic_id == clinic.id,
+            )
+            .with_for_update()
+        )
+        if target_room is None:
+            raise ClinicQueueError(
+                "Selected OPD room was not found for this clinic.",
+                code="ROOM_NOT_FOUND",
+                status_code=404,
+            )
+        if scope_branch_id is not None:
+            if target_room.branch_id != scope_branch_id:
+                raise ClinicQueueError(
+                    f"OPD room '{target_room.room_name}' does not belong to the selected clinic branch.",
+                    code="ROOM_BRANCH_MISMATCH",
+                    status_code=400,
+                )
+        elif target_room.branch_id is not None:
+            raise ClinicQueueError(
+                f"OPD room '{target_room.room_name}' belongs to a specific branch.",
+                code="ROOM_BRANCH_MISMATCH",
+                status_code=400,
+            )
+        if target_room.status != "active":
+            raise ClinicQueueError(
+                f"OPD room '{target_room.room_name}' is inactive. Choose an active room.",
+                code="ROOM_INACTIVE",
+                status_code=400,
+            )
+
+        # Check overlapping live sessions for other doctors on the same date & branch
+        other_sessions_stmt = (
+            select(QueueSession)
+            .options(joinedload(QueueSession.doctor))
+            .where(
+                QueueSession.clinic_id == clinic.id,
+                QueueSession.queue_date == target_date,
+                QueueSession.doctor_id != doctor.id,
+            )
+        )
+        if scope_branch_id is not None:
+            other_sessions_stmt = other_sessions_stmt.where(QueueSession.branch_id == scope_branch_id)
+        else:
+            other_sessions_stmt = other_sessions_stmt.where(QueueSession.branch_id.is_(None))
+        other_sessions = list(db.scalars(other_sessions_stmt).all())
+        other_sessions_by_key = {
+            (qs.doctor_id, qs.slot_start_time, qs.slot_end_time): qs for qs in other_sessions
+        }
+
+        for other_sess in other_sessions:
+            if other_sess.status == "ended" or other_sess.room_id != target_room.id:
+                continue
+            if other_sess.slot_start_time < slot.end_time and slot.start_time < other_sess.slot_end_time:
+                other_doc_name = other_sess.doctor.full_name if other_sess.doctor else "another doctor"
+                raise ClinicQueueError(
+                    (
+                        f"{target_room.room_name} is already occupied on {target_date.isoformat()} "
+                        f"from {format_hhmm_12h(other_sess.slot_start_time)} to {format_hhmm_12h(other_sess.slot_end_time)} "
+                        f"by {other_doc_name}. Choose a different room."
+                    ),
+                    code="ROOM_SESSION_CONFLICT",
+                    status_code=409,
+                    extra={
+                        "conflict": {
+                            "roomId": str(target_room.id),
+                            "roomName": target_room.room_name,
+                            "date": target_date.isoformat(),
+                            "conflictingDoctorName": other_doc_name,
+                            "conflictingStartTime": other_sess.slot_start_time,
+                            "conflictingEndTime": other_sess.slot_end_time,
+                        }
+                    },
+                )
+
+        # Also check other active doctors' scheduled weekly slots on this date & branch
+        # unless that doctor already has a live QueueSession (handled above) or is unavailable
+        other_slots_stmt = (
+            select(ClinicDoctorSlot)
+            .options(
+                joinedload(ClinicDoctorSlot.doctor).selectinload(ClinicDoctor.unavailabilities),
+            )
+            .join(ClinicDoctor, ClinicDoctor.id == ClinicDoctorSlot.doctor_id)
+            .where(
+                ClinicDoctor.clinic_id == clinic.id,
+                ClinicDoctor.id != doctor.id,
+                ClinicDoctor.status == "active",
+                ClinicDoctorSlot.day_of_week == target_dow,
+                ClinicDoctorSlot.room_id == target_room.id,
+            )
+        )
+        if scope_branch_id is not None:
+            other_slots_stmt = other_slots_stmt.where(ClinicDoctorSlot.branch_id == scope_branch_id)
+        else:
+            other_slots_stmt = other_slots_stmt.where(ClinicDoctorSlot.branch_id.is_(None))
+        other_slots = list(db.scalars(other_slots_stmt).unique().all())
+
+        for other_slot in other_slots:
+            if not (other_slot.start_time < slot.end_time and slot.start_time < other_slot.end_time):
+                continue
+            if (other_slot.doctor_id, other_slot.start_time, other_slot.end_time) in other_sessions_by_key:
+                # Live session already governs this slot (ended or switched away if not caught above)
+                continue
+            other_doc = other_slot.doctor
+            is_other_unavail = False
+            if other_doc is not None:
+                for u in other_doc.unavailabilities or []:
+                    if u.unavailable_date != target_date:
+                        continue
+                    if scope_branch_id is not None:
+                        if u.branch_id is not None and u.branch_id != scope_branch_id:
+                            continue
+                    elif u.branch_id is not None:
+                        continue
+                    if u.is_full_day or u.slot_id == other_slot.id or (
+                        u.slot_start_time == other_slot.start_time
+                        and u.slot_end_time == other_slot.end_time
+                    ):
+                        is_other_unavail = True
+                        break
+            if is_other_unavail:
+                continue
+            other_doc_name = other_doc.full_name if other_doc else "another doctor"
+            raise ClinicQueueError(
+                (
+                    f"{target_room.room_name} is already assigned on {target_date.isoformat()} "
+                    f"from {format_hhmm_12h(other_slot.start_time)} to {format_hhmm_12h(other_slot.end_time)} "
+                    f"to {other_doc_name}. Choose a different room."
+                ),
+                code="ROOM_SESSION_CONFLICT",
+                status_code=409,
+                extra={
+                    "conflict": {
+                        "roomId": str(target_room.id),
+                        "roomName": target_room.room_name,
+                        "date": target_date.isoformat(),
+                        "conflictingDoctorName": other_doc_name,
+                        "conflictingStartTime": other_slot.start_time,
+                        "conflictingEndTime": other_slot.end_time,
+                    }
+                },
+            )
+
+    now = utcnow()
+    new_room_id = target_room.id if target_room is not None else None
+    new_room_name = target_room.room_name if target_room is not None else None
+
+    if session is None:
+        session = QueueSession(
+            clinic_id=clinic.id,
+            branch_id=scope_branch_id,
+            doctor_id=doctor.id,
+            slot_id=slot.id,
+            room_id=new_room_id,
+            room=target_room,
+            queue_date=target_date,
+            slot_start_time=slot.start_time,
+            slot_end_time=slot.end_time,
+            slot_label=getattr(slot, "label", None),
+            status="active",
+        )
+        db.add(session)
+        db.flush()
+    else:
+        session.room_id = new_room_id
+        session.room = target_room
+        session.updated_at = now
+
+    # Propagate updated room to active/waiting/in-consultation bookings for this session,
+    # preserving completed and cancelled booking history intact.
+    slot_bookings = _fetch_slot_bookings(
+        db,
+        doctor_id=doctor.id,
+        branch_id=scope_branch_id,
+        booking_date=target_date,
+        slot_start_time=slot.start_time,
+        slot_end_time=slot.end_time,
+    )
+    updated_count = 0
+    for b in slot_bookings:
+        if b.status not in ACTIVE_QUEUE_STATUSES:
+            continue
+        if b.room_id != new_room_id or b.room_name != new_room_name:
+            b.room_id = new_room_id
+            b.room_name = new_room_name
+            b.updated_at = now
+            updated_count += 1
+
+    db.commit()
+    session = (
+        _fetch_queue_session(
+            db,
+            doctor_id=doctor.id,
+            branch_id=scope_branch_id,
+            queue_date=target_date,
+            slot_start_time=slot.start_time,
+            slot_end_time=slot.end_time,
+        )
+        or session
+    )
+    message = (
+        f"OPD room switched to {target_room.room_name}."
+        if target_room is not None
+        else "OPD room cleared for this live session."
+    )
+    return {
+        "session": serialize_queue_session(session),
+        "updatedBookingsCount": updated_count,
         "message": message,
     }
 
@@ -2108,7 +2470,7 @@ def list_clinic_active_opds(
         )
         cur = in_consult[0] if in_consult else None
         nxt = waiting[0] if waiting else None
-        room_obj = slot.room or (sess.room if sess else None)
+        room_obj = _resolve_effective_session_room(slot, sess)
 
         opds.append(
             {
@@ -2350,7 +2712,7 @@ def get_public_waiting_room_display(
             current_hhmm=current_hhmm,
         )
         cur = in_consult[0] if in_consult else None
-        room_obj = slot.room or (sess.room if sess else None)
+        room_obj = _resolve_effective_session_room(slot, sess)
 
         if is_unavail:
             display_status = "unavailable"

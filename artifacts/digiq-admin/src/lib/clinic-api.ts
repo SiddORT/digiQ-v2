@@ -535,6 +535,9 @@ export interface ClinicQueueSession {
   id: string | null;
   roomId?: string | null;
   roomName?: string | null;
+  roomCode?: string | null;
+  floorOrWing?: string | null;
+  room?: ClinicOpdRoomBrief | null;
   status: QueueSessionStatus;
   statusReason: string | null;
   pausedAt: string | null;
@@ -639,6 +642,7 @@ export interface ClinicQueueToken {
   roomId?: string | null;
   roomName?: string | null;
   roomCode?: string | null;
+  floorOrWing?: string | null;
   bookingSource: 'qr_guest' | 'qr_patient' | 'portal_guest' | 'phone' | 'walk_in';
   bookingSourceLabel: string;
   patientName: string;
@@ -689,6 +693,7 @@ export interface ClinicSlotQueueResponse {
   date: string;
   dayOfWeek: DayOfWeek;
   availableSlots: ClinicQueueSlotSummary[];
+  availableRooms?: ClinicOpdRoomBrief[];
   selectedSlot: ClinicQueueSlotSummary | null;
   session: ClinicQueueSession;
   capacity: ClinicQueueCapacity;
@@ -743,6 +748,14 @@ export interface QueueSessionActionPayload {
   slotId: string;
   action: 'pause' | 'resume' | 'stop' | 'end';
   reason?: string | null;
+}
+
+export interface QueueSessionRoomPayload {
+  doctorId: string;
+  branchId?: string | null;
+  bookingDate: string;
+  slotId: string;
+  roomId: string | null;
 }
 
 export interface ClinicDashboardKpis {
@@ -1172,6 +1185,16 @@ export const clinicApi = {
 
   updateQueueSessionStatus: (payload: QueueSessionActionPayload) =>
     clinicFetch<{ session: ClinicQueueSession; message: string }>('/queue/session/status', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateQueueSessionRoom: (payload: QueueSessionRoomPayload) =>
+    clinicFetch<{
+      session: ClinicQueueSession;
+      updatedBookingsCount: number;
+      message: string;
+    }>('/queue/session/room', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

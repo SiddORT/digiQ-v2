@@ -263,7 +263,9 @@ def get_clinic_dashboard(
     # Load today's queue sessions for this clinic
     today_sessions = list(
         db.scalars(
-            select(QueueSession).where(
+            select(QueueSession)
+            .options(joinedload(QueueSession.room))
+            .where(
                 QueueSession.clinic_id == clinic.id,
                 QueueSession.queue_date == today,
             )
@@ -322,7 +324,7 @@ def get_clinic_dashboard(
             current_token = serialize_clinic_queue_token(in_consult[0], waiting_position=None) if in_consult else None
             next_token = serialize_clinic_queue_token(waiting[0], waiting_position=1) if waiting else None
             win_state = _slot_window_state(slot.start_time, slot.end_time, current_hhmm)
-            room_obj = slot.room
+            room_obj = sess.room if sess is not None else slot.room
             room_brief = (
                 {
                     "id": str(room_obj.id),

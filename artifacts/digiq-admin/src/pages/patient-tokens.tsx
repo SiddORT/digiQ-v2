@@ -990,9 +990,14 @@ export default function PatientTokensPage() {
                       <div className="mt-0.5 break-words text-sm font-extrabold text-[#172C83]">
                         {spotlightBooking.roomName || 'Assigned at desk'}
                       </div>
-                      {spotlightBooking.roomCode && (
+                      {(spotlightBooking.roomCode || spotlightBooking.floorOrWing) && (
                         <div className="text-[10.5px] font-semibold text-[#5F6F86]">
-                          Code: {spotlightBooking.roomCode}
+                          {[
+                            spotlightBooking.roomCode ? `Code: ${spotlightBooking.roomCode}` : null,
+                            spotlightBooking.floorOrWing || null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </div>
                       )}
                     </div>

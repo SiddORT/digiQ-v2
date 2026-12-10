@@ -13,6 +13,7 @@ from app.services.clinic_queue_service import (
     get_clinic_slot_queue,
     list_clinic_active_opds,
     reschedule_queue_token,
+    update_queue_session_room,
     update_queue_session_status,
     update_queue_token_action,
 )
@@ -57,6 +58,14 @@ class QueueSessionStatusInput(BaseModel):
     slotId: str = Field(..., min_length=1, max_length=64)
     action: Literal["pause", "resume", "stop", "end"]
     reason: str | None = Field(default=None, max_length=500)
+
+
+class QueueSessionRoomInput(BaseModel):
+    doctorId: str = Field(..., min_length=1, max_length=64)
+    branchId: str | None = Field(default=None, max_length=64)
+    bookingDate: str = Field(..., min_length=10, max_length=10)
+    slotId: str = Field(..., min_length=1, max_length=64)
+    roomId: str | None = Field(default=None, max_length=64)
 
 
 def _error_response(exc: ClinicQueueError) -> JSONResponse:
@@ -204,6 +213,27 @@ def clinic_update_session_status(
             slot_id_raw=payload.slotId,
             action=payload.action,
             reason=payload.reason,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.post("/session/room")
+def clinic_update_session_room(
+    payload: QueueSessionRoomInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        return update_queue_session_room(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            doctor_id=payload.doctorId,
+            branch_id_raw=payload.branchId,
+            booking_date_raw=payload.bookingDate,
+            slot_id_raw=payload.slotId,
+            room_id_raw=payload.roomId,
         )
     except ClinicQueueError as exc:
         return _error_response(exc)

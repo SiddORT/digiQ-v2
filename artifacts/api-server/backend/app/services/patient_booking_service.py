@@ -914,10 +914,14 @@ def get_doctor_booking_availability(
         (row[0], row[1], row[2]): int(row[3]) for row in db.execute(booking_query).all()
     }
 
-    session_query = select(QueueSession).where(
-        QueueSession.doctor_id == doctor.id,
-        QueueSession.queue_date >= start_date,
-        QueueSession.queue_date <= end_date,
+    session_query = (
+        select(QueueSession)
+        .options(joinedload(QueueSession.room))
+        .where(
+            QueueSession.doctor_id == doctor.id,
+            QueueSession.queue_date >= start_date,
+            QueueSession.queue_date <= end_date,
+        )
     )
     if scope_branch_id is not None:
         session_query = session_query.where(QueueSession.branch_id == scope_branch_id)
@@ -964,6 +968,7 @@ def get_doctor_booking_availability(
             next_tentative, next_arrival = compute_tentative_and_arrival_times(
                 s.start_time, next_pos, avg_mins
             )
+            effective_room = qs.room if qs is not None else s.room
             serialized_slots.append(
                 {
                     "id": str(s.id),
@@ -971,9 +976,10 @@ def get_doctor_booking_availability(
                     "startTime": s.start_time,
                     "endTime": s.end_time,
                     "label": s.label,
-                    "roomId": str(s.room_id) if s.room_id else None,
-                    "roomName": s.room.room_name if s.room else None,
-                    "roomCode": s.room.room_code if s.room else None,
+                    "roomId": str(effective_room.id) if effective_room else None,
+                    "roomName": effective_room.room_name if effective_room else None,
+                    "roomCode": effective_room.room_code if effective_room else None,
+                    "floorOrWing": effective_room.floor_or_wing if effective_room else None,
                     "totalSpots": total_spots,
                     "bookedSpots": booked_spots,
                     "remainingSpots": remaining_spots,
@@ -1227,10 +1233,16 @@ def serialize_booking(
     arrival_12h = format_hhmm_12h(booking.recommended_arrival_time)
 
     slot_obj = getattr(booking, "slot", None)
-    room_obj = getattr(booking, "room", None) or (getattr(slot_obj, "room", None) if slot_obj else None)
-    resolved_room_name = booking.room_name or (room_obj.room_name if room_obj else None)
-    resolved_room_id = str(booking.room_id) if booking.room_id else (str(room_obj.id) if room_obj else None)
+    if queue_session is not None and booking.status in ("booked", "checked_in", "in_consultation", "missed"):
+        room_obj = getattr(booking, "room", None) or getattr(queue_session, "room", None)
+        resolved_room_name = booking.room_name or (room_obj.room_name if room_obj else None)
+        resolved_room_id = str(booking.room_id) if booking.room_id else (str(room_obj.id) if room_obj else None)
+    else:
+        room_obj = getattr(booking, "room", None) or (getattr(slot_obj, "room", None) if slot_obj else None)
+        resolved_room_name = booking.room_name or (room_obj.room_name if room_obj else None)
+        resolved_room_id = str(booking.room_id) if booking.room_id else (str(room_obj.id) if room_obj else None)
     resolved_room_code = room_obj.room_code if room_obj else None
+    resolved_floor_or_wing = room_obj.floor_or_wing if room_obj else None
 
     return {
         "id": str(booking.id),
@@ -1245,6 +1257,7 @@ def serialize_booking(
         "roomId": resolved_room_id,
         "roomName": resolved_room_name,
         "roomCode": resolved_room_code,
+        "floorOrWing": resolved_floor_or_wing,
         "bookingSource": booking.booking_source,
         "patientName": booking.patient_name,
         "patientPhone": booking.patient_phone,
@@ -1503,11 +1516,15 @@ def create_slot_booking(
         )
 
     # Check queue session state — block public bookings if stopped or ended
-    qs_stmt = select(QueueSession).where(
-        QueueSession.doctor_id == doctor.id,
-        QueueSession.queue_date == target_date,
-        QueueSession.slot_start_time == slot.start_time,
-        QueueSession.slot_end_time == slot.end_time,
+    qs_stmt = (
+        select(QueueSession)
+        .options(joinedload(QueueSession.room))
+        .where(
+            QueueSession.doctor_id == doctor.id,
+            QueueSession.queue_date == target_date,
+            QueueSession.slot_start_time == slot.start_time,
+            QueueSession.slot_end_time == slot.end_time,
+        )
     )
     if scope_branch_id is not None:
         qs_stmt = qs_stmt.where(QueueSession.branch_id == scope_branch_id)
@@ -1640,13 +1657,14 @@ def create_slot_booking(
         slot.start_time, queue_position, avg_mins
     )
 
+    effective_room = queue_session.room if queue_session is not None else slot.room
     booking = QueueBooking(
         clinic_id=clinic.id,
         branch_id=scope_branch_id,
         doctor_id=doctor.id,
         slot_id=slot.id,
-        room_id=slot.room_id,
-        room_name=slot.room.room_name if slot.room else None,
+        room_id=effective_room.id if effective_room else None,
+        room_name=effective_room.room_name if effective_room else None,
         patient_id=resolved_patient_id,
         booking_date=target_date,
         slot_start_time=slot.start_time,
@@ -1854,7 +1872,9 @@ def list_patient_bookings(
     doctor_ids = list({b.doctor_id for b in bookings})
     booking_dates = list({b.booking_date for b in bookings})
     qs_rows = db.scalars(
-        select(QueueSession).where(
+        select(QueueSession)
+        .options(joinedload(QueueSession.room))
+        .where(
             QueueSession.doctor_id.in_(doctor_ids),
             QueueSession.queue_date.in_(booking_dates),
         )

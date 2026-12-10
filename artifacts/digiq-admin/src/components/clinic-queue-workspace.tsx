@@ -84,6 +84,7 @@ export interface ClinicQueueApiAdapter {
   performTokenAction: typeof clinicApi.performTokenAction;
   rescheduleToken?: typeof clinicApi.rescheduleToken;
   updateQueueSessionStatus: typeof clinicApi.updateQueueSessionStatus;
+  updateQueueSessionRoom?: typeof clinicApi.updateQueueSessionRoom;
 }
 
 interface ClinicQueueWorkspaceProps {
@@ -278,6 +279,8 @@ export function ClinicQueueWorkspace({
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [actioningTokenId, setActioningTokenId] = useState<string | null>(null);
+  const [savingRoom, setSavingRoom] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
 
   // Concurrent Active OPDs switcher state (Clinic Portal mode)
   const showActiveOpdsBar = queueApi === clinicApi;
@@ -721,6 +724,43 @@ export function ClinicQueueWorkspace({
     }
   }
 
+  async function handleSessionRoomChange(nextValue: string) {
+    if (!queueApi.updateQueueSessionRoom || !queueData?.selectedSlot || !selectedDoctorId) return;
+    const nextRoomId = nextValue === '__none__' ? null : nextValue;
+    const currentRoomId = queueData.session.roomId ?? null;
+    if (nextRoomId === currentRoomId) return;
+
+    setSavingRoom(true);
+    setRoomError(null);
+    try {
+      const res = await queueApi.updateQueueSessionRoom({
+        doctorId: selectedDoctorId,
+        branchId: isGroup ? selectedBranchId || null : null,
+        bookingDate: selectedDate,
+        slotId: queueData.selectedSlot.id,
+        roomId: nextRoomId,
+      });
+      toast({
+        title: res.message,
+        description:
+          res.updatedBookingsCount > 0
+            ? `Updated room on ${res.updatedBookingsCount} active token${res.updatedBookingsCount === 1 ? '' : 's'}.`
+            : 'Live display and new bookings will reflect this room.',
+      });
+      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
+    } catch (err) {
+      setRoomError(
+        err instanceof Error ? err.message : 'Could not switch OPD room for this session.',
+      );
+    } finally {
+      setSavingRoom(false);
+    }
+  }
+
+  useEffect(() => {
+    setRoomError(null);
+  }, [selectedDoctorId, selectedBranchId, selectedDate, selectedSlotId]);
+
   const sessionStatus: QueueSessionStatus = queueData?.session.status || 'active';
   const sessionMeta = SESSION_META[sessionStatus];
   const isQueueClosed = sessionStatus === 'stopped' || sessionStatus === 'ended';
@@ -1126,100 +1166,169 @@ export function ClinicQueueWorkspace({
           {/* Queue Session Status Banner + Controls */}
           <section
             className={cn(
-              'flex flex-col gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center sm:justify-between',
+              'flex flex-col gap-3 rounded-2xl border p-4',
               sessionMeta.bannerClass,
             )}
             data-testid="queue-session-banner"
           >
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5">
-                {sessionStatus === 'active' && <PlayCircle className="h-5 w-5 text-emerald-600" />}
-                {sessionStatus === 'paused' && <PauseCircle className="h-5 w-5 text-amber-600" />}
-                {sessionStatus === 'stopped' && <StopCircle className="h-5 w-5 text-rose-600" />}
-                {sessionStatus === 'ended' && <Square className="h-5 w-5 text-slate-600" />}
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-extrabold">{sessionMeta.label}</span>
-                  <StatusPill tone={sessionMeta.badgeTone} dot={false}>
-                    {formatSlotRange(
-                      queueData.selectedSlot.startTime,
-                      queueData.selectedSlot.endTime,
-                    )}
-                  </StatusPill>
-                  {isQueueClosed && (
-                    <span className="rounded-full bg-rose-600/10 px-2 py-0.5 text-[10.5px] font-bold text-rose-800">
-                      Public QR bookings blocked
-                    </span>
-                  )}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5">
+                  {sessionStatus === 'active' && <PlayCircle className="h-5 w-5 text-emerald-600" />}
+                  {sessionStatus === 'paused' && <PauseCircle className="h-5 w-5 text-amber-600" />}
+                  {sessionStatus === 'stopped' && <StopCircle className="h-5 w-5 text-rose-600" />}
+                  {sessionStatus === 'ended' && <Square className="h-5 w-5 text-slate-600" />}
                 </div>
-                <p className="mt-0.5 text-xs opacity-90" data-testid="queue-session-reason">
-                  {queueData.session.statusReason
-                    ? `Reason: ${queueData.session.statusReason}`
-                    : sessionStatus === 'active'
-                      ? 'Patients can book open spots via QR code and staff can issue manual tokens.'
-                      : 'Status updated by clinic staff.'}
-                </p>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-extrabold">{sessionMeta.label}</span>
+                    <StatusPill tone={sessionMeta.badgeTone} dot={false}>
+                      {formatSlotRange(
+                        queueData.selectedSlot.startTime,
+                        queueData.selectedSlot.endTime,
+                      )}
+                    </StatusPill>
+                    {isQueueClosed && (
+                      <span className="rounded-full bg-rose-600/10 px-2 py-0.5 text-[10.5px] font-bold text-rose-800">
+                        Public QR bookings blocked
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs opacity-90" data-testid="queue-session-reason">
+                    {queueData.session.statusReason
+                      ? `Reason: ${queueData.session.statusReason}`
+                      : sessionStatus === 'active'
+                        ? 'Patients can book open spots via QR code and staff can issue manual tokens.'
+                        : 'Status updated by clinic staff.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {queueApi.updateQueueSessionRoom && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold opacity-85">
+                      {savingRoom ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <DoorOpen className="h-3.5 w-3.5" />
+                      )}
+                      Room
+                    </span>
+                    {sessionStatus === 'ended' ? (
+                      <span
+                        className="inline-flex h-9 items-center rounded-xl border border-slate-300 bg-white/80 px-2.5 text-xs font-bold text-slate-700"
+                        data-testid="text-clinic-session-room-readonly"
+                      >
+                        {queueData.session.roomName
+                          ? `${queueData.session.roomName}${queueData.session.roomCode ? ` (${queueData.session.roomCode})` : ''}`
+                          : 'Unassigned'}
+                      </span>
+                    ) : (
+                      <Select
+                        value={queueData.session.roomId ?? '__none__'}
+                        onValueChange={handleSessionRoomChange}
+                        disabled={savingRoom}
+                      >
+                        <SelectTrigger
+                          className="h-9 min-w-[180px] max-w-[240px] rounded-xl border-slate-300/80 bg-white text-xs font-bold text-[#172B4D]"
+                          data-testid="select-clinic-session-room"
+                        >
+                          <SelectValue placeholder="Assign OPD room" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">Unassigned (Clear room)</SelectItem>
+                          {queueData.session.roomId &&
+                            !(queueData.availableRooms ?? []).some(
+                              (r) => r.id === queueData.session.roomId,
+                            ) && (
+                              <SelectItem value={queueData.session.roomId}>
+                                {queueData.session.roomName || 'Current room'}
+                                {queueData.session.roomCode
+                                  ? ` (${queueData.session.roomCode})`
+                                  : ''}
+                              </SelectItem>
+                            )}
+                          {(queueData.availableRooms ?? []).map((room) => (
+                            <SelectItem key={room.id} value={room.id}>
+                              {room.roomName}
+                              {room.roomCode ? ` (${room.roomCode})` : ''}
+                              {room.floorOrWing ? ` · ${room.floorOrWing}` : ''}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </div>
+                )}
+
+                {sessionStatus === 'active' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={savingSession}
+                    onClick={() => openSessionActionModal('pause')}
+                    className="h-9 rounded-xl border-amber-300 bg-white text-xs font-bold text-amber-800 hover:bg-amber-50"
+                    data-testid="button-queue-pause"
+                  >
+                    <PauseCircle className="mr-1.5 h-3.5 w-3.5" />
+                    Pause Queue
+                  </Button>
+                )}
+                {(sessionStatus === 'paused' || sessionStatus === 'stopped') && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savingSession}
+                    onClick={handleResumeQueue}
+                    className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                    data-testid="button-queue-resume"
+                  >
+                    <Play className="mr-1.5 h-3.5 w-3.5" />
+                    Resume Queue
+                  </Button>
+                )}
+                {sessionStatus !== 'stopped' && sessionStatus !== 'ended' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={savingSession}
+                    onClick={() => openSessionActionModal('stop')}
+                    className="h-9 rounded-xl border-rose-300 bg-white text-xs font-bold text-rose-700 hover:bg-rose-50"
+                    data-testid="button-queue-stop"
+                  >
+                    <StopCircle className="mr-1.5 h-3.5 w-3.5" />
+                    Stop Queue
+                  </Button>
+                )}
+                {sessionStatus !== 'ended' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={savingSession}
+                    onClick={() => openSessionActionModal('end')}
+                    className="h-9 rounded-xl border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100"
+                    data-testid="button-queue-end"
+                  >
+                    <Square className="mr-1.5 h-3.5 w-3.5" />
+                    End Queue
+                  </Button>
+                )}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {sessionStatus === 'active' && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={savingSession}
-                  onClick={() => openSessionActionModal('pause')}
-                  className="h-9 rounded-xl border-amber-300 bg-white text-xs font-bold text-amber-800 hover:bg-amber-50"
-                  data-testid="button-queue-pause"
-                >
-                  <PauseCircle className="mr-1.5 h-3.5 w-3.5" />
-                  Pause Queue
-                </Button>
-              )}
-              {(sessionStatus === 'paused' || sessionStatus === 'stopped') && (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={savingSession}
-                  onClick={handleResumeQueue}
-                  className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
-                  data-testid="button-queue-resume"
-                >
-                  <Play className="mr-1.5 h-3.5 w-3.5" />
-                  Resume Queue
-                </Button>
-              )}
-              {sessionStatus !== 'stopped' && sessionStatus !== 'ended' && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={savingSession}
-                  onClick={() => openSessionActionModal('stop')}
-                  className="h-9 rounded-xl border-rose-300 bg-white text-xs font-bold text-rose-700 hover:bg-rose-50"
-                  data-testid="button-queue-stop"
-                >
-                  <StopCircle className="mr-1.5 h-3.5 w-3.5" />
-                  Stop Queue
-                </Button>
-              )}
-              {sessionStatus !== 'ended' && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={savingSession}
-                  onClick={() => openSessionActionModal('end')}
-                  className="h-9 rounded-xl border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100"
-                  data-testid="button-queue-end"
-                >
-                  <Square className="mr-1.5 h-3.5 w-3.5" />
-                  End Queue
-                </Button>
-              )}
-            </div>
+            {roomError && (
+              <div
+                className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+                data-testid="clinic-session-room-error"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <span>{roomError}</span>
+              </div>
+            )}
           </section>
 
           {/* Live Progress & Capacity Strip */}

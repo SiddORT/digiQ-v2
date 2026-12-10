@@ -33,6 +33,7 @@ import {
   Users,
   X,
   XCircle,
+  DoorOpen,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { DigiQFeedbackModal } from '@/components/digiq-feedback-modal';
@@ -190,6 +191,8 @@ export default function DoctorPortalPage() {
   } | null>(null);
   const [sessionReason, setSessionReason] = useState('');
   const [updatingSession, setUpdatingSession] = useState(false);
+  const [updatingRoom, setUpdatingRoom] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
 
   // Schedule & Unavailability state
   const [editableSlots, setEditableSlots] = useState<EditableSlot[]>([]);
@@ -330,6 +333,7 @@ export default function DoctorPortalPage() {
           branchId: selectedBranchId || null,
         });
         setQueueData(res);
+        setRoomError(null);
         if (res.selectedSlot?.id) {
           setSelectedSlotId(res.selectedSlot.id);
         } else {
@@ -446,6 +450,35 @@ export default function DoctorPortalPage() {
       });
     } finally {
       setUpdatingSession(false);
+    }
+  }
+
+  async function handleSessionRoomChange(nextValue: string) {
+    if (!selectedClinic || !queueData?.selectedSlot) return;
+    const nextRoomId = nextValue === '__none__' ? null : nextValue;
+    const currentRoomId = queueData.session.roomId ?? null;
+    if (nextRoomId === currentRoomId) return;
+
+    setUpdatingRoom(true);
+    setRoomError(null);
+    setBanner(null);
+    try {
+      const res = await doctorPortalApi.updateSessionRoom({
+        clinicDoctorId: selectedClinic.clinicDoctorId,
+        branchId: selectedBranchId || null,
+        bookingDate: queueData.date,
+        slotId: queueData.selectedSlot.id,
+        roomId: nextRoomId,
+      });
+      setBanner({ type: 'success', text: res.message });
+      await loadQueue(queueData.selectedSlot.id);
+      await loadOverview(true);
+    } catch (err) {
+      setRoomError(
+        err instanceof DoctorApiError ? err.message : 'Could not switch OPD room for this session.',
+      );
+    } finally {
+      setUpdatingRoom(false);
     }
   }
 
@@ -1076,99 +1109,167 @@ export default function DoctorPortalPage() {
                 ) : (
                   <>
                     {/* OPD Session Controls */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE6F7] bg-white p-4">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <StatusPill
-                          tone={opdStatusTone(queueData.session.status)}
-                          testId="pill-doctor-opd-status"
-                        >
-                          OPD {queueData.session.status}
-                        </StatusPill>
-                        <span className="text-xs font-semibold text-[#172B4D]">
-                          {queueData.selectedSlot.startTime} – {queueData.selectedSlot.endTime}
-                          {queueData.selectedSlot.label ? ` (${queueData.selectedSlot.label})` : ''}
-                        </span>
-                        {queueData.session.statusReason && (
-                          <span className="text-xs text-[#718096]">
-                            Reason: {queueData.session.statusReason}
+                    <div className="space-y-3 rounded-2xl border border-[#DCE6F7] bg-white p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <StatusPill
+                            tone={opdStatusTone(queueData.session.status)}
+                            testId="pill-doctor-opd-status"
+                          >
+                            OPD {queueData.session.status}
+                          </StatusPill>
+                          <span className="text-xs font-semibold text-[#172B4D]">
+                            {queueData.selectedSlot.startTime} – {queueData.selectedSlot.endTime}
+                            {queueData.selectedSlot.label ? ` (${queueData.selectedSlot.label})` : ''}
                           </span>
-                        )}
-                      </div>
+                          {queueData.session.statusReason && (
+                            <span className="text-xs text-[#718096]">
+                              Reason: {queueData.session.statusReason}
+                            </span>
+                          )}
+                        </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        {queueData.session.status === 'active' && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              setSessionDialog({
-                                action: 'pause',
-                                title: 'Pause OPD Session',
-                                description: 'Temporarily pause this OPD slot. Patients will see the pause reason.',
-                              })
-                            }
-                            className="h-8 rounded-lg border-amber-200 bg-amber-50 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                            data-testid="button-opd-pause"
-                          >
-                            <PauseCircle className="mr-1.5 h-3.5 w-3.5" />
-                            Pause OPD
-                          </Button>
-                        )}
-                        {(queueData.session.status === 'paused' ||
-                          queueData.session.status === 'stopped') && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={updatingSession}
-                            onClick={() => handleSessionStatusAction('resume')}
-                            className="h-8 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700"
-                            data-testid="button-opd-resume"
-                          >
-                            <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
-                            Resume OPD
-                          </Button>
-                        )}
-                        {queueData.session.status !== 'stopped' &&
-                          queueData.session.status !== 'ended' && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {/* Live OPD Room Switcher */}
+                          <div className="flex items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4A5975]">
+                              {updatingRoom ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#315CEB]" />
+                              ) : (
+                                <DoorOpen className="h-3.5 w-3.5 text-[#315CEB]" />
+                              )}
+                              Room
+                            </span>
+                            {queueData.session.status === 'ended' ? (
+                              <span
+                                className="inline-flex h-8 items-center rounded-lg border border-[#DCE6F7] bg-[#F7FAFF] px-2.5 text-xs font-semibold text-[#172B4D]"
+                                data-testid="text-doctor-session-room-readonly"
+                              >
+                                {queueData.session.roomName
+                                  ? `${queueData.session.roomName}${queueData.session.roomCode ? ` (${queueData.session.roomCode})` : ''}`
+                                  : 'Unassigned'}
+                              </span>
+                            ) : (
+                              <Select
+                                value={queueData.session.roomId ?? '__none__'}
+                                onValueChange={handleSessionRoomChange}
+                                disabled={updatingRoom}
+                              >
+                                <SelectTrigger
+                                  className="h-8 min-w-[175px] max-w-[240px] rounded-lg border-[#DCE6F7] bg-[#F8FAFE] text-xs font-semibold text-[#172B4D]"
+                                  data-testid="select-doctor-session-room"
+                                >
+                                  <SelectValue placeholder="Assign OPD room" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="__none__">Unassigned (Clear room)</SelectItem>
+                                  {queueData.session.roomId &&
+                                    !(queueData.availableRooms ?? []).some(
+                                      (r) => r.id === queueData.session.roomId,
+                                    ) && (
+                                      <SelectItem value={queueData.session.roomId}>
+                                        {queueData.session.roomName || 'Current room'}
+                                        {queueData.session.roomCode
+                                          ? ` (${queueData.session.roomCode})`
+                                          : ''}
+                                      </SelectItem>
+                                    )}
+                                  {(queueData.availableRooms ?? []).map((room) => (
+                                    <SelectItem key={room.id} value={room.id}>
+                                      {room.roomName}
+                                      {room.roomCode ? ` (${room.roomCode})` : ''}
+                                      {room.floorOrWing ? ` · ${room.floorOrWing}` : ''}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            )}
+                          </div>
+
+                          {queueData.session.status === 'active' && (
                             <Button
                               type="button"
                               size="sm"
                               variant="outline"
                               onClick={() =>
                                 setSessionDialog({
-                                  action: 'stop',
-                                  title: 'Stop OPD Bookings',
-                                  description: 'Stop accepting new bookings for this slot while finishing existing tokens.',
+                                  action: 'pause',
+                                  title: 'Pause OPD Session',
+                                  description: 'Temporarily pause this OPD slot. Patients will see the pause reason.',
                                 })
                               }
-                              className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
-                              data-testid="button-opd-stop"
+                              className="h-8 rounded-lg border-amber-200 bg-amber-50 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                              data-testid="button-opd-pause"
                             >
-                              <StopCircle className="mr-1.5 h-3.5 w-3.5" />
-                              Stop OPD
+                              <PauseCircle className="mr-1.5 h-3.5 w-3.5" />
+                              Pause OPD
                             </Button>
                           )}
-                        {queueData.session.status !== 'ended' && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              setSessionDialog({
-                                action: 'end',
-                                title: 'End OPD Session',
-                                description: 'Permanently close this OPD session for today. Ended sessions cannot be reopened.',
-                              })
-                            }
-                            className="h-8 rounded-lg border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                            data-testid="button-opd-end"
-                          >
-                            <Square className="mr-1.5 h-3.5 w-3.5" />
-                            End Session
-                          </Button>
-                        )}
+                          {(queueData.session.status === 'paused' ||
+                            queueData.session.status === 'stopped') && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={updatingSession}
+                              onClick={() => handleSessionStatusAction('resume')}
+                              className="h-8 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700"
+                              data-testid="button-opd-resume"
+                            >
+                              <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
+                              Resume OPD
+                            </Button>
+                          )}
+                          {queueData.session.status !== 'stopped' &&
+                            queueData.session.status !== 'ended' && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  setSessionDialog({
+                                    action: 'stop',
+                                    title: 'Stop OPD Bookings',
+                                    description: 'Stop accepting new bookings for this slot while finishing existing tokens.',
+                                  })
+                                }
+                                className="h-8 rounded-lg border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                                data-testid="button-opd-stop"
+                              >
+                                <StopCircle className="mr-1.5 h-3.5 w-3.5" />
+                                Stop OPD
+                              </Button>
+                            )}
+                          {queueData.session.status !== 'ended' && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setSessionDialog({
+                                  action: 'end',
+                                  title: 'End OPD Session',
+                                  description: 'Permanently close this OPD session for today. Ended sessions cannot be reopened.',
+                                })
+                              }
+                              className="h-8 rounded-lg border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                              data-testid="button-opd-end"
+                            >
+                              <Square className="mr-1.5 h-3.5 w-3.5" />
+                              End Session
+                            </Button>
+                          )}
+                        </div>
                       </div>
+
+                      {roomError && (
+                        <div
+                          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800"
+                          data-testid="doctor-session-room-error"
+                        >
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                          <span>{roomError}</span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Currently Serving & Next Up */}
