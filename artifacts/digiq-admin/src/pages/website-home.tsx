@@ -81,6 +81,9 @@ import {
 import { PatientJourneySection } from '@/components/patient-journey-section';
 
 
+import { FeedbackCarouselSection } from '@/components/feedback-carousel-section';
+
+
 const COUNTRY_CODES = [
   { code: '+91', label: 'India (+91)' },
   { code: '+1', label: 'US / Canada (+1)' },
@@ -784,6 +787,9 @@ export default function WebsiteHomePage() {
             </div>
           </div>
         </section>
+
+        {/* Approved Reviews Circular Carousel */}
+        <FeedbackCarouselSection />
 
         {/* Enquiry Section */}
         <section

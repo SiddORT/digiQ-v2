@@ -8,6 +8,7 @@ import {
   Clock,
   Layers,
   RotateCw,
+  Star,
   X,
 } from 'lucide-react';
 import { PageHeader, Panel } from '@/components/kit';
@@ -34,6 +35,7 @@ import { GrowthReportTab } from '@/components/reports/growth-tab';
 import { ThroughputReportTab } from '@/components/reports/throughput-tab';
 import { EfficiencyReportTab } from '@/components/reports/efficiency-tab';
 import { SpecializationReportTab } from '@/components/reports/specialization-tab';
+import { FeedbackReportTab } from '@/components/reports/feedback-tab';
 
 const DATE_PRESETS: Array<{ key: DatePreset; label: string }> = [
   { key: 'today', label: 'Today' },
@@ -72,6 +74,12 @@ const REPORT_TABS: Array<{
     label: 'Specialization & Capacity Demand',
     shortLabel: 'Specialization',
     icon: Layers,
+  },
+  {
+    key: 'feedback',
+    label: 'Feedback & Ratings',
+    shortLabel: 'Feedback & Ratings',
+    icon: Star,
   },
 ];
 
@@ -318,7 +326,7 @@ export default function ReportsAnalyticsPage() {
 
       {/* Report Tabs */}
       <div
-        className="mb-5 grid grid-cols-1 gap-2 rounded-2xl border border-[#DCE6F7] bg-white/80 p-1.5 shadow-sm sm:grid-cols-2 xl:grid-cols-4"
+        className="mb-5 grid grid-cols-1 gap-2 rounded-2xl border border-[#DCE6F7] bg-white/80 p-1.5 shadow-sm sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
         role="tablist"
         aria-label="Analytics Report Categories"
       >
@@ -372,6 +380,14 @@ export default function ReportsAnalyticsPage() {
       )}
       {activeTab === 'specialization' && (
         <SpecializationReportTab params={reportParams} canDownload={canDownload} />
+      )}
+      {activeTab === 'feedback' && (
+        <FeedbackReportTab
+          params={reportParams}
+          granularity={granularity}
+          onGranularityChange={setGranularity}
+          canDownload={canDownload}
+        />
       )}
     </div>
   );

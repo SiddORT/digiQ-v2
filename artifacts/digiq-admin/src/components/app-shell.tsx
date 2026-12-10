@@ -7,7 +7,7 @@ import {
   type CurrentAdminResponse,
 } from '@workspace/api-client-react';
 import {
-  LayoutDashboard, Building2, CreditCard, Inbox, Stethoscope, Award, LifeBuoy, Mail,
+  LayoutDashboard, Building2, CreditCard, Inbox, Star, Stethoscope, Award, LifeBuoy, Mail,
   MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Shield, Settings, KeyRound, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
   CheckCircle2, XCircle, Clock, ShieldOff,
@@ -58,6 +58,7 @@ export const NAV_GROUPS: Array<{ id: string; label: string; items: NavItemDef[] 
       { href: '/clinics', label: 'Clinics', icon: Building2, moduleKey: 'clinics' },
       { href: '/plans', label: 'Plans', icon: CreditCard, superAdminOnly: true },
       { href: '/enquiries', label: 'Enquiries', icon: Inbox, superAdminOnly: true },
+      { href: '/feedbacks', label: 'Feedbacks', icon: Star, superAdminOnly: true },
       { href: '/doctors', label: 'Doctors', icon: Stethoscope, moduleKey: 'doctors' },
       { href: '/specializations', label: 'Specializations', icon: Award, moduleKey: 'specializations' },
       { href: '/support-tickets', label: 'Support Tickets', icon: LifeBuoy, moduleKey: 'support_tickets' },
@@ -92,6 +93,7 @@ const ROUTE_PERMISSION_RULES: Array<{ prefix: string; moduleKey?: AdminModuleKey
   { prefix: '/clinics', moduleKey: 'clinics' },
   { prefix: '/plans', superAdminOnly: true },
   { prefix: '/enquiries', superAdminOnly: true },
+  { prefix: '/feedbacks', superAdminOnly: true },
   { prefix: '/doctors', moduleKey: 'doctors' },
   { prefix: '/specializations', moduleKey: 'specializations' },
   { prefix: '/support-tickets', moduleKey: 'support_tickets' },

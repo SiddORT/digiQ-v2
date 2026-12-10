@@ -54,6 +54,7 @@ import PlanEditorPage from '@/pages/plan-editor';
 
 import WebsiteHomePage from '@/pages/website-home';
 import EnquiriesPage from '@/pages/enquiries';
+import FeedbacksPage from '@/pages/feedbacks';
 
 const PUBLIC_PATHS = new Set([
   '/',
@@ -146,6 +147,7 @@ function Router() {
               <Route path="/plans/:planId/edit" component={PlanEditorPage} />
               <Route path="/plans" component={PlansPage} />
               <Route path="/enquiries" component={EnquiriesPage} />
+              <Route path="/feedbacks" component={FeedbacksPage} />
               <Route path="/doctors" component={DoctorsPage} />
               <Route path="/specializations" component={SpecializationsPage} />
               <Route path="/sessions" component={SessionsPage} />

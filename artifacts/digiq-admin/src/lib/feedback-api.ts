@@ -1,6 +1,13 @@
+import { adminFetchJson, buildAdminApiError, NETWORK_ERROR_MESSAGE } from '@/lib/auth';
+
 export type FeedbackRole = 'patient' | 'clinic' | 'doctor';
+export type FeedbackAuthorRole = FeedbackRole;
 export type FeedbackModerationStatus = 'pending' | 'approved' | 'rejected';
 export type FeedbackSource = 'post_booking' | 'portal' | 'daily_prompt';
+
+// ---------------------------------------------------------------------------
+// Portal Feedback Types & APIs (Patient, Clinic, Doctor)
+// ---------------------------------------------------------------------------
 
 export interface PortalFeedbackItem {
   id: string;
@@ -232,3 +239,190 @@ export const doctorFeedbackApi = {
       { method: 'DELETE' },
     ),
 };
+
+// ---------------------------------------------------------------------------
+// Admin Moderation & Public Approved Feedback Types & APIs
+// ---------------------------------------------------------------------------
+
+export interface FeedbackRoleStat {
+  count: number;
+  averageRating: number | null;
+}
+
+export interface FeedbackStarDistributionItem {
+  rating: number;
+  count: number;
+  sharePct: number;
+}
+
+export interface FeedbackRatingSummary {
+  totalCount: number;
+  overallAverageRating: number | null;
+  statusCounts: {
+    pending: number;
+    approved: number;
+    rejected: number;
+  };
+  byRole: {
+    patient: FeedbackRoleStat;
+    clinic: FeedbackRoleStat;
+    doctor: FeedbackRoleStat;
+  };
+  starDistribution: FeedbackStarDistributionItem[];
+}
+
+export interface AdminFeedbackItem {
+  id: string;
+  authorRole: FeedbackAuthorRole;
+  roleLabel: string;
+  authorName: string;
+  authorPhone: string | null;
+  authorCity: string | null;
+  patientId: string | null;
+  clinicId: string | null;
+  clinicName: string | null;
+  branchId: string | null;
+  branchName: string | null;
+  doctorAccountId: string | null;
+  clinicDoctorId: string | null;
+  bookingId: string | null;
+  bookingTokenCode: string | null;
+  source: string;
+  rating: number;
+  comment: string | null;
+  moderationStatus: FeedbackModerationStatus;
+  moderationStatusLabel: string;
+  moderatedById: string | null;
+  moderatedByName: string | null;
+  moderatedAt: string | null;
+  moderationNote: string | null;
+  isDeleted: boolean;
+  deletedAt: string | null;
+  deletedByRole: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface AdminFeedbackListResponse {
+  items: AdminFeedbackItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  summary: FeedbackRatingSummary;
+}
+
+export interface PublicFeedbackItem {
+  id: string;
+  displayName: string;
+  role: FeedbackAuthorRole;
+  roleLabel: string;
+  rating: number;
+  comment: string | null;
+  clinicName: string | null;
+  city: string | null;
+  createdAt: string | null;
+}
+
+export interface PublicFeedbackResponse {
+  items: PublicFeedbackItem[];
+  total: number;
+  summary: {
+    totalApproved: number;
+    overallAverageRating: number | null;
+  };
+}
+
+export interface AdminFeedbackListParams {
+  role?: 'all' | FeedbackAuthorRole;
+  rating?: number | null;
+  status?: 'all' | FeedbackModerationStatus;
+  clinicId?: string;
+  search?: string;
+  includeDeleted?: boolean;
+  page?: number;
+  pageSize?: number;
+}
+
+const ADMIN_FEEDBACK_BASE = `${import.meta.env.BASE_URL}api/admin/feedback`;
+const PUBLIC_FEEDBACK_URL = `${import.meta.env.BASE_URL}api/public/feedback`;
+
+export function fetchAdminFeedbackSummary(): Promise<FeedbackRatingSummary> {
+  return adminFetchJson<FeedbackRatingSummary>(
+    `${ADMIN_FEEDBACK_BASE}/summary`,
+    {},
+    'Failed to load feedback rating summary.',
+  );
+}
+
+export function fetchAdminFeedbackList(
+  params: AdminFeedbackListParams = {},
+): Promise<AdminFeedbackListResponse> {
+  const qs = new URLSearchParams();
+  if (params.role && params.role !== 'all') qs.set('role', params.role);
+  if (params.rating !== undefined && params.rating !== null) {
+    qs.set('rating', String(params.rating));
+  }
+  if (params.status && params.status !== 'all') qs.set('status', params.status);
+  if (params.clinicId && params.clinicId !== 'all') qs.set('clinicId', params.clinicId);
+  if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+  if (params.includeDeleted) qs.set('includeDeleted', 'true');
+  if (params.page) qs.set('page', String(params.page));
+  if (params.pageSize) qs.set('pageSize', String(params.pageSize));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return adminFetchJson<AdminFeedbackListResponse>(
+    `${ADMIN_FEEDBACK_BASE}${suffix}`,
+    {},
+    'Failed to load submitted feedback.',
+  );
+}
+
+export function moderateAdminFeedback(
+  feedbackId: string,
+  payload: { status: FeedbackModerationStatus; note?: string | null },
+): Promise<{ feedback: AdminFeedbackItem; message: string }> {
+  return adminFetchJson<{ feedback: AdminFeedbackItem; message: string }>(
+    `${ADMIN_FEEDBACK_BASE}/${feedbackId}/moderation`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+    'Failed to update feedback moderation status.',
+  );
+}
+
+export function deleteAdminFeedback(
+  feedbackId: string,
+): Promise<{ id: string; deleted: boolean; message: string }> {
+  return adminFetchJson<{ id: string; deleted: boolean; message: string }>(
+    `${ADMIN_FEEDBACK_BASE}/${feedbackId}`,
+    {
+      method: 'DELETE',
+    },
+    'Failed to remove feedback entry.',
+  );
+}
+
+export async function fetchPublicApprovedFeedback(params?: {
+  role?: 'all' | FeedbackAuthorRole;
+  limit?: number;
+}): Promise<PublicFeedbackResponse> {
+  const qs = new URLSearchParams();
+  if (params?.role && params.role !== 'all') qs.set('role', params.role);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+
+  let res: Response;
+  try {
+    res = await fetch(`${PUBLIC_FEEDBACK_URL}${suffix}`, { method: 'GET' });
+  } catch {
+    throw new Error(NETWORK_ERROR_MESSAGE);
+  }
+
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    throw buildAdminApiError(res.status, body, 'Failed to load approved reviews.');
+  }
+
+  return (await res.json()) as PublicFeedbackResponse;
+}

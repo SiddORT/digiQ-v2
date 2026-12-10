@@ -1,4 +1,5 @@
 import { Link } from 'wouter';
+import { useQuery } from '@tanstack/react-query';
 import { useGetDashboardSummary } from '@workspace/api-client-react';
 import {
   Activity,
@@ -21,6 +22,7 @@ import {
   ScrollText,
   ShieldAlert,
   ShieldCheck,
+  Star,
   Stethoscope,
   Ticket,
   Timer,
@@ -60,6 +62,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { errorMessage, fmtDateTime, fmtRelative, humanize } from '@/lib/auth';
 import type { AdminModuleKey } from '@/lib/admin-rbac';
+import { fetchAdminFeedbackSummary } from '@/lib/feedback-api';
 
 const TREND_CHART_CONFIG = {
   total: {
@@ -143,12 +146,19 @@ const QUICK_ACTIONS: Array<{
 ];
 
 export default function DashboardPage() {
-  const { admin, can } = useAdminPermission();
+  const { admin, isSuperAdmin, can } = useAdminPermission();
   const { data, isLoading, isFetching, isError, error, refetch } =
     useGetDashboardSummary();
+  const feedbackSummaryQuery = useQuery({
+    queryKey: ['admin-feedback-summary'],
+    queryFn: fetchAdminFeedbackSummary,
+    enabled: isSuperAdmin,
+    staleTime: 30_000,
+  });
 
   const first = admin?.user.name.split(' ')[0] ?? 'Admin';
   const ops = data?.operations;
+  const feedbackSummary = feedbackSummaryQuery.data;
 
   const visibleQuickActions = QUICK_ACTIONS.filter((item) =>
     can(item.moduleKey, 'view'),
@@ -185,13 +195,16 @@ export default function DashboardPage() {
             )}
             <button
               type="button"
-              onClick={() => refetch()}
-              disabled={isFetching}
+              onClick={() => {
+                refetch();
+                if (isSuperAdmin) feedbackSummaryQuery.refetch();
+              }}
+              disabled={isFetching || feedbackSummaryQuery.isFetching}
               data-testid="button-dashboard-refresh"
               className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE4F5] bg-white px-4 py-2.5 text-[13px] font-semibold text-[#172C83] transition-colors hover:bg-[#F4F7FC] disabled:opacity-60"
             >
               <RefreshCw
-                className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`}
+                className={`h-4 w-4 ${isFetching || feedbackSummaryQuery.isFetching ? 'animate-spin' : ''}`}
               />
               Refresh
             </button>
@@ -220,7 +233,11 @@ export default function DashboardPage() {
         <>
           {/* 1. Platform Operations Executive KPI Strip */}
           <section aria-label="Platform Operations KPIs">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div
+              className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${
+                isSuperAdmin ? 'lg:grid-cols-3 xl:grid-cols-5' : 'xl:grid-cols-4'
+              }`}
+            >
               {/* Clinics Card */}
               <div
                 className="glass-card rise relative overflow-hidden p-5 transition-transform duration-200 hover:-translate-y-0.5"
@@ -471,6 +488,73 @@ export default function DashboardPage() {
                   )}
                 </div>
               </div>
+
+              {/* Calculated Average Rating KPI Card (Super Admin) */}
+              {isSuperAdmin && (
+                <div
+                  className="glass-card rise relative overflow-hidden p-5 transition-transform duration-200 hover:-translate-y-0.5"
+                  data-testid="card-kpi-average-rating"
+                >
+                  <div
+                    className="absolute inset-x-0 top-0 h-[3px]"
+                    style={{
+                      background: 'linear-gradient(135deg,#F59E0B,#FBBF24)',
+                    }}
+                  />
+                  <div className="flex items-start justify-between">
+                    <span className="text-[12px] font-semibold uppercase tracking-wider text-[#718096]">
+                      Average Rating
+                    </span>
+                    <span
+                      className="grid h-9 w-9 place-items-center rounded-xl text-white"
+                      style={{
+                        background: 'linear-gradient(135deg,#D97706,#F59E0B)',
+                      }}
+                    >
+                      <Star className="h-4 w-4 fill-white" />
+                    </span>
+                  </div>
+                  {feedbackSummaryQuery.isLoading ? (
+                    <Skeleton className="mt-3 h-9 w-24" />
+                  ) : (
+                    <div className="mt-2 flex items-baseline gap-1.5">
+                      <span
+                        className="font-mono text-[32px] font-semibold tracking-tight text-[#172B4D]"
+                        data-testid="stat-dashboard-average-rating"
+                      >
+                        {feedbackSummary?.overallAverageRating !== null &&
+                        feedbackSummary?.overallAverageRating !== undefined
+                          ? feedbackSummary.overallAverageRating.toFixed(1)
+                          : '—'}
+                      </span>
+                      <span className="font-mono text-sm font-medium text-[#718096]">
+                        / 5.0
+                      </span>
+                    </div>
+                  )}
+                  <div className="mt-2 flex items-center justify-between gap-2 text-xs text-[#718096]">
+                    {feedbackSummaryQuery.isLoading ? (
+                      <Skeleton className="h-4 w-36" />
+                    ) : (
+                      <>
+                        <span data-testid="stat-dashboard-review-count">
+                          {feedbackSummary?.totalCount ?? 0} review
+                          {(feedbackSummary?.totalCount ?? 0) === 1 ? '' : 's'} ·{' '}
+                          {feedbackSummary?.statusCounts.approved ?? 0} live
+                        </span>
+                        <Link
+                          href="/feedbacks"
+                          className="inline-flex items-center font-semibold text-[#315CEB] hover:text-[#172C83]"
+                          data-testid="link-kpi-feedbacks"
+                        >
+                          Moderate
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </section>
 

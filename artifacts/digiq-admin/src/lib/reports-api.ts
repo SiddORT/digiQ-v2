@@ -2,7 +2,7 @@ import { adminFetchJson, buildAdminApiError, NETWORK_ERROR_MESSAGE } from '@/lib
 
 export type DatePreset = 'today' | 'last_7_days' | 'last_30_days' | 'this_month' | 'custom';
 export type GranularityOption = 'auto' | 'daily' | 'weekly' | 'monthly';
-export type ReportTabKey = 'growth' | 'throughput' | 'efficiency' | 'specialization';
+export type ReportTabKey = 'growth' | 'throughput' | 'efficiency' | 'specialization' | 'feedback';
 
 export interface ReportFilterParams {
   startDate: string;
@@ -11,6 +11,9 @@ export interface ReportFilterParams {
   specialization: string;
   bookingSource: string;
   granularity?: GranularityOption;
+  role?: string;
+  rating?: number | null;
+  status?: string;
 }
 
 export interface ReportFilterOptionsResponse {
@@ -259,6 +262,65 @@ export interface SpecializationReportResponse {
   }>;
 }
 
+export interface FeedbackReportResponse {
+  startDate: string;
+  endDate: string;
+  granularity: string;
+  summary: {
+    totalFeedback: number;
+    overallAverageRating: number | null;
+    approvedCount: number;
+    pendingCount: number;
+    rejectedCount: number;
+    approvalRate: number;
+    positiveCount: number;
+    positiveRate: number;
+    negativeCount: number;
+    byRole: {
+      patient: { count: number; averageRating: number | null };
+      clinic: { count: number; averageRating: number | null };
+      doctor: { count: number; averageRating: number | null };
+    };
+  };
+  roleBreakdown: Array<{
+    role: 'patient' | 'clinic' | 'doctor';
+    label: string;
+    count: number;
+    averageRating: number | null;
+    sharePct: number;
+  }>;
+  starDistribution: Array<{
+    rating: number;
+    count: number;
+    sharePct: number;
+  }>;
+  trend: Array<{
+    bucket: string;
+    label: string;
+    count: number;
+    averageRating: number | null;
+    patientAvg: number | null;
+    clinicAvg: number | null;
+    doctorAvg: number | null;
+    approvedCount: number;
+  }>;
+  rows: Array<{
+    id: string;
+    createdAt: string | null;
+    authorName: string;
+    authorRole: 'patient' | 'clinic' | 'doctor';
+    roleLabel: string;
+    clinicId: string | null;
+    clinicName: string | null;
+    city: string | null;
+    rating: number;
+    comment: string | null;
+    moderationStatus: 'pending' | 'approved' | 'rejected';
+    moderationStatusLabel: string;
+    source: string;
+  }>;
+}
+
 const API_BASE = `${import.meta.env.BASE_URL}api/reports`;
 
 function buildQuery(params: ReportFilterParams, extra?: Record<string, string | undefined>): string {
@@ -274,6 +336,15 @@ function buildQuery(params: ReportFilterParams, extra?: Record<string, string | 
   }
   if (params.granularity && params.granularity !== 'auto') {
     qs.set('granularity', params.granularity);
+  }
+  if (params.role && params.role !== 'all') {
+    qs.set('role', params.role);
+  }
+  if (params.rating !== undefined && params.rating !== null) {
+    qs.set('rating', String(params.rating));
+  }
+  if (params.status && params.status !== 'all') {
+    qs.set('status', params.status);
   }
   if (extra) {
     for (const [k, v] of Object.entries(extra)) {
@@ -322,6 +393,16 @@ export function fetchSpecializationReport(
     `${API_BASE}/specialization?${buildQuery(params)}`,
     {},
     'Failed to load Specialization & Capacity report.',
+  );
+}
+
+export function fetchFeedbackReport(
+  params: ReportFilterParams,
+): Promise<FeedbackReportResponse> {
+  return adminFetchJson<FeedbackReportResponse>(
+    `${API_BASE}/feedback?${buildQuery(params)}`,
+    {},
+    'Failed to load Feedback & Ratings report.',
   );
 }
 
