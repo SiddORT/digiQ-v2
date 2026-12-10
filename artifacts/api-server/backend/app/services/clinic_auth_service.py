@@ -86,6 +86,18 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat()
 
 
+def _mask_email(email: str) -> str:
+    trimmed = (email or "").strip()
+    if "@" not in trimmed:
+        return trimmed
+    local, domain = trimmed.split("@", 1)
+    if len(local) <= 2:
+        masked_local = f"{local[:1]}•••"
+    else:
+        masked_local = f"{local[:2]}•••{local[-1:]}"
+    return f"{masked_local}@{domain}"
+
+
 def normalize_login_identifier(raw: str) -> tuple[str, str]:
     """Return (kind, normalized_value) where kind is 'email', 'phone', or 'clinic_id'."""
     trimmed = (raw or "").strip()
@@ -672,25 +684,50 @@ def send_clinic_login_otp(
     db.commit()
     db.refresh(challenge)
 
+    otp_variables = {
+        "clinic_name": clinic.clinic_name,
+        "otp": otp,
+        "expiry_minutes": str(CLINIC_OTP_EXPIRY_MINUTES),
+    }
+
     sms_result = send_template_sms(
         db,
         template_key="clinic_login_otp",
         to_phone=normalized_phone,
-        variables={
-            "clinic_name": clinic.clinic_name,
-            "otp": otp,
-            "expiry_minutes": str(CLINIC_OTP_EXPIRY_MINUTES),
-        },
+        variables=otp_variables,
     )
 
-    message = (
-        f"A 6-digit login OTP has been sent to {normalized_phone}."
-        if sms_result.sent
-        else f"Login OTP generated for {normalized_phone}."
-    )
+    clinic_email = (clinic.email or "").strip() or None
+    masked_email = _mask_email(clinic_email) if clinic_email else None
+    email_result = None
+    if clinic_email:
+        email_result = send_template_email(
+            db,
+            template_key="clinic_login_otp",
+            to_email=clinic_email,
+            variables=otp_variables,
+        )
+
+    email_attempted = email_result.attempted if email_result is not None else False
+    email_sent = email_result.sent if email_result is not None else False
+    email_reason = email_result.reason if email_result is not None else "No email address on file."
+
+    if sms_result.sent and email_sent:
+        message = (
+            f"A 6-digit login OTP has been sent via SMS to {normalized_phone} "
+            f"and email to {masked_email}."
+        )
+    elif sms_result.sent:
+        message = f"A 6-digit login OTP has been sent via SMS to {normalized_phone}."
+    elif email_sent:
+        message = f"A 6-digit login OTP has been sent via email to {masked_email}."
+    else:
+        message = f"Login OTP generated for {normalized_phone}."
+
     response: dict = {
         "challengeId": str(challenge.id),
         "phone": normalized_phone,
+        "maskedEmail": masked_email,
         "expiresInSeconds": CLINIC_OTP_EXPIRY_MINUTES * 60,
         "resendAfterSeconds": CLINIC_OTP_RESEND_COOLDOWN_SECONDS,
         "channels": {
@@ -698,11 +735,16 @@ def send_clinic_login_otp(
                 "attempted": sms_result.attempted,
                 "sent": sms_result.sent,
                 "reason": sms_result.reason,
-            }
+            },
+            "email": {
+                "attempted": email_attempted,
+                "sent": email_sent,
+                "reason": email_reason,
+            },
         },
         "message": message,
     }
-    if settings.environment != "production" and not sms_result.sent:
+    if settings.environment != "production" and not (sms_result.sent or email_sent):
         logger.info("Dev clinic login OTP for %s: %s", normalized_phone, otp)
         response["devOtp"] = otp
     return response

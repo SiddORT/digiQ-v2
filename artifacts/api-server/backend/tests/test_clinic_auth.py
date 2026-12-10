@@ -11,25 +11,42 @@ Covers:
 7. Sliding-window rate limiting returning 429 with Retry-After header
 """
 
+import secrets
 import sys
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.cli.provision_superadmin import SUPERADMIN_EMAIL, provision_superadmin  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import ClinicRegistration, ClinicSession  # noqa: E402
-from app.security import clinic_login_rate_limiter, hash_password  # noqa: E402
+from app.models import (  # noqa: E402
+    AdminUser,
+    ClinicAuthChallenge,
+    ClinicRegistration,
+    ClinicSession,
+    CommunicationTemplate,
+)
+from app.security import (  # noqa: E402
+    clinic_login_rate_limiter,
+    clinic_otp_send_rate_limiter,
+    clinic_otp_verify_rate_limiter,
+    hash_password,
+    login_rate_limiter,
+)
+from app.services import clinic_auth_service, messaging_service  # noqa: E402
+from app.services.messaging_service import DeliveryResult, ensure_default_templates  # noqa: E402
 
 TEST_PHONE_PREFIX = "+9199997"
 STRONG_PW = "ClinicPortal#2026!"
+SUPERADMIN_TEST_PASSWORD = f"SuperAdmin#{secrets.token_hex(4)}99!"
 
 
 def _cleanup() -> None:
@@ -42,6 +59,7 @@ def _cleanup() -> None:
             .all()
         ]
         if clinic_ids:
+            db.execute(delete(ClinicAuthChallenge).where(ClinicAuthChallenge.clinic_id.in_(clinic_ids)))
             db.execute(delete(ClinicSession).where(ClinicSession.clinic_id.in_(clinic_ids)))
             db.execute(delete(ClinicRegistration).where(ClinicRegistration.id.in_(clinic_ids)))
             db.commit()
@@ -84,12 +102,27 @@ def _seed_clinic(
 
 
 @pytest.fixture(autouse=True)
-def clean_state():
+def clean_state(monkeypatch):
     clinic_login_rate_limiter.reset()
+    clinic_otp_send_rate_limiter.reset()
+    clinic_otp_verify_rate_limiter.reset()
+    login_rate_limiter.reset()
+
+    class _BlockedTransport:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("Outbound messaging transport must be isolated in tests")
+
+    monkeypatch.setattr(messaging_service.httpx, "Client", _BlockedTransport)
+    monkeypatch.setattr(messaging_service.smtplib, "SMTP", _BlockedTransport)
+    monkeypatch.setattr(messaging_service.smtplib, "SMTP_SSL", _BlockedTransport)
+
     _cleanup()
     yield
     _cleanup()
     clinic_login_rate_limiter.reset()
+    clinic_otp_send_rate_limiter.reset()
+    clinic_otp_verify_rate_limiter.reset()
+    login_rate_limiter.reset()
 
 
 def test_clinic_login_with_mobile_me_and_logout():
@@ -238,3 +271,210 @@ def test_clinic_login_rate_limiting():
     assert body["code"] == "RATE_LIMITED"
     assert body["retryAfterSeconds"] >= 1
     assert "Retry-After" in limited.headers
+
+
+def test_clinic_login_otp_sends_both_sms_and_email(monkeypatch):
+    _seed_clinic(
+        phone="+919999700010",
+        email="clinic.otp@test-clinic-auth.digiq.in",
+        clinic_name="Lotus Care Clinic",
+        slug="lotus-care-otp-test",
+    )
+
+    captured_sms: list[dict] = []
+    captured_email: list[dict] = []
+
+    def fake_sms(db, *, template_key: str, to_phone: str, variables: dict):
+        captured_sms.append({"template_key": template_key, "to_phone": to_phone, "variables": dict(variables)})
+        return DeliveryResult(attempted=True, sent=True)
+
+    def fake_email(db, *, template_key: str, to_email: str, variables: dict):
+        captured_email.append({"template_key": template_key, "to_email": to_email, "variables": dict(variables)})
+        return DeliveryResult(attempted=True, sent=True)
+
+    monkeypatch.setattr(clinic_auth_service, "send_template_sms", fake_sms)
+    monkeypatch.setattr(clinic_auth_service, "send_template_email", fake_email)
+
+    client = TestClient(app)
+    res = client.post("/api/clinic-auth/otp/send", json={"phone": "9999700010"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+
+    assert len(captured_sms) == 1
+    assert len(captured_email) == 1
+    assert captured_sms[0]["template_key"] == "clinic_login_otp"
+    assert captured_sms[0]["to_phone"] == "+919999700010"
+    assert captured_email[0]["template_key"] == "clinic_login_otp"
+    assert captured_email[0]["to_email"] == "clinic.otp@test-clinic-auth.digiq.in"
+    assert captured_sms[0]["variables"]["otp"] == captured_email[0]["variables"]["otp"]
+    assert captured_email[0]["variables"]["clinic_name"] == "Lotus Care Clinic"
+    assert captured_email[0]["variables"]["expiry_minutes"] == str(clinic_auth_service.CLINIC_OTP_EXPIRY_MINUTES)
+
+    assert body["phone"] == "+919999700010"
+    assert body["maskedEmail"] == "cl•••p@test-clinic-auth.digiq.in"
+    assert body["channels"]["sms"] == {"attempted": True, "sent": True, "reason": None}
+    assert body["channels"]["email"] == {"attempted": True, "sent": True, "reason": None}
+    assert "SMS" in body["message"] and "email" in body["message"]
+    assert body["maskedEmail"] in body["message"]
+    assert "devOtp" not in body
+
+    # Verify login works with the emailed/SMS'd OTP
+    verify_res = client.post(
+        "/api/clinic-auth/otp/verify",
+        json={"challengeId": body["challengeId"], "otp": captured_email[0]["variables"]["otp"]},
+    )
+    assert verify_res.status_code == 200, verify_res.text
+    assert verify_res.json()["clinic"]["slug"] == "lotus-care-otp-test"
+
+
+def test_clinic_login_otp_email_only_hides_dev_otp(monkeypatch):
+    _seed_clinic(
+        phone="+919999700011",
+        email="emailonly@test-clinic-auth.digiq.in",
+        slug="email-only-otp-test",
+    )
+
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "send_template_sms",
+        lambda db, **kwargs: DeliveryResult(attempted=False, sent=False, reason="SMS channel is disabled."),
+    )
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "send_template_email",
+        lambda db, **kwargs: DeliveryResult(attempted=True, sent=True),
+    )
+
+    client = TestClient(app)
+    res = client.post("/api/clinic-auth/otp/send", json={"phone": "+919999700011"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+
+    assert body["channels"]["sms"]["sent"] is False
+    assert body["channels"]["email"]["sent"] is True
+    assert "via email" in body["message"]
+    assert "devOtp" not in body
+
+
+def test_clinic_login_otp_missing_email_and_both_failed_fallback(monkeypatch):
+    _seed_clinic(
+        phone="+919999700012",
+        email=None,
+        slug="no-email-otp-test",
+    )
+
+    email_called = False
+
+    def fake_email(db, **kwargs):
+        nonlocal email_called
+        email_called = True
+        return DeliveryResult(attempted=True, sent=True)
+
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "send_template_sms",
+        lambda db, **kwargs: DeliveryResult(attempted=False, sent=False, reason="KIT SMS is not configured."),
+    )
+    monkeypatch.setattr(clinic_auth_service, "send_template_email", fake_email)
+
+    client = TestClient(app)
+    res = client.post("/api/clinic-auth/otp/send", json={"phone": "+919999700012"})
+    assert res.status_code == 200, res.text
+    body = res.json()
+
+    assert email_called is False
+    assert body["maskedEmail"] is None
+    assert body["channels"]["sms"]["sent"] is False
+    assert body["channels"]["email"] == {
+        "attempted": False,
+        "sent": False,
+        "reason": "No email address on file.",
+    }
+    assert body["message"] == "Login OTP generated for +919999700012."
+    assert len(body["devOtp"]) == 6
+
+
+def test_clinic_login_otp_inactive_email_template_skips_gracefully(monkeypatch):
+    _seed_clinic(
+        phone="+919999700013",
+        email="inactive-tpl@test-clinic-auth.digiq.in",
+        slug="inactive-tpl-otp-test",
+    )
+
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "send_template_sms",
+        lambda db, **kwargs: DeliveryResult(attempted=True, sent=True),
+    )
+
+    with SessionLocal() as db:
+        ensure_default_templates(db)
+        tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "email",
+                CommunicationTemplate.template_key == "clinic_login_otp",
+            )
+        )
+        assert tpl is not None
+        orig_active = tpl.is_active
+        tpl.is_active = False
+        db.commit()
+
+    try:
+        client = TestClient(app)
+        res = client.post("/api/clinic-auth/otp/send", json={"phone": "+919999700013"})
+        assert res.status_code == 200, res.text
+        body = res.json()
+
+        assert body["channels"]["sms"]["sent"] is True
+        assert body["channels"]["email"]["attempted"] is False
+        assert body["channels"]["email"]["sent"] is False
+        assert "not active" in (body["channels"]["email"]["reason"] or "").lower()
+        assert "via SMS" in body["message"]
+        assert "devOtp" not in body
+    finally:
+        with SessionLocal() as db:
+            tpl = db.scalar(
+                select(CommunicationTemplate).where(
+                    CommunicationTemplate.channel == "email",
+                    CommunicationTemplate.template_key == "clinic_login_otp",
+                )
+            )
+            if tpl is not None:
+                tpl.is_active = orig_active
+                db.commit()
+
+
+def test_clinic_login_otp_email_template_in_catalog():
+    provision_superadmin(password=SUPERADMIN_TEST_PASSWORD)
+    with SessionLocal() as db:
+        sa = db.scalar(select(AdminUser).where(AdminUser.role_id == 1))
+        assert sa is not None
+        sa.password_hash = hash_password(SUPERADMIN_TEST_PASSWORD)
+        sa.status = "active"
+        sa.failed_login_count = 0
+        sa.locked_until = None
+        db.commit()
+
+    client = TestClient(app)
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": SUPERADMIN_EMAIL, "password": SUPERADMIN_TEST_PASSWORD, "rememberMe": False},
+    )
+    assert login_res.status_code == 200, login_res.text
+    client.headers.update({"X-CSRF-Token": login_res.json()["csrfToken"]})
+
+    res = client.get("/api/communication-templates?channel=email")
+    assert res.status_code == 200, res.text
+    target = next(
+        (item for item in res.json()["items"] if item["templateKey"] == "clinic_login_otp"),
+        None,
+    )
+    assert target is not None
+    assert target["isActive"] is True
+    assert target["eventAvailable"] is True
+    assert target["eventUnavailableReason"] is None
+    assert target["variables"] == ["clinic_name", "otp", "expiry_minutes"]
+    assert "{{otp}}" in target["body"]
+    assert "{{clinic_name}}" in target["body"]
+    assert "{{expiry_minutes}}" in target["body"]

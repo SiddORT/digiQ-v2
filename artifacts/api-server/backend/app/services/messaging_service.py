@@ -75,6 +75,54 @@ DEFAULT_CLINIC_REG_EMAIL_HTML = """<!DOCTYPE html>
 </body>
 </html>"""
 
+DEFAULT_CLINIC_LOGIN_OTP_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DigiQ Clinic Portal Login OTP</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Doctors</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Clinic Portal Sign-In Verification</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 24px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Use the one-time passcode below to sign in to your <strong>DigiQ Clinic Portal</strong>.
+              </p>
+              <div style="margin:0 0 24px;padding:20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#315CEB;margin-bottom:8px;">Your Login OTP</div>
+                <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;font-weight:800;letter-spacing:0.24em;color:#10235D;">{{otp}}</div>
+              </div>
+              <p style="margin:0 0 10px;font-size:13px;line-height:1.6;color:#4A5975;">
+                This code is valid for <strong>{{expiry_minutes}} minutes</strong>. For your security, please do not share this OTP with anyone.
+              </p>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;">
+                If you did not request a Clinic Portal login code, you can safely ignore this email.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
 DEFAULT_CLINIC_WELCOME_EMAIL_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1073,6 +1121,17 @@ DEFAULT_TEMPLATES = [
         "body": DEFAULT_CLINIC_REG_EMAIL_HTML,
         "dlt_template_id": None,
         "variables": ["clinic_name", "otp", "expiry_minutes"],
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_login_otp",
+        "name": "Clinic Login OTP",
+        "description": "Sent to a clinic's registered email address with a 6-digit one-time passcode for Clinic Portal OTP sign-in.",
+        "subject": "Your DigiQ Clinic Portal Login OTP — {{otp}}",
+        "body": DEFAULT_CLINIC_LOGIN_OTP_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["clinic_name", "otp", "expiry_minutes"],
+        "is_active": True,
     },
     {
         "channel": "email",

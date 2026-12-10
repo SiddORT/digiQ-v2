@@ -546,6 +546,7 @@ export function ClinicLoginPage() {
   const [otpPhone, setOtpPhone] = useState('');
   const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
   const [otpNormalizedPhone, setOtpNormalizedPhone] = useState('');
+  const [otpMaskedEmail, setOtpMaskedEmail] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState('');
   const [otpCooldown, setOtpCooldown] = useState(0);
   const [otpDevCode, setOtpDevCode] = useState<string | null>(null);
@@ -617,6 +618,7 @@ export function ClinicLoginPage() {
     onSuccess: (res) => {
       setOtpChallengeId(res.challengeId);
       setOtpNormalizedPhone(res.phone);
+      setOtpMaskedEmail(res.maskedEmail ?? null);
       setOtpCode('');
       setOtpCooldown(res.resendAfterSeconds || 30);
       setOtpDevCode(res.devOtp ?? null);
@@ -1047,7 +1049,7 @@ export function ClinicLoginPage() {
               />
             </div>
             <p className="text-[11.5px] text-[#718096]">
-              We will send a 6-digit SMS code to verify and sign you directly into your Clinic Portal.
+              We will send a 6-digit OTP via SMS and your registered email to verify and sign you directly into your Clinic Portal.
             </p>
           </div>
 
@@ -1079,11 +1081,18 @@ export function ClinicLoginPage() {
             <div>
               <span className="text-[#5A6B89]">OTP sent to </span>
               <span className="font-mono font-semibold text-[#172B4D]">{otpNormalizedPhone}</span>
+              {otpMaskedEmail && (
+                <>
+                  <span className="text-[#5A6B89]"> &amp; </span>
+                  <span className="font-mono font-semibold text-[#172B4D]">{otpMaskedEmail}</span>
+                </>
+              )}
             </div>
             <button
               type="button"
               onClick={() => {
                 setOtpChallengeId(null);
+                setOtpMaskedEmail(null);
                 setOtpCode('');
                 setOtpDevCode(null);
                 resetAllErrors();
@@ -1102,7 +1111,7 @@ export function ClinicLoginPage() {
             >
               <span className="font-semibold">Dev Preview OTP:</span>{' '}
               <span className="font-mono text-sm font-bold tracking-widest">{otpDevCode}</span>
-              <span className="ml-1.5 opacity-80">(SMS gateway not configured)</span>
+              <span className="ml-1.5 opacity-80">(SMS &amp; email gateways not configured)</span>
             </div>
           )}
 

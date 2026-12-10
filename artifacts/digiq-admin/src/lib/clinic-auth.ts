@@ -84,10 +84,12 @@ export interface ClinicOtpChannelStatus {
 export interface ClinicOtpSendResponse {
   challengeId: string;
   phone: string;
+  maskedEmail?: string | null;
   expiresInSeconds: number;
   resendAfterSeconds: number;
   channels: {
     sms: ClinicOtpChannelStatus;
+    email?: ClinicOtpChannelStatus;
   };
   message: string;
   devOtp?: string;
