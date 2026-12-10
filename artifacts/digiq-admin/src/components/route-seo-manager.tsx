@@ -80,6 +80,7 @@ function resolveRouteMeta(pathname: string): RouteMeta {
     '/enquiries': 'Website Enquiries | DigiQ Admin',
     '/feedbacks': 'Feedback Moderation | DigiQ Admin',
     '/doctors': 'Doctors | DigiQ Admin',
+    '/doctors/new': 'Add Doctor | DigiQ Admin',
     '/specializations': 'Specializations | DigiQ Admin',
     '/sessions': 'Active Sessions | DigiQ Admin',
     '/audit-logs': 'Audit Logs | DigiQ Admin',
@@ -156,6 +157,13 @@ function resolveRouteMeta(pathname: string): RouteMeta {
     return {
       title: 'Clinic Details | DigiQ Admin',
       description: 'DigiQ Super Admin clinic management.',
+      indexable: false,
+    };
+  }
+  if (cleanPath.startsWith('/doctors/')) {
+    return {
+      title: 'Edit Doctor | DigiQ Admin',
+      description: 'DigiQ Super Admin doctor profile and schedule management.',
       indexable: false,
     };
   }

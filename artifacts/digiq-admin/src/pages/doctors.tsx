@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useLocation } from 'wouter';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Stethoscope,
@@ -26,6 +27,10 @@ import {
   type DoctorInviteDialogData,
 } from '@/components/doctor-invite-dialog';
 import type { PortalLinkStatus } from '@/lib/doctor-api';
+import type {
+  CrossClinicScheduleOverlap,
+  DoctorSlot,
+} from '@/lib/clinic-api';
 import {
   PageHeader,
   Panel,
@@ -46,14 +51,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import {
   adminFetchJson,
@@ -69,24 +66,24 @@ import { useAdminPermission } from '@/components/app-shell';
 export type DoctorStatus = 'active' | 'inactive';
 export type DayOfWeek = 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun';
 
-const ALL_DAYS: DayOfWeek[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-const COUNTRY_CODES = [
-  { code: '+91', label: 'India (+91)' },
-  { code: '+1', label: 'US / Canada (+1)' },
-  { code: '+44', label: 'United Kingdom (+44)' },
-  { code: '+971', label: 'UAE (+971)' },
-  { code: '+65', label: 'Singapore (+65)' },
-  { code: '+61', label: 'Australia (+61)' },
-  { code: '+49', label: 'Germany (+49)' },
-  { code: '+33', label: 'France (+33)' },
-  { code: '+966', label: 'Saudi Arabia (+966)' },
-  { code: '+81', label: 'Japan (+81)' },
-];
+export interface AdminDoctorBranchMapping {
+  id: string;
+  branchId: string;
+  branchName: string;
+  branchCode: string | null;
+  city: string | null;
+  status: 'active' | 'inactive';
+  clinicDays: DayOfWeek[];
+  clinicStartTime: string | null;
+  clinicEndTime: string | null;
+  slots: DoctorSlot[];
+}
 
 export interface AdminDoctorItem {
   id: string;
   fullName: string;
+  tokenPrefix?: string | null;
+  effectiveTokenPrefix?: string | null;
   email: string | null;
   phoneCountryCode: string;
   phone: string | null;
@@ -95,11 +92,21 @@ export interface AdminDoctorItem {
   specializationStatus: 'active' | 'inactive' | null;
   clinicId: string | null;
   clinicName: string | null;
+  clinicType?: 'individual' | 'group' | null;
   branchId: string | null;
   branchName: string | null;
+  branchMappings?: AdminDoctorBranchMapping[];
+  scheduleOverlaps?: CrossClinicScheduleOverlap[];
   clinicDays: DayOfWeek[];
   clinicStartTime: string | null;
   clinicEndTime: string | null;
+  slots?: DoctorSlot[];
+  qualification?: string | null;
+  registrationNumber?: string | null;
+  experienceYears?: number | null;
+  consultationFee?: number | null;
+  avgConsultationMinutes?: number | null;
+  bio?: string | null;
   status: DoctorStatus;
   doctorAccountId?: string | null;
   portalLinkStatus?: PortalLinkStatus;
@@ -173,34 +180,6 @@ async function fetchClinicOptions(): Promise<ClinicRegistrationItem[]> {
   return data.items ?? [];
 }
 
-interface DoctorFormPayload {
-  fullName: string;
-  email: string;
-  phoneCountryCode: string;
-  phone: string;
-  specializationId: string;
-  clinicDays: DayOfWeek[];
-  clinicStartTime: string;
-  clinicEndTime: string;
-  clinicId: string | null;
-  status: DoctorStatus;
-}
-
-async function saveDoctor(
-  id: string | null,
-  payload: DoctorFormPayload,
-): Promise<{ doctor: AdminDoctorItem; message: string }> {
-  const url = id ? `${DOCTORS_API}/${id}` : DOCTORS_API;
-  return adminFetchJson<{ doctor: AdminDoctorItem; message: string }>(
-    url,
-    {
-      method: id ? 'PUT' : 'POST',
-      body: JSON.stringify(payload),
-    },
-    'Failed to save doctor.',
-  );
-}
-
 async function patchDoctorStatus(
   id: string,
   status: DoctorStatus,
@@ -272,6 +251,7 @@ function formatDaysSummary(days: DayOfWeek[]): string {
 }
 
 export default function DoctorsPage() {
+  const [, setLocation] = useLocation();
   const qc = useQueryClient();
   const { toast } = useToast();
   const { can } = useAdminPermission();
@@ -286,19 +266,6 @@ export default function DoctorsPage() {
   const [page, setPage] = useState(1);
   const pageSize = 25;
 
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<AdminDoctorItem | null>(null);
-  const [formName, setFormName] = useState('');
-  const [formEmail, setFormEmail] = useState('');
-  const [formCountryCode, setFormCountryCode] = useState('+91');
-  const [formPhone, setFormPhone] = useState('');
-  const [formSpecializationId, setFormSpecializationId] = useState('');
-  const [formClinicDays, setFormClinicDays] = useState<DayOfWeek[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
-  const [formStartTime, setFormStartTime] = useState('09:00');
-  const [formEndTime, setFormEndTime] = useState('17:00');
-  const [formClinicId, setFormClinicId] = useState<string>('none');
-  const [formStatus, setFormStatus] = useState<DoctorStatus>('active');
-  const [formError, setFormError] = useState<string | null>(null);
   const [inviteDialog, setInviteDialog] = useState<DoctorInviteDialogData | null>(null);
   const [invitingDoctorId, setInvitingDoctorId] = useState<string | null>(null);
 
@@ -316,11 +283,6 @@ export default function DoctorsPage() {
     queryFn: () => fetchDoctors(queryParams),
   });
 
-  const { data: activeSpecializations = [] } = useQuery({
-    queryKey: ['superadmin-specializations-options', 'active'],
-    queryFn: () => fetchSpecializationOptions('active'),
-  });
-
   const { data: allSpecializations = [] } = useQuery({
     queryKey: ['superadmin-specializations-options', 'all'],
     queryFn: () => fetchSpecializationOptions('all'),
@@ -329,40 +291,6 @@ export default function DoctorsPage() {
   const { data: clinics = [] } = useQuery({
     queryKey: ['superadmin-clinics-options'],
     queryFn: fetchClinicOptions,
-  });
-
-  const saveMutation = useMutation({
-    mutationFn: () =>
-      saveDoctor(editing ? editing.id : null, {
-        fullName: formName.trim(),
-        email: formEmail.trim(),
-        phoneCountryCode: formCountryCode,
-        phone: formPhone.trim(),
-        specializationId: formSpecializationId,
-        clinicDays: formClinicDays,
-        clinicStartTime: formStartTime,
-        clinicEndTime: formEndTime,
-        clinicId: formClinicId === 'none' ? null : formClinicId,
-        status: formStatus,
-      }),
-    onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ['superadmin-doctors'] });
-      qc.invalidateQueries({ queryKey: ['superadmin-specializations'] });
-      setModalOpen(false);
-      setEditing(null);
-      setFormError(null);
-      toast({
-        title: editing ? 'Doctor updated' : 'Doctor added',
-        description: res.message,
-      });
-    },
-    onError: (e: unknown) => {
-      if (isUnauthorized(e)) {
-        triggerUnauthorized();
-        return;
-      }
-      setFormError(errorMessage(e, 'Failed to save doctor.'));
-    },
   });
 
   const inviteMutation = useMutation({
@@ -417,87 +345,6 @@ export default function DoctorsPage() {
     },
   });
 
-  const openCreateModal = () => {
-    setEditing(null);
-    setFormName('');
-    setFormEmail('');
-    setFormCountryCode('+91');
-    setFormPhone('');
-    setFormSpecializationId(activeSpecializations[0]?.id ?? '');
-    setFormClinicDays(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
-    setFormStartTime('09:00');
-    setFormEndTime('17:00');
-    setFormClinicId('none');
-    setFormStatus('active');
-    setFormError(null);
-    setModalOpen(true);
-  };
-
-  const openEditModal = (doc: AdminDoctorItem) => {
-    setEditing(doc);
-    setFormName(doc.fullName);
-    setFormEmail(doc.email ?? '');
-    setFormCountryCode(doc.phoneCountryCode || '+91');
-    setFormPhone(doc.phone ?? '');
-    const matchedSpecId =
-      doc.specializationId ??
-      allSpecializations.find((s) => s.name.toLowerCase() === doc.specialization.toLowerCase())?.id ??
-      '';
-    setFormSpecializationId(matchedSpecId);
-    setFormClinicDays(doc.clinicDays && doc.clinicDays.length > 0 ? doc.clinicDays : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
-    setFormStartTime(doc.clinicStartTime ?? '09:00');
-    setFormEndTime(doc.clinicEndTime ?? '17:00');
-    setFormClinicId(doc.clinicId ?? 'none');
-    setFormStatus(doc.status);
-    setFormError(null);
-    setModalOpen(true);
-  };
-
-  const toggleDay = (day: DayOfWeek) => {
-    setFormClinicDays((prev) => {
-      if (prev.includes(day)) {
-        return prev.filter((d) => d !== day);
-      }
-      const next = [...prev, day];
-      return ALL_DAYS.filter((d) => next.includes(d));
-    });
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (formName.trim().length < 2) {
-      setFormError('Doctor name must be at least 2 characters.');
-      return;
-    }
-    if (!formEmail.trim() || !formEmail.includes('@')) {
-      setFormError('Please enter a valid email address.');
-      return;
-    }
-    const digits = formPhone.replace(/\D/g, '');
-    if (digits.length < 6 || digits.length > 15) {
-      setFormError('Phone number must contain between 6 and 15 digits.');
-      return;
-    }
-    if (!formSpecializationId) {
-      setFormError('Please select a specialization from the master list.');
-      return;
-    }
-    if (formClinicDays.length === 0) {
-      setFormError('Select at least one clinic day.');
-      return;
-    }
-    if (!formStartTime || !formEndTime) {
-      setFormError('Please specify both clinic start and end time.');
-      return;
-    }
-    if (formEndTime <= formStartTime) {
-      setFormError('Clinic end time must be later than start time.');
-      return;
-    }
-    setFormError(null);
-    saveMutation.mutate();
-  };
-
   const hasFilters =
     statusFilter !== 'all' ||
     specializationFilter !== 'all' ||
@@ -511,22 +358,6 @@ export default function DoctorsPage() {
     setSearch('');
     setPage(1);
   };
-
-  // Build specialization options for the modal: all active specializations, plus
-  // the doctor's current inactive specialization if editing one.
-  const modalSpecializationOptions = (() => {
-    const list = [...activeSpecializations];
-    if (
-      editing?.specializationId &&
-      !list.some((s) => s.id === editing.specializationId)
-    ) {
-      const existingSpec = allSpecializations.find((s) => s.id === editing.specializationId);
-      if (existingSpec) {
-        list.unshift(existingSpec);
-      }
-    }
-    return list;
-  })();
 
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -554,7 +385,7 @@ export default function DoctorsPage() {
             {canAddDoctor && (
               <Button
                 type="button"
-                onClick={openCreateModal}
+                onClick={() => setLocation('/doctors/new')}
                 className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
                 data-testid="button-add-doctor"
               >
@@ -869,7 +700,7 @@ export default function DoctorsPage() {
                               type="button"
                               size="sm"
                               variant="outline"
-                              onClick={() => openEditModal(doc)}
+                              onClick={() => setLocation(`/doctors/${encodeURIComponent(doc.id)}/edit`)}
                               className="h-8 rounded-lg px-2.5 text-xs"
                               data-testid={`button-edit-doctor-${doc.id}`}
                             >
@@ -951,285 +782,6 @@ export default function DoctorsPage() {
           </>
         )}
       </Panel>
-
-      {/* Add / Edit Doctor Modal */}
-      <Dialog
-        open={modalOpen}
-        onOpenChange={(open) => {
-          setModalOpen(open);
-          if (!open) setFormError(null);
-        }}
-      >
-        <DialogContent
-          className="max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-[580px]"
-          data-testid="dialog-doctor-form"
-        >
-          <DialogHeader>
-            <DialogTitle className="text-[#172B4D]">
-              {editing ? 'Edit Doctor' : 'Add Doctor'}
-            </DialogTitle>
-            <DialogDescription>
-              {editing
-                ? 'Update doctor contact details, specialization, clinic schedule, or status.'
-                : 'Register a doctor with contact details, active specialization, and clinic schedule.'}
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {formError && (
-              <div
-                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700"
-                data-testid="text-doctor-form-error"
-              >
-                {formError}
-              </div>
-            )}
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="doctor-name" className="text-xs font-semibold text-[#455E87]">
-                  Doctor Name <span className="text-rose-500">*</span>
-                </Label>
-                <Input
-                  id="doctor-name"
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  placeholder="Dr. Ananya Sharma"
-                  maxLength={160}
-                  required
-                  className="h-10 rounded-xl"
-                  data-testid="input-doctor-name"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="doctor-email" className="text-xs font-semibold text-[#455E87]">
-                  Email <span className="text-rose-500">*</span>
-                </Label>
-                <Input
-                  id="doctor-email"
-                  type="email"
-                  value={formEmail}
-                  onChange={(e) => setFormEmail(e.target.value)}
-                  placeholder="dr.ananya@clinic.in"
-                  maxLength={255}
-                  required
-                  className="h-10 rounded-xl"
-                  data-testid="input-doctor-email"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="doctor-phone" className="text-xs font-semibold text-[#455E87]">
-                Phone Number <span className="text-rose-500">*</span>
-              </Label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Select value={formCountryCode} onValueChange={setFormCountryCode}>
-                  <SelectTrigger
-                    className="h-10 w-full shrink-0 rounded-xl sm:w-[160px]"
-                    data-testid="select-doctor-country-code"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {COUNTRY_CODES.map((c) => (
-                      <SelectItem key={c.code} value={c.code}>
-                        {c.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Input
-                  id="doctor-phone"
-                  type="tel"
-                  value={formPhone}
-                  onChange={(e) => setFormPhone(e.target.value)}
-                  placeholder="9876543210"
-                  maxLength={20}
-                  required
-                  className="h-10 flex-1 rounded-xl"
-                  data-testid="input-doctor-phone"
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="doctor-specialization" className="text-xs font-semibold text-[#455E87]">
-                  Specialization <span className="text-rose-500">*</span>
-                </Label>
-                <Select
-                  value={formSpecializationId}
-                  onValueChange={setFormSpecializationId}
-                >
-                  <SelectTrigger
-                    id="doctor-specialization"
-                    className="h-10 rounded-xl"
-                    data-testid="select-doctor-specialization"
-                  >
-                    <SelectValue placeholder="Select specialization" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {modalSpecializationOptions.map((spec) => (
-                      <SelectItem key={spec.id} value={spec.id}>
-                        {spec.name}
-                        {spec.status === 'inactive' ? ' (Inactive)' : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="doctor-clinic" className="text-xs font-semibold text-[#455E87]">
-                  Clinic <span className="font-normal text-[#94A3B8]">(optional)</span>
-                </Label>
-                <Select value={formClinicId} onValueChange={setFormClinicId}>
-                  <SelectTrigger
-                    id="doctor-clinic"
-                    className="h-10 rounded-xl"
-                    data-testid="select-doctor-clinic"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No clinic assigned</SelectItem>
-                    {clinics.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.clinicName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            {/* Clinic Days & Time */}
-            <div className="rounded-xl border border-[#E2EAF6] bg-[#F8FAFE] p-4 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label className="text-xs font-semibold text-[#172B4D]">
-                  Clinic Days <span className="text-rose-500">*</span>
-                </Label>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setFormClinicDays(['Mon', 'Tue', 'Wed', 'Thu', 'Fri'])}
-                    className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-[#315CEB] ring-1 ring-[#DCE6F7] hover:bg-[#EAF0FE]"
-                  >
-                    Mon–Fri
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormClinicDays(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])}
-                    className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-[#315CEB] ring-1 ring-[#DCE6F7] hover:bg-[#EAF0FE]"
-                  >
-                    Mon–Sat
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormClinicDays([...ALL_DAYS])}
-                    className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-[#315CEB] ring-1 ring-[#DCE6F7] hover:bg-[#EAF0FE]"
-                  >
-                    All Days
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
-                {ALL_DAYS.map((day) => {
-                  const selected = formClinicDays.includes(day);
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      onClick={() => toggleDay(day)}
-                      data-testid={`toggle-day-${day.toLowerCase()}`}
-                      className={`h-9 rounded-lg text-[11px] font-semibold transition-all sm:text-xs ${
-                        selected
-                          ? 'bg-[#172C83] text-white shadow-sm'
-                          : 'bg-white text-[#526B94] ring-1 ring-[#DCE6F7] hover:bg-[#EAF0FE] hover:text-[#172C83]'
-                      }`}
-                    >
-                      {day}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="doctor-start-time" className="text-xs font-semibold text-[#455E87]">
-                    Start Time <span className="text-rose-500">*</span>
-                  </Label>
-                  <Input
-                    id="doctor-start-time"
-                    type="time"
-                    value={formStartTime}
-                    onChange={(e) => setFormStartTime(e.target.value)}
-                    required
-                    className="h-10 rounded-xl bg-white"
-                    data-testid="input-doctor-start-time"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="doctor-end-time" className="text-xs font-semibold text-[#455E87]">
-                    End Time <span className="text-rose-500">*</span>
-                  </Label>
-                  <Input
-                    id="doctor-end-time"
-                    type="time"
-                    value={formEndTime}
-                    onChange={(e) => setFormEndTime(e.target.value)}
-                    required
-                    className="h-10 rounded-xl bg-white"
-                    data-testid="input-doctor-end-time"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="doctor-status" className="text-xs font-semibold text-[#455E87]">
-                Status
-              </Label>
-              <Select value={formStatus} onValueChange={(v) => setFormStatus(v as DoctorStatus)}>
-                <SelectTrigger id="doctor-status" className="h-10 rounded-xl" data-testid="select-doctor-status">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="active">Active</SelectItem>
-                  <SelectItem value="inactive">Inactive</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <DialogFooter className="pt-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setModalOpen(false)}
-                className="rounded-xl"
-                data-testid="button-cancel-doctor"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={saveMutation.isPending}
-                className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
-                data-testid="button-submit-doctor"
-              >
-                {saveMutation.isPending
-                  ? 'Saving…'
-                  : editing
-                    ? 'Save Changes'
-                    : 'Add Doctor'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
 
       <DoctorInviteResultDialog
         data={inviteDialog}

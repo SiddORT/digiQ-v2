@@ -40,6 +40,7 @@ import PatientTokensPage from '@/pages/patient-tokens';
 import ClinicsPage from '@/pages/clinics';
 import ClinicDetailsPage from '@/pages/clinic-details';
 import DoctorsPage from '@/pages/doctors';
+import DoctorEditorPage from '@/pages/doctor-editor';
 import SpecializationsPage from '@/pages/specializations';
 import NotificationsPage from '@/pages/notifications';
 import SupportTicketsPage from '@/pages/support-tickets';
@@ -157,6 +158,8 @@ function Router() {
               <Route path="/plans" component={PlansPage} />
               <Route path="/enquiries" component={EnquiriesPage} />
               <Route path="/feedbacks" component={FeedbacksPage} />
+              <Route path="/doctors/new" component={DoctorEditorPage} />
+              <Route path="/doctors/:doctorId/edit" component={DoctorEditorPage} />
               <Route path="/doctors" component={DoctorsPage} />
               <Route path="/specializations" component={SpecializationsPage} />
               <Route path="/sessions" component={SessionsPage} />

@@ -11,12 +11,26 @@ export function triggerUnauthorized() {
 
 export interface ApiErrorLike {
   status?: number;
-  data?: { error?: string; code?: string; lockedUntil?: string | null; retryAfterSeconds?: number | null } | null;
+  data?: {
+    error?: string;
+    code?: string;
+    lockedUntil?: string | null;
+    retryAfterSeconds?: number | null;
+    overlaps?: unknown[];
+    conflict?: Record<string, unknown>;
+  } | null;
   message?: string;
 }
 export interface AdminApiError extends Error {
   status?: number;
-  data?: { error?: string; code?: string; lockedUntil?: string | null; retryAfterSeconds?: number | null } | null;
+  data?: {
+    error?: string;
+    code?: string;
+    lockedUntil?: string | null;
+    retryAfterSeconds?: number | null;
+    overlaps?: unknown[];
+    conflict?: Record<string, unknown>;
+  } | null;
 }
 
 export const NETWORK_ERROR_MESSAGE =
@@ -65,6 +79,17 @@ export function buildAdminApiError(
     typeof body?.retryAfterSeconds === 'number' || body?.retryAfterSeconds === null
       ? (body.retryAfterSeconds as number | null)
       : undefined;
+  const overlaps = Array.isArray(body?.overlaps)
+    ? body.overlaps
+    : Array.isArray(detail?.overlaps)
+      ? detail.overlaps
+      : undefined;
+  const conflict =
+    body && typeof body.conflict === 'object' && body.conflict !== null
+      ? (body.conflict as Record<string, unknown>)
+      : detail && typeof detail.conflict === 'object' && detail.conflict !== null
+        ? (detail.conflict as Record<string, unknown>)
+        : undefined;
 
   const err = new Error(parsedError) as AdminApiError;
   err.status = status;
@@ -73,6 +98,8 @@ export function buildAdminApiError(
     ...(parsedCode ? { code: parsedCode } : {}),
     ...(lockedUntil !== undefined ? { lockedUntil } : {}),
     ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+    ...(overlaps !== undefined ? { overlaps } : {}),
+    ...(conflict !== undefined ? { conflict } : {}),
   };
   return err;
 }
