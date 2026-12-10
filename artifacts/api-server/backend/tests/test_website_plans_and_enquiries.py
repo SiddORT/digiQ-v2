@@ -210,6 +210,7 @@ def test_public_enquiry_submission_and_admin_workflow():
                 "phone": "+919876543210",
                 "clinicName": f"{TEST_TAG} Sunrise Clinic",
                 "clinicType": "group",
+                "state": "Maharashtra",
                 "city": "Pune",
                 "inquiryType": "pricing",
                 "planId": first_plan["id"],
@@ -220,10 +221,32 @@ def test_public_enquiry_submission_and_admin_workflow():
         created = create_res.json()
         assert created["acknowledgementEmailSent"] is True
         assert created["enquiry"]["planName"] == first_plan["name"]
+        assert created["enquiry"]["state"] == "Maharashtra"
+        assert created["enquiry"]["city"] == "Pune"
         assert created["enquiry"]["enquiryNumber"].startswith("ENQ-")
         assert mock_ack.call_count == 1
 
     enquiry_id = created["enquiry"]["id"]
+
+    # Submitting without state (backward compatibility) stores state as None
+    legacy_email = f"{TEST_TAG.lower()}.legacy.{secrets.token_hex(3)}@example.com"
+    with patch(
+        "app.routers.enquiries.send_raw_email",
+        return_value=DeliveryResult(attempted=True, sent=True),
+    ):
+        legacy_res = pub.post(
+            "/api/public/enquiries",
+            json={
+                "fullName": f"{TEST_TAG} Legacy Clinic",
+                "email": legacy_email,
+                "city": "Indore",
+                "inquiryType": "demo",
+                "message": "Legacy payload without a state field.",
+            },
+        )
+        assert legacy_res.status_code == 201, legacy_res.text
+        assert legacy_res.json()["enquiry"]["state"] is None
+        assert legacy_res.json()["enquiry"]["city"] == "Indore"
 
     # Unauthenticated admin access rejected
     assert pub.get("/api/enquiries").status_code == 401
@@ -237,9 +260,16 @@ def test_public_enquiry_submission_and_admin_workflow():
     assert any(item["id"] == enquiry_id for item in list_body["items"])
     assert list_body["summary"]["new"] >= 1
 
+    # Search by state matches the Maharashtra enquiry
+    state_search_res = admin_client.get("/api/enquiries?search=Maharashtra")
+    assert state_search_res.status_code == 200, state_search_res.text
+    assert any(item["id"] == enquiry_id for item in state_search_res.json()["items"])
+
     detail_res = admin_client.get(f"/api/enquiries/{enquiry_id}")
     assert detail_res.status_code == 200, detail_res.text
     assert detail_res.json()["enquiry"]["ackEmailStatus"] == "sent"
+    assert detail_res.json()["enquiry"]["state"] == "Maharashtra"
+    assert detail_res.json()["enquiry"]["city"] == "Pune"
 
     # Admin updates status and internal notes
     patch_res = admin_client.patch(

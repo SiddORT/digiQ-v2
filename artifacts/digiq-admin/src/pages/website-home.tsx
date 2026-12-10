@@ -7,6 +7,7 @@ import {
   BellRing,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Layers,
   Mail,
@@ -37,6 +38,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command';
+import {
+  DEFAULT_INDIA_CITY,
+  DEFAULT_INDIA_STATE,
+  getCitiesForIndiaState,
+  getDefaultCityForIndiaState,
+  INDIA_STATES,
+} from '@/lib/india-locations';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   billingCycleLabel,
@@ -142,7 +163,10 @@ export default function WebsiteHomePage() {
   const [phone, setPhone] = useState('');
   const [clinicName, setClinicName] = useState('');
   const [clinicType, setClinicType] = useState<EnquiryClinicType | ''>('');
-  const [city, setCity] = useState('');
+  const [state, setState] = useState(DEFAULT_INDIA_STATE);
+  const [city, setCity] = useState(DEFAULT_INDIA_CITY);
+  const [stateOpen, setStateOpen] = useState(false);
+  const [cityOpen, setCityOpen] = useState(false);
   const [inquiryType, setInquiryType] = useState<EnquiryInquiryType>('demo');
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [message, setMessage] = useState('');
@@ -175,6 +199,12 @@ export default function WebsiteHomePage() {
 
   const activePlans = plansData?.items ?? [];
   const allActivePlans = allPlansData?.items ?? activePlans;
+  const availableCities = useMemo(() => getCitiesForIndiaState(state), [state]);
+
+  function handleStateChange(nextState: string) {
+    setState(nextState);
+    setCity(getDefaultCityForIndiaState(nextState));
+  }
 
   const submitMutation = useMutation({
     mutationFn: submitPublicEnquiry,
@@ -187,7 +217,8 @@ export default function WebsiteHomePage() {
       setPhone('');
       setClinicName('');
       setClinicType('');
-      setCity('');
+      setState(DEFAULT_INDIA_STATE);
+      setCity(DEFAULT_INDIA_CITY);
       setMessage('');
       lastAutoMessageRef.current = null;
     },
@@ -253,6 +284,7 @@ export default function WebsiteHomePage() {
       phone: formatEnquiryPhone(phoneCountryCode, phone),
       clinicName: clinicName.trim() || null,
       clinicType: clinicType || null,
+      state: state.trim() || null,
       city: city.trim() || null,
       inquiryType,
       planId: selectedPlanId || null,
@@ -995,7 +1027,117 @@ export default function WebsiteHomePage() {
                         </div>
                       </div>
 
-                      <div className="grid gap-4 sm:grid-cols-3">
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="enq-state" className="text-xs font-bold text-[#172B4D]">
+                            State / Union Territory
+                          </Label>
+                          <Popover open={stateOpen} onOpenChange={setStateOpen}>
+                            <PopoverTrigger asChild>
+                              <button
+                                id="enq-state"
+                                type="button"
+                                role="combobox"
+                                aria-expanded={stateOpen}
+                                data-testid="select-enq-state"
+                                className="portal-glass-input flex h-9 w-full items-center justify-between gap-2 rounded-xl border border-input px-3 py-2 text-left text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                              >
+                                <span className="truncate text-[#172B4D]">
+                                  {state || 'Select state'}
+                                </span>
+                                <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+                              </button>
+                            </PopoverTrigger>
+                            <PopoverContent
+                              className="w-[var(--radix-popover-trigger-width)] p-0"
+                              align="start"
+                            >
+                              <Command>
+                                <CommandInput placeholder="Search state or UT..." />
+                                <CommandList className="max-h-60">
+                                  <CommandEmpty>No state found.</CommandEmpty>
+                                  <CommandGroup>
+                                    {INDIA_STATES.map((stateName) => (
+                                      <CommandItem
+                                        key={stateName}
+                                        value={stateName}
+                                        onSelect={() => {
+                                          handleStateChange(stateName);
+                                          setStateOpen(false);
+                                        }}
+                                        className="cursor-pointer"
+                                      >
+                                        <Check
+                                          className={`h-3.5 w-3.5 shrink-0 ${
+                                            state === stateName ? 'opacity-100 text-[#315CEB]' : 'opacity-0'
+                                          }`}
+                                        />
+                                        <span className="truncate">{stateName}</span>
+                                      </CommandItem>
+                                    ))}
+                                  </CommandGroup>
+                                </CommandList>
+                              </Command>
+                            </PopoverContent>
+                          </Popover>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label htmlFor="enq-city" className="text-xs font-bold text-[#172B4D]">
+                            City
+                          </Label>
+                          <Popover open={cityOpen} onOpenChange={setCityOpen}>
+                            <PopoverTrigger asChild>
+                              <button
+                                id="enq-city"
+                                type="button"
+                                role="combobox"
+                                aria-expanded={cityOpen}
+                                data-testid="select-enq-city"
+                                className="portal-glass-input flex h-9 w-full items-center justify-between gap-2 rounded-xl border border-input px-3 py-2 text-left text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                              >
+                                <span className="truncate text-[#172B4D]">
+                                  {city || 'Select city'}
+                                </span>
+                                <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+                              </button>
+                            </PopoverTrigger>
+                            <PopoverContent
+                              className="w-[var(--radix-popover-trigger-width)] p-0"
+                              align="start"
+                            >
+                              <Command>
+                                <CommandInput placeholder="Search city..." />
+                                <CommandList className="max-h-60">
+                                  <CommandEmpty>No city found.</CommandEmpty>
+                                  <CommandGroup>
+                                    {availableCities.map((cityName) => (
+                                      <CommandItem
+                                        key={cityName}
+                                        value={cityName}
+                                        onSelect={() => {
+                                          setCity(cityName);
+                                          setCityOpen(false);
+                                        }}
+                                        className="cursor-pointer"
+                                      >
+                                        <Check
+                                          className={`h-3.5 w-3.5 shrink-0 ${
+                                            city === cityName ? 'opacity-100 text-[#315CEB]' : 'opacity-0'
+                                          }`}
+                                        />
+                                        <span className="truncate">{cityName}</span>
+                                      </CommandItem>
+                                    ))}
+                                  </CommandGroup>
+                                </CommandList>
+                              </Command>
+                            </PopoverContent>
+                          </Popover>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
                           <Label className="text-xs font-bold text-[#172B4D]">Practice Type</Label>
                           <Select
@@ -1013,20 +1155,6 @@ export default function WebsiteHomePage() {
                               <SelectItem value="other">Other</SelectItem>
                             </SelectContent>
                           </Select>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <Label htmlFor="enq-city" className="text-xs font-bold text-[#172B4D]">
-                            City
-                          </Label>
-                          <Input
-                            id="enq-city"
-                            data-testid="input-enq-city"
-                            value={city}
-                            onChange={(e) => setCity(e.target.value)}
-                            placeholder="Mumbai, Pune..."
-                            className="portal-glass-input rounded-xl"
-                          />
                         </div>
 
                         <div className="space-y-1.5">

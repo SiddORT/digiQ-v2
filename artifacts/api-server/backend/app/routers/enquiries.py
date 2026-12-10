@@ -83,6 +83,7 @@ class PublicEnquiryInput(BaseModel):
     phone: str | None = Field(default=None, max_length=24)
     clinicName: str | None = Field(default=None, max_length=180)
     clinicType: Literal["individual", "group", "hospital", "other"] | None = None
+    state: str | None = Field(default=None, max_length=120)
     city: str | None = Field(default=None, max_length=120)
     inquiryType: Literal["demo", "pricing", "onboarding", "enterprise", "support", "other"] = "demo"
     planId: str | None = Field(default=None, max_length=64)
@@ -229,6 +230,7 @@ def _serialize_enquiry(enquiry: WebsiteEnquiry, *, include_replies: bool = False
         "phone": enquiry.phone,
         "clinicName": enquiry.clinic_name,
         "clinicType": enquiry.clinic_type,
+        "state": enquiry.state,
         "city": enquiry.city,
         "inquiryType": enquiry.inquiry_type,
         "inquiryTypeLabel": INQUIRY_TYPE_LABELS.get(enquiry.inquiry_type, enquiry.inquiry_type),
@@ -335,6 +337,7 @@ def submit_public_enquiry(
         phone=_clean_optional(payload.phone),
         clinic_name=_clean_optional(payload.clinicName),
         clinic_type=payload.clinicType,
+        state=_clean_optional(payload.state),
         city=_clean_optional(payload.city),
         inquiry_type=payload.inquiryType,
         plan_id=plan_uuid,
@@ -429,6 +432,8 @@ def submit_public_enquiry(
             "enquiryNumber": enquiry.enquiry_number,
             "fullName": enquiry.full_name,
             "email": enquiry.email,
+            "state": enquiry.state,
+            "city": enquiry.city,
             "inquiryType": enquiry.inquiry_type,
             "planName": enquiry.plan_name,
             "createdAt": _iso(enquiry.created_at),
@@ -470,6 +475,7 @@ def list_enquiries(
             WebsiteEnquiry.email.ilike(like),
             WebsiteEnquiry.phone.ilike(like),
             WebsiteEnquiry.clinic_name.ilike(like),
+            WebsiteEnquiry.state.ilike(like),
             WebsiteEnquiry.city.ilike(like),
             WebsiteEnquiry.plan_name.ilike(like),
             WebsiteEnquiry.message.ilike(like),

@@ -276,7 +276,7 @@ export default function EnquiriesPage() {
                   setSearch(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Search name, email, clinic..."
+                placeholder="Search name, clinic, city, state..."
                 className="h-9 pl-8 text-xs"
                 data-testid="input-search-enquiries"
               />
@@ -355,7 +355,7 @@ export default function EnquiriesPage() {
                   <tr className="border-b border-[#E6ECF7] bg-[#F8FAFE]">
                     <th className={th}>Reference</th>
                     <th className={th}>Contact</th>
-                    <th className={th}>Clinic & City</th>
+                    <th className={th}>Clinic & Location</th>
                     <th className={th}>Type & Plan</th>
                     <th className={th}>Status</th>
                     <th className={th}>Replies</th>
@@ -386,7 +386,12 @@ export default function EnquiriesPage() {
                       <td className={td}>
                         <div className="font-medium text-[#172B4D]">{item.clinicName || '—'}</div>
                         <div className="text-xs text-[#64748B]">
-                          {[item.clinicType, item.city].filter(Boolean).join(' · ') || '—'}
+                          {[
+                            item.clinicType,
+                            [item.city, item.state].filter(Boolean).join(', '),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ') || '—'}
                         </div>
                       </td>
                       <td className={td}>
@@ -504,7 +509,10 @@ export default function EnquiriesPage() {
                 </div>
                 <div className="flex items-center gap-2 text-xs text-[#334155]">
                   <MapPin className="h-3.5 w-3.5 text-[#315CEB]" />
-                  <span>{selectedEnquiry.city || 'No city provided'}</span>
+                  <span>
+                    {[selectedEnquiry.city, selectedEnquiry.state].filter(Boolean).join(', ') ||
+                      'No location provided'}
+                  </span>
                 </div>
               </div>
 

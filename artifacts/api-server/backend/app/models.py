@@ -1638,6 +1638,7 @@ class WebsiteEnquiry(Base):
     phone: Mapped[str | None] = mapped_column(String(24), nullable=True, index=True)
     clinic_name: Mapped[str | None] = mapped_column(String(180), nullable=True)
     clinic_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(120), nullable=True)
     city: Mapped[str | None] = mapped_column(String(120), nullable=True)
     inquiry_type: Mapped[str] = mapped_column(
         String(32), nullable=False, default="demo", server_default="demo", index=True

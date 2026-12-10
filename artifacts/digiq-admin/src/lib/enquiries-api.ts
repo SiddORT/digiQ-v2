@@ -32,6 +32,7 @@ export interface WebsiteEnquiry {
   phone: string | null;
   clinicName: string | null;
   clinicType: EnquiryClinicType | null;
+  state: string | null;
   city: string | null;
   inquiryType: EnquiryInquiryType;
   inquiryTypeLabel: string;
@@ -80,6 +81,7 @@ export interface PublicEnquiryPayload {
   phone?: string | null;
   clinicName?: string | null;
   clinicType?: EnquiryClinicType | null;
+  state?: string | null;
   city?: string | null;
   inquiryType: EnquiryInquiryType;
   planId?: string | null;
@@ -92,6 +94,8 @@ export interface PublicEnquirySubmitResponse {
     enquiryNumber: string;
     fullName: string;
     email: string;
+    state: string | null;
+    city: string | null;
     inquiryType: EnquiryInquiryType;
     planName: string | null;
     createdAt: string;
