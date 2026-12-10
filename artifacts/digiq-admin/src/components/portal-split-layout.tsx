@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
 import { ArrowLeft } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
@@ -49,6 +49,42 @@ export function PortalSplitLayout({
   const isFormLeft = orientation === 'form-left';
   const isRoyal = theme === 'royal';
 
+  const [imgLoadState, setImgLoadState] = useState<{
+    baseSrc: string;
+    retrySrc: string | null;
+    failed: boolean;
+  }>({ baseSrc: imageSrc, retrySrc: null, failed: false });
+
+  const currentImgState =
+    imgLoadState.baseSrc === imageSrc
+      ? imgLoadState
+      : { baseSrc: imageSrc, retrySrc: null, failed: false };
+
+  const activeImageSrc = currentImgState.retrySrc ?? imageSrc;
+
+  const handleImageError = () => {
+    if (
+      !currentImgState.retrySrc &&
+      imageSrc &&
+      !imageSrc.startsWith('data:') &&
+      !imageSrc.startsWith('blob:')
+    ) {
+      const separator = imageSrc.includes('?') ? '&' : '?';
+      setImgLoadState({
+        baseSrc: imageSrc,
+        retrySrc: `${imageSrc}${separator}retry=${Date.now()}`,
+        failed: false,
+      });
+      return;
+    }
+
+    setImgLoadState({
+      baseSrc: imageSrc,
+      retrySrc: currentImgState.retrySrc,
+      failed: true,
+    });
+  };
+
   return (
     <div
       className={cn(
@@ -82,14 +118,19 @@ export function PortalSplitLayout({
           isRoyal ? 'bg-[#0F2157]' : 'bg-[#0A4D5E]',
         )}
       >
-        <img
-          src={imageSrc}
-          alt={imageAlt}
-          className={cn(
-            'absolute inset-0 h-full w-full object-cover select-none',
-            imageClassName ?? 'object-center',
-          )}
-        />
+        {!currentImgState.failed && activeImageSrc && (
+          <img
+            src={activeImageSrc}
+            alt={imageAlt}
+            loading="eager"
+            decoding="async"
+            onError={handleImageError}
+            className={cn(
+              'absolute inset-0 h-full w-full object-cover select-none',
+              imageClassName ?? 'object-center',
+            )}
+          />
+        )}
 
         {/* Portal-specific atmospheric gradient overlay */}
         <div
