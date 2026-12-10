@@ -5,6 +5,12 @@ export interface ManualGuideStep {
   detail: string;
 }
 
+export interface ManualScreenshot {
+  src: string;
+  alt: string;
+  caption: string;
+}
+
 export interface ManualSection {
   id: string;
   role: ManualRoleKey;
@@ -13,6 +19,7 @@ export interface ManualSection {
   routeHint?: string;
   steps: ManualGuideStep[];
   tips?: string[];
+  screenshots?: ManualScreenshot[];
   keywords: string[];
 }
 
@@ -80,6 +87,18 @@ export const USER_MANUAL_SECTIONS: ManualSection[] = [
     tips: [
       'Non-Super Admin roles with city, pincode, or custom clinic scoping automatically see metrics filtered strictly to their assigned clinics.',
     ],
+    screenshots: [
+      {
+        src: 'manual-screenshots/super-admin-login.jpg',
+        alt: 'DigiQ Super Admin Console sign-in screen',
+        caption: 'Super Admin Console sign-in (/admin) with role enforcement, session controls, and audit logging.',
+      },
+      {
+        src: 'manual-screenshots/portals-hub.jpg',
+        alt: 'DigiQ Portals directory connecting Admin, Clinic, Doctor, and Patient workspaces',
+        caption: 'DigiQ multi-portal entry hub (/portals) providing direct access to every role portal.',
+      },
+    ],
     keywords: ['dashboard', 'kpi', 'metrics', 'trends', 'channels', 'pending clinics', 'super admin'],
   },
   {
@@ -104,6 +123,13 @@ export const USER_MANUAL_SECTIONS: ManualSection[] = [
       {
         title: 'Follow up on website enquiries',
         detail: 'Track demo and early-access leads in Enquiries, update lead status, and record follow-up notes.',
+      },
+    ],
+    screenshots: [
+      {
+        src: 'manual-screenshots/website-home.jpg',
+        alt: 'DigiQ public website showcasing clinic onboarding and live OPD flow',
+        caption: 'Public DigiQ website (/) powered by Super Admin subscription plans, testimonials, and lead enquiries.',
       },
     ],
     keywords: ['clinics', 'branches', 'group', 'plans', 'pricing', 'enquiries', 'onboarding', 'approve'],
@@ -218,6 +244,18 @@ export const USER_MANUAL_SECTIONS: ManualSection[] = [
         detail: 'Update clinic address, timings, contact numbers, and add or manage group branches from the Clinic Profile and Branches sections.',
       },
     ],
+    screenshots: [
+      {
+        src: 'manual-screenshots/clinic-registration.jpg',
+        alt: 'DigiQ Clinic Registration onboarding screen',
+        caption: 'Self-service Clinic Registration wizard (/register-clinic) with 6-digit SMS OTP verification.',
+      },
+      {
+        src: 'manual-screenshots/clinic-portal-login.jpg',
+        alt: 'DigiQ Clinic Portal sign-in screen',
+        caption: 'Clinic Portal sign-in (/clinic-login) supporting Password and Login OTP across individual and group clinics.',
+      },
+    ],
     keywords: ['clinic login', 'register clinic', 'branches', 'group', 'otp', 'profile'],
   },
   {
@@ -266,6 +304,13 @@ export const USER_MANUAL_SECTIONS: ManualSection[] = [
         detail: 'Open QR Codes to download high-resolution PNG posters for the clinic or individual doctors so patients can scan and book immediately.',
       },
     ],
+    screenshots: [
+      {
+        src: 'manual-screenshots/waiting-room-tv-display.jpg',
+        alt: 'Live Waiting-Room TV Display synced with Clinic Portal OPD queues',
+        caption: 'Live Waiting-Room TV Display (/c/:slug/display) synced in real time with Clinic Portal OPD queues.',
+      },
+    ],
     keywords: ['live queue', 'tokens', 'walk-in', 'delay', 'qr code', 'poster', 'tv display', 'reception'],
   },
 
@@ -288,6 +333,13 @@ export const USER_MANUAL_SECTIONS: ManualSection[] = [
       {
         title: 'Switch active clinic context',
         detail: 'If you practice at multiple clinics, accept pending clinic invitations and use the clinic switcher to view each clinic’s schedule and queue.',
+      },
+    ],
+    screenshots: [
+      {
+        src: 'manual-screenshots/doctor-portal-login.jpg',
+        alt: 'DigiQ Doctor Portal sign-in screen for multi-clinic practice',
+        caption: 'Doctor Portal sign-in (/doctor-login) with Password and Mobile OTP access to multi-clinic OPD schedules.',
       },
     ],
     keywords: ['doctor activate', 'doctor login', 'invitation', 'multi-clinic', 'affiliations', 'otp'],
@@ -332,6 +384,23 @@ export const USER_MANUAL_SECTIONS: ManualSection[] = [
         detail: 'An instant token number with live queue position and estimated wait time is issued and accessible in My Tokens.',
       },
     ],
+    screenshots: [
+      {
+        src: 'manual-screenshots/patient-qr-booking.jpg',
+        alt: 'Public clinic QR booking page with branch selection',
+        caption: 'Public Clinic QR booking page (/c/:slug) allowing patients to choose a clinic branch and view mapped doctors.',
+      },
+      {
+        src: 'manual-screenshots/patient-doctor-slots.jpg',
+        alt: 'Direct doctor QR booking page showing 30-day open dates and time slots',
+        caption: 'Direct Doctor QR booking view (/c/:slug/doctors/:doctorId) with live 30-day dates, fees, and open slot counts.',
+      },
+      {
+        src: 'manual-screenshots/patient-guest-booking.jpg',
+        alt: 'Patient Guest Booking clinic search and express token flow',
+        caption: 'Express Patient Guest Booking (/guest-booking) to search clinics and book a verified token without signup.',
+      },
+    ],
     keywords: ['qr booking', 'guest booking', 'slot', 'otp', 'token', 'public clinic'],
   },
   {
@@ -356,6 +425,18 @@ export const USER_MANUAL_SECTIONS: ManualSection[] = [
       {
         title: 'Follow Waiting-Room TV Display',
         detail: 'Clinics display /c/:slug/display on waiting-room screens showing currently called tokens per OPD room, up-next queues, and optional voice announcements.',
+      },
+    ],
+    screenshots: [
+      {
+        src: 'manual-screenshots/patient-portal-login.jpg',
+        alt: 'Patient Portal passwordless Mobile OTP sign-in screen',
+        caption: 'Patient Portal sign-in (/patient-login) using 6-digit Mobile OTP to view active and past tokens in My Tokens.',
+      },
+      {
+        src: 'manual-screenshots/waiting-room-tv-display.jpg',
+        alt: 'Waiting-Room TV Display showing active OPD rooms and next tokens',
+        caption: 'High-contrast Waiting-Room TV Display (/c/:slug/display) with live OPD room status and up-next token queue.',
       },
     ],
     keywords: ['my tokens', 'patient portal', 'reminders', 'reschedule', 'cancel', 'feedback', 'tv display', 'waiting room'],

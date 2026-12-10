@@ -8,7 +8,9 @@ import {
   Code2,
   Copy,
   Download,
+  FileDown,
   KeyRound,
+  Loader2,
   Lock,
   Search,
   Server,
@@ -16,132 +18,18 @@ import {
   X,
 } from 'lucide-react';
 import { adminFetchJson, errorMessage } from '@/lib/auth';
+import {
+  exportApiDocsPdf,
+  type AdminOpenApiDocResponse,
+  type EndpointEntry,
+  type OpenApiSchemaObject,
+} from '@/lib/documentation-pdf';
 import { EmptyState, ErrorState, Panel, StatCard, StatusPill, th, td } from '@/components/kit';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
-
-interface PortalAuthMeta {
-  portal: string;
-  sessionCookie: string;
-  csrfCookie: string;
-  csrfHeader: string;
-  loginMechanism: string;
-  sessionPolicy: string;
-}
-
-interface ErrorCodeMeta {
-  status: number;
-  code: string;
-  meaning: string;
-}
-
-interface OpenApiSchemaObject {
-  type?: string | string[];
-  format?: string;
-  description?: string;
-  enum?: unknown[];
-  default?: unknown;
-  required?: string[];
-  properties?: Record<string, OpenApiSchemaObject>;
-  items?: OpenApiSchemaObject;
-  anyOf?: OpenApiSchemaObject[];
-  oneOf?: OpenApiSchemaObject[];
-  allOf?: OpenApiSchemaObject[];
-  $ref?: string;
-  title?: string;
-}
-
-interface OpenApiParameter {
-  name: string;
-  in: string;
-  required?: boolean;
-  description?: string;
-  schema?: OpenApiSchemaObject;
-}
-
-interface OpenApiMediaType {
-  schema?: OpenApiSchemaObject;
-}
-
-interface OpenApiOperation {
-  summary?: string;
-  description?: string;
-  operationId?: string;
-  tags?: string[];
-  parameters?: OpenApiParameter[];
-  requestBody?: {
-    required?: boolean;
-    description?: string;
-    content?: Record<string, OpenApiMediaType>;
-  };
-  responses?: Record<
-    string,
-    {
-      description?: string;
-      content?: Record<string, OpenApiMediaType>;
-    }
-  >;
-}
-
-interface OpenApiSpec {
-  openapi: string;
-  info?: { title?: string; version?: string };
-  paths: Record<string, Record<string, OpenApiOperation>>;
-  components?: {
-    schemas?: Record<string, OpenApiSchemaObject>;
-  };
-}
-
-interface AdminOpenApiDocResponse {
-  generatedAt: string;
-  metadata: {
-    title: string;
-    version: string;
-    environment: string;
-    baseUrl: string;
-    publicDocsEnabled: boolean;
-    authentication: PortalAuthMeta[];
-    csrf: {
-      headerName: string;
-      protectedMethods: string[];
-      safeMethods: string[];
-      description: string;
-    };
-    errorFormat: {
-      schema: Record<string, string>;
-      commonCodes: ErrorCodeMeta[];
-    };
-    rateLimiting: {
-      loginPerMinute: number;
-      maxFailedAttempts: number;
-      lockoutDurationMinutes: number;
-    };
-  };
-  summary: {
-    totalPaths: number;
-    totalOperations: number;
-    tagCounts: Record<string, number>;
-    methodCounts: Record<string, number>;
-  };
-  openapi: OpenApiSpec;
-}
-
-interface EndpointEntry {
-  id: string;
-  method: string;
-  path: string;
-  tag: string;
-  tags: string[];
-  summary: string;
-  description?: string;
-  operationId?: string;
-  parameters: OpenApiParameter[];
-  requestBody?: OpenApiOperation['requestBody'];
-  responses: NonNullable<OpenApiOperation['responses']>;
-}
 
 const HTTP_METHOD_STYLES: Record<string, string> = {
   GET: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
@@ -285,6 +173,7 @@ export function ApiDocsView() {
   const [showConventions, setShowConventions] = useState(true);
   const [copiedSpec, setCopiedSpec] = useState(false);
   const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const apiUrl = `${import.meta.env.BASE_URL}api/admin/documentation/openapi`;
   const { data, isLoading, isError, error, refetch } = useQuery<AdminOpenApiDocResponse>({
@@ -378,6 +267,33 @@ export function ApiDocsView() {
     toast({ title: 'Specification downloaded', description: `Saved digiq-openapi-v${data.metadata.version}.json` });
   };
 
+  const handleDownloadPdf = async () => {
+    if (!data || exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      const parts: string[] = [];
+      if (selectedTag !== 'ALL') parts.push(selectedTag);
+      if (methodFilter !== 'ALL') parts.push(methodFilter);
+      if (search.trim()) parts.push(`"${search.trim()}"`);
+      const filename = await exportApiDocsPdf(data, {
+        endpoints: filteredEndpoints,
+        filterLabel: parts.length > 0 ? parts.join(' · ') : undefined,
+      });
+      toast({
+        title: 'API Documentation PDF downloaded',
+        description: `Saved ${filename}.`,
+      });
+    } catch (err) {
+      toast({
+        title: 'PDF export failed',
+        description: err instanceof Error ? err.message : 'Could not generate API Documentation PDF.',
+        variant: 'destructive',
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   const handleCopyPath = async (id: string, method: string, path: string) => {
     try {
       await navigator.clipboard.writeText(`${method} ${path}`);
@@ -461,6 +377,21 @@ export function ApiDocsView() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
+              size="sm"
+              disabled={exportingPdf || filteredEndpoints.length === 0}
+              onClick={handleDownloadPdf}
+              className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
+              data-testid="button-download-api-pdf"
+            >
+              {exportingPdf ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileDown className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              {exportingPdf ? 'Generating PDF…' : 'Download PDF'}
+            </Button>
+            <Button
+              type="button"
               variant="outline"
               size="sm"
               onClick={handleCopySpec}
@@ -472,9 +403,10 @@ export function ApiDocsView() {
             </Button>
             <Button
               type="button"
+              variant="outline"
               size="sm"
               onClick={handleDownloadSpec}
-              className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
+              className="rounded-xl border-[#DCE6F7] bg-white text-[#172C83]"
               data-testid="button-download-openapi"
             >
               <Download className="mr-1.5 h-3.5 w-3.5" />

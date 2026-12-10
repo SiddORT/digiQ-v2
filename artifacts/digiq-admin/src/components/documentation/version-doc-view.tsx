@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Cpu,
+  Download,
   FileText,
   Globe,
   Layers,
+  Loader2,
   Printer,
   Search,
   ShieldCheck,
@@ -19,11 +21,15 @@ import {
 import { EmptyState, Panel, StatusPill } from '@/components/kit';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useToast } from '@/hooks/use-toast';
+import { exportVersionDocPdf } from '@/lib/documentation-pdf';
 import { cn } from '@/lib/utils';
 
 export function VersionDocView() {
+  const { toast } = useToast();
   const [category, setCategory] = useState<VersionCategoryKey | 'all'>('all');
   const [search, setSearch] = useState('');
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const filteredModules = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -47,6 +53,35 @@ export function VersionDocView() {
     [],
   );
 
+  const handleDownloadPdf = async () => {
+    if (exportingPdf || filteredModules.length === 0) return;
+    setExportingPdf(true);
+    try {
+      const parts: string[] = [];
+      if (category !== 'all') {
+        const cat = VERSION_CATEGORIES.find((c) => c.key === category);
+        if (cat) parts.push(cat.label);
+      }
+      if (search.trim()) parts.push(`"${search.trim()}"`);
+      const filename = await exportVersionDocPdf({
+        modules: filteredModules,
+        filterLabel: parts.length > 0 ? parts.join(' · ') : undefined,
+      });
+      toast({
+        title: 'Version 1.0 PDF downloaded',
+        description: `Saved ${filename}.`,
+      });
+    } catch (err) {
+      toast({
+        title: 'PDF export failed',
+        description: err instanceof Error ? err.message : 'Could not generate Version 1.0 PDF.',
+        variant: 'destructive',
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-6" data-testid="view-version-1">
       {/* Release Header Card */}
@@ -65,7 +100,22 @@ export function VersionDocView() {
               communication channel, reporting suite, and security control currently implemented.
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2 print:hidden">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 print:hidden">
+            <Button
+              type="button"
+              size="sm"
+              disabled={exportingPdf || filteredModules.length === 0}
+              onClick={handleDownloadPdf}
+              className="rounded-xl bg-white text-[#172C83] shadow-sm hover:bg-blue-50"
+              data-testid="button-download-version-pdf"
+            >
+              {exportingPdf ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              {exportingPdf ? 'Generating PDF…' : 'Download PDF'}
+            </Button>
             <Button
               type="button"
               variant="secondary"

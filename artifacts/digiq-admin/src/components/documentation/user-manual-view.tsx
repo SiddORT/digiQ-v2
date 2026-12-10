@@ -3,7 +3,11 @@ import {
   BookOpen,
   Building2,
   CheckCircle2,
+  Download,
+  Image as ImageIcon,
   Lightbulb,
+  Loader2,
+  Maximize2,
   Printer,
   Search,
   ShieldCheck,
@@ -15,10 +19,20 @@ import {
   MANUAL_ROLES,
   USER_MANUAL_SECTIONS,
   type ManualRoleKey,
+  type ManualScreenshot,
 } from '@/data/documentation-content';
 import { EmptyState, Panel, StatusPill } from '@/components/kit';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { useToast } from '@/hooks/use-toast';
+import { exportUserManualPdf } from '@/lib/documentation-pdf';
 import { cn } from '@/lib/utils';
 
 const ROLE_ICONS: Record<ManualRoleKey, typeof ShieldCheck> = {
@@ -36,8 +50,15 @@ const ROLE_ACCENTS: Record<ManualRoleKey, string> = {
 };
 
 export function UserManualView() {
+  const { toast } = useToast();
   const [search, setSearch] = useState('');
   const [activeRole, setActiveRole] = useState<ManualRoleKey | 'all'>('all');
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [previewShot, setPreviewShot] = useState<{
+    shot: ManualScreenshot;
+    sectionTitle: string;
+    routeHint?: string;
+  } | null>(null);
 
   const filteredSections = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -51,6 +72,7 @@ export function UserManualView() {
         ...sec.keywords,
         ...sec.steps.flatMap((s) => [s.title, s.detail]),
         ...(sec.tips ?? []),
+        ...(sec.screenshots ?? []).flatMap((sh) => [sh.caption, sh.alt]),
       ]
         .join(' ')
         .toLowerCase();
@@ -69,6 +91,35 @@ export function UserManualView() {
     const el = document.getElementById(`manual-${id}`);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (exportingPdf || filteredSections.length === 0) return;
+    setExportingPdf(true);
+    try {
+      const parts: string[] = [];
+      if (activeRole !== 'all') {
+        const meta = MANUAL_ROLES.find((r) => r.key === activeRole);
+        if (meta) parts.push(meta.shortLabel);
+      }
+      if (search.trim()) parts.push(`"${search.trim()}"`);
+      const filename = await exportUserManualPdf({
+        sections: filteredSections,
+        filterLabel: parts.length > 0 ? parts.join(' · ') : undefined,
+      });
+      toast({
+        title: 'User Manual PDF downloaded',
+        description: `Saved ${filename} with workflow guides and embedded screenshots.`,
+      });
+    } catch (err) {
+      toast({
+        title: 'PDF export failed',
+        description: err instanceof Error ? err.message : 'Could not generate User Manual PDF.',
+        variant: 'destructive',
+      });
+    } finally {
+      setExportingPdf(false);
     }
   };
 
@@ -111,6 +162,21 @@ export function UserManualView() {
             <span className="text-xs font-medium text-[#718096]" data-testid="text-manual-count">
               {filteredSections.length} of {USER_MANUAL_SECTIONS.length} guides
             </span>
+            <Button
+              type="button"
+              size="sm"
+              disabled={exportingPdf || filteredSections.length === 0}
+              onClick={handleDownloadPdf}
+              className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
+              data-testid="button-download-manual-pdf"
+            >
+              {exportingPdf ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              {exportingPdf ? 'Generating PDF…' : 'Download PDF'}
+            </Button>
             <Button
               type="button"
               variant="outline"
@@ -295,6 +361,59 @@ export function UserManualView() {
                               </ul>
                             </div>
                           )}
+
+                          {sec.screenshots && sec.screenshots.length > 0 && (
+                            <div className="space-y-2.5 border-t border-[#EDF2FA] pt-4">
+                              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#172C83]">
+                                <ImageIcon className="h-3.5 w-3.5 text-[#315CEB]" />
+                                Product Screens
+                              </div>
+                              <div
+                                className={cn(
+                                  'grid grid-cols-1 gap-3.5',
+                                  sec.screenshots.length > 1 && 'sm:grid-cols-2',
+                                )}
+                              >
+                                {sec.screenshots.map((shot) => {
+                                  const imgUrl = `${import.meta.env.BASE_URL}${shot.src}`;
+                                  return (
+                                    <figure
+                                      key={shot.src}
+                                      className="group overflow-hidden rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] transition-shadow hover:shadow-md print:break-inside-avoid"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPreviewShot({
+                                            shot,
+                                            sectionTitle: sec.title,
+                                            routeHint: sec.routeHint,
+                                          })
+                                        }
+                                        className="relative block w-full overflow-hidden bg-white text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#315CEB]"
+                                        data-testid="button-screenshot-preview"
+                                        aria-label={`Inspect screenshot: ${shot.alt}`}
+                                      >
+                                        <img
+                                          src={imgUrl}
+                                          alt={shot.alt}
+                                          loading="lazy"
+                                          className="aspect-[16/10] w-full object-cover object-top transition-transform duration-200 group-hover:scale-[1.015]"
+                                        />
+                                        <span className="pointer-events-none absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-lg bg-[#172C83]/85 px-2 py-1 text-[10px] font-semibold text-white opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover:opacity-100 print:hidden">
+                                          <Maximize2 className="h-3 w-3" />
+                                          Enlarge
+                                        </span>
+                                      </button>
+                                      <figcaption className="border-t border-[#E6ECF7] px-3 py-2 text-[11px] leading-snug text-[#455E87]">
+                                        {shot.caption}
+                                      </figcaption>
+                                    </figure>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </article>
                     ))}
@@ -305,6 +424,46 @@ export function UserManualView() {
           </div>
         </div>
       )}
+
+      {/* Screenshot Lightbox Modal */}
+      <Dialog
+        open={Boolean(previewShot)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewShot(null);
+        }}
+      >
+        <DialogContent
+          className="max-w-5xl overflow-hidden border-[#DCE6F7] p-0"
+          data-testid="dialog-screenshot-lightbox"
+        >
+          {previewShot && (
+            <>
+              <DialogHeader className="border-b border-[#E6ECF7] bg-[#F8FAFE] px-5 py-4 pr-12">
+                <div className="flex flex-wrap items-center gap-2">
+                  <DialogTitle className="text-base font-bold text-[#172B4D]">
+                    {previewShot.sectionTitle}
+                  </DialogTitle>
+                  {previewShot.routeHint && (
+                    <code className="rounded-md border border-[#DCE6F7] bg-white px-2 py-0.5 font-mono text-[11px] text-[#315CEB]">
+                      {previewShot.routeHint}
+                    </code>
+                  )}
+                </div>
+                <DialogDescription className="text-xs text-[#455E87]">
+                  {previewShot.shot.caption}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="max-h-[78vh] overflow-auto bg-[#0F1E46]/5 p-4">
+                <img
+                  src={`${import.meta.env.BASE_URL}${previewShot.shot.src}`}
+                  alt={previewShot.shot.alt}
+                  className="mx-auto w-full rounded-xl border border-[#DCE6F7] bg-white shadow-sm"
+                />
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
