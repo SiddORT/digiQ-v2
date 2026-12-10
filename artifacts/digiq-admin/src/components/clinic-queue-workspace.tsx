@@ -895,6 +895,30 @@ export function ClinicQueueWorkspace({
     setSessionError(null);
   }
 
+  async function handleStartQueue() {
+    if (!queueData?.selectedSlot || !selectedDoctorId) return;
+    setSavingSession(true);
+    try {
+      const res = await queueApi.updateQueueSessionStatus({
+        doctorId: selectedDoctorId,
+        branchId: isGroup ? selectedBranchId || null : null,
+        bookingDate: selectedDate,
+        slotId: queueData.selectedSlot.id,
+        action: 'start',
+      });
+      toast({ title: res.message });
+      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not start queue',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
+    } finally {
+      setSavingSession(false);
+    }
+  }
+
   async function handleResumeQueue() {
     if (!queueData?.selectedSlot || !selectedDoctorId) return;
     setSavingSession(true);
@@ -1004,7 +1028,26 @@ export function ClinicQueueWorkspace({
   }, [selectedDoctorId, selectedBranchId, selectedDate, selectedSlotId]);
 
   const sessionStatus: QueueSessionStatus = queueData?.session.status || 'active';
-  const sessionMeta = SESSION_META[sessionStatus];
+  const isQueueStarted = Boolean(
+    queueData?.session.isStarted ||
+      queueData?.session.startedAt ||
+      (queueData?.capacity.inConsultationCount ?? 0) > 0 ||
+      (queueData?.capacity.completedCount ?? 0) > 0,
+  );
+  const isNotStartedActive = sessionStatus === 'active' && !isQueueStarted;
+  const lateStartMinutes = queueData?.session.lateStartMinutes ?? 0;
+  const sessionMeta = isNotStartedActive
+    ? {
+        label: 'Queue Not Started',
+        bannerClass: 'border-sky-200 bg-sky-50/80 text-sky-950',
+        badgeTone: 'info' as const,
+      }
+    : sessionStatus === 'active'
+      ? {
+          ...SESSION_META.active,
+          label: 'Queue Started · Live',
+        }
+      : SESSION_META[sessionStatus];
   const isQueueClosed = sessionStatus === 'stopped' || sessionStatus === 'ended';
 
   const tvBranchScope = isGroup ? (lockedBranchId || selectedBranchId || null) : null;
@@ -1469,20 +1512,41 @@ export function ClinicQueueWorkspace({
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-3">
                 <div className="mt-0.5">
-                  {sessionStatus === 'active' && <PlayCircle className="h-5 w-5 text-emerald-600" />}
+                  {isNotStartedActive && <Clock className="h-5 w-5 text-sky-600" />}
+                  {sessionStatus === 'active' && !isNotStartedActive && (
+                    <PlayCircle className="h-5 w-5 text-emerald-600" />
+                  )}
                   {sessionStatus === 'paused' && <PauseCircle className="h-5 w-5 text-amber-600" />}
                   {sessionStatus === 'stopped' && <StopCircle className="h-5 w-5 text-rose-600" />}
                   {sessionStatus === 'ended' && <Square className="h-5 w-5 text-slate-600" />}
                 </div>
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-extrabold">{sessionMeta.label}</span>
+                    <span className="text-sm font-extrabold" data-testid="queue-session-status-label">
+                      {sessionMeta.label}
+                    </span>
                     <StatusPill tone={sessionMeta.badgeTone} dot={false}>
                       {formatSlotRange(
                         queueData.selectedSlot.startTime,
                         queueData.selectedSlot.endTime,
                       )}
                     </StatusPill>
+                    {isQueueStarted && queueData.session.startedAtDisplay && (
+                      <span
+                        className="rounded-full bg-emerald-600/10 px-2 py-0.5 text-[10.5px] font-bold text-emerald-900"
+                        data-testid="badge-queue-started-at"
+                      >
+                        Started at {queueData.session.startedAtDisplay}
+                      </span>
+                    )}
+                    {isQueueStarted && lateStartMinutes > 0 && (
+                      <span
+                        className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10.5px] font-bold text-amber-900"
+                        data-testid="badge-queue-late-start"
+                      >
+                        Started {lateStartMinutes} min late
+                      </span>
+                    )}
                     {isQueueClosed && (
                       <span className="rounded-full bg-rose-600/10 px-2 py-0.5 text-[10.5px] font-bold text-rose-800">
                         Public QR bookings blocked
@@ -1492,9 +1556,11 @@ export function ClinicQueueWorkspace({
                   <p className="mt-0.5 text-xs opacity-90" data-testid="queue-session-reason">
                     {queueData.session.statusReason
                       ? `Reason: ${queueData.session.statusReason}`
-                      : sessionStatus === 'active'
-                        ? 'Patients can book open spots via QR code and staff can issue manual tokens.'
-                        : 'Status updated by clinic staff.'}
+                      : isNotStartedActive
+                        ? 'Click Start Queue when the doctor is ready to begin. Waiting patients will be notified.'
+                        : sessionStatus === 'active'
+                          ? 'Queue is live. Patients can book open spots via QR code and staff can issue manual tokens.'
+                          : 'Status updated by clinic staff.'}
                   </p>
                 </div>
               </div>
@@ -1576,6 +1642,19 @@ export function ClinicQueueWorkspace({
                   </div>
                 )}
 
+                {isNotStartedActive && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savingSession}
+                    onClick={handleStartQueue}
+                    className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                    data-testid="button-queue-start"
+                  >
+                    <Play className="mr-1.5 h-3.5 w-3.5" />
+                    Start Queue
+                  </Button>
+                )}
                 {sessionStatus === 'active' && (
                   <Button
                     type="button"

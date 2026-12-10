@@ -40,6 +40,7 @@ from app.services.patient_booking_service import (
     compute_tentative_and_arrival_times,
     format_hhmm_12h,
     now_ist_hhmm,
+    parse_hhmm_to_minutes,
     today_ist,
 )
 from app.services.doctor_name_service import format_doctor
@@ -296,10 +297,38 @@ def _serialize_room_brief(room: ClinicOpdRoom | None) -> dict | None:
     }
 
 
+def _compute_session_start_meta(
+    session: QueueSession | None,
+) -> tuple[str | None, str | None, int | None]:
+    if session is None or session.started_at is None:
+        return None, None, None
+    started_dt = session.started_at
+    if started_dt.tzinfo is None:
+        started_dt = started_dt.replace(tzinfo=timezone.utc)
+    started_ist = started_dt.astimezone(IST)
+    started_at_display = format_hhmm_12h(f"{started_ist.hour:02d}:{started_ist.minute:02d}")
+    late_start_minutes: int | None = None
+    try:
+        slot_start_mins = parse_hhmm_to_minutes(session.slot_start_time)
+        scheduled_dt = datetime(
+            session.queue_date.year,
+            session.queue_date.month,
+            session.queue_date.day,
+            slot_start_mins // 60,
+            slot_start_mins % 60,
+            tzinfo=IST,
+        )
+        late_start_minutes = max(0, int((started_ist - scheduled_dt).total_seconds() // 60))
+    except (ValueError, TypeError):
+        late_start_minutes = None
+    return _iso(session.started_at), started_at_display, late_start_minutes
+
+
 def serialize_queue_session(
     session: QueueSession | None,
     *,
     default_room: ClinicOpdRoom | None = None,
+    has_consultation_activity: bool = False,
 ) -> dict:
     if session is None:
         room = default_room
@@ -312,6 +341,10 @@ def serialize_queue_session(
             "room": _serialize_room_brief(room),
             "status": "active",
             "statusReason": None,
+            "startedAt": None,
+            "startedAtDisplay": None,
+            "isStarted": bool(has_consultation_activity),
+            "lateStartMinutes": None,
             "pausedAt": None,
             "resumedAt": None,
             "stoppedAt": None,
@@ -319,6 +352,7 @@ def serialize_queue_session(
             "updatedAt": None,
         }
     room = getattr(session, "room", None) if session.room_id else None
+    started_at_iso, started_at_display, late_start_minutes = _compute_session_start_meta(session)
     return {
         "id": str(session.id),
         "roomId": str(session.room_id) if session.room_id else None,
@@ -328,6 +362,10 @@ def serialize_queue_session(
         "room": _serialize_room_brief(room),
         "status": session.status,
         "statusReason": session.status_reason,
+        "startedAt": started_at_iso,
+        "startedAtDisplay": started_at_display,
+        "isStarted": bool(session.started_at is not None or has_consultation_activity),
+        "lateStartMinutes": late_start_minutes,
         "pausedAt": _iso(session.paused_at),
         "resumedAt": _iso(session.resumed_at),
         "stoppedAt": _iso(session.stopped_at),
@@ -878,6 +916,7 @@ def get_clinic_slot_queue(
         "session": serialize_queue_session(
             slot_session,
             default_room=selected_slot.room if slot_session is None else None,
+            has_consultation_activity=bool(in_consult or completed),
         ),
         "capacity": {
             "totalSpots": total_spots,
@@ -1265,6 +1304,33 @@ def update_queue_token_action(
         booking.called_at = now
         booking.consultation_started_at = now
         booking.updated_at = now
+        # Ensure the slot's queue session is marked as started when consultations begin
+        slot_session_for_start = _fetch_queue_session(
+            db,
+            doctor_id=booking.doctor_id,
+            branch_id=booking.branch_id,
+            queue_date=booking.booking_date,
+            slot_start_time=booking.slot_start_time,
+            slot_end_time=booking.slot_end_time,
+        )
+        if slot_session_for_start is None:
+            slot_session_for_start = QueueSession(
+                clinic_id=clinic.id,
+                branch_id=booking.branch_id,
+                doctor_id=booking.doctor_id,
+                slot_id=booking.slot_id,
+                room_id=booking.room_id,
+                queue_date=booking.booking_date,
+                slot_start_time=booking.slot_start_time,
+                slot_end_time=booking.slot_end_time,
+                slot_label=booking.slot_label,
+                status="active",
+                started_at=now,
+            )
+            db.add(slot_session_for_start)
+        elif slot_session_for_start.started_at is None:
+            slot_session_for_start.started_at = now
+            slot_session_for_start.updated_at = now
         ordered_waiting = sorted(
             [b for b in all_bookings if b.status in WAITING_STATUSES and b.id != booking.id],
             key=lambda b: (b.queue_position, b.token_number),
@@ -1945,9 +2011,9 @@ def update_queue_session_status(
     action: str,
     reason: str | None = None,
 ) -> dict:
-    if action not in ("pause", "resume", "stop", "end"):
+    if action not in ("start", "pause", "resume", "stop", "end"):
         raise ClinicQueueError(
-            "Action must be one of: pause, resume, stop, end.",
+            "Action must be one of: start, pause, resume, stop, end.",
             code="INVALID_SESSION_ACTION",
             status_code=400,
         )
@@ -1993,6 +2059,10 @@ def update_queue_session_status(
     )
     now = utcnow()
     slot_room_id = getattr(slot, "room_id", None)
+    was_existing = session is not None
+    was_started = bool(session is not None and session.started_at is not None)
+    previous_status = session.status if session is not None else "active"
+
     if session is None:
         session = QueueSession(
             clinic_id=clinic.id,
@@ -2016,8 +2086,22 @@ def update_queue_session_status(
             status_code=409,
         )
 
-    previous_status = session.status
-    if action == "pause":
+    if action == "start":
+        session.status = "active"
+        if session.started_at is None:
+            session.started_at = now
+        if clean_reason:
+            session.status_reason = clean_reason
+        elif previous_status != "active":
+            session.status_reason = None
+        _, _, late_start_minutes = _compute_session_start_meta(session)
+        if was_started and previous_status == "active":
+            message = "Queue is already started and live."
+        elif (late_start_minutes or 0) > 0:
+            message = f"Queue started ({late_start_minutes} min after scheduled start)."
+        else:
+            message = "Queue started and live."
+    elif action == "pause":
         session.status = "paused"
         session.status_reason = clean_reason
         session.paused_at = now
@@ -2026,6 +2110,8 @@ def update_queue_session_status(
         session.status = "active"
         session.status_reason = clean_reason
         session.resumed_at = now
+        if session.started_at is None:
+            session.started_at = now
         message = "Queue resumed and active."
     elif action == "stop":
         session.status = "stopped"
@@ -2053,17 +2139,30 @@ def update_queue_session_status(
     )
 
     # Repeated controls are idempotent: do not notify again for the same state.
-    if previous_status == session.status:
+    if action == "start":
+        if was_started and previous_status == "active":
+            return {"session": serialize_queue_session(session), "message": message}
+    elif previous_status == session.status:
         return {"session": serialize_queue_session(session), "message": message}
 
     # Notify active waiting patients about OPD session status change
-    status_label_map = {
-        "paused": "Paused",
-        "active": "Resumed",
-        "stopped": "Stopped",
-        "ended": "Ended",
-    }
-    session_status_label = status_label_map.get(session.status, session.status.title())
+    if action == "start":
+        session_status_label = "Started"
+        _, _, late_start_mins = _compute_session_start_meta(session)
+        default_status_reason = (
+            f"Queue started ({late_start_mins} min after scheduled start)"
+            if (late_start_mins or 0) > 0
+            else "Queue started by clinic"
+        )
+    else:
+        status_label_map = {
+            "paused": "Paused",
+            "active": "Resumed",
+            "stopped": "Stopped",
+            "ended": "Ended",
+        }
+        session_status_label = status_label_map.get(session.status, session.status.title())
+        default_status_reason = f"Queue {session_status_label.lower()} by clinic"
     slot_bookings = _fetch_slot_bookings(
         db,
         doctor_id=doctor.id,
@@ -2096,7 +2195,7 @@ def update_queue_session_status(
                 "booking_date": target_date.isoformat(),
                 "slot_time": slot_time_display,
                 "session_status": session_status_label,
-                "reason": clean_reason or f"Queue {session_status_label.lower()} by clinic",
+                "reason": clean_reason or default_status_reason,
                 "portal_url": portal_url,
             },
         ))

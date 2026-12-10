@@ -208,12 +208,18 @@ export interface QueueBookingItem {
   queueStatus?: 'active' | 'paused' | 'stopped' | 'ended';
   queueStatusReason?: string | null;
   queueSessionUpdatedAt?: string | null;
+  queueStarted?: boolean;
+  queueStartedAt?: string | null;
+  queueStartedAtDisplay?: string | null;
+  lateStartMinutes?: number | null;
   isToday: boolean;
   isUpcoming: boolean;
   patientsAhead: number | null;
   currentlyServingToken: string | null;
   liveEstimatedTime?: string | null;
   liveEstimatedTimeDisplay?: string | null;
+  liveRecommendedArrivalTime?: string | null;
+  liveRecommendedArrivalTimeDisplay?: string | null;
   estimatedWaitMinutes?: number | null;
   delayMinutes?: number | null;
   scheduleStatus?:
@@ -221,6 +227,8 @@ export interface QueueBookingItem {
     | 'delayed'
     | 'early'
     | 'paused'
+    | 'stopped'
+    | 'ended'
     | 'not_started'
     | 'in_consultation'
     | null;

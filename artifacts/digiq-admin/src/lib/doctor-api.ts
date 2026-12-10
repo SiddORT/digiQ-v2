@@ -650,7 +650,7 @@ export const doctorPortalApi = {
     branchId?: string | null;
     bookingDate: string;
     slotId: string;
-    action: 'pause' | 'resume' | 'stop' | 'end';
+    action: 'start' | 'pause' | 'resume' | 'stop' | 'end';
     reason?: string | null;
   }) =>
     doctorFetch<{ session: ClinicQueueSession; message: string }>('/queue/session/status', {

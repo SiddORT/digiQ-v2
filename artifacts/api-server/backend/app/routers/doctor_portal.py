@@ -87,7 +87,7 @@ class DoctorQueueSessionStatusInput(BaseModel):
     branchId: str | None = Field(default=None, max_length=64)
     bookingDate: str = Field(..., min_length=10, max_length=10)
     slotId: str = Field(..., min_length=1, max_length=64)
-    action: Literal["pause", "resume", "stop", "end"]
+    action: Literal["start", "pause", "resume", "stop", "end"]
     reason: str | None = Field(default=None, max_length=500)
 
 

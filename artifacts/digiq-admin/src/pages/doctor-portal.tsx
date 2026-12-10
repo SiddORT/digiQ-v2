@@ -449,7 +449,7 @@ export default function DoctorPortalPage() {
   }
 
   async function handleSessionStatusAction(
-    action: 'pause' | 'resume' | 'stop' | 'end',
+    action: 'start' | 'pause' | 'resume' | 'stop' | 'end',
     reason?: string,
   ) {
     if (!selectedClinic || !queueData?.selectedSlot) return;
@@ -1188,16 +1188,55 @@ export default function DoctorPortalPage() {
                     <div className="space-y-3 rounded-2xl border border-[#DCE6F7] bg-white p-4">
                       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                         <div className="flex min-w-0 flex-wrap items-center gap-2.5 sm:gap-3">
-                          <StatusPill
-                            tone={opdStatusTone(queueData.session.status)}
-                            testId="pill-doctor-opd-status"
-                          >
-                            OPD {queueData.session.status}
-                          </StatusPill>
-                          <span className="text-xs font-semibold text-[#172B4D]">
-                            {queueData.selectedSlot.startTime} – {queueData.selectedSlot.endTime}
-                            {queueData.selectedSlot.label ? ` (${queueData.selectedSlot.label})` : ''}
-                          </span>
+                          {(() => {
+                            const isStarted = Boolean(
+                              queueData.session.isStarted ||
+                                queueData.session.startedAt ||
+                                (queueData.capacity.inConsultationCount ?? 0) > 0 ||
+                                (queueData.capacity.completedCount ?? 0) > 0,
+                            );
+                            const isNotStarted =
+                              queueData.session.status === 'active' && !isStarted;
+                            const lateMins = queueData.session.lateStartMinutes ?? 0;
+                            return (
+                              <>
+                                <StatusPill
+                                  tone={
+                                    isNotStarted
+                                      ? 'info'
+                                      : opdStatusTone(queueData.session.status)
+                                  }
+                                  testId="pill-doctor-opd-status"
+                                >
+                                  {isNotStarted
+                                    ? 'OPD Not Started'
+                                    : queueData.session.status === 'active'
+                                      ? 'OPD Live'
+                                      : `OPD ${queueData.session.status}`}
+                                </StatusPill>
+                                <span className="text-xs font-semibold text-[#172B4D]">
+                                  {queueData.selectedSlot.startTime} – {queueData.selectedSlot.endTime}
+                                  {queueData.selectedSlot.label ? ` (${queueData.selectedSlot.label})` : ''}
+                                </span>
+                                {isStarted && queueData.session.startedAtDisplay && (
+                                  <span
+                                    className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-200"
+                                    data-testid="badge-doctor-opd-started-at"
+                                  >
+                                    Started at {queueData.session.startedAtDisplay}
+                                  </span>
+                                )}
+                                {isStarted && lateMins > 0 && (
+                                  <span
+                                    className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 border border-amber-200"
+                                    data-testid="badge-doctor-opd-late-start"
+                                  >
+                                    Started {lateMins} min late
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                           {queueData.session.statusReason && (
                             <span className="min-w-0 break-words text-xs text-[#718096]">
                               Reason: {queueData.session.statusReason}
@@ -1284,6 +1323,25 @@ export default function DoctorPortalPage() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2">
+                            {queueData.session.status === 'active' &&
+                              !(
+                                queueData.session.isStarted ||
+                                queueData.session.startedAt ||
+                                (queueData.capacity.inConsultationCount ?? 0) > 0 ||
+                                (queueData.capacity.completedCount ?? 0) > 0
+                              ) && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={updatingSession}
+                                  onClick={() => handleSessionStatusAction('start')}
+                                  className="h-9 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700 sm:h-8"
+                                  data-testid="button-opd-start"
+                                >
+                                  <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
+                                  Start Queue
+                                </Button>
+                              )}
                             {queueData.session.status === 'active' && (
                               <Button
                                 type="button"

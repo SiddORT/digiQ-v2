@@ -1209,9 +1209,30 @@ def compute_live_queue_metrics(
     queue_session: QueueSession | None = None,
     now_dt: datetime | None = None,
 ) -> dict:
-    """Compute consistent waiting-ahead count, live ETA, and schedule delay/early status."""
+    """Compute consistent waiting-ahead count, live ETA, updated arrival time, and schedule delay/early status."""
     now_ist = (now_dt.astimezone(IST) if now_dt is not None else datetime.now(IST))
     today = now_ist.date()
+
+    session_started_at = _ensure_tz(getattr(queue_session, "started_at", None)) if queue_session else None
+    queue_started_at_iso = _iso(session_started_at) if session_started_at is not None else None
+    queue_started_at_display: str | None = None
+    late_start_minutes: int | None = None
+    if session_started_at is not None:
+        started_ist = session_started_at.astimezone(IST)
+        queue_started_at_display = format_hhmm_12h(f"{started_ist.hour:02d}:{started_ist.minute:02d}")
+        try:
+            s_mins = parse_hhmm_to_minutes(booking.slot_start_time)
+            scheduled_dt = datetime(
+                booking.booking_date.year,
+                booking.booking_date.month,
+                booking.booking_date.day,
+                s_mins // 60,
+                s_mins % 60,
+                tzinfo=IST,
+            )
+            late_start_minutes = max(0, int((started_ist - scheduled_dt).total_seconds() // 60))
+        except (ValueError, TypeError):
+            late_start_minutes = None
 
     if booking.status not in ACTIVE_QUEUE_AHEAD_STATUSES or booking.booking_date < today:
         return {
@@ -1219,10 +1240,16 @@ def compute_live_queue_metrics(
             "currentlyServingToken": None,
             "liveEstimatedTime": None,
             "liveEstimatedTimeDisplay": None,
+            "liveRecommendedArrivalTime": None,
+            "liveRecommendedArrivalTimeDisplay": None,
             "estimatedWaitMinutes": None,
             "delayMinutes": None,
             "scheduleStatus": None,
             "scheduleStatusLabel": None,
+            "queueStarted": bool(session_started_at is not None),
+            "queueStartedAt": queue_started_at_iso,
+            "queueStartedAtDisplay": queue_started_at_display,
+            "lateStartMinutes": late_start_minutes,
         }
 
     waiting_peers = sorted(
@@ -1247,6 +1274,11 @@ def compute_live_queue_metrics(
         else 15
     )
 
+    tentative_mins = parse_hhmm_to_minutes(booking.tentative_time)
+    default_arrival_hhmm = getattr(booking, "recommended_arrival_time", None) or format_minutes_to_hhmm(
+        max(0, tentative_mins - EARLY_ARRIVAL_MINUTES)
+    )
+
     # Future date (not today): scheduled, not yet live
     if booking.booking_date > today:
         return {
@@ -1254,17 +1286,25 @@ def compute_live_queue_metrics(
             "currentlyServingToken": currently_serving_token,
             "liveEstimatedTime": booking.tentative_time,
             "liveEstimatedTimeDisplay": format_hhmm_12h(booking.tentative_time),
+            "liveRecommendedArrivalTime": default_arrival_hhmm,
+            "liveRecommendedArrivalTimeDisplay": format_hhmm_12h(default_arrival_hhmm),
             "estimatedWaitMinutes": None,
             "delayMinutes": 0,
             "scheduleStatus": "not_started",
             "scheduleStatusLabel": "Scheduled",
+            "queueStarted": False,
+            "queueStartedAt": None,
+            "queueStartedAtDisplay": None,
+            "lateStartMinutes": None,
         }
 
     # Today's active appointment
     now_mins = now_ist.hour * 60 + now_ist.minute
     slot_start_mins = parse_hhmm_to_minutes(booking.slot_start_time)
-    tentative_mins = parse_hhmm_to_minutes(booking.tentative_time)
-    session_status = queue_session.status if queue_session else "active"
+    session_status = getattr(queue_session, "status", None) or "active"
+
+    has_completed = any(p.status == "completed" for p in slot_peers)
+    opd_started = (session_started_at is not None) or (serving is not None) or has_completed
 
     if booking.status == "in_consultation":
         started_at = _ensure_tz(booking.consultation_started_at or booking.called_at)
@@ -1275,19 +1315,59 @@ def compute_live_queue_metrics(
             live_est_mins = now_mins
         delta = live_est_mins - tentative_mins
         live_hhmm = format_minutes_to_hhmm(live_est_mins)
+        live_arrival_hhmm = format_minutes_to_hhmm(max(0, live_est_mins - EARLY_ARRIVAL_MINUTES))
         return {
             "patientsAhead": 0,
             "currentlyServingToken": booking.token_code,
             "liveEstimatedTime": live_hhmm,
             "liveEstimatedTimeDisplay": format_hhmm_12h(live_hhmm),
+            "liveRecommendedArrivalTime": live_arrival_hhmm,
+            "liveRecommendedArrivalTimeDisplay": format_hhmm_12h(live_arrival_hhmm),
             "estimatedWaitMinutes": 0,
             "delayMinutes": delta,
             "scheduleStatus": "in_consultation",
             "scheduleStatusLabel": "In Consultation",
+            "queueStarted": True,
+            "queueStartedAt": queue_started_at_iso,
+            "queueStartedAtDisplay": queue_started_at_display,
+            "lateStartMinutes": late_start_minutes,
         }
 
-    has_completed = any(p.status == "completed" for p in slot_peers)
-    opd_started = (serving is not None) or has_completed
+    if session_status == "ended":
+        return {
+            "patientsAhead": patients_ahead,
+            "currentlyServingToken": currently_serving_token,
+            "liveEstimatedTime": None,
+            "liveEstimatedTimeDisplay": None,
+            "liveRecommendedArrivalTime": None,
+            "liveRecommendedArrivalTimeDisplay": None,
+            "estimatedWaitMinutes": None,
+            "delayMinutes": None,
+            "scheduleStatus": "ended",
+            "scheduleStatusLabel": "Queue Ended",
+            "queueStarted": opd_started,
+            "queueStartedAt": queue_started_at_iso,
+            "queueStartedAtDisplay": queue_started_at_display,
+            "lateStartMinutes": late_start_minutes,
+        }
+
+    if session_status == "stopped":
+        return {
+            "patientsAhead": patients_ahead,
+            "currentlyServingToken": currently_serving_token,
+            "liveEstimatedTime": None,
+            "liveEstimatedTimeDisplay": None,
+            "liveRecommendedArrivalTime": None,
+            "liveRecommendedArrivalTimeDisplay": None,
+            "estimatedWaitMinutes": None,
+            "delayMinutes": None,
+            "scheduleStatus": "stopped",
+            "scheduleStatusLabel": "Queue Stopped",
+            "queueStarted": opd_started,
+            "queueStartedAt": queue_started_at_iso,
+            "queueStartedAtDisplay": queue_started_at_display,
+            "lateStartMinutes": late_start_minutes,
+        }
 
     if session_status == "paused":
         remaining_current = 0
@@ -1302,31 +1382,73 @@ def compute_live_queue_metrics(
         live_est_mins = max(now_mins, slot_start_mins) + wait_mins
         delta = live_est_mins - tentative_mins
         live_hhmm = format_minutes_to_hhmm(live_est_mins)
+        live_arrival_hhmm = format_minutes_to_hhmm(max(0, live_est_mins - EARLY_ARRIVAL_MINUTES))
         return {
             "patientsAhead": patients_ahead,
             "currentlyServingToken": currently_serving_token,
             "liveEstimatedTime": live_hhmm,
             "liveEstimatedTimeDisplay": format_hhmm_12h(live_hhmm),
+            "liveRecommendedArrivalTime": live_arrival_hhmm,
+            "liveRecommendedArrivalTimeDisplay": format_hhmm_12h(live_arrival_hhmm),
             "estimatedWaitMinutes": wait_mins,
             "delayMinutes": delta,
             "scheduleStatus": "paused",
             "scheduleStatusLabel": "Queue Paused",
+            "queueStarted": opd_started,
+            "queueStartedAt": queue_started_at_iso,
+            "queueStartedAtDisplay": queue_started_at_display,
+            "lateStartMinutes": late_start_minutes,
         }
 
-    if now_mins < slot_start_mins and not opd_started:
-        live_hhmm = booking.tentative_time
+    if not opd_started:
+        if now_mins < slot_start_mins:
+            live_hhmm = booking.tentative_time
+            live_arrival_hhmm = format_minutes_to_hhmm(max(0, tentative_mins - EARLY_ARRIVAL_MINUTES))
+            return {
+                "patientsAhead": patients_ahead,
+                "currentlyServingToken": currently_serving_token,
+                "liveEstimatedTime": live_hhmm,
+                "liveEstimatedTimeDisplay": format_hhmm_12h(live_hhmm),
+                "liveRecommendedArrivalTime": live_arrival_hhmm,
+                "liveRecommendedArrivalTimeDisplay": format_hhmm_12h(live_arrival_hhmm),
+                "estimatedWaitMinutes": max(0, tentative_mins - now_mins),
+                "delayMinutes": 0,
+                "scheduleStatus": "not_started",
+                "scheduleStatusLabel": "Not Started",
+                "queueStarted": False,
+                "queueStartedAt": None,
+                "queueStartedAtDisplay": None,
+                "lateStartMinutes": None,
+            }
+        # Scheduled slot start time has passed, but clinic has not started the queue yet
+        wait_mins = patients_ahead * avg_mins
+        live_est_mins = max(now_mins + wait_mins, tentative_mins)
+        delta = live_est_mins - tentative_mins
+        live_hhmm = format_minutes_to_hhmm(live_est_mins)
+        live_arrival_hhmm = format_minutes_to_hhmm(max(0, live_est_mins - EARLY_ARRIVAL_MINUTES))
+        label = (
+            f"Not Started · Delayed ~{delta} min"
+            if delta > SCHEDULE_TOLERANCE_MINUTES
+            else "Not Started"
+        )
         return {
             "patientsAhead": patients_ahead,
             "currentlyServingToken": currently_serving_token,
             "liveEstimatedTime": live_hhmm,
             "liveEstimatedTimeDisplay": format_hhmm_12h(live_hhmm),
-            "estimatedWaitMinutes": max(0, tentative_mins - now_mins),
-            "delayMinutes": 0,
+            "liveRecommendedArrivalTime": live_arrival_hhmm,
+            "liveRecommendedArrivalTimeDisplay": format_hhmm_12h(live_arrival_hhmm),
+            "estimatedWaitMinutes": max(0, live_est_mins - now_mins),
+            "delayMinutes": delta,
             "scheduleStatus": "not_started",
-            "scheduleStatusLabel": "Not Started",
+            "scheduleStatusLabel": label,
+            "queueStarted": False,
+            "queueStartedAt": None,
+            "queueStartedAtDisplay": None,
+            "lateStartMinutes": None,
         }
 
-    # Live running slot (either past slot start time or doctor already started seeing patients)
+    # Live running slot (queue explicitly started or doctor already seeing patients)
     if serving is not None:
         started_at = _ensure_tz(serving.consultation_started_at or serving.called_at)
         if started_at is not None:
@@ -1341,6 +1463,7 @@ def compute_live_queue_metrics(
     live_est_mins = now_mins + wait_mins
     delta = live_est_mins - tentative_mins
     live_hhmm = format_minutes_to_hhmm(live_est_mins)
+    live_arrival_hhmm = format_minutes_to_hhmm(max(0, live_est_mins - EARLY_ARRIVAL_MINUTES))
 
     if delta > SCHEDULE_TOLERANCE_MINUTES:
         schedule_status = "delayed"
@@ -1357,10 +1480,16 @@ def compute_live_queue_metrics(
         "currentlyServingToken": currently_serving_token,
         "liveEstimatedTime": live_hhmm,
         "liveEstimatedTimeDisplay": format_hhmm_12h(live_hhmm),
+        "liveRecommendedArrivalTime": live_arrival_hhmm,
+        "liveRecommendedArrivalTimeDisplay": format_hhmm_12h(live_arrival_hhmm),
         "estimatedWaitMinutes": wait_mins,
         "delayMinutes": delta,
         "scheduleStatus": schedule_status,
         "scheduleStatusLabel": schedule_status_label,
+        "queueStarted": True,
+        "queueStartedAt": queue_started_at_iso,
+        "queueStartedAtDisplay": queue_started_at_display,
+        "lateStartMinutes": late_start_minutes,
     }
 
 
@@ -1438,6 +1567,26 @@ def serialize_booking(
         "queueStatus": queue_session.status if queue_session else "active",
         "queueStatusReason": queue_session.status_reason if queue_session else None,
         "queueSessionUpdatedAt": _iso(queue_session.updated_at) if queue_session else None,
+        "queueStarted": (
+            bool(live_metrics["queueStarted"])
+            if live_metrics is not None
+            else bool(queue_session and getattr(queue_session, "started_at", None) is not None)
+        ),
+        "queueStartedAt": (
+            live_metrics["queueStartedAt"]
+            if live_metrics is not None
+            else (_iso(queue_session.started_at) if queue_session and getattr(queue_session, "started_at", None) else None)
+        ),
+        "queueStartedAtDisplay": (
+            live_metrics["queueStartedAtDisplay"]
+            if live_metrics is not None
+            else (
+                format_hhmm_12h(_ensure_tz(queue_session.started_at).astimezone(IST).strftime("%H:%M"))
+                if queue_session and getattr(queue_session, "started_at", None)
+                else None
+            )
+        ),
+        "lateStartMinutes": live_metrics["lateStartMinutes"] if live_metrics is not None else None,
         "isToday": booking.booking_date == today,
         "isUpcoming": booking.booking_date >= today and booking.status in BOOKED_ACTIVE_STATUSES,
         "patientsAhead": live_metrics["patientsAhead"] if live_metrics is not None else patients_ahead,
@@ -1449,6 +1598,12 @@ def serialize_booking(
         "liveEstimatedTime": live_metrics["liveEstimatedTime"] if live_metrics is not None else None,
         "liveEstimatedTimeDisplay": (
             live_metrics["liveEstimatedTimeDisplay"] if live_metrics is not None else None
+        ),
+        "liveRecommendedArrivalTime": (
+            live_metrics["liveRecommendedArrivalTime"] if live_metrics is not None else None
+        ),
+        "liveRecommendedArrivalTimeDisplay": (
+            live_metrics["liveRecommendedArrivalTimeDisplay"] if live_metrics is not None else None
         ),
         "estimatedWaitMinutes": (
             live_metrics["estimatedWaitMinutes"] if live_metrics is not None else None

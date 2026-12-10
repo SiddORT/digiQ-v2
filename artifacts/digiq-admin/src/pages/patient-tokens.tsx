@@ -96,15 +96,121 @@ function getScheduleStatusBadge(b: QueueBookingItem): {
         className: 'bg-amber-50 text-amber-800 border-amber-200',
         dotClass: 'bg-amber-500',
       };
+    case 'stopped':
+      return {
+        label: label || 'Queue Stopped',
+        className: 'bg-rose-50 text-rose-800 border-rose-200',
+        dotClass: 'bg-rose-500',
+      };
+    case 'ended':
+      return {
+        label: label || 'Queue Ended',
+        className: 'bg-slate-100 text-slate-700 border-slate-300',
+        dotClass: 'bg-slate-500',
+      };
     case 'not_started':
       return {
         label: label || 'Not Started',
-        className: 'bg-slate-50 text-slate-700 border-slate-200',
-        dotClass: 'bg-slate-400',
+        className:
+          (b.delayMinutes ?? 0) > 5
+            ? 'bg-amber-50 text-amber-900 border-amber-200'
+            : 'bg-slate-50 text-slate-700 border-slate-200',
+        dotClass: (b.delayMinutes ?? 0) > 5 ? 'bg-amber-500' : 'bg-slate-400',
       };
     default:
       return null;
   }
+}
+
+interface QueueStatusBannerMeta {
+  title: string;
+  subtitle: string | null;
+  className: string;
+  dotClass: string;
+}
+
+function getQueueStatusBannerMeta(b: QueueBookingItem): QueueStatusBannerMeta | null {
+  const isActive = ACTIVE_STATUSES.includes(b.status);
+  const qStatus = b.queueStatus || 'active';
+
+  if (qStatus === 'ended') {
+    return {
+      title: 'Queue Ended',
+      subtitle: b.queueStatusReason || 'This OPD slot queue has concluded.',
+      className: 'border-slate-300 bg-slate-100/90 text-slate-800',
+      dotClass: 'bg-slate-500',
+    };
+  }
+  if (qStatus === 'stopped') {
+    return {
+      title: 'Queue Stopped',
+      subtitle: b.queueStatusReason || 'Queue stopped by clinic.',
+      className: 'border-rose-200 bg-rose-50 text-rose-900',
+      dotClass: 'bg-rose-500',
+    };
+  }
+  if (qStatus === 'paused') {
+    return {
+      title: 'Queue Paused',
+      subtitle: b.queueStatusReason || 'Queue temporarily paused by clinic.',
+      className: 'border-amber-200 bg-amber-50 text-amber-900',
+      dotClass: 'bg-amber-500',
+    };
+  }
+  if (!isActive) return null;
+
+  if (b.isToday) {
+    const isStarted = Boolean(
+      b.queueStarted || b.status === 'in_consultation' || b.currentlyServingToken,
+    );
+    if (isStarted) {
+      const parts: string[] = [];
+      if (b.queueStartedAtDisplay) {
+        parts.push(`Started at ${b.queueStartedAtDisplay}`);
+      }
+      if ((b.lateStartMinutes ?? 0) > 0) {
+        parts.push(`Started ${b.lateStartMinutes} min late`);
+      }
+      if (b.queueStatusReason) {
+        parts.push(b.queueStatusReason);
+      }
+      return {
+        title: 'Queue Started · Live',
+        subtitle: parts.length > 0 ? parts.join(' · ') : 'Consultations are underway.',
+        className: 'border-emerald-200 bg-emerald-50/85 text-emerald-900',
+        dotClass: 'bg-emerald-500',
+      };
+    }
+    const delayMins = b.delayMinutes ?? 0;
+    return {
+      title: 'Queue Not Started',
+      subtitle:
+        delayMins > 5
+          ? `Waiting for clinic to start · Running ~${delayMins} min behind schedule`
+          : 'Waiting for clinic to start this OPD slot.',
+      className:
+        delayMins > 5
+          ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+          : 'border-sky-200 bg-sky-50/80 text-sky-950',
+      dotClass: delayMins > 5 ? 'bg-amber-500' : 'bg-sky-500',
+    };
+  }
+
+  return {
+    title: 'Queue Not Started',
+    subtitle: 'Scheduled for an upcoming date.',
+    className: 'border-slate-200 bg-slate-50/85 text-slate-700',
+    dotClass: 'bg-slate-400',
+  };
+}
+
+function formatCurrentTokenLabel(b: QueueBookingItem): string {
+  if (b.currentlyServingToken) return b.currentlyServingToken;
+  if (b.queueStatus === 'ended') return 'Ended';
+  if (b.queueStatus === 'stopped') return 'Stopped';
+  if (b.queueStatus === 'paused') return 'Paused';
+  if (b.isToday && b.queueStarted) return 'Queue live';
+  return 'Not started';
 }
 
 function formatPatientsAheadLabel(b: QueueBookingItem): string {
@@ -971,6 +1077,36 @@ export default function PatientTokensPage() {
                     )}
                   </div>
 
+                  {/* Queue session status banner in Live Spotlight */}
+                  {(() => {
+                    const qBanner = getQueueStatusBannerMeta(spotlightBooking);
+                    if (!qBanner) return null;
+                    return (
+                      <div
+                        className={cn(
+                          'mt-3.5 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs',
+                          qBanner.className,
+                        )}
+                        data-testid="spotlight-queue-status-banner"
+                      >
+                        <span
+                          className={cn(
+                            'mt-1 h-2 w-2 shrink-0 rounded-full',
+                            qBanner.dotClass,
+                          )}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold">{qBanner.title}</div>
+                          {qBanner.subtitle && (
+                            <div className="mt-0.5 text-[11.5px] opacity-90">
+                              {qBanner.subtitle}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* Live Queue Tracker Strip: Your Token, Current Token, Patients Ahead, Cabin/Room */}
                   <div
                     className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4"
@@ -990,7 +1126,7 @@ export default function PatientTokensPage() {
                         Current Token
                       </div>
                       <div className="mt-0.5 break-all font-mono text-sm font-black text-[#103948] sm:text-base">
-                        {spotlightBooking.currentlyServingToken || 'Not started'}
+                        {formatCurrentTokenLabel(spotlightBooking)}
                       </div>
                     </div>
 
@@ -1084,18 +1220,63 @@ export default function PatientTokensPage() {
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-3">
-                      <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-amber-800">
-                        <AlertCircle className="h-3 w-3 text-amber-600" />
-                        Arrive 10 Mins Early
-                      </div>
-                      <div className="mt-0.5 text-base font-black text-amber-950">
-                        {spotlightBooking.recommendedArrivalTimeDisplay}
-                      </div>
-                      <div className="text-[11px] text-amber-900/85">
-                        Recommended clinic arrival time
-                      </div>
-                    </div>
+                    {(() => {
+                      const hasUpdatedArrival =
+                        spotlightBooking.isToday &&
+                        Boolean(spotlightBooking.liveRecommendedArrivalTimeDisplay) &&
+                        spotlightBooking.liveRecommendedArrivalTimeDisplay !==
+                          spotlightBooking.recommendedArrivalTimeDisplay;
+                      const delayMins = spotlightBooking.delayMinutes ?? 0;
+                      return (
+                        <div
+                          className="rounded-xl border border-amber-200 bg-amber-50/90 p-3"
+                          data-testid="spotlight-reaching-tile"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-amber-800">
+                              <AlertCircle className="h-3 w-3 text-amber-600" />
+                              {hasUpdatedArrival ? 'Updated Reaching Time' : 'Arrive 10 Mins Early'}
+                            </div>
+                            {hasUpdatedArrival && delayMins !== 0 && (
+                              <span
+                                className={cn(
+                                  'rounded-full px-1.5 py-0.5 text-[10px] font-bold',
+                                  delayMins > 0
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : 'bg-sky-100 text-sky-800',
+                                )}
+                                data-testid="spotlight-reaching-delay-badge"
+                              >
+                                {delayMins > 0 ? `+${delayMins} min` : `${Math.abs(delayMins)} min early`}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex items-baseline gap-2">
+                            <span
+                              className="text-base font-black text-amber-950"
+                              data-testid="spotlight-reaching-time"
+                            >
+                              {hasUpdatedArrival
+                                ? spotlightBooking.liveRecommendedArrivalTimeDisplay
+                                : spotlightBooking.recommendedArrivalTimeDisplay}
+                            </span>
+                            {hasUpdatedArrival && (
+                              <span
+                                className="text-[11px] font-semibold text-amber-800/75 line-through"
+                                data-testid="spotlight-original-reaching-time"
+                              >
+                                {spotlightBooking.recommendedArrivalTimeDisplay}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-amber-900/85">
+                            {hasUpdatedArrival
+                              ? `Originally ${spotlightBooking.recommendedArrivalTimeDisplay} · Arrive 10 mins early`
+                              : 'Recommended clinic arrival time'}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </section>
@@ -1402,7 +1583,7 @@ export default function PatientTokensPage() {
                               Current Token
                             </div>
                             <div className="font-mono text-xs font-black text-[#103948]">
-                              {b.currentlyServingToken || 'Not started'}
+                              {formatCurrentTokenLabel(b)}
                             </div>
                           </div>
                           <div className="rounded-lg border border-[#CDE7EE] bg-[#F2FBFC] px-2.5 py-1.5">
@@ -1424,35 +1605,35 @@ export default function PatientTokensPage() {
                         </div>
                       )}
 
-                      {/* Queue session status notice when paused, stopped, or ended */}
-                      {b.queueStatus && b.queueStatus !== 'active' && (
-                        <div
-                          className={cn(
-                            'mt-3.5 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs',
-                            b.queueStatus === 'paused'
-                              ? 'border-amber-200 bg-amber-50 text-amber-900'
-                              : 'border-rose-200 bg-rose-50 text-rose-900',
-                          )}
-                          data-testid={`patient-token-queue-status-${b.id}`}
-                        >
-                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                          <div>
-                            <div className="font-bold">
-                              Queue{' '}
-                              {b.queueStatus === 'paused'
-                                ? 'Temporarily Paused'
-                                : b.queueStatus === 'stopped'
-                                  ? 'Stopped by Clinic'
-                                  : 'Ended for this Slot'}
-                            </div>
-                            {b.queueStatusReason && (
-                              <div className="mt-0.5 text-[11.5px] opacity-90">
-                                {b.queueStatusReason}
-                              </div>
+                      {/* Queue session status notice for Not Started, Live, Paused, Stopped, or Ended */}
+                      {(() => {
+                        const qBanner = getQueueStatusBannerMeta(b);
+                        if (!qBanner) return null;
+                        return (
+                          <div
+                            className={cn(
+                              'mt-3.5 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs',
+                              qBanner.className,
                             )}
+                            data-testid={`patient-token-queue-status-${b.id}`}
+                          >
+                            <span
+                              className={cn(
+                                'mt-1 h-2 w-2 shrink-0 rounded-full',
+                                qBanner.dotClass,
+                              )}
+                            />
+                            <div className="min-w-0">
+                              <div className="font-bold">{qBanner.title}</div>
+                              {qBanner.subtitle && (
+                                <div className="mt-0.5 text-[11.5px] opacity-90">
+                                  {qBanner.subtitle}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        );
+                      })()}
 
                       {b.cancelReason && b.status === 'cancelled' && (
                         <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-2 text-xs text-rose-800">
@@ -1520,16 +1701,59 @@ export default function PatientTokensPage() {
                           </div>
                         </div>
 
-                        <div>
-                          <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-amber-800">
-                            <AlertCircle className="h-3 w-3 text-amber-600" />
-                            Recommended Arrival
-                          </div>
-                          <div className="mt-0.5 text-sm font-extrabold text-amber-900">
-                            {b.recommendedArrivalTimeDisplay}
-                          </div>
-                          <div className="text-[11px] text-amber-800/80">Arrive 10 mins early</div>
-                        </div>
+                        {(() => {
+                          const hasUpdatedArrival =
+                            b.isToday &&
+                            isActive &&
+                            Boolean(b.liveRecommendedArrivalTimeDisplay) &&
+                            b.liveRecommendedArrivalTimeDisplay !== b.recommendedArrivalTimeDisplay;
+                          const delayMins = b.delayMinutes ?? 0;
+                          return (
+                            <div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider text-amber-800">
+                                  <AlertCircle className="h-3 w-3 text-amber-600" />
+                                  {hasUpdatedArrival ? 'Updated Reaching Time' : 'Recommended Arrival'}
+                                </div>
+                                {hasUpdatedArrival && delayMins !== 0 && (
+                                  <span
+                                    className={cn(
+                                      'rounded-full px-1.5 py-0.5 text-[9.5px] font-bold',
+                                      delayMins > 0
+                                        ? 'bg-rose-100 text-rose-800'
+                                        : 'bg-sky-100 text-sky-800',
+                                    )}
+                                  >
+                                    {delayMins > 0 ? `+${delayMins}m` : `-${Math.abs(delayMins)}m`}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-0.5 flex items-baseline gap-1.5">
+                                <span
+                                  className="text-sm font-extrabold text-amber-900"
+                                  data-testid={`token-reaching-time-${b.id}`}
+                                >
+                                  {hasUpdatedArrival
+                                    ? b.liveRecommendedArrivalTimeDisplay
+                                    : b.recommendedArrivalTimeDisplay}
+                                </span>
+                                {hasUpdatedArrival && (
+                                  <span
+                                    className="text-[11px] font-semibold text-amber-800/75 line-through"
+                                    data-testid={`token-original-reaching-time-${b.id}`}
+                                  >
+                                    {b.recommendedArrivalTimeDisplay}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-amber-800/80">
+                                {hasUpdatedArrival
+                                  ? `Originally ${b.recommendedArrivalTimeDisplay} · Arrive 10 mins early`
+                                  : 'Arrive 10 mins early'}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Footer Actions */}

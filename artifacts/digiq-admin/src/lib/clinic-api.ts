@@ -553,6 +553,10 @@ export interface ClinicQueueSession {
   room?: ClinicOpdRoomBrief | null;
   status: QueueSessionStatus;
   statusReason: string | null;
+  startedAt?: string | null;
+  startedAtDisplay?: string | null;
+  isStarted?: boolean;
+  lateStartMinutes?: number | null;
   pausedAt: string | null;
   resumedAt: string | null;
   stoppedAt: string | null;
@@ -768,7 +772,7 @@ export interface QueueSessionActionPayload {
   branchId?: string | null;
   bookingDate: string;
   slotId: string;
-  action: 'pause' | 'resume' | 'stop' | 'end';
+  action: 'start' | 'pause' | 'resume' | 'stop' | 'end';
   reason?: string | null;
 }
 
