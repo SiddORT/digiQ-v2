@@ -215,7 +215,7 @@ export async function logoutClinic(csrfToken?: string): Promise<ClinicLogoutResp
   return (await res.json()) as ClinicLogoutResponse;
 }
 
-export async function sendClinicLoginOtp(phone: string): Promise<ClinicOtpSendResponse> {
+export async function sendClinicLoginOtp(identifier: string): Promise<ClinicOtpSendResponse> {
   const res = await fetch(`${API_BASE}/otp/send`, {
     method: 'POST',
     credentials: 'include',
@@ -223,7 +223,7 @@ export async function sendClinicLoginOtp(phone: string): Promise<ClinicOtpSendRe
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
-    body: JSON.stringify({ phone }),
+    body: JSON.stringify({ identifier }),
   });
 
   if (!res.ok) {

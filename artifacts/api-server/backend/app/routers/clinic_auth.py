@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -45,6 +45,22 @@ class ClinicLoginInput(BaseModel):
 
 class ClinicOtpSendInput(BaseModel):
     phone: str = Field(..., min_length=10, max_length=24)
+
+
+class ClinicLoginOtpSendInput(BaseModel):
+    identifier: str | None = Field(default=None, min_length=3, max_length=255)
+    phone: str | None = Field(default=None, min_length=3, max_length=255)
+
+    @model_validator(mode="after")
+    def require_identifier_or_phone(self) -> "ClinicLoginOtpSendInput":
+        value = (self.identifier or self.phone or "").strip()
+        if not value:
+            raise ValueError("Mobile number or registered email is required.")
+        return self
+
+    @property
+    def resolved_identifier(self) -> str:
+        return (self.identifier or self.phone or "").strip()
 
 
 class ClinicOtpVerifyInput(BaseModel):
@@ -262,13 +278,17 @@ def login_clinic(
 
 @router.post("/otp/send")
 def clinic_login_otp_send(
-    payload: ClinicOtpSendInput,
+    payload: ClinicLoginOtpSendInput,
     request: Request,
     db: Session = Depends(get_db),
 ):
     metadata = extract_client_metadata(request)
     try:
-        return send_clinic_login_otp(db, phone=payload.phone, metadata=metadata)
+        return send_clinic_login_otp(
+            db,
+            identifier=payload.resolved_identifier,
+            metadata=metadata,
+        )
     except ClinicAuthError as exc:
         return _auth_error_response(exc)
 

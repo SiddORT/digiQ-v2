@@ -478,3 +478,99 @@ def test_clinic_login_otp_email_template_in_catalog():
     assert "{{otp}}" in target["body"]
     assert "{{clinic_name}}" in target["body"]
     assert "{{expiry_minutes}}" in target["body"]
+
+
+def test_clinic_login_otp_requested_by_case_insensitive_email(monkeypatch):
+    _seed_clinic(
+        phone="+919999700014",
+        email="frontdesk.otp@test-clinic-auth.digiq.in",
+        clinic_name="Sunrise Care Clinic",
+        slug="sunrise-email-otp-test",
+    )
+
+    captured_sms: list[dict] = []
+    captured_email: list[dict] = []
+
+    def fake_sms(db, *, template_key: str, to_phone: str, variables: dict):
+        captured_sms.append({"template_key": template_key, "to_phone": to_phone, "variables": dict(variables)})
+        return DeliveryResult(attempted=True, sent=True)
+
+    def fake_email(db, *, template_key: str, to_email: str, variables: dict):
+        captured_email.append({"template_key": template_key, "to_email": to_email, "variables": dict(variables)})
+        return DeliveryResult(attempted=True, sent=True)
+
+    monkeypatch.setattr(clinic_auth_service, "send_template_sms", fake_sms)
+    monkeypatch.setattr(clinic_auth_service, "send_template_email", fake_email)
+
+    client = TestClient(app)
+    res = client.post(
+        "/api/clinic-auth/otp/send",
+        json={"identifier": "  FrontDesk.OTP@Test-Clinic-Auth.digiq.in  "},
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+
+    assert len(captured_sms) == 1
+    assert len(captured_email) == 1
+    assert captured_sms[0]["to_phone"] == "+919999700014"
+    assert captured_email[0]["to_email"] == "frontdesk.otp@test-clinic-auth.digiq.in"
+    assert captured_sms[0]["variables"]["otp"] == captured_email[0]["variables"]["otp"]
+    assert body["phone"] == "+919999700014"
+    assert body["maskedEmail"] == "fr•••p@test-clinic-auth.digiq.in"
+    assert body["channels"]["sms"]["sent"] is True
+    assert body["channels"]["email"]["sent"] is True
+
+    verify_res = client.post(
+        "/api/clinic-auth/otp/verify",
+        json={"challengeId": body["challengeId"], "otp": captured_email[0]["variables"]["otp"]},
+    )
+    assert verify_res.status_code == 200, verify_res.text
+    assert verify_res.json()["clinic"]["slug"] == "sunrise-email-otp-test"
+
+
+def test_clinic_login_otp_requested_by_phone_identifier_and_validation(monkeypatch):
+    _seed_clinic(
+        phone="+919999700015",
+        email="phoneid.otp@test-clinic-auth.digiq.in",
+        slug="phone-id-otp-test",
+    )
+
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "send_template_sms",
+        lambda db, **kwargs: DeliveryResult(attempted=True, sent=True),
+    )
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "send_template_email",
+        lambda db, **kwargs: DeliveryResult(attempted=True, sent=True),
+    )
+
+    client = TestClient(app)
+
+    # Phone via identifier field
+    res = client.post("/api/clinic-auth/otp/send", json={"identifier": "9999700015"})
+    assert res.status_code == 200, res.text
+    assert res.json()["phone"] == "+919999700015"
+
+    # Unknown email -> 404
+    not_found = client.post(
+        "/api/clinic-auth/otp/send",
+        json={"identifier": "missing@test-clinic-auth.digiq.in"},
+    )
+    assert not_found.status_code == 404, not_found.text
+    assert not_found.json()["code"] == "CLINIC_NOT_FOUND"
+
+    # Malformed email -> 400
+    bad_email = client.post(
+        "/api/clinic-auth/otp/send",
+        json={"identifier": "not-an-email@"},
+    )
+    assert bad_email.status_code == 400, bad_email.text
+    assert bad_email.json()["code"] == "INVALID_EMAIL"
+
+    # Empty payload -> 400 VALIDATION_ERROR
+    empty = client.post("/api/clinic-auth/otp/send", json={})
+    assert empty.status_code == 400, empty.text
+    assert empty.json()["code"] == "VALIDATION_ERROR"
+

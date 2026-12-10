@@ -465,10 +465,10 @@ function describeClinicLoginError(err: unknown): ClinicLoginBanner {
         icon: ShieldAlert,
         tone: 'rose',
         title: 'Clinic account not found',
-        body: msg ?? 'No registered clinic account was found for this mobile number.',
+        body: msg ?? 'No registered clinic account was found for this mobile number or email.',
       };
     }
-    if (code === 'INVALID_PHONE' || code === 'INVALID_EMAIL') {
+    if (code === 'INVALID_PHONE' || code === 'INVALID_EMAIL' || code === 'INVALID_IDENTIFIER') {
       return {
         icon: ShieldAlert,
         tone: 'rose',
@@ -543,7 +543,7 @@ export function ClinicLoginPage() {
   const [rememberMe, setRememberMe] = useState(true);
 
   // OTP sign-in state
-  const [otpPhone, setOtpPhone] = useState('');
+  const [otpIdentifier, setOtpIdentifier] = useState('');
   const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
   const [otpNormalizedPhone, setOtpNormalizedPhone] = useState('');
   const [otpMaskedEmail, setOtpMaskedEmail] = useState<string | null>(null);
@@ -727,8 +727,8 @@ export function ClinicLoginPage() {
 
   const onSendLoginOtp = (e: FormEvent) => {
     e.preventDefault();
-    if (!otpPhone.trim()) return;
-    sendLoginOtpMutation.mutate(otpPhone.trim());
+    if (!otpIdentifier.trim()) return;
+    sendLoginOtpMutation.mutate(otpIdentifier.trim());
   };
 
   const onVerifyLoginOtp = (e: FormEvent) => {
@@ -799,7 +799,7 @@ export function ClinicLoginPage() {
           ? 'Recover access using your registered email address or a 6-digit SMS verification OTP.'
           : authMode === 'password'
             ? 'Sign in with your registered mobile number, email, or individual Clinic ID to manage doctors, slots, and QR codes.'
-            : 'Sign in quickly with a one-time 6-digit SMS code sent to your registered mobile number.'
+            : 'Sign in quickly with a one-time 6-digit OTP sent to your registered mobile number and email.'
       }
       mobileHeroBadge={
         <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#0B1B4D]/55 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-md">
@@ -1028,24 +1028,24 @@ export function ClinicLoginPage() {
       {view === 'signin' && authMode === 'otp' && !otpChallengeId && (
         <form onSubmit={onSendLoginOtp} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="clinic-otp-phone" className="text-[13px] font-semibold text-[#172B4D]">
-              Registered mobile number
+            <Label htmlFor="clinic-otp-identifier" className="text-[13px] font-semibold text-[#172B4D]">
+              Registered mobile number or email
             </Label>
             <div className="relative">
-              <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
+              <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#718096]" />
               <Input
-                id="clinic-otp-phone"
-                type="tel"
-                autoComplete="tel"
+                id="clinic-otp-identifier"
+                type="text"
+                autoComplete="username"
                 required
-                value={otpPhone}
+                value={otpIdentifier}
                 onChange={(e) => {
-                  setOtpPhone(e.target.value);
+                  setOtpIdentifier(e.target.value);
                   if (sendLoginOtpMutation.isError) sendLoginOtpMutation.reset();
                 }}
-                placeholder="+91 98765 43210"
+                placeholder="+91 98765 43210 or desk@clinic.in"
                 className="h-11 rounded-xl border-[#D8E2F2] bg-white pl-10"
-                data-testid="input-clinic-otp-phone"
+                data-testid="input-clinic-otp-identifier"
               />
             </div>
             <p className="text-[11.5px] text-[#718096]">
@@ -1158,7 +1158,7 @@ export function ClinicLoginPage() {
             <button
               type="button"
               disabled={otpCooldown > 0 || sendLoginOtpMutation.isPending}
-              onClick={() => sendLoginOtpMutation.mutate(otpNormalizedPhone || otpPhone)}
+              onClick={() => sendLoginOtpMutation.mutate(otpIdentifier.trim() || otpNormalizedPhone)}
               className="inline-flex items-center gap-1 font-semibold text-[#315CEB] hover:text-[#172C83] disabled:cursor-not-allowed disabled:opacity-50"
               data-testid="button-clinic-otp-resend"
             >

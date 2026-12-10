@@ -606,16 +606,31 @@ def revoke_all_clinic_sessions(db: Session, *, clinic_id: uuid.UUID, now: dateti
 def send_clinic_login_otp(
     db: Session,
     *,
-    phone: str,
+    identifier: str | None = None,
+    phone: str | None = None,
     metadata: ClientMetadata,
 ) -> dict:
-    normalized_phone = normalize_clinic_phone(phone)
+    raw_identifier = (identifier if identifier is not None else phone or "").strip()
+    if not raw_identifier:
+        raise ClinicAuthError(
+            "Please enter a valid mobile number or registered email address.",
+            status_code=400,
+            code="INVALID_IDENTIFIER",
+        )
+
+    if "@" in raw_identifier:
+        lookup_kind = "email"
+        lookup_value = normalize_clinic_email(raw_identifier)
+    else:
+        lookup_kind = "phone"
+        lookup_value = normalize_clinic_phone(raw_identifier)
+
     now = utcnow()
 
     ip_allowed, ip_retry = clinic_otp_send_rate_limiter.check_and_record(f"login-otp:ip:{metadata.ip_address}")
-    phone_allowed, phone_retry = clinic_otp_send_rate_limiter.check_and_record(f"login-otp:phone:{normalized_phone}")
-    if not ip_allowed or not phone_allowed:
-        retry_after = max(ip_retry, phone_retry)
+    id_allowed, id_retry = clinic_otp_send_rate_limiter.check_and_record(f"login-otp:{lookup_kind}:{lookup_value}")
+    if not ip_allowed or not id_allowed:
+        retry_after = max(ip_retry, id_retry)
         raise ClinicAuthError(
             f"Too many OTP requests. Please try again in {retry_after} seconds.",
             status_code=429,
@@ -623,15 +638,26 @@ def send_clinic_login_otp(
             retry_after_seconds=retry_after,
         )
 
-    clinic = db.scalar(
-        select(ClinicRegistration).where(ClinicRegistration.phone == normalized_phone)
-    )
-    if clinic is None:
-        raise ClinicAuthError(
-            "No registered clinic account was found for this mobile number.",
-            status_code=404,
-            code="CLINIC_NOT_FOUND",
+    if lookup_kind == "email":
+        clinic = db.scalar(
+            select(ClinicRegistration).where(func.lower(ClinicRegistration.email) == lookup_value)
         )
+        if clinic is None:
+            raise ClinicAuthError(
+                "No registered clinic account was found for this email address.",
+                status_code=404,
+                code="CLINIC_NOT_FOUND",
+            )
+    else:
+        clinic = db.scalar(
+            select(ClinicRegistration).where(ClinicRegistration.phone == lookup_value)
+        )
+        if clinic is None:
+            raise ClinicAuthError(
+                "No registered clinic account was found for this mobile number.",
+                status_code=404,
+                code="CLINIC_NOT_FOUND",
+            )
 
     _check_clinic_active(clinic, check_lockout=True, now=now)
 
@@ -668,13 +694,18 @@ def send_clinic_login_otp(
         .values(consumed_at=now)
     )
 
+    clinic_phone = (clinic.phone or "").strip()
+    clinic_email = (clinic.email or "").strip() or None
+    masked_email = _mask_email(clinic_email) if clinic_email else None
+    challenge_destination = clinic_phone or clinic_email or lookup_value
+
     otp = f"{secrets.randbelow(1_000_000):06d}"
     challenge = ClinicAuthChallenge(
         clinic_id=clinic.id,
         purpose="login_otp",
-        channel="sms",
-        destination=normalized_phone,
-        code_hash=_challenge_otp_hash("login_otp", normalized_phone, otp),
+        channel="sms" if clinic_phone else "email",
+        destination=challenge_destination,
+        code_hash=_challenge_otp_hash("login_otp", challenge_destination, otp),
         expires_at=now + timedelta(minutes=CLINIC_OTP_EXPIRY_MINUTES),
         attempt_count=0,
         max_attempts=CLINIC_OTP_MAX_ATTEMPTS,
@@ -693,12 +724,10 @@ def send_clinic_login_otp(
     sms_result = send_template_sms(
         db,
         template_key="clinic_login_otp",
-        to_phone=normalized_phone,
+        to_phone=clinic_phone,
         variables=otp_variables,
     )
 
-    clinic_email = (clinic.email or "").strip() or None
-    masked_email = _mask_email(clinic_email) if clinic_email else None
     email_result = None
     if clinic_email:
         email_result = send_template_email(
@@ -714,19 +743,19 @@ def send_clinic_login_otp(
 
     if sms_result.sent and email_sent:
         message = (
-            f"A 6-digit login OTP has been sent via SMS to {normalized_phone} "
+            f"A 6-digit login OTP has been sent via SMS to {clinic_phone} "
             f"and email to {masked_email}."
         )
     elif sms_result.sent:
-        message = f"A 6-digit login OTP has been sent via SMS to {normalized_phone}."
+        message = f"A 6-digit login OTP has been sent via SMS to {clinic_phone}."
     elif email_sent:
         message = f"A 6-digit login OTP has been sent via email to {masked_email}."
     else:
-        message = f"Login OTP generated for {normalized_phone}."
+        message = f"Login OTP generated for {clinic_phone}."
 
     response: dict = {
         "challengeId": str(challenge.id),
-        "phone": normalized_phone,
+        "phone": clinic_phone,
         "maskedEmail": masked_email,
         "expiresInSeconds": CLINIC_OTP_EXPIRY_MINUTES * 60,
         "resendAfterSeconds": CLINIC_OTP_RESEND_COOLDOWN_SECONDS,
@@ -745,7 +774,7 @@ def send_clinic_login_otp(
         "message": message,
     }
     if settings.environment != "production" and not (sms_result.sent or email_sent):
-        logger.info("Dev clinic login OTP for %s: %s", normalized_phone, otp)
+        logger.info("Dev clinic login OTP for %s: %s", clinic_phone, otp)
         response["devOtp"] = otp
     return response
 
