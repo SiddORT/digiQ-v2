@@ -56,7 +56,11 @@ OTP_EXPIRY_MINUTES = 10
 OTP_MAX_ATTEMPTS = 5
 OTP_RESEND_COOLDOWN_SECONDS = 30
 GUEST_VERIFICATION_TTL_MINUTES = 20
-MAX_BOOKING_HORIZON_DAYS = 30
+BASE_BOOKING_HORIZON_DAYS = 30
+BOOKING_HORIZON_EXTENSION_DAYS = 15
+BOOKING_HORIZON_EXPANSION_THRESHOLD_PERCENT = 70
+MAX_DYNAMIC_BOOKING_HORIZON_DAYS = 180
+MAX_BOOKING_HORIZON_DAYS = BASE_BOOKING_HORIZON_DAYS
 EARLY_ARRIVAL_MINUTES = 10
 
 ACTIVE_CAPACITY_EXCLUDED_STATUSES = ("cancelled",)
@@ -853,15 +857,187 @@ def _resolve_doctor_and_branch(
     return clinic, doctor, selected_branch, mapped_branches, scope_branch_id
 
 
+def _compute_dynamic_booking_horizon(
+    db: Session,
+    *,
+    doctor: ClinicDoctor,
+    scope_branch_id: uuid.UUID | None,
+    start_date: date,
+    current_hhmm: str,
+) -> dict:
+    """
+    Compute the effective booking horizon for a doctor (and branch scope).
+
+    Starts at BASE_BOOKING_HORIZON_DAYS (today through today + 30 days) and
+    repeatedly opens BOOKING_HORIZON_EXTENSION_DAYS (+15 days) whenever at least
+    BOOKING_HORIZON_EXPANSION_THRESHOLD_PERCENT (70%) of active scheduled slot
+    capacity in the currently shown window is booked, up to
+    MAX_DYNAMIC_BOOKING_HORIZON_DAYS.
+    """
+    raw_slots = list(doctor.slots or [])
+    if scope_branch_id is not None:
+        raw_slots = [s for s in raw_slots if s.branch_id == scope_branch_id]
+    else:
+        raw_slots = [s for s in raw_slots if s.branch_id is None]
+    sorted_slots = sorted(
+        raw_slots,
+        key=lambda s: (DAY_INDEX.get(s.day_of_week, 99), s.start_time, s.display_order),
+    )
+
+    slots_by_dow: dict[str, list[ClinicDoctorSlot]] = {}
+    for s in sorted_slots:
+        slots_by_dow.setdefault(s.day_of_week, []).append(s)
+
+    raw_unavails = list(doctor.unavailabilities or [])
+    if scope_branch_id is not None:
+        raw_unavails = [u for u in raw_unavails if u.branch_id == scope_branch_id]
+    else:
+        raw_unavails = [u for u in raw_unavails if u.branch_id is None]
+
+    avg_mins = (
+        doctor.avg_consultation_minutes
+        if (doctor.avg_consultation_minutes and doctor.avg_consultation_minutes > 0)
+        else 15
+    )
+
+    booked_counts: dict[tuple[date, str, str], int] = {}
+    sessions_by_key: dict[tuple[date, str, str], QueueSession] = {}
+    unavails_by_date: dict[date, list[ClinicDoctorUnavailability]] = {}
+
+    def _load_range(range_start: date, range_end: date) -> None:
+        for u in raw_unavails:
+            if range_start <= u.unavailable_date <= range_end:
+                unavails_by_date.setdefault(u.unavailable_date, []).append(u)
+
+        booking_query = (
+            select(
+                QueueBooking.booking_date,
+                QueueBooking.slot_start_time,
+                QueueBooking.slot_end_time,
+                func.count(QueueBooking.id),
+            )
+            .where(
+                QueueBooking.doctor_id == doctor.id,
+                QueueBooking.booking_date >= range_start,
+                QueueBooking.booking_date <= range_end,
+                QueueBooking.status.notin_(ACTIVE_CAPACITY_EXCLUDED_STATUSES),
+            )
+            .group_by(
+                QueueBooking.booking_date,
+                QueueBooking.slot_start_time,
+                QueueBooking.slot_end_time,
+            )
+        )
+        if scope_branch_id is not None:
+            booking_query = booking_query.where(QueueBooking.branch_id == scope_branch_id)
+        else:
+            booking_query = booking_query.where(QueueBooking.branch_id.is_(None))
+
+        for row in db.execute(booking_query).all():
+            booked_counts[(row[0], row[1], row[2])] = int(row[3])
+
+        session_query = (
+            select(QueueSession)
+            .options(joinedload(QueueSession.room))
+            .where(
+                QueueSession.doctor_id == doctor.id,
+                QueueSession.queue_date >= range_start,
+                QueueSession.queue_date <= range_end,
+            )
+        )
+        if scope_branch_id is not None:
+            session_query = session_query.where(QueueSession.branch_id == scope_branch_id)
+        else:
+            session_query = session_query.where(QueueSession.branch_id.is_(None))
+
+        for qs in db.scalars(session_query).all():
+            sessions_by_key[(qs.queue_date, qs.slot_start_time, qs.slot_end_time)] = qs
+
+    horizon_days = BASE_BOOKING_HORIZON_DAYS
+    loaded_through_offset = -1
+    total_active_capacity = 0
+    total_active_booked = 0
+
+    while True:
+        chunk_start_offset = loaded_through_offset + 1
+        chunk_end_offset = horizon_days
+        if chunk_start_offset <= chunk_end_offset:
+            _load_range(
+                start_date + timedelta(days=chunk_start_offset),
+                start_date + timedelta(days=chunk_end_offset),
+            )
+            for offset in range(chunk_start_offset, chunk_end_offset + 1):
+                d = start_date + timedelta(days=offset)
+                dow = VALID_DAYS[d.weekday()]
+                day_slots = slots_by_dow.get(dow, [])
+                if not day_slots:
+                    continue
+                day_unavails = unavails_by_date.get(d, [])
+                full_day_entry = next((u for u in day_unavails if u.is_full_day), None)
+                if full_day_entry is not None:
+                    continue
+                slot_unavail_ids = {
+                    u.slot_id for u in day_unavails if not u.is_full_day and u.slot_id
+                }
+                for s in day_slots:
+                    if s.id in slot_unavail_ids:
+                        continue
+                    if offset == 0 and s.end_time <= current_hhmm:
+                        continue
+                    qs = sessions_by_key.get((d, s.start_time, s.end_time))
+                    if qs is not None and qs.status in ("stopped", "ended"):
+                        continue
+                    total_spots = compute_slot_capacity(s.start_time, s.end_time, avg_mins)
+                    if total_spots <= 0:
+                        continue
+                    booked_spots = booked_counts.get((d, s.start_time, s.end_time), 0)
+                    total_active_capacity += total_spots
+                    total_active_booked += min(booked_spots, total_spots)
+            loaded_through_offset = chunk_end_offset
+
+        if (
+            total_active_capacity > 0
+            and total_active_booked * 100
+            >= total_active_capacity * BOOKING_HORIZON_EXPANSION_THRESHOLD_PERCENT
+            and horizon_days < MAX_DYNAMIC_BOOKING_HORIZON_DAYS
+        ):
+            horizon_days = min(
+                horizon_days + BOOKING_HORIZON_EXTENSION_DAYS,
+                MAX_DYNAMIC_BOOKING_HORIZON_DAYS,
+            )
+            continue
+        break
+
+    occupancy_percent = (
+        round((total_active_booked / total_active_capacity) * 100, 1)
+        if total_active_capacity > 0
+        else 0.0
+    )
+    extended_days = max(0, horizon_days - BASE_BOOKING_HORIZON_DAYS)
+    return {
+        "horizon_days": horizon_days,
+        "base_horizon_days": BASE_BOOKING_HORIZON_DAYS,
+        "extended_days": extended_days,
+        "is_extended": extended_days > 0,
+        "occupancy_percent": occupancy_percent,
+        "active_booked": total_active_booked,
+        "active_capacity": total_active_capacity,
+        "sorted_slots": sorted_slots,
+        "avg_mins": avg_mins,
+        "booked_counts": booked_counts,
+        "sessions_by_key": sessions_by_key,
+        "unavails_by_date": unavails_by_date,
+    }
+
+
 def get_doctor_booking_availability(
     db: Session,
     *,
     slug: str,
     doctor_id: str,
     branch_id_raw: str | None = None,
-    days_count: int = MAX_BOOKING_HORIZON_DAYS + 1,
+    days_count: int | None = None,
 ) -> dict:
-    days_count = max(1, min(days_count, MAX_BOOKING_HORIZON_DAYS + 1))
     clinic, doctor, selected_branch, mapped_branches, scope_branch_id = _resolve_doctor_and_branch(
         db,
         slug=slug,
@@ -870,78 +1046,31 @@ def get_doctor_booking_availability(
         lock_doctor=False,
     )
 
-    filter_by_branch = scope_branch_id is not None
-    raw_slots = list(doctor.slots or [])
-    if filter_by_branch:
-        raw_slots = [s for s in raw_slots if s.branch_id == scope_branch_id]
-    sorted_slots = sorted(
-        raw_slots,
-        key=lambda s: (DAY_INDEX.get(s.day_of_week, 99), s.start_time, s.display_order),
-    )
-
-    raw_unavails = list(doctor.unavailabilities or [])
-    if filter_by_branch:
-        raw_unavails = [u for u in raw_unavails if u.branch_id == scope_branch_id]
-
     start_date = today_ist()
-    end_date = start_date + timedelta(days=days_count - 1)
     current_hhmm = now_ist_hhmm()
-    avg_mins = doctor.avg_consultation_minutes if (doctor.avg_consultation_minutes and doctor.avg_consultation_minutes > 0) else 15
-
-    unavails_by_date: dict[date, list[ClinicDoctorUnavailability]] = {}
-    for u in raw_unavails:
-        if start_date <= u.unavailable_date <= end_date:
-            unavails_by_date.setdefault(u.unavailable_date, []).append(u)
-
-    # Aggregate active bookings per (booking_date, slot_start_time, slot_end_time)
-    booking_query = (
-        select(
-            QueueBooking.booking_date,
-            QueueBooking.slot_start_time,
-            QueueBooking.slot_end_time,
-            func.count(QueueBooking.id),
-        )
-        .where(
-            QueueBooking.doctor_id == doctor.id,
-            QueueBooking.booking_date >= start_date,
-            QueueBooking.booking_date <= end_date,
-            QueueBooking.status.notin_(ACTIVE_CAPACITY_EXCLUDED_STATUSES),
-        )
-        .group_by(
-            QueueBooking.booking_date,
-            QueueBooking.slot_start_time,
-            QueueBooking.slot_end_time,
-        )
+    horizon_state = _compute_dynamic_booking_horizon(
+        db,
+        doctor=doctor,
+        scope_branch_id=scope_branch_id,
+        start_date=start_date,
+        current_hhmm=current_hhmm,
     )
-    if scope_branch_id is not None:
-        booking_query = booking_query.where(QueueBooking.branch_id == scope_branch_id)
-    else:
-        booking_query = booking_query.where(QueueBooking.branch_id.is_(None))
 
-    booked_counts: dict[tuple[date, str, str], int] = {
-        (row[0], row[1], row[2]): int(row[3]) for row in db.execute(booking_query).all()
-    }
-
-    session_query = (
-        select(QueueSession)
-        .options(joinedload(QueueSession.room))
-        .where(
-            QueueSession.doctor_id == doctor.id,
-            QueueSession.queue_date >= start_date,
-            QueueSession.queue_date <= end_date,
-        )
-    )
-    if scope_branch_id is not None:
-        session_query = session_query.where(QueueSession.branch_id == scope_branch_id)
+    effective_horizon_days = horizon_state["horizon_days"]
+    if days_count is None:
+        resolved_days_count = effective_horizon_days + 1
     else:
-        session_query = session_query.where(QueueSession.branch_id.is_(None))
-    sessions_by_key: dict[tuple[date, str, str], QueueSession] = {
-        (qs.queue_date, qs.slot_start_time, qs.slot_end_time): qs
-        for qs in db.scalars(session_query).all()
-    }
+        resolved_days_count = max(1, min(days_count, effective_horizon_days + 1))
+
+    end_date = start_date + timedelta(days=resolved_days_count - 1)
+    sorted_slots = horizon_state["sorted_slots"]
+    avg_mins = horizon_state["avg_mins"]
+    unavails_by_date = horizon_state["unavails_by_date"]
+    booked_counts = horizon_state["booked_counts"]
+    sessions_by_key = horizon_state["sessions_by_key"]
 
     days_out: list[dict] = []
-    for offset in range(days_count):
+    for offset in range(resolved_days_count):
         d = start_date + timedelta(days=offset)
         dow = VALID_DAYS[d.weekday()]
         day_slots = [s for s in sorted_slots if s.day_of_week == dow]
@@ -1056,7 +1185,15 @@ def get_doctor_booking_availability(
         "dateRange": {
             "startDate": start_date.isoformat(),
             "endDate": end_date.isoformat(),
-            "maxHorizonDays": MAX_BOOKING_HORIZON_DAYS,
+            "maxHorizonDays": effective_horizon_days,
+            "baseHorizonDays": horizon_state["base_horizon_days"],
+            "extensionIncrementDays": BOOKING_HORIZON_EXTENSION_DAYS,
+            "expansionThresholdPercent": BOOKING_HORIZON_EXPANSION_THRESHOLD_PERCENT,
+            "extendedDays": horizon_state["extended_days"],
+            "isExtended": horizon_state["is_extended"],
+            "occupancyPercent": horizon_state["occupancy_percent"],
+            "activeBookedSpots": horizon_state["active_booked"],
+            "activeCapacitySpots": horizon_state["active_capacity"],
         },
         "days": days_out,
     }
@@ -1383,10 +1520,9 @@ def create_slot_booking(
         raise PatientBookingError("Invalid booking calendar date.", code="INVALID_DATE", status_code=400)
 
     today = today_ist()
-    max_date = today + timedelta(days=MAX_BOOKING_HORIZON_DAYS)
-    if target_date < today or target_date > max_date:
+    if target_date < today:
         raise PatientBookingError(
-            f"Bookings can only be made between {today.isoformat()} and {max_date.isoformat()} (Today + {MAX_BOOKING_HORIZON_DAYS} days).",
+            f"Bookings cannot be made for past dates before {today.isoformat()}.",
             code="DATE_OUT_OF_RANGE",
             status_code=400,
         )
@@ -1468,6 +1604,22 @@ def create_slot_booking(
         branch_id_raw=branch_id_raw,
         lock_doctor=True,
     )
+
+    horizon_state = _compute_dynamic_booking_horizon(
+        db,
+        doctor=doctor,
+        scope_branch_id=scope_branch_id,
+        start_date=today,
+        current_hhmm=now_ist_hhmm(),
+    )
+    effective_horizon_days = horizon_state["horizon_days"]
+    max_date = today + timedelta(days=effective_horizon_days)
+    if target_date > max_date:
+        raise PatientBookingError(
+            f"Bookings can only be made between {today.isoformat()} and {max_date.isoformat()} (Today + {effective_horizon_days} days).",
+            code="DATE_OUT_OF_RANGE",
+            status_code=400,
+        )
 
     # Validate slot belongs to this doctor & branch and matches day of week
     target_dow = VALID_DAYS[target_date.weekday()]

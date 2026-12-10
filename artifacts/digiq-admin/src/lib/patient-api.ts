@@ -150,6 +150,14 @@ export interface DoctorAvailabilityResponse {
     startDate: string;
     endDate: string;
     maxHorizonDays: number;
+    baseHorizonDays: number;
+    extensionIncrementDays: number;
+    expansionThresholdPercent: number;
+    extendedDays: number;
+    isExtended: boolean;
+    occupancyPercent: number;
+    activeBookedSpots: number;
+    activeCapacitySpots: number;
   };
   days: BookingAvailabilityDay[];
 }
@@ -410,13 +418,14 @@ export const patientApi = {
     slug: string,
     doctorId: string,
     branchId?: string | null,
-    days = 31,
+    days?: number,
   ) => {
     const params = new URLSearchParams();
     if (branchId) params.set('branch', branchId);
-    params.set('days', String(days));
+    if (typeof days === 'number') params.set('days', String(days));
+    const query = params.toString();
     return patientFetch<DoctorAvailabilityResponse>(
-      `/public/${encodeURIComponent(slug)}/doctors/${encodeURIComponent(doctorId)}/availability?${params.toString()}`,
+      `/public/${encodeURIComponent(slug)}/doctors/${encodeURIComponent(doctorId)}/availability${query ? `?${query}` : ''}`,
     );
   },
 

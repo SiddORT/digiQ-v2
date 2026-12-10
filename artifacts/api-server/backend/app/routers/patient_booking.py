@@ -16,6 +16,7 @@ from app.security import (
     is_secure_request,
 )
 from app.services.patient_booking_service import (
+    MAX_DYNAMIC_BOOKING_HORIZON_DAYS,
     PatientBookingError,
     cancel_patient_booking,
     create_slot_booking,
@@ -417,7 +418,7 @@ def public_doctor_booking_availability(
     slug: str,
     doctor_id: str,
     branch: str | None = Query(default=None, max_length=64),
-    days: int = Query(default=31, ge=1, le=31),
+    days: int | None = Query(default=None, ge=1, le=MAX_DYNAMIC_BOOKING_HORIZON_DAYS + 1),
     db: Session = Depends(get_db),
 ):
     try:

@@ -139,7 +139,6 @@ export default function PublicDoctorPage() {
           params.slug,
           params.doctorId,
           branchId,
-          31,
         );
         setAvailability(res);
         if (!preserveSelection) {
@@ -625,9 +624,15 @@ export default function PublicDoctorPage() {
                         1. Pick a Visit Date
                       </h2>
                       <p className="text-xs text-[#5F6F86]">
-                        Available dates for the next 30 days ({availability.dateRange.startDate} to{' '}
-                        {availability.dateRange.endDate})
+                        Available dates for the next {availability.dateRange.maxHorizonDays} days (
+                        {availability.dateRange.startDate} to {availability.dateRange.endDate})
                       </p>
+                      {availability.dateRange.isExtended && (
+                        <p className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                          +{availability.dateRange.extendedDays} extra days opened ahead due to high
+                          booking volume
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-3 text-[11px] font-semibold text-[#5F6F86]">
                       <span className="inline-flex items-center gap-1">

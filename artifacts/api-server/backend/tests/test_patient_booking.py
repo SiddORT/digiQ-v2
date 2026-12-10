@@ -34,6 +34,7 @@ from app.models import (  # noqa: E402
     PatientAccount,
     PatientOtpChallenge,
     QueueBooking,
+    QueueSession,
 )
 from app.security import (  # noqa: E402
     hash_password,
@@ -82,16 +83,15 @@ def _cleanup() -> None:
 
 @pytest.fixture(autouse=True)
 def clean_state(monkeypatch):
-    from app.services import messaging_service, notification_service, patient_booking_service
+    from app.services import messaging_service
 
-    isolated_delivery = lambda *args, **kwargs: messaging_service.DeliveryResult(
-        attempted=True, sent=False, reason="Test transport isolated"
-    )
-    monkeypatch.setattr(messaging_service, "send_template_email", isolated_delivery)
-    monkeypatch.setattr(messaging_service, "send_template_sms", isolated_delivery)
-    monkeypatch.setattr(notification_service, "send_template_email", isolated_delivery)
-    monkeypatch.setattr(notification_service, "send_template_sms", isolated_delivery)
-    monkeypatch.setattr(patient_booking_service, "send_template_sms", isolated_delivery)
+    class _BlockedTransport:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("External messaging transport disabled in test")
+
+    monkeypatch.setattr(messaging_service.httpx, "Client", _BlockedTransport)
+    monkeypatch.setattr(messaging_service.smtplib, "SMTP", _BlockedTransport)
+    monkeypatch.setattr(messaging_service.smtplib, "SMTP_SSL", _BlockedTransport)
     patient_otp_send_rate_limiter.reset()
     patient_otp_verify_rate_limiter.reset()
     _cleanup()
@@ -1076,6 +1076,574 @@ def test_patient_profile_update_persists_and_enforces_csrf_and_validation():
     )
     assert bad_gender.status_code == 400
     assert bad_gender.json()["code"] == "INVALID_GENDER"
+
+
+def _seed_bookings_for_dates(
+    db,
+    *,
+    clinic_id,
+    doctor_id,
+    branch_id,
+    slot_id,
+    slot_start_time: str,
+    slot_end_time: str,
+    dates_and_counts: list[tuple],
+    phone_start: int = 5000,
+    status: str = "booked",
+) -> list[QueueBooking]:
+    created: list[QueueBooking] = []
+    seq = phone_start
+    for booking_date, count in dates_and_counts:
+        for pos in range(1, count + 1):
+            seq += 1
+            b = QueueBooking(
+                clinic_id=clinic_id,
+                branch_id=branch_id,
+                doctor_id=doctor_id,
+                slot_id=slot_id,
+                booking_date=booking_date,
+                slot_start_time=slot_start_time,
+                slot_end_time=slot_end_time,
+                slot_label="OPD Slot",
+                token_number=pos,
+                token_code=f"T-{pos:02d}",
+                queue_position=pos,
+                booking_source="qr_guest",
+                patient_name=f"Patient {seq}",
+                patient_phone=f"{TEST_PATIENT_PHONE_PREFIX}{seq:04d}",
+                avg_consultation_minutes=15,
+                tentative_time=slot_start_time,
+                recommended_arrival_time=slot_start_time,
+                status=status,
+            )
+            db.add(b)
+            created.append(b)
+    db.flush()
+    return created
+
+
+def _verify_guest_otp(client: TestClient, phone: str, name: str = "Horizon Guest") -> str:
+    send_resp = client.post(
+        "/api/patient/guest/otp/send",
+        json={"phone": phone, "patientName": name},
+    )
+    assert send_resp.status_code == 200
+    send_data = send_resp.json()
+    verify_resp = client.post(
+        "/api/patient/guest/otp/verify",
+        json={"challengeId": send_data["challengeId"], "otp": send_data["devOtp"]},
+    )
+    assert verify_resp.status_code == 200
+    return verify_resp.json()["verificationToken"]
+
+
+def test_dynamic_booking_horizon_expands_at_70_percent_and_validates_bookings():
+    today = today_ist()
+    tomorrow = today + timedelta(days=1)
+    tomorrow_dow = VALID_DAYS[tomorrow.weekday()]
+
+    db = SessionLocal()
+    try:
+        clinic = ClinicRegistration(
+            phone=f"{TEST_CLINIC_PHONE_PREFIX}0010",
+            email="horizon-test@digiq.test",
+            clinic_name="Horizon Care Clinic",
+            slug="horizon-care-test",
+            clinic_type="individual",
+            password_hash=hash_password(STRONG_PW),
+            pincode="560001",
+            country="India",
+            state="Karnataka",
+            city="Bengaluru",
+            address_line_1="10 MG Road",
+            status="active",
+        )
+        db.add(clinic)
+        db.flush()
+
+        # 10:00-12:30 with 15 min avg = 10 spots per occurrence
+        doctor = ClinicDoctor(
+            clinic_id=clinic.id,
+            full_name="Dr. Meera Kulkarni",
+            specialization="Dermatology",
+            avg_consultation_minutes=15,
+            clinic_days=[tomorrow_dow],
+            clinic_start_time="10:00",
+            clinic_end_time="12:30",
+            status="active",
+        )
+        db.add(doctor)
+        db.flush()
+
+        slot = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            branch_id=None,
+            day_of_week=tomorrow_dow,
+            start_time="10:00",
+            end_time="12:30",
+            label="Morning OPD",
+            display_order=0,
+        )
+        db.add(slot)
+        db.commit()
+
+        clinic_id = clinic.id
+        clinic_slug = clinic.slug
+        doctor_id = doctor.id
+        slot_id = slot.id
+    finally:
+        db.close()
+
+    base_dates = [
+        today + timedelta(days=offset)
+        for offset in range(1, 31)
+        if (today + timedelta(days=offset)).weekday() == tomorrow.weekday()
+    ]
+    ext1_dates = [
+        today + timedelta(days=offset)
+        for offset in range(31, 46)
+        if (today + timedelta(days=offset)).weekday() == tomorrow.weekday()
+    ]
+    beyond_ext1_dates = [
+        today + timedelta(days=offset)
+        for offset in range(46, 60)
+        if (today + timedelta(days=offset)).weekday() == tomorrow.weekday()
+    ]
+    assert len(base_dates) >= 4
+    assert len(ext1_dates) >= 2
+    assert len(beyond_ext1_dates) >= 1
+
+    base_capacity = len(base_dates) * 10
+    threshold_spots = (base_capacity * 70 + 99) // 100  # exact ceiling of 70%
+
+    client = TestClient(app)
+
+    # 1. Default 0% occupancy -> 30-day base horizon (31 days inclusive)
+    resp = client.get(f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/availability")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["days"]) == 31
+    assert data["dateRange"]["maxHorizonDays"] == 30
+    assert data["dateRange"]["baseHorizonDays"] == 30
+    assert data["dateRange"]["extendedDays"] == 0
+    assert data["dateRange"]["isExtended"] is False
+    assert data["dateRange"]["activeCapacitySpots"] == base_capacity
+    assert data["dateRange"]["activeBookedSpots"] == 0
+
+    # Booking inside +31..+45 is rejected while horizon is 30 days
+    guest_phone_reject = f"{TEST_PATIENT_PHONE_PREFIX}9001"
+    token_reject = _verify_guest_otp(client, guest_phone_reject)
+    reject_resp = client.post(
+        f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/book",
+        json={
+            "bookingDate": ext1_dates[0].isoformat(),
+            "slotId": str(slot_id),
+            "patientName": "Horizon Guest",
+            "patientPhone": guest_phone_reject,
+            "guestVerificationToken": token_reject,
+            "consentAccepted": True,
+        },
+    )
+    assert reject_resp.status_code == 400
+    assert reject_resp.json()["code"] == "DATE_OUT_OF_RANGE"
+
+    # 2. Seed bookings to 1 spot below 70% -> still 30-day horizon
+    below_target = threshold_spots - 1
+    per_date_plan: list[tuple] = []
+    remaining = below_target
+    for d in base_dates:
+        take = min(10, remaining)
+        if take > 0:
+            per_date_plan.append((d, take))
+            remaining -= take
+
+    db = SessionLocal()
+    try:
+        _seed_bookings_for_dates(
+            db,
+            clinic_id=clinic_id,
+            doctor_id=doctor_id,
+            branch_id=None,
+            slot_id=slot_id,
+            slot_start_time="10:00",
+            slot_end_time="12:30",
+            dates_and_counts=per_date_plan,
+            phone_start=1000,
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    resp_below = client.get(f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/availability")
+    assert resp_below.status_code == 200
+    below_data = resp_below.json()
+    assert len(below_data["days"]) == 31
+    assert below_data["dateRange"]["maxHorizonDays"] == 30
+    assert below_data["dateRange"]["isExtended"] is False
+
+    # 3. Add 1 booking to hit >= 70% -> opens +15 days (today through today + 45 days = 46 days)
+    db = SessionLocal()
+    try:
+        # Place the tipping booking on the last base date (which still has open capacity)
+        last_base_date = base_dates[-1]
+        existing_on_last = sum(c for d, c in per_date_plan if d == last_base_date)
+        tipping_booking = QueueBooking(
+            clinic_id=clinic_id,
+            branch_id=None,
+            doctor_id=doctor_id,
+            slot_id=slot_id,
+            booking_date=last_base_date,
+            slot_start_time="10:00",
+            slot_end_time="12:30",
+            slot_label="OPD Slot",
+            token_number=existing_on_last + 1,
+            token_code=f"T-{existing_on_last + 1:02d}",
+            queue_position=existing_on_last + 1,
+            booking_source="qr_guest",
+            patient_name="Tipping Patient",
+            patient_phone=f"{TEST_PATIENT_PHONE_PREFIX}2001",
+            avg_consultation_minutes=15,
+            tentative_time="10:00",
+            recommended_arrival_time="10:00",
+            status="booked",
+        )
+        db.add(tipping_booking)
+        db.commit()
+        tipping_booking_id = tipping_booking.id
+    finally:
+        db.close()
+
+    resp_ext = client.get(f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/availability")
+    assert resp_ext.status_code == 200
+    ext_data = resp_ext.json()
+    assert len(ext_data["days"]) == 46
+    assert ext_data["dateRange"]["maxHorizonDays"] == 45
+    assert ext_data["dateRange"]["extendedDays"] == 15
+    assert ext_data["dateRange"]["isExtended"] is True
+    assert ext_data["dateRange"]["endDate"] == (today + timedelta(days=45)).isoformat()
+
+    # 4. Booking inside newly opened 15-day extension succeeds
+    guest_phone_ok = f"{TEST_PATIENT_PHONE_PREFIX}9002"
+    token_ok = _verify_guest_otp(client, guest_phone_ok)
+    ok_resp = client.post(
+        f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/book",
+        json={
+            "bookingDate": ext1_dates[0].isoformat(),
+            "slotId": str(slot_id),
+            "patientName": "Extended Window Patient",
+            "patientPhone": guest_phone_ok,
+            "guestVerificationToken": token_ok,
+            "consentAccepted": True,
+        },
+    )
+    assert ok_resp.status_code == 201
+    assert ok_resp.json()["booking"]["bookingDate"] == ext1_dates[0].isoformat()
+
+    # 5. Booking beyond the effective 45-day window is still rejected
+    far_client = TestClient(app)
+    guest_phone_far = f"{TEST_PATIENT_PHONE_PREFIX}9003"
+    token_far = _verify_guest_otp(far_client, guest_phone_far)
+    far_resp = far_client.post(
+        f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/book",
+        json={
+            "bookingDate": beyond_ext1_dates[0].isoformat(),
+            "slotId": str(slot_id),
+            "patientName": "Too Far Patient",
+            "patientPhone": guest_phone_far,
+            "guestVerificationToken": token_far,
+            "consentAccepted": True,
+        },
+    )
+    assert far_resp.status_code == 400
+    assert far_resp.json()["code"] == "DATE_OUT_OF_RANGE"
+
+    # 6. Cancelling the tipping booking drops base window below 70% -> shrinks back to 30 days
+    db = SessionLocal()
+    try:
+        tb = db.get(QueueBooking, tipping_booking_id)
+        assert tb is not None
+        tb.status = "cancelled"
+        db.commit()
+    finally:
+        db.close()
+
+    resp_cancelled = client.get(f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/availability")
+    assert resp_cancelled.status_code == 200
+    cancelled_data = resp_cancelled.json()
+    assert len(cancelled_data["days"]) == 31
+    assert cancelled_data["dateRange"]["maxHorizonDays"] == 30
+    assert cancelled_data["dateRange"]["isExtended"] is False
+
+    # 7. Unavailable day and stopped session are excluded from active capacity (do not skew denominator)
+    db = SessionLocal()
+    try:
+        # Mark the last (least-booked) base date as stopped and second-to-last as full-day unavailable
+        db.add(
+            QueueSession(
+                clinic_id=clinic_id,
+                branch_id=None,
+                doctor_id=doctor_id,
+                queue_date=base_dates[-1],
+                slot_start_time="10:00",
+                slot_end_time="12:30",
+                status="stopped",
+                status_reason="Emergency leave",
+            )
+        )
+        db.add(
+            ClinicDoctorUnavailability(
+                doctor_id=doctor_id,
+                branch_id=None,
+                unavailable_date=base_dates[-2],
+                is_full_day=True,
+                reason="Conference",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    # The remaining base dates (base_dates[:-2]) are 100% booked -> >= 70% -> expands to 45 days!
+    resp_excl = client.get(f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/availability")
+    assert resp_excl.status_code == 200
+    excl_data = resp_excl.json()
+    assert excl_data["dateRange"]["maxHorizonDays"] == 45
+    assert excl_data["dateRange"]["isExtended"] is True
+    # Active capacity excludes the 2 blocked base dates (20 spots removed from base + ext1 active slots)
+    expected_active_cap = (len(base_dates) - 2 + len(ext1_dates)) * 10
+    assert excl_data["dateRange"]["activeCapacitySpots"] == expected_active_cap
+
+
+def test_dynamic_booking_horizon_rolling_multi_step_expansion():
+    today = today_ist()
+    tomorrow = today + timedelta(days=1)
+    tomorrow_dow = VALID_DAYS[tomorrow.weekday()]
+
+    db = SessionLocal()
+    try:
+        clinic = ClinicRegistration(
+            phone=f"{TEST_CLINIC_PHONE_PREFIX}0011",
+            email="rolling-horizon@digiq.test",
+            clinic_name="Rolling Horizon Clinic",
+            slug="rolling-horizon-test",
+            clinic_type="individual",
+            password_hash=hash_password(STRONG_PW),
+            pincode="560001",
+            country="India",
+            state="Karnataka",
+            city="Bengaluru",
+            address_line_1="20 Brigade Road",
+            status="active",
+        )
+        db.add(clinic)
+        db.flush()
+
+        # 10:00-11:00 with 15 min avg = 4 spots per occurrence
+        doctor = ClinicDoctor(
+            clinic_id=clinic.id,
+            full_name="Dr. Arjun Nair",
+            specialization="Neurology",
+            avg_consultation_minutes=15,
+            clinic_days=[tomorrow_dow],
+            clinic_start_time="10:00",
+            clinic_end_time="11:00",
+            status="active",
+        )
+        db.add(doctor)
+        db.flush()
+
+        slot = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            branch_id=None,
+            day_of_week=tomorrow_dow,
+            start_time="10:00",
+            end_time="11:00",
+            label="Neuro OPD",
+            display_order=0,
+        )
+        db.add(slot)
+        db.flush()
+
+        # Book 100% of slots through day +45 (so both 30-day and 45-day windows are >= 70% booked,
+        # while the 60-day window stays >= 70%? Wait: let's book 80% of 0..45 so 0..30 >= 70%,
+        # 0..45 >= 70%, and 0..60 < 70%!)
+        dates_0_30 = [
+            today + timedelta(days=o)
+            for o in range(1, 31)
+            if (today + timedelta(days=o)).weekday() == tomorrow.weekday()
+        ]
+        dates_31_45 = [
+            today + timedelta(days=o)
+            for o in range(31, 46)
+            if (today + timedelta(days=o)).weekday() == tomorrow.weekday()
+        ]
+        # 3 out of 4 spots (75%) on every occurrence in 0..45:
+        # - Window 0..30: 75% >= 70% -> expands to 45
+        # - Window 0..45: 75% >= 70% -> expands to 60
+        # - Window 0..60: 75% * (len(0..45) / len(0..60)) = 75% * (6/8 or 7/9) <= 58.3% < 70% -> stops at 60!
+        plan = [(d, 3) for d in dates_0_30 + dates_31_45]
+        _seed_bookings_for_dates(
+            db,
+            clinic_id=clinic.id,
+            doctor_id=doctor.id,
+            branch_id=None,
+            slot_id=slot.id,
+            slot_start_time="10:00",
+            slot_end_time="11:00",
+            dates_and_counts=plan,
+            phone_start=3000,
+        )
+        db.commit()
+        clinic_slug = clinic.slug
+        doctor_id = doctor.id
+    finally:
+        db.close()
+
+    client = TestClient(app)
+    resp = client.get(f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/availability")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["days"]) == 61
+    assert data["dateRange"]["maxHorizonDays"] == 60
+    assert data["dateRange"]["baseHorizonDays"] == 30
+    assert data["dateRange"]["extendedDays"] == 30
+    assert data["dateRange"]["isExtended"] is True
+    assert data["dateRange"]["endDate"] == (today + timedelta(days=60)).isoformat()
+
+
+def test_dynamic_booking_horizon_isolated_per_branch_for_group_clinic():
+    today = today_ist()
+    tomorrow = today + timedelta(days=1)
+    tomorrow_dow = VALID_DAYS[tomorrow.weekday()]
+
+    db = SessionLocal()
+    try:
+        clinic = ClinicRegistration(
+            phone=f"{TEST_CLINIC_PHONE_PREFIX}0012",
+            email="branch-horizon@digiq.test",
+            clinic_name="Branch Horizon Group",
+            slug="branch-horizon-group-test",
+            clinic_type="group",
+            password_hash=hash_password(STRONG_PW),
+            status="active",
+        )
+        db.add(clinic)
+        db.flush()
+
+        branch_a = ClinicBranch(
+            clinic_id=clinic.id,
+            branch_name="Koramangala Branch",
+            pincode="560034",
+            country="India",
+            state="Karnataka",
+            city="Bengaluru",
+            address_line_1="80 Feet Road",
+            is_primary=True,
+            status="active",
+        )
+        branch_b = ClinicBranch(
+            clinic_id=clinic.id,
+            branch_name="Jayanagar Branch",
+            pincode="560041",
+            country="India",
+            state="Karnataka",
+            city="Bengaluru",
+            address_line_1="4th Block Jayanagar",
+            is_primary=False,
+            status="active",
+        )
+        db.add_all([branch_a, branch_b])
+        db.flush()
+
+        doctor = ClinicDoctor(
+            clinic_id=clinic.id,
+            branch_id=branch_a.id,
+            full_name="Dr. Siddharth Verma",
+            specialization="Orthopedics",
+            avg_consultation_minutes=15,
+            status="active",
+        )
+        db.add(doctor)
+        db.flush()
+
+        db.add_all(
+            [
+                ClinicDoctorBranchMapping(doctor_id=doctor.id, branch_id=branch_a.id, status="active"),
+                ClinicDoctorBranchMapping(doctor_id=doctor.id, branch_id=branch_b.id, status="active"),
+            ]
+        )
+
+        slot_a = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            branch_id=branch_a.id,
+            day_of_week=tomorrow_dow,
+            start_time="10:00",
+            end_time="11:00",
+            label="Branch A OPD",
+            display_order=0,
+        )
+        slot_b = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            branch_id=branch_b.id,
+            day_of_week=tomorrow_dow,
+            start_time="14:00",
+            end_time="15:00",
+            label="Branch B OPD",
+            display_order=0,
+        )
+        db.add_all([slot_a, slot_b])
+        db.flush()
+
+        # Book 3/4 spots (75%) on Branch A across days 1..30, leave Branch B empty
+        dates_0_30 = [
+            today + timedelta(days=o)
+            for o in range(1, 31)
+            if (today + timedelta(days=o)).weekday() == tomorrow.weekday()
+        ]
+        _seed_bookings_for_dates(
+            db,
+            clinic_id=clinic.id,
+            doctor_id=doctor.id,
+            branch_id=branch_a.id,
+            slot_id=slot_a.id,
+            slot_start_time="10:00",
+            slot_end_time="11:00",
+            dates_and_counts=[(d, 3) for d in dates_0_30],
+            phone_start=4000,
+        )
+        db.commit()
+
+        clinic_slug = clinic.slug
+        doctor_id = str(doctor.id)
+        branch_a_id = str(branch_a.id)
+        branch_b_id = str(branch_b.id)
+    finally:
+        db.close()
+
+    client = TestClient(app)
+
+    resp_a = client.get(
+        f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/availability",
+        params={"branch": branch_a_id},
+    )
+    assert resp_a.status_code == 200
+    data_a = resp_a.json()
+    assert len(data_a["days"]) == 46
+    assert data_a["dateRange"]["maxHorizonDays"] == 45
+    assert data_a["dateRange"]["extendedDays"] == 15
+    assert data_a["dateRange"]["isExtended"] is True
+
+    resp_b = client.get(
+        f"/api/patient/public/{clinic_slug}/doctors/{doctor_id}/availability",
+        params={"branch": branch_b_id},
+    )
+    assert resp_b.status_code == 200
+    data_b = resp_b.json()
+    assert len(data_b["days"]) == 31
+    assert data_b["dateRange"]["maxHorizonDays"] == 30
+    assert data_b["dateRange"]["extendedDays"] == 0
+    assert data_b["dateRange"]["isExtended"] is False
+
 
 
 
