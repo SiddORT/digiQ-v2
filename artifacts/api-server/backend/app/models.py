@@ -1714,3 +1714,164 @@ class WebsiteEnquiryReply(Base):
     sender_admin: Mapped["AdminUser | None"] = relationship("AdminUser", foreign_keys=[sender_admin_id])
 
 
+class FeedbackEntry(Base):
+    __tablename__ = "feedback_entries"
+    __table_args__ = (
+        CheckConstraint(
+            "author_role IN ('patient', 'clinic', 'doctor')",
+            name="ck_feedback_entries_author_role",
+        ),
+        CheckConstraint(
+            "rating >= 1 AND rating <= 5",
+            name="ck_feedback_entries_rating",
+        ),
+        CheckConstraint(
+            "moderation_status IN ('pending', 'approved', 'rejected')",
+            name="ck_feedback_entries_moderation_status",
+        ),
+        CheckConstraint(
+            "source IN ('post_booking', 'portal', 'daily_prompt')",
+            name="ck_feedback_entries_source",
+        ),
+        CheckConstraint(
+            "deleted_by_role IS NULL OR deleted_by_role IN ('patient', 'clinic', 'doctor', 'admin')",
+            name="ck_feedback_entries_deleted_by_role",
+        ),
+        Index("ix_feedback_entries_role_status_created", "author_role", "moderation_status", "created_at"),
+        Index(
+            "ix_feedback_entries_public_carousel",
+            "moderation_status",
+            "is_deleted",
+            "moderated_at",
+            "created_at",
+        ),
+        Index("ix_feedback_entries_patient_active", "patient_id", "is_deleted", "created_at"),
+        Index("ix_feedback_entries_clinic_active", "clinic_id", "is_deleted", "created_at"),
+        Index("ix_feedback_entries_doctor_active", "doctor_account_id", "is_deleted", "created_at"),
+        Index("ix_feedback_entries_booking_active", "booking_id", "is_deleted"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    author_role: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    patient_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("patient_accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    clinic_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    doctor_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("doctor_accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    clinic_doctor_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctors.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    booking_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("queue_bookings.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    author_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    author_phone: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    author_city: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="portal", server_default="portal")
+    rating: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    moderation_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending", server_default="pending", index=True
+    )
+    moderated_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True
+    )
+    moderated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    moderation_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_deleted: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false"), index=True
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by_role: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    patient: Mapped["PatientAccount | None"] = relationship("PatientAccount", foreign_keys=[patient_id])
+    clinic: Mapped["ClinicRegistration | None"] = relationship("ClinicRegistration", foreign_keys=[clinic_id])
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch", foreign_keys=[branch_id])
+    doctor_account: Mapped["DoctorAccount | None"] = relationship("DoctorAccount", foreign_keys=[doctor_account_id])
+    clinic_doctor: Mapped["ClinicDoctor | None"] = relationship("ClinicDoctor", foreign_keys=[clinic_doctor_id])
+    booking: Mapped["QueueBooking | None"] = relationship("QueueBooking", foreign_keys=[booking_id])
+    moderated_by: Mapped["AdminUser | None"] = relationship("AdminUser", foreign_keys=[moderated_by_id])
+
+
+class FeedbackPromptState(Base):
+    __tablename__ = "feedback_prompt_states"
+    __table_args__ = (
+        CheckConstraint(
+            "actor_role IN ('clinic', 'doctor')",
+            name="ck_feedback_prompt_states_actor_role",
+        ),
+        CheckConstraint(
+            "action IN ('dismissed', 'submitted')",
+            name="ck_feedback_prompt_states_action",
+        ),
+        Index(
+            "uq_feedback_prompt_clinic_main",
+            "clinic_id",
+            "prompt_date",
+            unique=True,
+            postgresql_where=text("actor_role = 'clinic' AND branch_id IS NULL"),
+        ),
+        Index(
+            "uq_feedback_prompt_clinic_branch",
+            "clinic_id",
+            "branch_id",
+            "prompt_date",
+            unique=True,
+            postgresql_where=text("actor_role = 'clinic' AND branch_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_feedback_prompt_doctor",
+            "doctor_account_id",
+            "prompt_date",
+            unique=True,
+            postgresql_where=text("actor_role = 'doctor'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    actor_role: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    clinic_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    doctor_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("doctor_accounts.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    prompt_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    clinic: Mapped["ClinicRegistration | None"] = relationship("ClinicRegistration", foreign_keys=[clinic_id])
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch", foreign_keys=[branch_id])
+    doctor_account: Mapped["DoctorAccount | None"] = relationship("DoctorAccount", foreign_keys=[doctor_account_id])
+
+
+

@@ -7,10 +7,12 @@ from app.database import get_db
 from app.dependencies import AuthContext, require_permission
 from app.services.reports_service import (
     build_efficiency_report,
+    build_feedback_report,
     build_growth_report,
     build_specialization_report,
     build_throughput_report,
     export_efficiency_csv,
+    export_feedback_csv,
     export_growth_csv,
     export_specialization_csv,
     export_throughput_csv,
@@ -202,3 +204,52 @@ def download_specialization_report_csv(
         booking_source=bookingSource,
     )
     return export_specialization_csv(report, table=table)
+
+
+@router.get("/feedback")
+def get_feedback_report(
+    startDate: str | None = Query(default=None, max_length=10),
+    endDate: str | None = Query(default=None, max_length=10),
+    role: Literal["all", "patient", "clinic", "doctor"] = Query(default="all"),
+    clinicId: str | None = Query(default=None, max_length=64),
+    rating: int | None = Query(default=None, ge=1, le=5),
+    status: Literal["all", "pending", "approved", "rejected"] = Query(default="all"),
+    granularity: Literal["auto", "daily", "weekly", "monthly"] = Query(default="auto"),
+    ctx: AuthContext = Depends(require_permission("reports_analytics", "view")),
+    db: Session = Depends(get_db),
+) -> dict:
+    return build_feedback_report(
+        db,
+        user=ctx.user,
+        start_date=startDate,
+        end_date=endDate,
+        role=role,
+        clinic_id=clinicId,
+        rating=rating,
+        status=status,
+        granularity=granularity,
+    )
+
+
+@router.get("/feedback/export")
+def download_feedback_report_csv(
+    startDate: str | None = Query(default=None, max_length=10),
+    endDate: str | None = Query(default=None, max_length=10),
+    role: Literal["all", "patient", "clinic", "doctor"] = Query(default="all"),
+    clinicId: str | None = Query(default=None, max_length=64),
+    rating: int | None = Query(default=None, ge=1, le=5),
+    status: Literal["all", "pending", "approved", "rejected"] = Query(default="all"),
+    ctx: AuthContext = Depends(require_permission("reports_analytics", "download")),
+    db: Session = Depends(get_db),
+) -> Response:
+    report = build_feedback_report(
+        db,
+        user=ctx.user,
+        start_date=startDate,
+        end_date=endDate,
+        role=role,
+        clinic_id=clinicId,
+        rating=rating,
+        status=status,
+    )
+    return export_feedback_csv(report)

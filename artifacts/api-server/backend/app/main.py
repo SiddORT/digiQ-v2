@@ -29,6 +29,7 @@ from app.routers import (
     doctor_portal,
     doctors,
     enquiries,
+    feedback,
     health,
     notifications,
     patient_booking,
@@ -101,7 +102,9 @@ async def security_headers_middleware(request: Request, call_next):
         or request.url.path.startswith("/api/enquiries")
         or request.url.path.startswith("/api/public/enquiries")
         or request.url.path.startswith("/api/admin/support")
+        or request.url.path.startswith("/api/admin/feedback")
         or request.url.path.startswith("/api/patient/support")
+        or request.url.path.startswith("/api/patient/feedback")
         or request.url.path.startswith("/api/patient/notifications")
     ):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
@@ -165,4 +168,5 @@ app.include_router(enquiries.public_router, prefix=API_PREFIX)
 app.include_router(enquiries.router, prefix=API_PREFIX)
 app.include_router(patient_booking.router, prefix=API_PREFIX)
 app.include_router(support_tickets.router, prefix=API_PREFIX)
+app.include_router(feedback.router, prefix=API_PREFIX)
 app.include_router(reports.router, prefix=API_PREFIX)

@@ -18,6 +18,7 @@ from app.models import (
     ClinicDoctorUnavailability,
     ClinicRegistration,
     DoctorSpecialization,
+    FeedbackEntry,
     QueueBooking,
     QueueSession,
 )
@@ -1449,3 +1450,243 @@ def export_specialization_csv(report: dict, table: str = "specializations") -> R
     ]
     filename = f"digiq-specialization-demand-{report['startDate']}-to-{report['endDate']}.csv"
     return build_csv_response(headers, rows, filename)
+
+
+# ---------------------------------------------------------------------------
+# 5. Feedback & Ratings Report
+# ---------------------------------------------------------------------------
+
+FEEDBACK_ROLE_LABELS: dict[str, str] = {
+    "patient": "Patient",
+    "clinic": "Clinic Partner",
+    "doctor": "Doctor",
+}
+
+FEEDBACK_STATUS_LABELS: dict[str, str] = {
+    "pending": "Pending Review",
+    "approved": "Approved",
+    "rejected": "Rejected",
+}
+
+
+def build_feedback_report(
+    db: Session,
+    *,
+    user: AdminUser,
+    start_date: str | None,
+    end_date: str | None,
+    role: str | None = "all",
+    clinic_id: str | None = None,
+    rating: int | None = None,
+    status: str | None = "all",
+    granularity: str | None = "auto",
+) -> dict:
+    start_dt, end_dt = parse_date_range(start_date, end_date)
+    effective_ids, _ = parse_optional_clinic_filter(db, user, clinic_id)
+    gran = resolve_granularity(start_dt, end_dt, granularity)
+
+    clean_role = (role or "all").strip().lower()
+    if clean_role not in ("all", "patient", "clinic", "doctor"):
+        raise HTTPException(
+            status_code=400,
+            detail={"error": f"Invalid role filter '{role}'.", "code": "INVALID_ROLE"},
+        )
+
+    clean_status = (status or "all").strip().lower()
+    if clean_status not in ("all", "pending", "approved", "rejected"):
+        raise HTTPException(
+            status_code=400,
+            detail={"error": f"Invalid moderation status filter '{status}'.", "code": "INVALID_STATUS"},
+        )
+
+    if rating is not None and (rating < 1 or rating > 5):
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Rating filter must be between 1 and 5.", "code": "INVALID_RATING"},
+        )
+
+    if effective_ids is not None and len(effective_ids) == 0:
+        entries: list[FeedbackEntry] = []
+    else:
+        # IST day boundaries converted to UTC for DB pre-filtering
+        start_ist_dt = datetime(start_dt.year, start_dt.month, start_dt.day, 0, 0, 0, tzinfo=IST)
+        end_ist_dt = datetime(end_dt.year, end_dt.month, end_dt.day, 23, 59, 59, 999999, tzinfo=IST)
+        q = (
+            select(FeedbackEntry)
+            .options(joinedload(FeedbackEntry.clinic), joinedload(FeedbackEntry.branch))
+            .where(
+                FeedbackEntry.is_deleted.is_(False),
+                FeedbackEntry.created_at >= start_ist_dt.astimezone(timezone.utc),
+                FeedbackEntry.created_at <= end_ist_dt.astimezone(timezone.utc),
+            )
+            .order_by(FeedbackEntry.created_at.desc())
+        )
+        if effective_ids is not None:
+            q = q.where(FeedbackEntry.clinic_id.in_(effective_ids))
+        if clean_role != "all":
+            q = q.where(FeedbackEntry.author_role == clean_role)
+        if clean_status != "all":
+            q = q.where(FeedbackEntry.moderation_status == clean_status)
+        if rating is not None:
+            q = q.where(FeedbackEntry.rating == rating)
+        entries = list(db.scalars(q).unique().all())
+
+    total = len(entries)
+    overall_avg = round(sum(e.rating for e in entries) / total, 2) if total > 0 else None
+    approved_count = sum(1 for e in entries if e.moderation_status == "approved")
+    pending_count = sum(1 for e in entries if e.moderation_status == "pending")
+    rejected_count = sum(1 for e in entries if e.moderation_status == "rejected")
+    positive_count = sum(1 for e in entries if e.rating >= 4)
+    negative_count = sum(1 for e in entries if e.rating <= 2)
+
+    role_ratings: dict[str, list[int]] = {"patient": [], "clinic": [], "doctor": []}
+    star_counts: dict[int, int] = {5: 0, 4: 0, 3: 0, 2: 0, 1: 0}
+
+    buckets = _generate_buckets(start_dt, end_dt, gran)
+    bucket_data: dict[str, dict] = {
+        bkey: {
+            "ratings": [],
+            "patient": [],
+            "clinic": [],
+            "doctor": [],
+            "approved": 0,
+        }
+        for bkey, _ in buckets
+    }
+
+    rows = []
+    for e in entries:
+        if e.author_role in role_ratings:
+            role_ratings[e.author_role].append(e.rating)
+        if e.rating in star_counts:
+            star_counts[e.rating] += 1
+
+        edate = _to_ist_date(e.created_at)
+        if edate is not None and start_dt <= edate <= end_dt:
+            bkey, _ = _bucket_key_and_label(edate, gran)
+            if bkey in bucket_data:
+                bd = bucket_data[bkey]
+                bd["ratings"].append(e.rating)
+                if e.author_role in ("patient", "clinic", "doctor"):
+                    bd[e.author_role].append(e.rating)
+                if e.moderation_status == "approved":
+                    bd["approved"] += 1
+
+        city = (e.author_city or "").strip() or (
+            e.branch.city if e.branch and e.branch.city else (e.clinic.city if e.clinic else None)
+        )
+        rows.append(
+            {
+                "id": str(e.id),
+                "createdAt": _iso(e.created_at),
+                "authorName": e.author_name,
+                "authorRole": e.author_role,
+                "roleLabel": FEEDBACK_ROLE_LABELS.get(e.author_role, e.author_role),
+                "clinicId": str(e.clinic_id) if e.clinic_id else None,
+                "clinicName": e.clinic.clinic_name if e.clinic else None,
+                "city": city,
+                "rating": e.rating,
+                "comment": e.comment,
+                "moderationStatus": e.moderation_status,
+                "moderationStatusLabel": FEEDBACK_STATUS_LABELS.get(e.moderation_status, e.moderation_status),
+                "source": e.source,
+            }
+        )
+
+    by_role: dict[str, dict] = {}
+    role_breakdown = []
+    for rk in ("patient", "clinic", "doctor"):
+        vals = role_ratings[rk]
+        cnt = len(vals)
+        avg = round(sum(vals) / cnt, 2) if cnt > 0 else None
+        by_role[rk] = {"count": cnt, "averageRating": avg}
+        role_breakdown.append(
+            {
+                "role": rk,
+                "label": FEEDBACK_ROLE_LABELS[rk],
+                "count": cnt,
+                "averageRating": avg,
+                "sharePct": _pct(cnt, total),
+            }
+        )
+
+    star_distribution = [
+        {
+            "rating": star,
+            "count": star_counts[star],
+            "sharePct": _pct(star_counts[star], total),
+        }
+        for star in (5, 4, 3, 2, 1)
+    ]
+
+    trend = []
+    for bkey, label in buckets:
+        bd = bucket_data[bkey]
+        cnt = len(bd["ratings"])
+        trend.append(
+            {
+                "bucket": bkey,
+                "label": label,
+                "count": cnt,
+                "averageRating": round(sum(bd["ratings"]) / cnt, 2) if cnt > 0 else None,
+                "patientAvg": round(sum(bd["patient"]) / len(bd["patient"]), 2) if bd["patient"] else None,
+                "clinicAvg": round(sum(bd["clinic"]) / len(bd["clinic"]), 2) if bd["clinic"] else None,
+                "doctorAvg": round(sum(bd["doctor"]) / len(bd["doctor"]), 2) if bd["doctor"] else None,
+                "approvedCount": bd["approved"],
+            }
+        )
+
+    return {
+        "startDate": start_dt.isoformat(),
+        "endDate": end_dt.isoformat(),
+        "granularity": gran,
+        "summary": {
+            "totalFeedback": total,
+            "overallAverageRating": overall_avg,
+            "approvedCount": approved_count,
+            "pendingCount": pending_count,
+            "rejectedCount": rejected_count,
+            "approvalRate": _pct(approved_count, total),
+            "positiveCount": positive_count,
+            "positiveRate": _pct(positive_count, total),
+            "negativeCount": negative_count,
+            "byRole": by_role,
+        },
+        "roleBreakdown": role_breakdown,
+        "starDistribution": star_distribution,
+        "trend": trend,
+        "rows": rows,
+    }
+
+
+def export_feedback_csv(report: dict) -> Response:
+    headers = [
+        "Submitted At (IST)",
+        "Author Name",
+        "Role",
+        "Clinic",
+        "City",
+        "Rating",
+        "Comment",
+        "Status",
+        "Source",
+    ]
+    rows = []
+    for r in report["rows"]:
+        dt_str = _fmt_ist_dt(datetime.fromisoformat(r["createdAt"])) if r["createdAt"] else ""
+        rows.append(
+            [
+                dt_str,
+                r["authorName"],
+                r["roleLabel"],
+                r["clinicName"] or "",
+                r["city"] or "",
+                r["rating"],
+                r["comment"] or "",
+                r["moderationStatusLabel"],
+                r["source"],
+            ]
+        )
+    filename = f"digiq-feedback-ratings-{report['startDate']}-to-{report['endDate']}.csv"
+    return build_csv_response(headers, rows, filename)
+
