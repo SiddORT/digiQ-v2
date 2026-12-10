@@ -61,14 +61,9 @@ def isolate_and_cleanup(monkeypatch):
         lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(
-        clinic_queue_service,
-        "dispatch_template_notifications",
-        lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
         patient_booking_service,
-        "dispatch_template_notifications",
-        lambda *args, **kwargs: None,
+        "enqueue_template_notifications",
+        lambda notifications: len(notifications),
     )
     monkeypatch.setattr(
         clinic_queue_service,

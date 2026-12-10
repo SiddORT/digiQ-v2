@@ -55,14 +55,9 @@ def _isolate_notifications(monkeypatch):
         lambda _items: True,
     )
     monkeypatch.setattr(
-        clinic_queue_service,
-        "dispatch_template_notifications",
-        lambda *a, **kw: {"email": {"sent": False}, "sms": {"sent": False}},
-    )
-    monkeypatch.setattr(
         patient_booking_service,
-        "dispatch_template_notifications",
-        lambda *a, **kw: {"email": {"sent": False}, "sms": {"sent": False}},
+        "enqueue_template_notifications",
+        lambda _items: True,
     )
     monkeypatch.setattr(
         notification_service,
