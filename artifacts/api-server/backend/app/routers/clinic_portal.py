@@ -74,6 +74,8 @@ from app.services.notification_service import (
 )
 from app.services.token_code_service import (
     derive_clinic_token_prefix,
+    generate_unique_branch_code,
+    generate_unique_branch_token_prefix,
     normalize_token_prefix,
     resolve_clinic_doctor_prefixes,
 )
@@ -1231,6 +1233,18 @@ def _clean_branch_code(raw: str | None) -> str | None:
         return None
     cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", val).strip("-").upper()
     return cleaned[:64] or None
+
+
+def _validate_branch_code(raw: str | None) -> str | None:
+    val = _clean_optional_str(raw)
+    if not val:
+        return None
+    cleaned = _clean_branch_code(val)
+    if not cleaned or len(cleaned) < 2:
+        raise ValueError(
+            "Branch code must contain at least 2 letters or numbers (e.g., BEN-IND)."
+        )
+    return cleaned
 
 
 def _parse_uuid(raw: str, label: str) -> uuid.UUID:
@@ -3230,20 +3244,25 @@ def create_clinic_branch(
             detail={"error": "Please enter a valid 6-digit Indian pincode.", "code": "INVALID_PINCODE"},
         )
 
-    existing_count = db.scalar(
-        select(func.count(ClinicBranch.id)).where(ClinicBranch.clinic_id == ctx.clinic.id)
-    ) or 0
-    should_be_primary = payload.isPrimary or existing_count == 0
+    existing_branches = list(
+        db.scalars(
+            select(ClinicBranch).where(ClinicBranch.clinic_id == ctx.clinic.id)
+        ).all()
+    )
+    should_be_primary = payload.isPrimary or len(existing_branches) == 0
 
     if should_be_primary:
-        existing_primaries = db.scalars(
-            select(ClinicBranch).where(
-                ClinicBranch.clinic_id == ctx.clinic.id,
-                ClinicBranch.is_primary.is_(True),
-            )
-        ).all()
-        for b in existing_primaries:
-            b.is_primary = False
+        for b in existing_branches:
+            if b.is_primary:
+                b.is_primary = False
+
+    try:
+        branch_code = _validate_branch_code(payload.branchCode)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_BRANCH_CODE"},
+        )
 
     try:
         branch_token_prefix = normalize_token_prefix(payload.tokenPrefix, field_label="Branch token prefix")
@@ -3253,17 +3272,57 @@ def create_clinic_branch(
             detail={"error": str(exc), "code": "INVALID_TOKEN_PREFIX"},
         )
 
+    branch_name = payload.branchName.strip()
+    city_name = payload.city.strip()
+
+    if branch_code is not None:
+        dup_code_branch = next(
+            (b for b in existing_branches if b.branch_code and b.branch_code.upper() == branch_code),
+            None,
+        )
+        if dup_code_branch is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": f"Branch code '{branch_code}' is already assigned to {dup_code_branch.branch_name}. Choose a different code.",
+                    "code": "DUPLICATE_BRANCH_CODE",
+                },
+            )
+    else:
+        used_branch_codes = {b.branch_code.upper() for b in existing_branches if b.branch_code}
+        branch_code = generate_unique_branch_code(branch_name, city_name, used_branch_codes)
+
+    if branch_token_prefix is not None:
+        dup_prefix_branch = next(
+            (b for b in existing_branches if b.token_prefix and b.token_prefix.upper() == branch_token_prefix),
+            None,
+        )
+        if dup_prefix_branch is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": f"Branch token short code '{branch_token_prefix}' is already assigned to {dup_prefix_branch.branch_name}. Choose a different short code.",
+                    "code": "DUPLICATE_TOKEN_PREFIX",
+                },
+            )
+    else:
+        used_token_prefixes = {
+            (b.token_prefix.upper() if b.token_prefix else derive_clinic_token_prefix(ctx.clinic, b))
+            for b in existing_branches
+        }
+        branch_token_prefix = generate_unique_branch_token_prefix(branch_name, used_token_prefixes)
+
     branch = ClinicBranch(
         clinic_id=ctx.clinic.id,
-        branch_name=payload.branchName.strip(),
-        branch_code=_clean_branch_code(payload.branchCode),
+        branch_name=branch_name,
+        branch_code=branch_code,
         token_prefix=branch_token_prefix,
         phone=_clean_optional_phone(payload.phone),
         email=normalize_email(payload.email),
         pincode=pincode,
         country=payload.country.strip(),
         state=payload.state.strip(),
-        city=payload.city.strip(),
+        city=city_name,
         address_line_1=payload.addressLine1.strip(),
         address_line_2=_clean_optional_str(payload.addressLine2),
         is_primary=should_be_primary,
@@ -3274,7 +3333,7 @@ def create_clinic_branch(
     notify_super_admin_branch_added(db, ctx.clinic, branch)
     db.commit()
     db.refresh(branch)
-    return {"branch": _serialize_branch(branch, doctor_count=0)}
+    return {"branch": _serialize_branch(branch, doctor_count=0, clinic=ctx.clinic)}
 
 
 @router.put("/branches/{branch_id}")
@@ -3303,16 +3362,27 @@ def update_clinic_branch(
             detail={"error": "Please enter a valid 6-digit Indian pincode.", "code": "INVALID_PINCODE"},
         )
 
-    if payload.isPrimary and not branch.is_primary:
-        other_primaries = db.scalars(
+    other_branches = list(
+        db.scalars(
             select(ClinicBranch).where(
                 ClinicBranch.clinic_id == ctx.clinic.id,
                 ClinicBranch.id != branch.id,
-                ClinicBranch.is_primary.is_(True),
             )
         ).all()
-        for other in other_primaries:
-            other.is_primary = False
+    )
+
+    if payload.isPrimary and not branch.is_primary:
+        for other in other_branches:
+            if other.is_primary:
+                other.is_primary = False
+
+    try:
+        branch_code = _validate_branch_code(payload.branchCode)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_BRANCH_CODE"},
+        )
 
     try:
         branch_token_prefix = normalize_token_prefix(payload.tokenPrefix, field_label="Branch token prefix")
@@ -3322,8 +3392,36 @@ def update_clinic_branch(
             detail={"error": str(exc), "code": "INVALID_TOKEN_PREFIX"},
         )
 
+    if branch_code is not None:
+        dup_code_branch = next(
+            (b for b in other_branches if b.branch_code and b.branch_code.upper() == branch_code),
+            None,
+        )
+        if dup_code_branch is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": f"Branch code '{branch_code}' is already assigned to {dup_code_branch.branch_name}. Choose a different code.",
+                    "code": "DUPLICATE_BRANCH_CODE",
+                },
+            )
+
+    if branch_token_prefix is not None:
+        dup_prefix_branch = next(
+            (b for b in other_branches if b.token_prefix and b.token_prefix.upper() == branch_token_prefix),
+            None,
+        )
+        if dup_prefix_branch is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": f"Branch token short code '{branch_token_prefix}' is already assigned to {dup_prefix_branch.branch_name}. Choose a different short code.",
+                    "code": "DUPLICATE_TOKEN_PREFIX",
+                },
+            )
+
     branch.branch_name = payload.branchName.strip()
-    branch.branch_code = _clean_branch_code(payload.branchCode)
+    branch.branch_code = branch_code
     branch.token_prefix = branch_token_prefix
     branch.phone = _clean_optional_phone(payload.phone)
     branch.email = normalize_email(payload.email)
@@ -3344,7 +3442,7 @@ def update_clinic_branch(
             ClinicDoctorBranchMapping.branch_id == branch.id,
         )
     ) or 0
-    return {"branch": _serialize_branch(branch, doctor_count=int(doc_count))}
+    return {"branch": _serialize_branch(branch, doctor_count=int(doc_count), clinic=ctx.clinic)}
 
 
 @router.delete("/branches/{branch_id}")

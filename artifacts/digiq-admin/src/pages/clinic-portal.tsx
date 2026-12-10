@@ -226,6 +226,120 @@ function generateStrongPassword(): string {
   return chars.join('');
 }
 
+const GENERIC_BRANCH_WORDS = new Set([
+  'CLINIC',
+  'CLINICS',
+  'HOSPITAL',
+  'HOSPITALS',
+  'BRANCH',
+  'CENTER',
+  'CENTRE',
+  'HEALTH',
+  'HEALTHCARE',
+  'MEDICAL',
+  'CARE',
+  'POLYCLINIC',
+  'MULTISPECIALITY',
+  'MULTISPECIALTY',
+  'THE',
+  'AND',
+  'OF',
+]);
+
+function extractAlnumWords(text: string): string[] {
+  if (!text) return [];
+  return (text.toUpperCase().match(/[A-Z0-9]+/g) || []).filter(Boolean);
+}
+
+function deriveCodeFromName(name: string, fallback = 'BRN'): string {
+  const words = extractAlnumWords(name);
+  if (words.length === 0) return fallback;
+  const meaningful = words.filter((w) => !GENERIC_BRANCH_WORDS.has(w));
+  const chosen = meaningful.length > 0 ? meaningful : words;
+  if (chosen.length >= 2) {
+    const initials = chosen
+      .slice(0, 4)
+      .map((w) => w[0])
+      .join('');
+    if (initials.length >= 3) return initials.slice(0, 4);
+    return (chosen[0][0] + chosen[1].slice(0, 2)).slice(0, 4);
+  }
+  const single = chosen[0];
+  if (single.length >= 3) return single.slice(0, 3);
+  if (single.length === 2) return single;
+  return (single + fallback).slice(0, 3);
+}
+
+function generateUniqueBranchCode(
+  branchName: string,
+  city: string,
+  existingCodes: Set<string>,
+): string {
+  const branchWords = extractAlnumWords(branchName);
+  const meaningfulBranch = branchWords.filter((w) => !GENERIC_BRANCH_WORDS.has(w));
+  const chosenBranch = meaningfulBranch.length > 0 ? meaningfulBranch : branchWords;
+
+  let branchPart = 'BRN';
+  if (chosenBranch.length === 1) {
+    const w = chosenBranch[0];
+    if (w.length >= 3) branchPart = w.slice(0, 3);
+    else if (w.length === 2) branchPart = w;
+    else branchPart = (w + 'BRN').slice(0, 3);
+  } else if (chosenBranch.length >= 2) {
+    if (chosenBranch[0].length >= 3) branchPart = chosenBranch[0].slice(0, 3);
+    else branchPart = (chosenBranch[0] + chosenBranch[1]).slice(0, 3);
+  }
+
+  const cityWords = extractAlnumWords(city);
+  const cityPart = cityWords.length > 0 ? deriveCodeFromName(city, '') : '';
+
+  let rawBase: string;
+  if (cityPart && branchPart) {
+    if (cityPart === branchPart && chosenBranch.length >= 2) {
+      rawBase = `${cityPart}-${chosenBranch[1].slice(0, 3)}`;
+    } else if (cityPart === branchPart) {
+      rawBase = cityPart;
+    } else {
+      rawBase = `${cityPart}-${branchPart}`;
+    }
+  } else {
+    rawBase = branchPart || cityPart || 'BRN';
+  }
+
+  const baseCode =
+    rawBase
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || 'BRN';
+
+  if (!existingCodes.has(baseCode)) return baseCode;
+
+  let suffix = 2;
+  while (true) {
+    const suffixStr = `-${suffix}`;
+    const candidate = `${baseCode.slice(0, 64 - suffixStr.length)}${suffixStr}`;
+    if (!existingCodes.has(candidate)) return candidate;
+    suffix += 1;
+  }
+}
+
+function generateUniqueBranchTokenPrefix(
+  branchName: string,
+  existingPrefixes: Set<string>,
+): string {
+  const base = deriveCodeFromName(branchName, 'BRN');
+  if (!existingPrefixes.has(base)) return base;
+
+  let suffix = 2;
+  while (true) {
+    const suffixStr = String(suffix);
+    const candidate = `${base.slice(0, 6 - suffixStr.length)}${suffixStr}`;
+    if (!existingPrefixes.has(candidate)) return candidate;
+    suffix += 1;
+  }
+}
+
 function suggestLoginId(clinicSlug: string, branch: ClinicBranch): string {
   if (branch.loginId) return branch.loginId;
   if (branch.branchCode) return branch.branchCode.toUpperCase().replace(/[^A-Z0-9_-]/g, '-');
@@ -347,6 +461,8 @@ export default function ClinicPortalPage() {
   const [branchDialogOpen, setBranchDialogOpen] = useState(false);
   const [editingBranch, setEditingBranch] = useState<ClinicBranch | null>(null);
   const [branchForm, setBranchForm] = useState<BranchFormState>(EMPTY_BRANCH_FORM);
+  const [branchCodeManuallyEdited, setBranchCodeManuallyEdited] = useState(false);
+  const [branchTokenPrefixManuallyEdited, setBranchTokenPrefixManuallyEdited] = useState(false);
   const [branchFormError, setBranchFormError] = useState<string | null>(null);
   const [savingBranch, setSavingBranch] = useState(false);
   const [deletingBranchId, setDeletingBranchId] = useState<string | null>(null);
@@ -537,6 +653,52 @@ export default function ClinicPortalPage() {
       cancelled = true;
     };
   }, [branchForm.pincode, branchDialogOpen, editingBranch]);
+
+  // Live auto-generation of Branch Code and Branch Token Short Code in Add Branch mode
+  useEffect(() => {
+    if (!branchDialogOpen || editingBranch) return;
+    if (branchCodeManuallyEdited && branchTokenPrefixManuallyEdited) return;
+
+    const existingCodes = new Set(
+      branches
+        .map((b) => (b.branchCode || '').trim().toUpperCase())
+        .filter(Boolean),
+    );
+    const existingPrefixes = new Set(
+      branches
+        .map((b) => (b.tokenPrefix || b.effectiveTokenPrefix || '').trim().toUpperCase())
+        .filter(Boolean),
+    );
+
+    const hasBranchName = extractAlnumWords(branchForm.branchName).length > 0;
+    const nextBranchCode = hasBranchName
+      ? generateUniqueBranchCode(branchForm.branchName, branchForm.city, existingCodes)
+      : '';
+    const nextTokenPrefix = hasBranchName
+      ? generateUniqueBranchTokenPrefix(branchForm.branchName, existingPrefixes)
+      : '';
+
+    setBranchForm((prev) => {
+      const updatedCode = branchCodeManuallyEdited ? prev.branchCode : nextBranchCode;
+      const updatedPrefix = branchTokenPrefixManuallyEdited ? prev.tokenPrefix : nextTokenPrefix;
+      if (updatedCode === prev.branchCode && updatedPrefix === prev.tokenPrefix) {
+        return prev;
+      }
+      return {
+        ...prev,
+        branchCode: updatedCode,
+        tokenPrefix: updatedPrefix,
+      };
+    });
+  }, [
+    branchDialogOpen,
+    editingBranch,
+    branchForm.branchName,
+    branchForm.city,
+    branchCodeManuallyEdited,
+    branchTokenPrefixManuallyEdited,
+    branches,
+  ]);
 
   const availableSpecializations = useMemo(() => {
     const unique = new Set<string>();
@@ -1039,6 +1201,8 @@ export default function ClinicPortalPage() {
 
   function openAddBranch() {
     setEditingBranch(null);
+    setBranchCodeManuallyEdited(false);
+    setBranchTokenPrefixManuallyEdited(false);
     lastLookedUpPincodeRef.current = '';
     setCountryOptions(['India']);
     setPincodeError(null);
@@ -1052,6 +1216,8 @@ export default function ClinicPortalPage() {
 
   function openEditBranch(branch: ClinicBranch) {
     setEditingBranch(branch);
+    setBranchCodeManuallyEdited(true);
+    setBranchTokenPrefixManuallyEdited(true);
     lastLookedUpPincodeRef.current = branch.pincode;
     setCountryOptions([branch.country || 'India']);
     setPincodeError(null);
@@ -1081,6 +1247,22 @@ export default function ClinicPortalPage() {
       setBranchFormError('Branch name is required.');
       return;
     }
+    const rawBranchCode = branchForm.branchCode.trim();
+    if (rawBranchCode) {
+      const cleanedBranchCode = rawBranchCode
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      if (cleanedBranchCode.length < 2) {
+        setBranchFormError('Branch code must contain at least 2 letters or numbers.');
+        return;
+      }
+    }
+    const rawTokenPrefix = branchForm.tokenPrefix.trim().toUpperCase();
+    if (rawTokenPrefix && !/^[A-Z0-9]{2,6}$/.test(rawTokenPrefix)) {
+      setBranchFormError('Branch token short code must be 2 to 6 uppercase letters or numbers.');
+      return;
+    }
     if (!/^[1-9][0-9]{5}$/.test(branchForm.pincode.trim())) {
       setBranchFormError('Please enter a valid 6-digit Indian pincode.');
       return;
@@ -1096,8 +1278,8 @@ export default function ClinicPortalPage() {
 
     const payload: BranchPayload = {
       branchName: branchForm.branchName.trim(),
-      branchCode: branchForm.branchCode.trim() || null,
-      tokenPrefix: branchForm.tokenPrefix.trim() ? branchForm.tokenPrefix.trim().toUpperCase() : null,
+      branchCode: rawBranchCode ? rawBranchCode.toUpperCase() : null,
+      tokenPrefix: rawTokenPrefix || null,
       phone: branchForm.phone.trim() || null,
       email: branchForm.email.trim() || null,
       pincode: branchForm.pincode.trim(),
@@ -3361,15 +3543,19 @@ export default function ClinicPortalPage() {
 
               <div className="space-y-1.5">
                 <Label htmlFor="branch-code" className="text-xs font-semibold text-[#172B4D]">
-                  Branch Code
+                  Branch Code{' '}
+                  {!editingBranch && (
+                    <span className="font-normal text-[#718096]">(Auto)</span>
+                  )}
                 </Label>
                 <Input
                   id="branch-code"
                   value={branchForm.branchCode}
-                  onChange={(e) =>
-                    setBranchForm((f) => ({ ...f, branchCode: e.target.value }))
-                  }
-                  placeholder="BLR-IND"
+                  onChange={(e) => {
+                    setBranchCodeManuallyEdited(true);
+                    setBranchForm((f) => ({ ...f, branchCode: e.target.value.toUpperCase() }));
+                  }}
+                  placeholder="Auto (e.g. BEN-IND)"
                   className="h-10 rounded-xl font-mono uppercase"
                   data-testid="input-branch-code"
                 />
@@ -3377,18 +3563,22 @@ export default function ClinicPortalPage() {
 
               <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="branch-token-prefix" className="text-xs font-semibold text-[#172B4D]">
-                  Branch Token Short Code <span className="font-normal text-[#718096]">(Optional, 2–6 chars)</span>
+                  Branch Token Short Code{' '}
+                  <span className="font-normal text-[#718096]">
+                    ({editingBranch ? '2–6 chars, editable' : 'Auto-generated, editable, 2–6 chars'})
+                  </span>
                 </Label>
                 <Input
                   id="branch-token-prefix"
                   value={branchForm.tokenPrefix}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    setBranchTokenPrefixManuallyEdited(true);
                     setBranchForm((f) => ({
                       ...f,
                       tokenPrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6),
-                    }))
-                  }
-                  placeholder="Auto-derived from branch name (e.g. IND)"
+                    }));
+                  }}
+                  placeholder="Auto-generated from branch name (e.g. IND)"
                   maxLength={6}
                   className="h-10 rounded-xl font-mono uppercase tracking-wider"
                   data-testid="input-branch-token-prefix"

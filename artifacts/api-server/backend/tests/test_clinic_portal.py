@@ -583,3 +583,208 @@ def test_doctor_unavailability_bulk_delete_by_date_range_and_branch_isolation():
     mappings = {m["branchId"]: m for m in del_b1.json()["doctor"]["branchMappings"]}
     assert len(mappings[b1["id"]]["upcomingUnavailabilities"]) == 0
     assert len(mappings[b2["id"]]["upcomingUnavailabilities"]) == 3
+
+
+def test_branch_code_and_token_prefix_autogeneration_collisions_and_validation():
+    _seed_clinic(
+        phone=f"{TEST_PHONE_PREFIX}00022",
+        email="branch-codes@test-portal.digiq.in",
+        clinic_name="Apex Group Clinics",
+        slug="apex-group-clinics-test",
+        clinic_type="group",
+    )
+    client = TestClient(app)
+    csrf = _login(client, "branch-codes@test-portal.digiq.in")
+    headers = {"X-CSRF-Token": csrf}
+
+    # 1. Auto-generate both branchCode and tokenPrefix when omitted/blank
+    b1_res = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "Indiranagar Branch",
+            "branchCode": "",
+            "tokenPrefix": "   ",
+            "pincode": "560038",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "100 Feet Road",
+            "isPrimary": True,
+            "status": "active",
+        },
+    )
+    assert b1_res.status_code == 201, b1_res.text
+    b1 = b1_res.json()["branch"]
+    assert b1["branchCode"] == "BEN-IND"
+    assert b1["tokenPrefix"] == "IND"
+    assert b1["effectiveTokenPrefix"] == "IND"
+
+    # 2. Collision avoidance within the same clinic group
+    b2_res = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "Indiranagar Clinic",
+            "pincode": "560038",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "12th Main Road",
+            "isPrimary": False,
+            "status": "active",
+        },
+    )
+    assert b2_res.status_code == 201, b2_res.text
+    b2 = b2_res.json()["branch"]
+    assert b2["branchCode"] == "BEN-IND-2"
+    assert b2["tokenPrefix"] == "IND2"
+    assert b2["effectiveTokenPrefix"] == "IND2"
+
+    # 3. Custom edited overrides on create are normalized and persisted
+    b3_res = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "Koramangala Wing",
+            "branchCode": "blr_krm_01",
+            "tokenPrefix": "krm1",
+            "pincode": "560034",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "80 Feet Road",
+            "isPrimary": False,
+            "status": "active",
+        },
+    )
+    assert b3_res.status_code == 201, b3_res.text
+    b3 = b3_res.json()["branch"]
+    assert b3["branchCode"] == "BLR_KRM_01"
+    assert b3["tokenPrefix"] == "KRM1"
+
+    # 4. Update preserves custom codes when branch name changes and allows editing codes
+    upd_res = client.put(
+        f"/api/clinic-portal/branches/{b3['id']}",
+        headers=headers,
+        json={
+            "branchName": "Koramangala Flagship",
+            "branchCode": "BLR-KRM-MAIN",
+            "tokenPrefix": "KRM2",
+            "pincode": "560034",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "80 Feet Road",
+            "isPrimary": False,
+            "status": "active",
+        },
+    )
+    assert upd_res.status_code == 200, upd_res.text
+    b3_updated = upd_res.json()["branch"]
+    assert b3_updated["branchName"] == "Koramangala Flagship"
+    assert b3_updated["branchCode"] == "BLR-KRM-MAIN"
+    assert b3_updated["tokenPrefix"] == "KRM2"
+
+    # 5. Validation: invalid branchCode on create & update -> 400 INVALID_BRANCH_CODE
+    bad_code_create = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "Whitefield Wing",
+            "branchCode": "---",
+            "pincode": "560066",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "ITPL Main Road",
+        },
+    )
+    assert bad_code_create.status_code == 400
+    assert bad_code_create.json()["code"] == "INVALID_BRANCH_CODE"
+
+    bad_code_update = client.put(
+        f"/api/clinic-portal/branches/{b3['id']}",
+        headers=headers,
+        json={
+            "branchName": "Koramangala Flagship",
+            "branchCode": "A",
+            "tokenPrefix": "KRM2",
+            "pincode": "560034",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "80 Feet Road",
+        },
+    )
+    assert bad_code_update.status_code == 400
+    assert bad_code_update.json()["code"] == "INVALID_BRANCH_CODE"
+
+    # 6. Validation: invalid tokenPrefix on create & update -> 400 INVALID_TOKEN_PREFIX
+    bad_prefix_create = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "Whitefield Wing",
+            "tokenPrefix": "X",
+            "pincode": "560066",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "ITPL Main Road",
+        },
+    )
+    assert bad_prefix_create.status_code == 400
+    assert bad_prefix_create.json()["code"] == "INVALID_TOKEN_PREFIX"
+
+    bad_prefix_update = client.put(
+        f"/api/clinic-portal/branches/{b3['id']}",
+        headers=headers,
+        json={
+            "branchName": "Koramangala Flagship",
+            "branchCode": "BLR-KRM-MAIN",
+            "tokenPrefix": "TOOLONG1",
+            "pincode": "560034",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "80 Feet Road",
+        },
+    )
+    assert bad_prefix_update.status_code == 400
+    assert bad_prefix_update.json()["code"] == "INVALID_TOKEN_PREFIX"
+
+    # 7. Validation: duplicate custom branchCode / tokenPrefix -> 409
+    dup_code_create = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "Whitefield Wing",
+            "branchCode": "ben-ind",
+            "pincode": "560066",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "ITPL Main Road",
+        },
+    )
+    assert dup_code_create.status_code == 409
+    assert dup_code_create.json()["code"] == "DUPLICATE_BRANCH_CODE"
+
+    dup_prefix_update = client.put(
+        f"/api/clinic-portal/branches/{b3['id']}",
+        headers=headers,
+        json={
+            "branchName": "Koramangala Flagship",
+            "branchCode": "BLR-KRM-MAIN",
+            "tokenPrefix": "IND",
+            "pincode": "560034",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "80 Feet Road",
+        },
+    )
+    assert dup_prefix_update.status_code == 409
+    assert dup_prefix_update.json()["code"] == "DUPLICATE_TOKEN_PREFIX"
+

@@ -69,6 +69,79 @@ def _derive_code_from_clinic_name(name: str | None, *, fallback: str = "CLN") ->
     return (single + fallback)[:3]
 
 
+def generate_unique_branch_code(
+    branch_name: str | None,
+    city: str | None,
+    existing_codes: set[str] | None = None,
+) -> str:
+    """Derive a clean, clinic-unique uppercase branch code from city and branch name."""
+    branch_words = _extract_alnum_words(branch_name)
+    meaningful_branch = [w for w in branch_words if w not in GENERIC_CLINIC_WORDS]
+    chosen_branch = meaningful_branch if meaningful_branch else branch_words
+
+    if not chosen_branch:
+        branch_part = "BRN"
+    elif len(chosen_branch) == 1:
+        w = chosen_branch[0]
+        if len(w) >= 3:
+            branch_part = w[:3]
+        elif len(w) == 2:
+            branch_part = w
+        else:
+            branch_part = (w + "BRN")[:3]
+    else:
+        if len(chosen_branch[0]) >= 3:
+            branch_part = chosen_branch[0][:3]
+        else:
+            branch_part = (chosen_branch[0] + chosen_branch[1])[:3]
+
+    city_words = _extract_alnum_words(city)
+    city_part = _derive_code_from_clinic_name(city, fallback="") if city_words else ""
+
+    if city_part and branch_part:
+        if city_part == branch_part and len(chosen_branch) >= 2:
+            alt = chosen_branch[1][:3]
+            raw_base = f"{city_part}-{alt}"
+        elif city_part == branch_part:
+            raw_base = city_part
+        else:
+            raw_base = f"{city_part}-{branch_part}"
+    else:
+        raw_base = branch_part or city_part or "BRN"
+
+    base_code = re.sub(r"[^A-Z0-9_-]+", "-", raw_base.upper()).strip("-")[:64] or "BRN"
+    used = {c.strip().upper() for c in (existing_codes or set()) if c and c.strip()}
+    if base_code not in used:
+        return base_code
+
+    suffix = 2
+    while True:
+        suffix_str = f"-{suffix}"
+        candidate = f"{base_code[: 64 - len(suffix_str)]}{suffix_str}"
+        if candidate not in used:
+            return candidate
+        suffix += 1
+
+
+def generate_unique_branch_token_prefix(
+    branch_name: str | None,
+    existing_prefixes: set[str] | None = None,
+) -> str:
+    """Derive a valid 2-6 char uppercase alphanumeric branch token short code, avoiding collisions."""
+    base = _derive_code_from_clinic_name(branch_name, fallback="BRN")
+    used = {p.strip().upper() for p in (existing_prefixes or set()) if p and p.strip()}
+    if base not in used:
+        return base
+
+    suffix = 2
+    while True:
+        suffix_str = str(suffix)
+        candidate = f"{base[: 6 - len(suffix_str)]}{suffix_str}"
+        if candidate not in used:
+            return candidate
+        suffix += 1
+
+
 def derive_clinic_token_prefix(
     clinic: ClinicRegistration,
     branch: ClinicBranch | None = None,
