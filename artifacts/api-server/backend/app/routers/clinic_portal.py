@@ -76,6 +76,7 @@ from app.services.token_code_service import (
     derive_clinic_token_prefix,
     generate_unique_branch_code,
     generate_unique_branch_token_prefix,
+    generate_unique_doctor_token_prefix,
     normalize_token_prefix,
     resolve_clinic_doctor_prefixes,
 )
@@ -2093,6 +2094,11 @@ def create_clinic_doctor(
                     "code": "DUPLICATE_DOCTOR_TOKEN_PREFIX",
                 },
             )
+    else:
+        existing_prefixes = set(
+            resolve_clinic_doctor_prefixes(db, clinic_id=ctx.clinic.id).values()
+        )
+        token_prefix = generate_unique_doctor_token_prefix(full_name, existing_prefixes)
     scope_branch_id = ctx.branch.id if ctx.branch is not None else None
     branch_id = (
         scope_branch_id
@@ -2274,6 +2280,13 @@ def update_clinic_doctor(
                     "code": "DUPLICATE_DOCTOR_TOKEN_PREFIX",
                 },
             )
+    else:
+        existing_prefixes = {
+            code
+            for doc_id, code in resolve_clinic_doctor_prefixes(db, clinic_id=ctx.clinic.id).items()
+            if doc_id != doctor.id
+        }
+        token_prefix = generate_unique_doctor_token_prefix(full_name, existing_prefixes)
 
     doctor.full_name = full_name
     doctor.token_prefix = token_prefix

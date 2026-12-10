@@ -349,6 +349,155 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     assert am_slot["roomName"] == "Room 101"
 
 
+def test_doctor_token_prefix_auto_generation_and_validation():
+    client, _clinic = _create_logged_in_clinic(token_prefix="SUN")
+
+    # 1. Omitted tokenPrefix -> strips honorific "Dr." and persists auto-generated code ("ASH")
+    r1 = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Ananya Sharma",
+            "specialization": "Cardiology",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+        },
+    )
+    assert r1.status_code == 201, r1.text
+    d1 = r1.json()["doctor"]
+    assert d1["tokenPrefix"] == "ASH"
+    assert d1["effectiveTokenPrefix"] == "ASH"
+
+    # Confirm persisted in DB (not NULL)
+    with SessionLocal() as db:
+        db_d1 = db.get(ClinicDoctor, uuid.UUID(d1["id"]))
+        assert db_d1 is not None
+        assert db_d1.token_prefix == "ASH"
+
+    # 2. Blank whitespace tokenPrefix + same initials -> avoids collision with "ASH"
+    r2 = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Prof. Aarav Sharma",
+            "tokenPrefix": "   ",
+            "specialization": "Neurology",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+        },
+    )
+    assert r2.status_code == 201, r2.text
+    d2 = r2.json()["doctor"]
+    assert d2["tokenPrefix"] is not None
+    assert 2 <= len(d2["tokenPrefix"]) <= 6
+    assert d2["tokenPrefix"] == "AS"
+    assert d2["tokenPrefix"] != d1["tokenPrefix"]
+
+    # 3. Custom edited tokenPrefix on create -> persisted as uppercase
+    r3 = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Rohan Mehta",
+            "tokenPrefix": "rm99",
+            "specialization": "Orthopedics",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+        },
+    )
+    assert r3.status_code == 201, r3.text
+    d3 = r3.json()["doctor"]
+    assert d3["tokenPrefix"] == "RM99"
+    assert d3["effectiveTokenPrefix"] == "RM99"
+
+    # 4. Invalid tokenPrefix -> 400 INVALID_TOKEN_PREFIX
+    bad_short = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Kavita Rao",
+            "tokenPrefix": "K",
+            "specialization": "Dermatology",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+        },
+    )
+    assert bad_short.status_code == 400, bad_short.text
+    assert bad_short.json()["code"] == "INVALID_TOKEN_PREFIX"
+
+    bad_long = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Kavita Rao",
+            "tokenPrefix": "TOOLONG1",
+            "specialization": "Dermatology",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+        },
+    )
+    assert bad_long.status_code == 400, bad_long.text
+    assert bad_long.json()["code"] == "INVALID_TOKEN_PREFIX"
+
+    # 5. Duplicate custom tokenPrefix on create -> 409 DUPLICATE_DOCTOR_TOKEN_PREFIX
+    dup_create = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Kavita Rao",
+            "tokenPrefix": "ash",
+            "specialization": "Dermatology",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+        },
+    )
+    assert dup_create.status_code == 409, dup_create.text
+    assert dup_create.json()["code"] == "DUPLICATE_DOCTOR_TOKEN_PREFIX"
+
+    # 6. Duplicate custom tokenPrefix on update -> 409 DUPLICATE_DOCTOR_TOKEN_PREFIX
+    dup_update = client.put(
+        f"/api/clinic-portal/doctors/{d3['id']}",
+        json={
+            "fullName": "Dr. Rohan Mehta",
+            "tokenPrefix": "ASH",
+            "specialization": "Orthopedics",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+        },
+    )
+    assert dup_update.status_code == 409, dup_update.text
+    assert dup_update.json()["code"] == "DUPLICATE_DOCTOR_TOKEN_PREFIX"
+
+    # 7. Custom edited tokenPrefix on update -> persisted
+    upd_custom = client.put(
+        f"/api/clinic-portal/doctors/{d3['id']}",
+        json={
+            "fullName": "Dr. Rohan Mehta",
+            "tokenPrefix": "ORTH1",
+            "specialization": "Orthopedics",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+        },
+    )
+    assert upd_custom.status_code == 200, upd_custom.text
+    assert upd_custom.json()["doctor"]["tokenPrefix"] == "ORTH1"
+
+    # 8. Updating with blank tokenPrefix -> auto-generates and persists a unique code
+    upd_blank = client.put(
+        f"/api/clinic-portal/doctors/{d3['id']}",
+        json={
+            "fullName": "Dr. Rohan Mehta",
+            "tokenPrefix": "",
+            "specialization": "Orthopedics",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+        },
+    )
+    assert upd_blank.status_code == 200, upd_blank.text
+    updated_d3 = upd_blank.json()["doctor"]
+    assert updated_d3["tokenPrefix"] == "RME"
+    assert updated_d3["effectiveTokenPrefix"] == "RME"
+
+    with SessionLocal() as db:
+        db_d3 = db.get(ClinicDoctor, uuid.UUID(d3["id"]))
+        assert db_d3 is not None
+        assert db_d3.token_prefix == "RME"
+
+
 def test_opd_room_short_code_auto_generation_and_deduplication():
     client, _clinic = _create_logged_in_clinic(token_prefix="GEN")
 

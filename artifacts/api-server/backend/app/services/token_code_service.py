@@ -198,6 +198,27 @@ def _doctor_candidate_prefixes(full_name: str | None) -> list[str]:
     return unique_candidates or ["DOC"]
 
 
+def generate_unique_doctor_token_prefix(
+    full_name: str | None,
+    existing_prefixes: set[str] | None = None,
+) -> str:
+    """Derive a valid 2-6 char uppercase alphanumeric doctor token short code, avoiding collisions."""
+    used = {p.strip().upper() for p in (existing_prefixes or set()) if p and p.strip()}
+    candidates = _doctor_candidate_prefixes(full_name)
+    for cand in candidates:
+        if cand not in used:
+            return cand
+
+    base = candidates[0]
+    suffix = 2
+    while True:
+        suffix_str = str(suffix)
+        candidate = f"{base[: 6 - len(suffix_str)]}{suffix_str}"
+        if candidate not in used:
+            return candidate
+        suffix += 1
+
+
 def resolve_clinic_doctor_prefixes(
     db: Session,
     *,

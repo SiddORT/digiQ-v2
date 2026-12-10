@@ -340,6 +340,60 @@ function generateUniqueBranchTokenPrefix(
   }
 }
 
+const DOCTOR_HONORIFICS = new Set(['DR', 'PROF', 'MR', 'MRS', 'MS', 'MISS', 'SMT', 'SHRI']);
+
+function getDoctorCandidatePrefixes(fullName: string): string[] {
+  const words = extractAlnumWords(fullName);
+  const stripped = words.filter((w) => !DOCTOR_HONORIFICS.has(w));
+  const chosen = stripped.length > 0 ? stripped : words;
+  if (chosen.length === 0) return ['DOC'];
+
+  const candidates: string[] = [];
+  if (chosen.length >= 2) {
+    const first = chosen[0];
+    const last = chosen[chosen.length - 1];
+    candidates.push((first[0] + last.slice(0, 2)).slice(0, 4));
+    candidates.push((first[0] + last[0]).slice(0, 4));
+    candidates.push((first.slice(0, 2) + last[0]).slice(0, 4));
+    candidates.push(last.slice(0, 3));
+    candidates.push(first.slice(0, 3));
+    candidates.push((first.slice(0, 2) + last.slice(0, 2)).slice(0, 4));
+  } else {
+    const word = chosen[0];
+    candidates.push(word.length >= 3 ? word.slice(0, 3) : (word + 'DR').slice(0, 3));
+    candidates.push(word.length >= 4 ? word.slice(0, 4) : (word + 'DOC').slice(0, 4));
+  }
+
+  const seen = new Set<string>();
+  const uniqueCandidates: string[] = [];
+  for (const c of candidates) {
+    const clean = c.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+    if (clean.length >= 2 && !seen.has(clean)) {
+      seen.add(clean);
+      uniqueCandidates.push(clean);
+    }
+  }
+  return uniqueCandidates.length > 0 ? uniqueCandidates : ['DOC'];
+}
+
+function generateUniqueDoctorTokenPrefix(
+  fullName: string,
+  existingPrefixes: Set<string>,
+): string {
+  const candidates = getDoctorCandidatePrefixes(fullName);
+  for (const cand of candidates) {
+    if (!existingPrefixes.has(cand)) return cand;
+  }
+  const base = candidates[0];
+  let suffix = 2;
+  while (true) {
+    const suffixStr = String(suffix);
+    const candidate = `${base.slice(0, 6 - suffixStr.length)}${suffixStr}`;
+    if (!existingPrefixes.has(candidate)) return candidate;
+    suffix += 1;
+  }
+}
+
 function suggestLoginId(clinicSlug: string, branch: ClinicBranch): string {
   if (branch.loginId) return branch.loginId;
   if (branch.branchCode) return branch.branchCode.toUpperCase().replace(/[^A-Z0-9_-]/g, '-');
@@ -444,6 +498,7 @@ export default function ClinicPortalPage() {
   // Doctor full-page form state
   const [editingDoctor, setEditingDoctor] = useState<ClinicDoctor | null>(null);
   const [doctorForm, setDoctorForm] = useState<DoctorFormState>(EMPTY_DOCTOR_FORM);
+  const [doctorTokenPrefixManuallyEdited, setDoctorTokenPrefixManuallyEdited] = useState(false);
   const [activeMappingBranchId, setActiveMappingBranchId] = useState<string>('');
   const [doctorFormError, setDoctorFormError] = useState<string | null>(null);
   const [savingDoctor, setSavingDoctor] = useState(false);
@@ -700,6 +755,35 @@ export default function ClinicPortalPage() {
     branches,
   ]);
 
+  // Live auto-generation of Doctor Token Short Code in Add Doctor mode
+  useEffect(() => {
+    if (!isAddDoctorRoute || editingDoctor || doctorTokenPrefixManuallyEdited) return;
+
+    const existingPrefixes = new Set(
+      doctors
+        .map((d) => (d.tokenPrefix || d.effectiveTokenPrefix || '').trim().toUpperCase())
+        .filter(Boolean),
+    );
+
+    const hasMeaningfulName = extractAlnumWords(doctorForm.fullName).some(
+      (w) => !DOCTOR_HONORIFICS.has(w),
+    );
+    const nextTokenPrefix = hasMeaningfulName
+      ? generateUniqueDoctorTokenPrefix(doctorForm.fullName, existingPrefixes)
+      : '';
+
+    setDoctorForm((prev) => {
+      if (prev.tokenPrefix === nextTokenPrefix) return prev;
+      return { ...prev, tokenPrefix: nextTokenPrefix };
+    });
+  }, [
+    isAddDoctorRoute,
+    editingDoctor,
+    doctorForm.fullName,
+    doctorTokenPrefixManuallyEdited,
+    doctors,
+  ]);
+
   const availableSpecializations = useMemo(() => {
     const unique = new Set<string>();
     for (const doc of doctors) {
@@ -833,6 +917,7 @@ export default function ClinicPortalPage() {
       initialBranchSlots[bid] = [];
     }
     setActiveMappingBranchId(initialMappedIds[0] || '');
+    setDoctorTokenPrefixManuallyEdited(false);
     setDoctorForm({
       ...EMPTY_DOCTOR_FORM,
       branchId: defaultBranchId,
@@ -886,9 +971,10 @@ export default function ClinicPortalPage() {
     }
 
     setActiveMappingBranchId(mappedBranchIds[0] || '');
+    setDoctorTokenPrefixManuallyEdited(true);
     setDoctorForm({
       fullName: doc.fullName,
-      tokenPrefix: doc.tokenPrefix || '',
+      tokenPrefix: doc.tokenPrefix || doc.effectiveTokenPrefix || '',
       specialization: doc.specialization,
       qualification: doc.qualification || '',
       registrationNumber: doc.registrationNumber || '',
@@ -2011,21 +2097,25 @@ export default function ClinicPortalPage() {
                       <div className="grid gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
                           <Label htmlFor="doc-token-prefix" className="text-xs font-semibold text-[#172B4D]">
-                            Doctor Token Short Code <span className="font-normal text-[#718096]">(Optional)</span>
+                            Doctor Token Short Code{' '}
+                            <span className="font-normal text-[#718096]">
+                              ({editingDoctor ? '2–6 chars, editable' : 'Auto-generated, editable, 2–6 chars'})
+                            </span>
                           </Label>
                           <Input
                             id="doc-token-prefix"
                             value={doctorForm.tokenPrefix}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              setDoctorTokenPrefixManuallyEdited(true);
                               setDoctorForm((f) => ({
                                 ...f,
                                 tokenPrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6),
-                              }))
-                            }
+                              }));
+                            }}
                             placeholder={
                               editingDoctor?.effectiveTokenPrefix
                                 ? `Auto: ${editingDoctor.effectiveTokenPrefix}`
-                                : 'Auto-derived (e.g. AS, RM)'
+                                : 'Auto-generated from doctor name (e.g. ASH)'
                             }
                             maxLength={6}
                             className="h-10 rounded-xl font-mono uppercase tracking-wider"
