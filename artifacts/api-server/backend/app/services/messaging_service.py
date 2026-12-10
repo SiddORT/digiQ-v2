@@ -662,6 +662,26 @@ DEFAULT_CLINIC_PASSWORD_CHANGED_EMAIL_HTML = _branded_email_html(
               </div>""",
 )
 
+DEFAULT_DOCTOR_LOGIN_OTP_EMAIL_HTML = _branded_email_html(
+    title="DigiQ Doctor Portal Login OTP",
+    header_title="DigiQ Doctor Portal",
+    header_subtitle="Doctor Portal Sign-In Verification",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+              <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Use the 6-digit one-time verification code below to sign in to your <strong>DigiQ Doctor Portal</strong>.
+              </p>
+              <div style="margin:0 0 24px;padding:20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#315CEB;margin-bottom:8px;">Your Login OTP</div>
+                <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;font-weight:800;letter-spacing:0.24em;color:#10235D;">{{otp}}</div>
+              </div>
+              <p style="margin:0 0 10px;font-size:13px;line-height:1.6;color:#4A5975;">
+                This code is valid for <strong>{{expiry_minutes}} minutes</strong>. For your security, please do not share this OTP with anyone.
+              </p>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;">
+                If you did not request a Doctor Portal login code, you can safely ignore this email.
+              </p>""",
+)
+
 DEFAULT_DOCTOR_PASSWORD_RESET_LINK_EMAIL_HTML = _branded_email_html(
     title="DigiQ Doctor Portal Password Reset OTP",
     header_title="DigiQ Doctor Portal",
@@ -1370,6 +1390,17 @@ DEFAULT_TEMPLATES = [
         "body": DEFAULT_CLINIC_PASSWORD_CHANGED_SMS_BODY,
         "dlt_template_id": "",
         "variables": ["clinic_name", "changed_at"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "doctor_login_otp",
+        "name": "Doctor Login OTP",
+        "description": "Sent to a doctor's email address with a 6-digit one-time passcode for Doctor Portal OTP sign-in.",
+        "subject": "Your DigiQ Doctor Portal Login OTP — {{otp}}",
+        "body": DEFAULT_DOCTOR_LOGIN_OTP_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["doctor_name", "otp", "expiry_minutes"],
         "is_active": True,
     },
     {

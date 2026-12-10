@@ -1237,16 +1237,18 @@ def send_doctor_login_otp(
     db.add(challenge)
     db.flush()
 
+    otp_variables = {
+        "doctor_name": account.full_name,
+        "otp": otp,
+        "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
+    }
     sms_result = send_template_sms(
         db,
         template_key="doctor_login_otp",
         to_phone=norm_phone,
-        variables={
-            "doctor_name": account.full_name,
-            "otp": otp,
-            "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
-        },
+        variables=otp_variables,
     )
+    masked_phone = mask_phone(norm_phone)
     record_communication_log(
         db,
         channel="sms",
@@ -1254,18 +1256,60 @@ def send_doctor_login_otp(
         owner_name=account.full_name,
         owner_type="doctor",
         template_key="doctor_login_otp",
-        message_preview=f"Doctor login OTP sent to {mask_phone(norm_phone)}",
+        message_preview=f"Doctor login OTP sent to {masked_phone}",
         provider="kit_sms" if sms_result.attempted else "system",
         status="sent" if sms_result.sent else ("failed" if sms_result.attempted else "queued"),
         error_message=None if sms_result.sent else sms_result.reason,
     )
+
+    doctor_email = _resolve_doctor_email(db, account)
+    masked_email = mask_email(doctor_email) if doctor_email else None
+    email_result = None
+    if doctor_email:
+        email_result = send_template_email(
+            db,
+            template_key="doctor_login_otp",
+            to_email=doctor_email,
+            variables=otp_variables,
+        )
+        record_communication_log(
+            db,
+            channel="email",
+            recipient=doctor_email,
+            owner_name=account.full_name,
+            owner_type="doctor",
+            template_key="doctor_login_otp",
+            subject="Your DigiQ Doctor Portal Login OTP",
+            message_preview=f"Doctor login OTP sent to {masked_email}",
+            provider="smtp" if email_result.attempted else "system",
+            status="sent" if email_result.sent else ("failed" if email_result.attempted else "queued"),
+            error_message=None if email_result.sent else email_result.reason,
+        )
+
     db.commit()
     db.refresh(challenge)
+
+    email_attempted = email_result.attempted if email_result is not None else False
+    email_sent = email_result.sent if email_result is not None else False
+    email_reason = email_result.reason if email_result is not None else "No email address on file."
+
+    if sms_result.sent and email_sent:
+        message = (
+            f"A 6-digit login OTP has been sent via SMS to {masked_phone} "
+            f"and email to {masked_email}."
+        )
+    elif sms_result.sent:
+        message = f"A 6-digit login OTP has been sent via SMS to {masked_phone}."
+    elif email_sent:
+        message = f"A 6-digit login OTP has been sent via email to {masked_email}."
+    else:
+        message = f"Login OTP generated for {masked_phone}."
 
     resp: dict = {
         "challengeId": str(challenge.id),
         "phone": norm_phone,
-        "maskedPhone": mask_phone(norm_phone),
+        "maskedPhone": masked_phone,
+        "maskedEmail": masked_email,
         "expiresInSeconds": DOCTOR_OTP_EXPIRY_MINUTES * 60,
         "resendAfterSeconds": DOCTOR_OTP_RESEND_COOLDOWN_SECONDS,
         "channels": {
@@ -1273,15 +1317,16 @@ def send_doctor_login_otp(
                 "attempted": sms_result.attempted,
                 "sent": sms_result.sent,
                 "reason": sms_result.reason,
-            }
+            },
+            "email": {
+                "attempted": email_attempted,
+                "sent": email_sent,
+                "reason": email_reason,
+            },
         },
-        "message": (
-            f"A 6-digit login OTP has been sent to {mask_phone(norm_phone)}."
-            if sms_result.sent
-            else f"Login OTP generated for {mask_phone(norm_phone)}."
-        ),
+        "message": message,
     }
-    if settings.environment != "production" and not sms_result.sent:
+    if settings.environment != "production" and not (sms_result.sent or email_sent):
         logger.info("Dev doctor login OTP for %s: %s", norm_phone, otp)
         resp["devOtp"] = otp
     return resp

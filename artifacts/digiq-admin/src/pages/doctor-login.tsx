@@ -53,6 +53,7 @@ export default function DoctorLoginPage() {
   // Mobile OTP login state
   const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
   const [otpMaskedPhone, setOtpMaskedPhone] = useState('');
+  const [otpMaskedEmail, setOtpMaskedEmail] = useState<string | null>(null);
   const [otpNormalizedPhone, setOtpNormalizedPhone] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpDevOtp, setOtpDevOtp] = useState<string | null>(null);
@@ -136,6 +137,7 @@ export default function DoctorLoginPage() {
       const res = await doctorAuthApi.sendLoginOtp(target);
       setOtpChallengeId(res.challengeId);
       setOtpMaskedPhone(res.maskedPhone);
+      setOtpMaskedEmail(res.maskedEmail ?? null);
       setOtpNormalizedPhone(res.phone);
       setOtpCode('');
       setOtpDevOtp(res.devOtp ?? null);
@@ -157,7 +159,7 @@ export default function DoctorLoginPage() {
     setError(null);
     setNotice(null);
     if (otpCode.trim().length < 6) {
-      setError('Enter the 6-digit OTP sent to your mobile.');
+      setError('Enter the 6-digit OTP sent to your mobile or email.');
       return;
     }
     setLoading(true);
@@ -285,7 +287,7 @@ export default function DoctorLoginPage() {
   const subtitleByView: Record<ViewMode, string> = {
     login:
       authMode === 'otp'
-        ? 'Sign in with a 6-digit SMS OTP sent to your registered mobile number to run OPD queues, manage slots, and view patients across all your clinics.'
+        ? 'Sign in with a 6-digit OTP sent via SMS and email (if on file) to run OPD queues, manage slots, and view patients across all your clinics.'
         : 'Sign in with your mobile number and password to run OPD queues, manage slots, and view patients across all your clinics.',
     'forgot-send': 'Enter your registered mobile number to receive a 6-digit password reset OTP via SMS and email (if on file).',
     'forgot-verify': forgotVerifySubtitle,
@@ -520,7 +522,7 @@ export default function DoctorLoginPage() {
               />
             </div>
             <p className="text-[11.5px] text-[#718096]">
-              We will send a 6-digit SMS code to verify and sign you directly into your Doctor Portal.
+              We will send a 6-digit OTP via SMS and your registered email (if on file) to verify and sign you directly into your Doctor Portal.
             </p>
           </div>
 
@@ -564,11 +566,20 @@ export default function DoctorLoginPage() {
               <span className="font-mono font-semibold text-[#172B4D]">
                 {otpMaskedPhone || otpNormalizedPhone}
               </span>
+              {otpMaskedEmail && (
+                <>
+                  <span className="text-[#5A6B89]"> &amp; </span>
+                  <span className="font-mono font-semibold text-[#172B4D]">
+                    {otpMaskedEmail}
+                  </span>
+                </>
+              )}
             </div>
             <button
               type="button"
               onClick={() => {
                 setOtpChallengeId(null);
+                setOtpMaskedEmail(null);
                 setOtpCode('');
                 setOtpDevOtp(null);
                 setError(null);
@@ -593,7 +604,7 @@ export default function DoctorLoginPage() {
 
           <div className="space-y-1.5">
             <Label htmlFor="doctor-login-otp" className="text-xs font-semibold text-[#172B4D]">
-              6-Digit Mobile OTP
+              6-Digit Login OTP
             </Label>
             <Input
               id="doctor-login-otp"

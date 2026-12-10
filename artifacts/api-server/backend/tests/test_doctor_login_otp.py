@@ -65,7 +65,8 @@ def _cleanup() -> None:
             db.execute(delete(DoctorAccount).where(DoctorAccount.id.in_(acct_ids)))
         db.execute(
             delete(CommunicationLog).where(
-                CommunicationLog.recipient.like(f"{TEST_PHONE_PREFIX}%")
+                (CommunicationLog.recipient.like(f"{TEST_PHONE_PREFIX}%"))
+                | (CommunicationLog.recipient.like("%@doctor.test.digiq.in"))
             )
         )
         db.commit()
@@ -75,15 +76,21 @@ def _seed_doctor(
     phone: str,
     *,
     full_name: str = "Dr. Vikram Rao",
+    email: str | None = "__default__",
     status: str = "active",
     locked_until=None,
 ) -> DoctorAccount:
     now = utcnow()
+    resolved_email = (
+        f"{phone.replace('+', '')}@doctor.test.digiq.in"
+        if email == "__default__"
+        else email
+    )
     with SessionLocal() as db:
         acct = DoctorAccount(
             phone=phone,
             full_name=full_name,
-            email=f"{phone.replace('+', '')}@doctor.test.digiq.in",
+            email=resolved_email,
             password_hash=hash_password(STRONG_PW) if status == "active" else None,
             status=status,
             phone_verified_at=now if status == "active" else None,
@@ -117,7 +124,13 @@ def clean_state(monkeypatch):
         def post(self, *args, **kwargs):
             raise AssertionError("Outbound HTTP SMS gateway must be isolated in tests")
 
+    class _BlockedSmtp:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("Outbound SMTP transport must be isolated in tests")
+
     monkeypatch.setattr(messaging_service.httpx, "Client", _BlockedHttpClient)
+    monkeypatch.setattr(messaging_service.smtplib, "SMTP", _BlockedSmtp)
+    monkeypatch.setattr(messaging_service.smtplib, "SMTP_SSL", _BlockedSmtp)
 
     _cleanup()
     yield
@@ -130,9 +143,10 @@ def clean_state(monkeypatch):
 
 def test_doctor_login_otp_send_verify_session_and_logging(monkeypatch):
     phone = f"{TEST_PHONE_PREFIX}00001"
-    _seed_doctor(phone, full_name="Dr. Meera Nair")
+    acct = _seed_doctor(phone, full_name="Dr. Meera Nair")
 
     captured_sms: list[dict] = []
+    captured_email: list[dict] = []
 
     def fake_send_template_sms(db, *, template_key: str, to_phone: str, variables: dict):
         captured_sms.append(
@@ -140,7 +154,14 @@ def test_doctor_login_otp_send_verify_session_and_logging(monkeypatch):
         )
         return DeliveryResult(attempted=True, sent=True)
 
+    def fake_send_template_email(db, *, template_key: str, to_email: str, variables: dict):
+        captured_email.append(
+            {"template_key": template_key, "to_email": to_email, "variables": dict(variables)}
+        )
+        return DeliveryResult(attempted=True, sent=True)
+
     monkeypatch.setattr(doctor_auth_service, "send_template_sms", fake_send_template_sms)
+    monkeypatch.setattr(doctor_auth_service, "send_template_email", fake_send_template_email)
 
     client = TestClient(app)
 
@@ -150,9 +171,13 @@ def test_doctor_login_otp_send_verify_session_and_logging(monkeypatch):
     body = send_res.json()
     assert body["phone"] == phone
     assert body["challengeId"]
+    assert body["maskedEmail"] == doctor_auth_service.mask_email(acct.email)
     assert body["resendAfterSeconds"] == doctor_auth_service.DOCTOR_OTP_RESEND_COOLDOWN_SECONDS
-    assert body["channels"]["sms"]["sent"] is True
-    assert "devOtp" not in body  # SMS succeeded, so devOtp is not exposed
+    assert body["channels"]["sms"] == {"attempted": True, "sent": True, "reason": None}
+    assert body["channels"]["email"] == {"attempted": True, "sent": True, "reason": None}
+    assert "SMS" in body["message"] and "email" in body["message"]
+    assert body["maskedEmail"] in body["message"]
+    assert "devOtp" not in body  # Channels succeeded, so devOtp is not exposed
 
     assert len(captured_sms) == 1
     assert captured_sms[0]["template_key"] == "doctor_login_otp"
@@ -161,22 +186,46 @@ def test_doctor_login_otp_send_verify_session_and_logging(monkeypatch):
     otp_code = captured_sms[0]["variables"]["otp"]
     assert len(otp_code) == 6 and otp_code.isdigit()
 
-    # Verify Communication Log recorded
+    assert len(captured_email) == 1
+    assert captured_email[0]["template_key"] == "doctor_login_otp"
+    assert captured_email[0]["to_email"] == acct.email
+    assert captured_email[0]["variables"]["doctor_name"] == "Dr. Meera Nair"
+    assert captured_email[0]["variables"]["otp"] == otp_code
+    assert captured_email[0]["variables"]["expiry_minutes"] == str(
+        doctor_auth_service.DOCTOR_OTP_EXPIRY_MINUTES
+    )
+
+    # Verify Communication Logs recorded for both SMS and email
     with SessionLocal() as db:
-        log = db.scalar(
+        sms_log = db.scalar(
             select(CommunicationLog)
             .where(
                 CommunicationLog.recipient == phone,
+                CommunicationLog.channel == "sms",
                 CommunicationLog.template_key == "doctor_login_otp",
             )
             .order_by(CommunicationLog.created_at.desc())
             .limit(1)
         )
-        assert log is not None
-        assert log.channel == "sms"
-        assert log.owner_type == "doctor"
-        assert log.status == "sent"
-        assert log.provider == "kit_sms"
+        assert sms_log is not None
+        assert sms_log.owner_type == "doctor"
+        assert sms_log.status == "sent"
+        assert sms_log.provider == "kit_sms"
+
+        email_log = db.scalar(
+            select(CommunicationLog)
+            .where(
+                CommunicationLog.recipient == acct.email,
+                CommunicationLog.channel == "email",
+                CommunicationLog.template_key == "doctor_login_otp",
+            )
+            .order_by(CommunicationLog.created_at.desc())
+            .limit(1)
+        )
+        assert email_log is not None
+        assert email_log.owner_type == "doctor"
+        assert email_log.status == "sent"
+        assert email_log.provider == "smtp"
 
     # Verify OTP -> creates Doctor Portal session and sets cookies
     verify_res = client.post(
@@ -205,9 +254,9 @@ def test_doctor_login_otp_send_verify_session_and_logging(monkeypatch):
     assert reuse_res.json()["code"] == "OTP_ALREADY_USED"
 
 
-def test_doctor_login_otp_dev_fallback_when_sms_unsent(monkeypatch):
-    phone = f"{TEST_PHONE_PREFIX}00002"
-    _seed_doctor(phone, full_name="Dr. Dev Fallback")
+def test_doctor_login_otp_email_only_hides_dev_otp(monkeypatch):
+    phone = f"{TEST_PHONE_PREFIX}00009"
+    acct = _seed_doctor(phone, full_name="Dr. Email Only")
 
     monkeypatch.setattr(
         doctor_auth_service,
@@ -216,23 +265,109 @@ def test_doctor_login_otp_dev_fallback_when_sms_unsent(monkeypatch):
             attempted=False, sent=False, reason="SMS channel is disabled."
         ),
     )
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "send_template_email",
+        lambda db, *, template_key, to_email, variables: DeliveryResult(
+            attempted=True, sent=True
+        ),
+    )
+
+    client = TestClient(app)
+    send_res = client.post("/api/doctor-auth/otp/send", json={"phone": phone})
+    assert send_res.status_code == 200, send_res.text
+    body = send_res.json()
+
+    assert body["channels"]["sms"]["sent"] is False
+    assert body["channels"]["email"]["sent"] is True
+    assert body["maskedEmail"] == doctor_auth_service.mask_email(acct.email)
+    assert "via email" in body["message"]
+    assert "devOtp" not in body
+
+
+def test_doctor_login_otp_missing_email_and_both_failed_fallback(monkeypatch):
+    phone = f"{TEST_PHONE_PREFIX}00010"
+    _seed_doctor(phone, full_name="Dr. No Email", email=None)
+
+    email_called = False
+
+    def fake_email(db, **kwargs):
+        nonlocal email_called
+        email_called = True
+        return DeliveryResult(attempted=True, sent=True)
+
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "send_template_sms",
+        lambda db, *, template_key, to_phone, variables: DeliveryResult(
+            attempted=False, sent=False, reason="SMS channel is disabled."
+        ),
+    )
+    monkeypatch.setattr(doctor_auth_service, "send_template_email", fake_email)
+
+    client = TestClient(app)
+    send_res = client.post("/api/doctor-auth/otp/send", json={"phone": phone})
+    assert send_res.status_code == 200, send_res.text
+    body = send_res.json()
+
+    assert email_called is False
+    assert body["maskedEmail"] is None
+    assert body["channels"]["sms"]["sent"] is False
+    assert body["channels"]["email"] == {
+        "attempted": False,
+        "sent": False,
+        "reason": "No email address on file.",
+    }
+    assert "devOtp" in body and len(body["devOtp"]) == 6
+
+
+def test_doctor_login_otp_dev_fallback_when_both_channels_unsent(monkeypatch):
+    phone = f"{TEST_PHONE_PREFIX}00002"
+    acct = _seed_doctor(phone, full_name="Dr. Dev Fallback")
+
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "send_template_sms",
+        lambda db, *, template_key, to_phone, variables: DeliveryResult(
+            attempted=False, sent=False, reason="SMS channel is disabled."
+        ),
+    )
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "send_template_email",
+        lambda db, *, template_key, to_email, variables: DeliveryResult(
+            attempted=False, sent=False, reason="SMTP channel is disabled."
+        ),
+    )
 
     client = TestClient(app)
     send_res = client.post("/api/doctor-auth/otp/send", json={"phone": phone})
     assert send_res.status_code == 200, send_res.text
     data = send_res.json()
     assert data["channels"]["sms"]["sent"] is False
+    assert data["channels"]["email"]["sent"] is False
     assert "devOtp" in data and len(data["devOtp"]) == 6
 
     with SessionLocal() as db:
-        log = db.scalar(
+        sms_log = db.scalar(
             select(CommunicationLog).where(
                 CommunicationLog.recipient == phone,
+                CommunicationLog.channel == "sms",
                 CommunicationLog.template_key == "doctor_login_otp",
             )
         )
-        assert log is not None
-        assert log.status == "queued"
+        assert sms_log is not None
+        assert sms_log.status == "queued"
+
+        email_log = db.scalar(
+            select(CommunicationLog).where(
+                CommunicationLog.recipient == acct.email,
+                CommunicationLog.channel == "email",
+                CommunicationLog.template_key == "doctor_login_otp",
+            )
+        )
+        assert email_log is not None
+        assert email_log.status == "queued"
 
     verify_res = client.post(
         "/api/doctor-auth/otp/verify",
@@ -250,6 +385,13 @@ def test_doctor_login_otp_cooldown_attempts_and_expiry(monkeypatch):
         "send_template_sms",
         lambda db, *, template_key, to_phone, variables: DeliveryResult(
             attempted=False, sent=False, reason="SMS channel is disabled."
+        ),
+    )
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "send_template_email",
+        lambda db, *, template_key, to_email, variables: DeliveryResult(
+            attempted=False, sent=False, reason="SMTP channel is disabled."
         ),
     )
 
@@ -337,6 +479,13 @@ def test_doctor_login_otp_rejects_unknown_pending_suspended_and_locked_accounts(
             attempted=False, sent=False, reason="SMS channel is disabled."
         ),
     )
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "send_template_email",
+        lambda db, *, template_key, to_email, variables: DeliveryResult(
+            attempted=False, sent=False, reason="SMTP channel is disabled."
+        ),
+    )
 
     pending_phone = f"{TEST_PHONE_PREFIX}00004"
     suspended_phone = f"{TEST_PHONE_PREFIX}00005"
@@ -401,6 +550,13 @@ def test_doctor_login_otp_rate_limiting(monkeypatch):
         "send_template_sms",
         lambda db, *, template_key, to_phone, variables: DeliveryResult(
             attempted=False, sent=False, reason="SMS channel is disabled."
+        ),
+    )
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "send_template_email",
+        lambda db, *, template_key, to_email, variables: DeliveryResult(
+            attempted=False, sent=False, reason="SMTP channel is disabled."
         ),
     )
 
@@ -469,3 +625,18 @@ def test_doctor_login_otp_template_unlocked_and_toggleable():
             f"/api/communication-templates/{tpl['id']}/status",
             json={"isActive": orig_active},
         )
+
+    email_res = client.get("/api/communication-templates?channel=email")
+    assert email_res.status_code == 200
+    email_tpl = next(
+        (item for item in email_res.json()["items"] if item["templateKey"] == "doctor_login_otp"),
+        None,
+    )
+    assert email_tpl is not None
+    assert email_tpl["isActive"] is True
+    assert email_tpl["eventAvailable"] is True
+    assert email_tpl["eventUnavailableReason"] is None
+    assert email_tpl["variables"] == ["doctor_name", "otp", "expiry_minutes"]
+    assert "{{otp}}" in email_tpl["body"]
+    assert "{{doctor_name}}" in email_tpl["body"]
+    assert "{{expiry_minutes}}" in email_tpl["body"]
