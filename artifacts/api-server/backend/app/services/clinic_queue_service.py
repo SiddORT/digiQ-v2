@@ -1177,47 +1177,52 @@ def create_manual_queue_token(
     patient_email = linked_patient.email if linked_patient else None
     slot_time_display = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
     branch_label = _branch.branch_name if _branch else "Main Clinic"
-    dispatch_template_notifications(
-        db,
-        template_key="appointment_booked_patient",
-        owner_type="patient",
-        owner_name=booking.patient_name,
-        to_email=patient_email,
-        to_phone=booking.patient_phone,
-        variables={
-            "patient_name": booking.patient_name,
-            "token_code": booking.token_code,
-            "doctor_name": format_doctor(doctor),
-            "clinic_name": clinic.clinic_name,
-            "branch_name": branch_label,
-            "booking_date": booking.booking_date.isoformat(),
-            "slot_time": slot_time_display,
-            "tentative_time": format_hhmm_12h(booking.tentative_time),
-            "arrival_time": format_hhmm_12h(booking.recommended_arrival_time),
-            "portal_url": build_portal_url("/my-tokens"),
-        },
-    )
+    doctor_display = format_doctor(doctor)
     clinic_notify_email = (_branch.email if _branch and _branch.email else None) or clinic.email
     clinic_notify_phone = (_branch.phone if _branch and _branch.phone else None) or clinic.phone
-    dispatch_template_notifications(
-        db,
-        template_key="appointment_booked_clinic",
-        owner_type="clinic",
-        owner_name=clinic.clinic_name,
-        to_email=clinic_notify_email,
-        to_phone=clinic_notify_phone,
-        variables={
-            "clinic_name": clinic.clinic_name,
-            "branch_name": branch_label,
-            "doctor_name": format_doctor(doctor),
-            "patient_name": booking.patient_name,
-            "patient_phone": booking.patient_phone,
-            "token_code": booking.token_code,
-            "booking_date": booking.booking_date.isoformat(),
-            "slot_time": slot_time_display,
-            "booking_source": BOOKING_SOURCE_LABELS.get(booking.booking_source, "Manual Booking"),
-            "portal_url": build_portal_url("/clinic-portal/queue"),
-        },
+
+    # Only primitive values cross the thread boundary; deliveries own their sessions.
+    enqueue_template_notifications(
+        [
+            dict(
+                template_key="appointment_booked_patient",
+                owner_type="patient",
+                owner_name=booking.patient_name,
+                to_email=patient_email,
+                to_phone=booking.patient_phone,
+                variables={
+                    "patient_name": booking.patient_name,
+                    "token_code": booking.token_code,
+                    "doctor_name": doctor_display,
+                    "clinic_name": clinic.clinic_name,
+                    "branch_name": branch_label,
+                    "booking_date": booking.booking_date.isoformat(),
+                    "slot_time": slot_time_display,
+                    "tentative_time": format_hhmm_12h(booking.tentative_time),
+                    "arrival_time": format_hhmm_12h(booking.recommended_arrival_time),
+                    "portal_url": build_portal_url("/my-tokens"),
+                },
+            ),
+            dict(
+                template_key="appointment_booked_clinic",
+                owner_type="clinic",
+                owner_name=clinic.clinic_name,
+                to_email=clinic_notify_email,
+                to_phone=clinic_notify_phone,
+                variables={
+                    "clinic_name": clinic.clinic_name,
+                    "branch_name": branch_label,
+                    "doctor_name": doctor_display,
+                    "patient_name": booking.patient_name,
+                    "patient_phone": booking.patient_phone,
+                    "token_code": booking.token_code,
+                    "booking_date": booking.booking_date.isoformat(),
+                    "slot_time": slot_time_display,
+                    "booking_source": BOOKING_SOURCE_LABELS.get(booking.booking_source, "Manual Booking"),
+                    "portal_url": build_portal_url("/clinic-portal/queue"),
+                },
+            ),
+        ]
     )
 
     waiting_pos = next((i for i, b in enumerate(ordered_waiting, start=1) if b.id == booking.id), None)
