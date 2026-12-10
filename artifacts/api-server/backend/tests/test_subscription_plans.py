@@ -115,14 +115,31 @@ def test_list_starter_plans_and_filters():
     assert "no-store" in res.headers.get("cache-control", "")
     body = res.json()
     assert body["summary"]["total"] >= 3
-    assert body["summary"]["active"] >= 3
+    assert body["summary"]["active"] + body["summary"]["inactive"] == body["summary"]["total"]
     assert body["summary"]["groupEligible"] >= 2
-    assert len(body["featureCatalog"]) == 9
+    assert len(body["featureCatalog"]) == 10
 
-    names = [p["name"] for p in body["items"]]
-    assert "Individual Starter" in names
-    assert "Clinic Growth" in names
-    assert "Group Enterprise" in names
+    comm_items = [item for item in body["featureCatalog"] if item.get("category") == "communication"]
+    module_items = [item for item in body["featureCatalog"] if item.get("category") == "module"]
+    assert {item["key"] for item in comm_items} == {
+        "sms_notifications",
+        "waba_notifications",
+        "email_notifications",
+    }
+    assert len(module_items) == 7
+
+    by_name = {p["name"]: p for p in body["items"]}
+    assert "Individual Starter" in by_name
+    assert "Clinic Growth" in by_name
+    assert "Group Enterprise" in by_name
+    # Verify migrated starter plans no longer contain legacy combined key
+    assert "sms_whatsapp_notifications" not in by_name["Clinic Growth"]["features"]
+    assert "sms_notifications" in by_name["Clinic Growth"]["features"]
+    assert "waba_notifications" in by_name["Clinic Growth"]["features"]
+    assert "email_notifications" in by_name["Clinic Growth"]["features"]
+    assert "email_notifications" in by_name["Individual Starter"]["features"]
+    assert "sms_notifications" not in by_name["Individual Starter"]["features"]
+    assert "waba_notifications" not in by_name["Individual Starter"]["features"]
 
     # Filter by targetType=group
     group_res = client.get("/api/plans?targetType=group")
@@ -231,7 +248,8 @@ def test_plan_crud_duplicate_and_status_lifecycle():
         "features": [
             "queue_token_management",
             "online_qr_booking",
-            "sms_whatsapp_notifications",
+            "sms_notifications",
+            "waba_notifications",
         ],
         "customHighlights": ["Dedicated WhatsApp sender", "Quarterly business review"],
         "isRecommended": True,
@@ -319,3 +337,84 @@ def test_plan_crud_duplicate_and_status_lifecycle():
         assert "SUBSCRIPTION_PLAN_STATUS_UPDATED" in actions
     finally:
         db.close()
+
+
+def test_independent_communication_channels_and_legacy_key_expansion():
+    _cleanup_test_plans()
+    client, csrf = _login_client()
+    headers = {"X-CSRF-Token": csrf}
+
+    base_payload = {
+        "name": f"{TEST_PLAN_PREFIX} Comm Channels",
+        "planCode": "T80-COMM",
+        "description": "Independent communication channel toggle test",
+        "targetType": "individual",
+        "billingCycle": "monthly",
+        "baseAmount": 1999,
+        "trialDays": 7,
+        "setupFee": 0,
+        "maxClinics": 1,
+        "maxDoctors": 5,
+        "features": ["queue_token_management", "sms_notifications"],
+        "customHighlights": [],
+        "isRecommended": False,
+        "status": "active",
+        "patientTiers": [
+            {"minPatients": 1, "maxPatients": None, "pricePerPatient": 2.0},
+        ],
+    }
+
+    # 1. Create with SMS only (WABA and Email off)
+    res = client.post("/api/plans", json=base_payload, headers=headers)
+    assert res.status_code == 201, res.text
+    plan = res.json()["plan"]
+    plan_id = plan["id"]
+    assert "sms_notifications" in plan["features"]
+    assert "waba_notifications" not in plan["features"]
+    assert "email_notifications" not in plan["features"]
+
+    # 2. Update to WABA + Email (SMS off)
+    upd1 = client.put(
+        f"/api/plans/{plan_id}",
+        json={
+            **base_payload,
+            "features": [
+                "queue_token_management",
+                "waba_notifications",
+                "email_notifications",
+            ],
+        },
+        headers=headers,
+    )
+    assert upd1.status_code == 200, upd1.text
+    f1 = upd1.json()["plan"]["features"]
+    assert "sms_notifications" not in f1
+    assert "waba_notifications" in f1
+    assert "email_notifications" in f1
+
+    # 3. Verify persistence via GET and public endpoint
+    get_res = client.get(f"/api/plans/{plan_id}")
+    assert get_res.status_code == 200
+    assert get_res.json()["plan"]["features"] == f1
+
+    pub_res = TestClient(app).get("/api/plans/public")
+    assert pub_res.status_code == 200
+    pub_plan = next((p for p in pub_res.json()["items"] if p["id"] == plan_id), None)
+    assert pub_plan is not None
+    assert pub_plan["features"] == f1
+
+    # 4. Update with legacy combined key safely expands to sms_notifications + waba_notifications
+    upd2 = client.put(
+        f"/api/plans/{plan_id}",
+        json={
+            **base_payload,
+            "features": ["queue_token_management", "sms_whatsapp_notifications"],
+        },
+        headers=headers,
+    )
+    assert upd2.status_code == 200, upd2.text
+    f2 = upd2.json()["plan"]["features"]
+    assert "sms_whatsapp_notifications" not in f2
+    assert "sms_notifications" in f2
+    assert "waba_notifications" in f2
+    assert "email_notifications" not in f2

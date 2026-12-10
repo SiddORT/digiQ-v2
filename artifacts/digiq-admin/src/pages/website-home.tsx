@@ -12,6 +12,7 @@ import {
   Layers,
   Mail,
   Menu,
+  MessageCircle,
   MessageSquare,
   Phone,
   QrCode,
@@ -65,6 +66,7 @@ import {
   DEFAULT_FEATURE_CATALOG,
   formatInr,
   formatTierRange,
+  splitPlanFeatures,
   targetTypeLabel,
   type PlanBillingCycle,
   type PlanTargetType,
@@ -195,10 +197,14 @@ export default function WebsiteHomePage() {
     staleTime: 60_000,
   });
 
-  const featureLabelMap = useMemo(() => {
-    const catalog = plansData?.featureCatalog ?? allPlansData?.featureCatalog ?? DEFAULT_FEATURE_CATALOG;
-    return new Map(catalog.map((item) => [item.key, item.label]));
-  }, [plansData, allPlansData]);
+  const featureCatalog = useMemo(
+    () => plansData?.featureCatalog ?? allPlansData?.featureCatalog ?? DEFAULT_FEATURE_CATALOG,
+    [plansData, allPlansData],
+  );
+  const featureLabelMap = useMemo(
+    () => new Map(featureCatalog.map((item) => [item.key, item.label])),
+    [featureCatalog],
+  );
 
   const activePlans = plansData?.items ?? [];
   const allActivePlans = allPlansData?.items ?? activePlans;
@@ -750,21 +756,55 @@ export default function WebsiteHomePage() {
                           </div>
                         )}
 
-                        {/* Included Features & Highlights */}
-                        <ul className="mt-5 space-y-2 border-t border-[#E2ECFA] pt-4 text-[13px] text-[#334155]">
-                          {plan.features.map((key) => (
-                            <li key={key} className="flex items-start gap-2">
-                              <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#087DE5]" />
-                              <span>{featureLabelMap.get(key) ?? key}</span>
-                            </li>
-                          ))}
-                          {plan.customHighlights.map((highlight) => (
-                            <li key={highlight} className="flex items-start gap-2 font-semibold text-[#172C83]">
-                              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#12BFD0]" />
-                              <span>{highlight}</span>
-                            </li>
-                          ))}
-                        </ul>
+                        {/* Included Communication Channels & Features */}
+                        {(() => {
+                          const { moduleKeys, communicationKeys } = splitPlanFeatures(
+                            plan.features,
+                            featureCatalog,
+                          );
+                          return (
+                            <div className="mt-5 border-t border-[#E2ECFA] pt-4">
+                              {communicationKeys.length > 0 && (
+                                <div className="mb-3.5" data-testid={`public-plan-channels-${plan.id}`}>
+                                  <div className="mb-2 text-[10.5px] font-bold uppercase tracking-wider text-[#4A5975]">
+                                    Communication Channels Included
+                                  </div>
+                                  <ul className="space-y-1.5 text-[13px] font-medium text-[#172B4D]">
+                                    {communicationKeys.map((key) => {
+                                      const ChannelIcon =
+                                        key === 'sms_notifications'
+                                          ? MessageSquare
+                                          : key === 'waba_notifications'
+                                            ? MessageCircle
+                                            : Mail;
+                                      return (
+                                        <li key={key} className="flex items-start gap-2">
+                                          <ChannelIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#0B8E9B]" />
+                                          <span>{featureLabelMap.get(key) ?? key}</span>
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                </div>
+                              )}
+
+                              <ul className="space-y-2 text-[13px] text-[#334155]">
+                                {moduleKeys.map((key) => (
+                                  <li key={key} className="flex items-start gap-2">
+                                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#087DE5]" />
+                                    <span>{featureLabelMap.get(key) ?? key}</span>
+                                  </li>
+                                ))}
+                                {plan.customHighlights.map((highlight) => (
+                                  <li key={highlight} className="flex items-start gap-2 font-semibold text-[#172C83]">
+                                    <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#12BFD0]" />
+                                    <span>{highlight}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* CTA */}

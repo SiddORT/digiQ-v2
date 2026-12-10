@@ -171,7 +171,7 @@ def test_public_plans_only_active_and_ordered():
     assert active_id in ids
     assert inactive_id not in ids
     assert all(p["status"] == "active" for p in body["items"])
-    assert len(body["featureCatalog"]) == 9
+    assert len(body["featureCatalog"]) == 10
 
     # Target type filter includes 'group' and 'both'
     group_res = pub.get("/api/plans/public?targetType=group")

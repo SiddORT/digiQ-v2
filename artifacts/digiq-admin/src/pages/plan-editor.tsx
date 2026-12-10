@@ -9,7 +9,11 @@ import {
   Check,
   CreditCard,
   Infinity as InfinityIcon,
+  Mail,
+  MessageCircle,
+  MessageSquare,
   Plus,
+  Radio,
   Sparkles,
   Stethoscope,
   Trash2,
@@ -37,7 +41,9 @@ import {
   fetchPlanById,
   fetchPlans,
   formatInr,
+  normalizePlanFeatureKeys,
   savePlan,
+  splitCatalogByCategory,
   type PlanBillingCycle,
   type PlanMutationPayload,
   type PlanStatus,
@@ -98,6 +104,14 @@ export default function PlanEditorPage() {
   });
 
   const featureCatalog = catalogQuery.data?.featureCatalog ?? DEFAULT_FEATURE_CATALOG;
+  const { modules: moduleCatalog, communicationChannels: communicationCatalog } = useMemo(
+    () => splitCatalogByCategory(featureCatalog),
+    [featureCatalog],
+  );
+  const communicationKeySet = useMemo(
+    () => new Set(communicationCatalog.map((c) => c.key)),
+    [communicationCatalog],
+  );
   const existingPlan = planQuery.data?.plan ?? null;
 
   const [name, setName] = useState('');
@@ -117,6 +131,14 @@ export default function PlanEditorPage() {
   const [maxDoctors, setMaxDoctors] = useState('5');
 
   const [selectedFeatures, setSelectedFeatures] = useState<string[]>(DEFAULT_SELECTED_FEATURES);
+  const selectedModuleCount = useMemo(
+    () => moduleCatalog.filter((m) => selectedFeatures.includes(m.key)).length,
+    [moduleCatalog, selectedFeatures],
+  );
+  const selectedCommCount = useMemo(
+    () => communicationCatalog.filter((c) => selectedFeatures.includes(c.key)).length,
+    [communicationCatalog, selectedFeatures],
+  );
   const [customHighlights, setCustomHighlights] = useState<string[]>([]);
   const [highlightDraft, setHighlightDraft] = useState('');
 
@@ -159,7 +181,7 @@ export default function PlanEditorPage() {
       setUnlimitedDoctors(existingPlan.maxDoctors === null);
       setMaxDoctors(existingPlan.maxDoctors !== null ? String(existingPlan.maxDoctors) : '10');
 
-      setSelectedFeatures([...existingPlan.features]);
+      setSelectedFeatures(normalizePlanFeatureKeys(existingPlan.features));
       setCustomHighlights([...existingPlan.customHighlights]);
       setHighlightDraft('');
       setTiers(
@@ -785,10 +807,112 @@ export default function PlanEditorPage() {
             </div>
           </div>
 
+          {/* Communication Channels (SMS, WABA, Email) */}
+          <div className="mb-6 rounded-xl border border-[#D5E3F8] bg-[#F8FAFE]/80 p-4" data-testid="plan-communication-channels-section">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <Label className="flex items-center gap-1.5 text-xs font-bold text-[#172B4D]">
+                  <Radio className="h-3.5 w-3.5 text-[#0B8E9B]" />
+                  Communication Channels ({selectedCommCount}/{communicationCatalog.length})
+                </Label>
+                <p className="mt-0.5 text-[11px] text-[#5A6B89]">
+                  Independently activate or deactivate SMS, WABA (WhatsApp), and Email for this plan.
+                </p>
+              </div>
+              <div className="flex gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 rounded-lg px-2.5 text-[11px] text-[#315CEB]"
+                  onClick={() =>
+                    setSelectedFeatures((prev) => {
+                      const nonComm = prev.filter((k) => !communicationKeySet.has(k));
+                      return [...nonComm, ...communicationCatalog.map((c) => c.key)];
+                    })
+                  }
+                  data-testid="button-comm-enable-all"
+                >
+                  Enable All
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 rounded-lg px-2.5 text-[11px] text-[#718096]"
+                  onClick={() =>
+                    setSelectedFeatures((prev) => prev.filter((k) => !communicationKeySet.has(k)))
+                  }
+                  data-testid="button-comm-disable-all"
+                >
+                  Disable All
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              {communicationCatalog.map((channel) => {
+                const active = selectedFeatures.includes(channel.key);
+                const ChannelIcon =
+                  channel.key === 'sms_notifications'
+                    ? MessageSquare
+                    : channel.key === 'waba_notifications'
+                      ? MessageCircle
+                      : Mail;
+                return (
+                  <div
+                    key={channel.key}
+                    data-testid={`channel-card-${channel.key}`}
+                    className={`flex flex-col justify-between rounded-xl border p-3.5 transition-all ${
+                      active
+                        ? 'border-[#315CEB] bg-white shadow-sm ring-1 ring-[#315CEB]/15'
+                        : 'border-[#E2EAF6] bg-white/80'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${
+                            active
+                              ? 'bg-[#EAF0FE] text-[#315CEB]'
+                              : 'bg-[#F1F5F9] text-[#64748B]'
+                          }`}
+                        >
+                          <ChannelIcon className="h-4 w-4" />
+                        </span>
+                        <div>
+                          <div className="text-xs font-bold text-[#172B4D]">{channel.label}</div>
+                          <span
+                            className={`mt-0.5 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                              active
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {active ? 'Active' : 'Inactive'}
+                          </span>
+                        </div>
+                      </div>
+                      <Switch
+                        checked={active}
+                        onCheckedChange={() => toggleFeature(channel.key)}
+                        aria-label={`Toggle ${channel.label}`}
+                        data-testid={`toggle-feature-${channel.key}`}
+                      />
+                    </div>
+                    <p className="mt-2.5 text-[11px] leading-snug text-[#64748B]">
+                      {channel.description}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Module checkboxes */}
           <div className="mb-2.5 flex items-center justify-between">
             <Label className="text-xs font-semibold text-[#455E87]">
-              Included DigiQ Modules ({selectedFeatures.length}/{featureCatalog.length})
+              Included DigiQ Modules ({selectedModuleCount}/{moduleCatalog.length})
             </Label>
             <div className="flex gap-1.5">
               <Button
@@ -796,7 +920,13 @@ export default function PlanEditorPage() {
                 variant="ghost"
                 size="sm"
                 className="h-7 rounded-lg px-2.5 text-[11px] text-[#315CEB]"
-                onClick={() => setSelectedFeatures(featureCatalog.map((f) => f.key))}
+                onClick={() =>
+                  setSelectedFeatures((prev) => {
+                    const commSelected = prev.filter((k) => communicationKeySet.has(k));
+                    return [...moduleCatalog.map((f) => f.key), ...commSelected];
+                  })
+                }
+                data-testid="button-modules-select-all"
               >
                 Select All
               </Button>
@@ -806,13 +936,18 @@ export default function PlanEditorPage() {
                 size="sm"
                 className="h-7 rounded-lg px-2.5 text-[11px] text-[#718096]"
                 onClick={() =>
-                  setSelectedFeatures([
-                    'queue_token_management',
-                    'online_qr_booking',
-                    'doctor_portal_scheduling',
-                    'patient_portal',
-                  ])
+                  setSelectedFeatures((prev) => {
+                    const commSelected = prev.filter((k) => communicationKeySet.has(k));
+                    return [
+                      'queue_token_management',
+                      'online_qr_booking',
+                      'doctor_portal_scheduling',
+                      'patient_portal',
+                      ...commSelected,
+                    ];
+                  })
                 }
+                data-testid="button-modules-core-only"
               >
                 Core Only
               </Button>
@@ -820,7 +955,7 @@ export default function PlanEditorPage() {
           </div>
 
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {featureCatalog.map((feat) => {
+            {moduleCatalog.map((feat) => {
               const active = selectedFeatures.includes(feat.key);
               return (
                 <button

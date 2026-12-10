@@ -20,51 +20,85 @@ DIGIQ_FEATURE_CATALOG: list[dict[str, str]] = [
         "key": "queue_token_management",
         "label": "Queue & Token Management",
         "description": "Live OPD queue board, token calling, check-in, and consultation flow.",
+        "category": "module",
     },
     {
         "key": "online_qr_booking",
         "label": "Online & QR Slot Booking",
         "description": "Public clinic QR posters and instant patient token booking.",
+        "category": "module",
     },
     {
         "key": "doctor_portal_scheduling",
         "label": "Doctor Portal & Scheduling",
         "description": "Doctor login, OPD slot schedules, and unavailability management.",
+        "category": "module",
     },
     {
         "key": "multi_branch_management",
         "label": "Multi-Branch Management",
         "description": "Branch logins, doctor-branch mapping, and consolidated group control.",
+        "category": "module",
     },
     {
         "key": "patient_portal",
         "label": "Patient Portal",
         "description": "Patient self-service token tracking, history, and profile access.",
-    },
-    {
-        "key": "sms_whatsapp_notifications",
-        "label": "SMS & WhatsApp Notifications",
-        "description": "Automated SMS and WhatsApp booking confirmations and arrival alerts.",
-    },
-    {
-        "key": "email_notifications",
-        "label": "Email Notifications & Templates",
-        "description": "Transactional email alerts and customizable clinic templates.",
+        "category": "module",
     },
     {
         "key": "analytics_reports_export",
         "label": "Analytics & Reports Export",
         "description": "OPD utilization charts, wait-time insights, and exportable reports.",
+        "category": "module",
     },
     {
         "key": "priority_support",
         "label": "Priority Support",
         "description": "Dedicated onboarding assistance and priority SLA support.",
+        "category": "module",
+    },
+    {
+        "key": "sms_notifications",
+        "label": "SMS Notifications",
+        "description": "Automated SMS booking confirmations, OTPs, and queue arrival alerts.",
+        "category": "communication",
+    },
+    {
+        "key": "waba_notifications",
+        "label": "WABA (WhatsApp)",
+        "description": "WhatsApp Business API booking confirmations, token updates, and arrival alerts.",
+        "category": "communication",
+    },
+    {
+        "key": "email_notifications",
+        "label": "Email Notifications",
+        "description": "Transactional email alerts, summaries, and customizable clinic templates.",
+        "category": "communication",
     },
 ]
 
+LEGACY_FEATURE_EXPANSIONS: dict[str, list[str]] = {
+    "sms_whatsapp_notifications": ["sms_notifications", "waba_notifications"],
+}
+
 VALID_FEATURE_KEYS = {item["key"] for item in DIGIQ_FEATURE_CATALOG}
 FEATURE_ORDER = {item["key"]: idx for idx, item in enumerate(DIGIQ_FEATURE_CATALOG)}
+
+
+def _expand_legacy_feature_keys(raw_features: list[str] | None) -> list[str]:
+    expanded: list[str] = []
+    for key in raw_features or []:
+        if key in LEGACY_FEATURE_EXPANSIONS:
+            expanded.extend(LEGACY_FEATURE_EXPANSIONS[key])
+        else:
+            expanded.append(key)
+    return expanded
+
+
+def _normalize_stored_features(raw_features: list[str] | None) -> list[str]:
+    expanded = _expand_legacy_feature_keys(raw_features)
+    return sorted(set(expanded), key=lambda k: FEATURE_ORDER.get(k, 999))
 
 
 class PatientTierInput(BaseModel):
@@ -165,8 +199,9 @@ def _validate_and_normalize_payload(payload: SubscriptionPlanInput) -> dict:
 
     max_doctors = payload.maxDoctors  # None means Unlimited
 
-    # Features validation
-    unknown_features = [f for f in payload.features if f not in VALID_FEATURE_KEYS]
+    # Features validation (expand legacy combined key safely before checking)
+    expanded_features = _expand_legacy_feature_keys(payload.features)
+    unknown_features = [f for f in expanded_features if f not in VALID_FEATURE_KEYS]
     if unknown_features:
         raise HTTPException(
             status_code=400,
@@ -175,7 +210,7 @@ def _validate_and_normalize_payload(payload: SubscriptionPlanInput) -> dict:
                 "code": "INVALID_FEATURES",
             },
         )
-    deduped_features = sorted(set(payload.features), key=lambda k: FEATURE_ORDER.get(k, 999))
+    deduped_features = sorted(set(expanded_features), key=lambda k: FEATURE_ORDER.get(k, 999))
 
     # Custom highlights normalization
     custom_highlights: list[str] = []
@@ -296,7 +331,7 @@ def _serialize_plan(plan: SubscriptionPlan) -> dict:
         "setupFee": _num(plan.setup_fee),
         "maxClinics": plan.max_clinics,
         "maxDoctors": plan.max_doctors,
-        "features": list(plan.features_json or []),
+        "features": _normalize_stored_features(plan.features_json),
         "customHighlights": list(plan.custom_highlights_json or []),
         "isRecommended": bool(plan.is_recommended),
         "displayOrder": int(plan.display_order),
@@ -671,7 +706,7 @@ def duplicate_plan(
         setup_fee=source.setup_fee,
         max_clinics=source.max_clinics,
         max_doctors=source.max_doctors,
-        features_json=list(source.features_json or []),
+        features_json=_normalize_stored_features(source.features_json),
         custom_highlights_json=list(source.custom_highlights_json or []),
         is_recommended=False,
         display_order=int(max_order) + 1,

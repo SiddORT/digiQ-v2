@@ -21,6 +21,10 @@ import {
   Check,
   Infinity as InfinityIcon,
   Layers,
+  Mail,
+  MessageCircle,
+  MessageSquare,
+  Radio,
 } from 'lucide-react';
 import {
   PageHeader,
@@ -58,12 +62,15 @@ import { errorMessage, isUnauthorized, triggerUnauthorized } from '@/lib/auth';
 import {
   billingCycleLabel,
   billingCycleShort,
+  communicationShortLabel,
   DEFAULT_FEATURE_CATALOG,
   duplicatePlan,
   fetchPlans,
   formatInr,
   formatTierRange,
   patchPlanStatus,
+  splitCatalogByCategory,
+  splitPlanFeatures,
   targetTypeLabel,
   type PlanBillingCycle,
   type PlanStatus,
@@ -117,6 +124,10 @@ export default function PlansPage() {
   });
 
   const featureCatalog = data?.featureCatalog ?? DEFAULT_FEATURE_CATALOG;
+  const { modules: moduleCatalog, communicationChannels: communicationCatalog } = useMemo(
+    () => splitCatalogByCategory(featureCatalog),
+    [featureCatalog],
+  );
   const featureLabelMap = useMemo(
     () => new Map(featureCatalog.map((f) => [f.key, f.label])),
     [featureCatalog],
@@ -591,36 +602,89 @@ export default function PlansPage() {
                     </div>
                   </div>
 
-                  {/* Enabled DigiQ Features */}
-                  <div className="mt-4 flex-1">
-                    <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
-                      <Layers className="h-3 w-3 text-[#315CEB]" />
-                      DigiQ Modules ({plan.features.length})
-                    </div>
-                    <ul className="space-y-1.5">
-                      {plan.features.slice(0, 6).map((key) => (
-                        <li key={key} className="flex items-center gap-2 text-xs text-[#2E4268]">
-                          <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-600">
-                            <Check className="h-2.5 w-2.5" />
-                          </span>
-                          <span className="truncate">{featureLabelMap.get(key) ?? key}</span>
-                        </li>
-                      ))}
-                      {plan.features.length > 6 && (
-                        <li className="pl-6 text-[11px] font-semibold text-[#315CEB]">
-                          +{plan.features.length - 6} more DigiQ modules
-                        </li>
-                      )}
-                      {plan.customHighlights.slice(0, 2).map((h, i) => (
-                        <li key={`hl-${i}`} className="flex items-center gap-2 text-xs text-[#455E87]">
-                          <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-[#E3F8FA] text-[#0B8E9B]">
-                            <Sparkles className="h-2.5 w-2.5" />
-                          </span>
-                          <span className="truncate">{h}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                  {/* Communication Channels */}
+                  {(() => {
+                    const { moduleKeys, communicationKeys } = splitPlanFeatures(
+                      plan.features,
+                      featureCatalog,
+                    );
+                    const activeCommSet = new Set(communicationKeys);
+                    return (
+                      <>
+                        <div className="mt-4" data-testid={`card-plan-channels-${plan.id}`}>
+                          <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
+                            <span className="flex items-center gap-1.5">
+                              <Radio className="h-3 w-3 text-[#0B8E9B]" />
+                              Communication Channels
+                            </span>
+                            <span className="font-mono text-[#0B8E9B]">
+                              {communicationKeys.length}/{communicationCatalog.length}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {communicationCatalog.map((channel) => {
+                              const active = activeCommSet.has(channel.key);
+                              const ChannelIcon =
+                                channel.key === 'sms_notifications'
+                                  ? MessageSquare
+                                  : channel.key === 'waba_notifications'
+                                    ? MessageCircle
+                                    : Mail;
+                              return (
+                                <span
+                                  key={channel.key}
+                                  title={
+                                    active
+                                      ? `${channel.label}: Active`
+                                      : `${channel.label}: Inactive`
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                                    active
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                      : 'border-[#E2EAF6] bg-[#F8FAFE] text-[#94A3B8] line-through'
+                                  }`}
+                                >
+                                  <ChannelIcon className="h-3 w-3 shrink-0" />
+                                  {communicationShortLabel(channel.key)}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Enabled DigiQ Modules */}
+                        <div className="mt-4 flex-1">
+                          <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
+                            <Layers className="h-3 w-3 text-[#315CEB]" />
+                            DigiQ Modules ({moduleKeys.length})
+                          </div>
+                          <ul className="space-y-1.5">
+                            {moduleKeys.slice(0, 6).map((key) => (
+                              <li key={key} className="flex items-center gap-2 text-xs text-[#2E4268]">
+                                <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-600">
+                                  <Check className="h-2.5 w-2.5" />
+                                </span>
+                                <span className="truncate">{featureLabelMap.get(key) ?? key}</span>
+                              </li>
+                            ))}
+                            {moduleKeys.length > 6 && (
+                              <li className="pl-6 text-[11px] font-semibold text-[#315CEB]">
+                                +{moduleKeys.length - 6} more DigiQ modules
+                              </li>
+                            )}
+                            {plan.customHighlights.slice(0, 2).map((h, i) => (
+                              <li key={`hl-${i}`} className="flex items-center gap-2 text-xs text-[#455E87]">
+                                <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-[#E3F8FA] text-[#0B8E9B]">
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                </span>
+                                <span className="truncate">{h}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {/* Card Actions Footer */}
@@ -782,9 +846,33 @@ export default function PlansPage() {
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-3.5">
-                      <span className="rounded-lg bg-[#EAF0FE] px-2 py-1 font-mono text-xs font-semibold text-[#172C83]">
-                        {plan.features.length}/{featureCatalog.length}
-                      </span>
+                      {(() => {
+                        const { moduleKeys, communicationKeys } = splitPlanFeatures(
+                          plan.features,
+                          featureCatalog,
+                        );
+                        return (
+                          <div className="space-y-1.5">
+                            <span className="inline-block rounded-lg bg-[#EAF0FE] px-2 py-0.5 font-mono text-xs font-semibold text-[#172C83]">
+                              {moduleKeys.length}/{moduleCatalog.length} modules
+                            </span>
+                            <div className="flex flex-wrap gap-1">
+                              {communicationKeys.length > 0 ? (
+                                communicationKeys.map((key) => (
+                                  <span
+                                    key={key}
+                                    className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
+                                  >
+                                    {communicationShortLabel(key)}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="text-[10px] text-[#94A3B8]">No channels</span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-3.5">

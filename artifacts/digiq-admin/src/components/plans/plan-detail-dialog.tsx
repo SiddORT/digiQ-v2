@@ -9,6 +9,11 @@ import {
   Pencil,
   Copy,
   Layers,
+  Mail,
+  MessageCircle,
+  MessageSquare,
+  Radio,
+  XCircle,
 } from 'lucide-react';
 import {
   Dialog,
@@ -27,6 +32,8 @@ import {
   calculateMonthlyEstimate,
   formatInr,
   formatTierRange,
+  splitCatalogByCategory,
+  splitPlanFeatures,
   targetTypeLabel,
   type FeatureCatalogItem,
   type SubscriptionPlan,
@@ -60,6 +67,15 @@ export function PlanDetailDialog({
     () => new Map(featureCatalog.map((f) => [f.key, f])),
     [featureCatalog],
   );
+  const { communicationChannels: communicationCatalog } = useMemo(
+    () => splitCatalogByCategory(featureCatalog),
+    [featureCatalog],
+  );
+  const { moduleKeys, communicationKeys } = useMemo(
+    () => (plan ? splitPlanFeatures(plan.features, featureCatalog) : { moduleKeys: [], communicationKeys: [] }),
+    [plan, featureCatalog],
+  );
+  const activeCommSet = useMemo(() => new Set(communicationKeys), [communicationKeys]);
 
   const estimate = useMemo(() => {
     if (!plan) return null;
@@ -239,14 +255,68 @@ export function PlanDetailDialog({
             </div>
           )}
 
+          {/* Communication Channels */}
+          <div data-testid="plan-detail-communication-channels">
+            <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#5A6B89]">
+              <Radio className="h-3.5 w-3.5 text-[#0B8E9B]" />
+              Communication Channels ({communicationKeys.length}/{communicationCatalog.length})
+            </div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {communicationCatalog.map((channel) => {
+                const active = activeCommSet.has(channel.key);
+                const ChannelIcon =
+                  channel.key === 'sms_notifications'
+                    ? MessageSquare
+                    : channel.key === 'waba_notifications'
+                      ? MessageCircle
+                      : Mail;
+                return (
+                  <div
+                    key={channel.key}
+                    className={`rounded-xl border px-3 py-2.5 ${
+                      active
+                        ? 'border-emerald-200 bg-emerald-50/40'
+                        : 'border-[#E6ECF7] bg-slate-50/70 opacity-75'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#172B4D]">
+                        <ChannelIcon
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            active ? 'text-[#315CEB]' : 'text-[#94A3B8]'
+                          }`}
+                        />
+                        <span>{channel.label}</span>
+                      </div>
+                      {active ? (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                          <CheckCircle2 className="h-2.5 w-2.5" />
+                          Active
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                          <XCircle className="h-2.5 w-2.5" />
+                          Off
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-[11px] leading-snug text-[#64748B]">
+                      {channel.description}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Included DigiQ Modules */}
           <div>
             <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#5A6B89]">
               <Layers className="h-3.5 w-3.5 text-[#315CEB]" />
-              Included DigiQ Modules ({plan.features.length})
+              Included DigiQ Modules ({moduleKeys.length})
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              {plan.features.map((key) => {
+              {moduleKeys.map((key) => {
                 const meta = featureMap.get(key);
                 return (
                   <div

@@ -10,10 +10,13 @@ export interface PatientTier {
   pricePerPatient: number;
 }
 
+export type FeatureCategory = 'module' | 'communication';
+
 export interface FeatureCatalogItem {
   key: string;
   label: string;
   description: string;
+  category?: FeatureCategory;
 }
 
 export interface SubscriptionPlan {
@@ -74,53 +77,135 @@ export interface PlanMutationPayload {
   }>;
 }
 
+export const COMMUNICATION_CHANNEL_KEYS = [
+  'sms_notifications',
+  'waba_notifications',
+  'email_notifications',
+] as const;
+
+const COMMUNICATION_CHANNEL_KEY_SET = new Set<string>(COMMUNICATION_CHANNEL_KEYS);
+
 export const DEFAULT_FEATURE_CATALOG: FeatureCatalogItem[] = [
   {
     key: 'queue_token_management',
     label: 'Queue & Token Management',
     description: 'Live OPD queue board, token calling, check-in, and consultation flow.',
+    category: 'module',
   },
   {
     key: 'online_qr_booking',
     label: 'Online & QR Slot Booking',
     description: 'Public clinic QR posters and instant patient token booking.',
+    category: 'module',
   },
   {
     key: 'doctor_portal_scheduling',
     label: 'Doctor Portal & Scheduling',
     description: 'Doctor login, OPD slot schedules, and unavailability management.',
+    category: 'module',
   },
   {
     key: 'multi_branch_management',
     label: 'Multi-Branch Management',
     description: 'Branch logins, doctor-branch mapping, and consolidated group control.',
+    category: 'module',
   },
   {
     key: 'patient_portal',
     label: 'Patient Portal',
     description: 'Patient self-service token tracking, history, and profile access.',
-  },
-  {
-    key: 'sms_whatsapp_notifications',
-    label: 'SMS & WhatsApp Notifications',
-    description: 'Automated SMS and WhatsApp booking confirmations and arrival alerts.',
-  },
-  {
-    key: 'email_notifications',
-    label: 'Email Notifications & Templates',
-    description: 'Transactional email alerts and customizable clinic templates.',
+    category: 'module',
   },
   {
     key: 'analytics_reports_export',
     label: 'Analytics & Reports Export',
     description: 'OPD utilization charts, wait-time insights, and exportable reports.',
+    category: 'module',
   },
   {
     key: 'priority_support',
     label: 'Priority Support',
     description: 'Dedicated onboarding assistance and priority SLA support.',
+    category: 'module',
+  },
+  {
+    key: 'sms_notifications',
+    label: 'SMS Notifications',
+    description: 'Automated SMS booking confirmations, OTPs, and queue arrival alerts.',
+    category: 'communication',
+  },
+  {
+    key: 'waba_notifications',
+    label: 'WABA (WhatsApp)',
+    description: 'WhatsApp Business API booking confirmations, token updates, and arrival alerts.',
+    category: 'communication',
+  },
+  {
+    key: 'email_notifications',
+    label: 'Email Notifications',
+    description: 'Transactional email alerts, summaries, and customizable clinic templates.',
+    category: 'communication',
   },
 ];
+
+export function isCommunicationCatalogItem(item: Pick<FeatureCatalogItem, 'key' | 'category'>): boolean {
+  return item.category === 'communication' || COMMUNICATION_CHANNEL_KEY_SET.has(item.key);
+}
+
+export function splitCatalogByCategory(catalog: FeatureCatalogItem[]): {
+  modules: FeatureCatalogItem[];
+  communicationChannels: FeatureCatalogItem[];
+} {
+  const modules: FeatureCatalogItem[] = [];
+  const communicationChannels: FeatureCatalogItem[] = [];
+  for (const item of catalog) {
+    if (isCommunicationCatalogItem(item)) {
+      communicationChannels.push(item);
+    } else {
+      modules.push(item);
+    }
+  }
+  return { modules, communicationChannels };
+}
+
+export function normalizePlanFeatureKeys(features: string[]): string[] {
+  const out: string[] = [];
+  for (const key of features) {
+    if (key === 'sms_whatsapp_notifications') {
+      if (!out.includes('sms_notifications')) out.push('sms_notifications');
+      if (!out.includes('waba_notifications')) out.push('waba_notifications');
+    } else if (!out.includes(key)) {
+      out.push(key);
+    }
+  }
+  return out;
+}
+
+export function splitPlanFeatures(
+  features: string[],
+  catalog: FeatureCatalogItem[],
+): { moduleKeys: string[]; communicationKeys: string[] } {
+  const normalized = normalizePlanFeatureKeys(features);
+  const { communicationChannels } = splitCatalogByCategory(catalog);
+  const commKeySet = new Set(communicationChannels.map((c) => c.key));
+  const moduleKeys: string[] = [];
+  const communicationKeys: string[] = [];
+  for (const key of normalized) {
+    if (commKeySet.has(key) || COMMUNICATION_CHANNEL_KEY_SET.has(key)) {
+      communicationKeys.push(key);
+    } else {
+      moduleKeys.push(key);
+    }
+  }
+  return { moduleKeys, communicationKeys };
+}
+
+export function communicationShortLabel(key: string): string {
+  if (key === 'sms_notifications') return 'SMS';
+  if (key === 'waba_notifications') return 'WABA';
+  if (key === 'email_notifications') return 'Email';
+  return key;
+}
 
 const API_BASE = `${import.meta.env.BASE_URL}api/plans`;
 
