@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 
 from app.database import SessionLocal
 from app.main import app
-from app.models import ClinicDoctor, ClinicOpdRoom, ClinicRegistration, QueueBooking
+from app.models import ClinicBranch, ClinicDoctor, ClinicOpdRoom, ClinicRegistration, QueueBooking
 from app.security import hash_password
 from app.services import notification_service
 from app.services.patient_booking_service import VALID_DAYS, today_ist
@@ -347,3 +347,141 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     am_slot = next(s for s in today_day["slots"] if s["id"] == d1_today_am["id"])
     assert am_slot["roomId"] == r1["id"]
     assert am_slot["roomName"] == "Room 101"
+
+
+def test_opd_room_short_code_auto_generation_and_deduplication():
+    client, _clinic = _create_logged_in_clinic(token_prefix="GEN")
+
+    # 1. Varied room names with omitted or blank roomCode
+    cases = [
+        ("Room 1", None, "R1"),
+        ("Room 101", "", "R101"),
+        ("Cabin B", "   ", "CB"),
+        ("Cabin B1", None, "CB1"),
+        ("Pediatrics", None, "PED"),
+        ("ENT", None, "ENT"),
+        ("102", None, "R102"),
+        ("OPD Room 2A", None, "OR2A"),
+        ("---", None, "RM"),
+    ]
+    created_by_name = {}
+    for name, raw_code, expected_code in cases:
+        payload = {"roomName": name}
+        if raw_code is not None:
+            payload["roomCode"] = raw_code
+        res = client.post("/api/clinic-portal/rooms", json=payload)
+        assert res.status_code == 201, f"{name}: {res.text}"
+        room = res.json()["room"]
+        assert room["roomCode"] == expected_code, f"{name}: got {room['roomCode']}, expected {expected_code}"
+        created_by_name[name] = room
+
+    # Long name stays concise (<= 12 uppercase alphanumeric chars)
+    long_res = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Super Specialty Cardiology Consultation Room 1234567890"},
+    )
+    assert long_res.status_code == 201, long_res.text
+    long_code = long_res.json()["room"]["roomCode"]
+    assert long_code and len(long_code) <= 12
+    assert long_code.isalnum() and long_code == long_code.upper()
+
+    # 2. Collision avoidance within the same clinic (case-insensitive)
+    # "Cabin B" already owns "CB"
+    c2_res = client.post("/api/clinic-portal/rooms", json={"roomName": "Cardiology Block"})
+    assert c2_res.status_code == 201, c2_res.text
+    assert c2_res.json()["room"]["roomCode"] == "CB2"
+
+    c3_res = client.post("/api/clinic-portal/rooms", json={"roomName": "Consultation Bay"})
+    assert c3_res.status_code == 201, c3_res.text
+    assert c3_res.json()["room"]["roomCode"] == "CB3"
+
+    # 3. Custom roomCode is preserved on create and update; blank on update auto-generates
+    custom_res = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Room 5", "roomCode": "vip-5"},
+    )
+    assert custom_res.status_code == 201, custom_res.text
+    custom_room = custom_res.json()["room"]
+    assert custom_room["roomCode"] == "VIP-5"
+
+    upd_custom = client.put(
+        f"/api/clinic-portal/rooms/{custom_room['id']}",
+        json={"roomName": "VIP Room 5", "roomCode": "cust5", "status": "active"},
+    )
+    assert upd_custom.status_code == 200, upd_custom.text
+    assert upd_custom.json()["room"]["roomCode"] == "CUST5"
+
+    upd_blank = client.put(
+        f"/api/clinic-portal/rooms/{custom_room['id']}",
+        json={"roomName": "VIP Room 5", "roomCode": "   ", "status": "active"},
+    )
+    assert upd_blank.status_code == 200, upd_blank.text
+    assert upd_blank.json()["room"]["roomCode"] == "VR5"
+
+    # Updating "Room 1" with blank code keeps "R1" (does not collide with itself)
+    r1_room = created_by_name["Room 1"]
+    upd_self = client.patch(
+        f"/api/clinic-portal/rooms/{r1_room['id']}",
+        json={"roomName": "Room 1", "roomCode": "", "status": "active"},
+    )
+    assert upd_self.status_code == 200, upd_self.text
+    assert upd_self.json()["room"]["roomCode"] == "R1"
+
+
+def test_opd_room_short_code_branch_scope_independence():
+    client, clinic_meta = _create_logged_in_clinic(clinic_type="group", token_prefix="GRP")
+    clinic_uuid = uuid.UUID(clinic_meta["id"])
+
+    with SessionLocal() as db:
+        b1 = ClinicBranch(
+            clinic_id=clinic_uuid,
+            branch_name="Indiranagar Branch",
+            branch_code="IND",
+            city="Bengaluru",
+            state="Karnataka",
+            country="India",
+            pincode="560038",
+            address_line_1="100 Feet Road",
+            is_primary=True,
+            status="active",
+        )
+        b2 = ClinicBranch(
+            clinic_id=clinic_uuid,
+            branch_name="Whitefield Branch",
+            branch_code="WHT",
+            city="Bengaluru",
+            state="Karnataka",
+            country="India",
+            pincode="560066",
+            address_line_1="ITPL Main Road",
+            is_primary=False,
+            status="active",
+        )
+        db.add_all([b1, b2])
+        db.commit()
+        b1_id = str(b1.id)
+        b2_id = str(b2.id)
+
+    # Same room name in two different branches -> both get "R1" independently
+    r_b1 = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Room 1", "branchId": b1_id},
+    )
+    assert r_b1.status_code == 201, r_b1.text
+    assert r_b1.json()["room"]["roomCode"] == "R1"
+
+    r_b2 = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Room 1", "branchId": b2_id},
+    )
+    assert r_b2.status_code == 201, r_b2.text
+    assert r_b2.json()["room"]["roomCode"] == "R1"
+
+    # Second room deriving "R1" in Branch 1 deduplicates within Branch 1 only
+    r_b1_dup = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Reception 1", "branchId": b1_id},
+    )
+    assert r_b1_dup.status_code == 201, r_b1_dup.text
+    assert r_b1_dup.json()["room"]["roomCode"] == "R12"
+

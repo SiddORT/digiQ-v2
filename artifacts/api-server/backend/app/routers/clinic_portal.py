@@ -1512,6 +1512,62 @@ def _resolve_room_branch_id(
     return None
 
 
+MAX_AUTO_ROOM_CODE_LEN = 12
+
+
+def _derive_base_room_code(room_name: str) -> str:
+    words = [w for w in re.findall(r"[A-Za-z0-9]+", room_name.upper()) if w]
+    if not words:
+        return "RM"
+    if len(words) == 1:
+        word = words[0]
+        if word.isdigit():
+            return f"R{word}"[:MAX_AUTO_ROOM_CODE_LEN]
+        if any(ch.isdigit() for ch in word):
+            return word[:MAX_AUTO_ROOM_CODE_LEN]
+        return (word if len(word) <= 4 else word[:3])[:MAX_AUTO_ROOM_CODE_LEN]
+    parts = [w if any(ch.isdigit() for ch in w) else w[0] for w in words]
+    code = "".join(parts)[:MAX_AUTO_ROOM_CODE_LEN]
+    return code or "RM"
+
+
+def _generate_unique_room_code(
+    db: Session,
+    *,
+    clinic_id: uuid.UUID,
+    branch_id: uuid.UUID | None,
+    room_name: str,
+    exclude_room_id: uuid.UUID | None = None,
+) -> str:
+    stmt = select(ClinicOpdRoom.room_code).where(
+        ClinicOpdRoom.clinic_id == clinic_id,
+        ClinicOpdRoom.room_code.is_not(None),
+    )
+    if branch_id is not None:
+        stmt = stmt.where(ClinicOpdRoom.branch_id == branch_id)
+    else:
+        stmt = stmt.where(ClinicOpdRoom.branch_id.is_(None))
+    if exclude_room_id is not None:
+        stmt = stmt.where(ClinicOpdRoom.id != exclude_room_id)
+
+    existing_codes = {
+        code.strip().upper()
+        for code in db.scalars(stmt).all()
+        if code and code.strip()
+    }
+    base = _derive_base_room_code(room_name)
+    if base not in existing_codes:
+        return base
+
+    counter = 2
+    while True:
+        suffix = str(counter)
+        candidate = f"{base[: MAX_AUTO_ROOM_CODE_LEN - len(suffix)]}{suffix}"
+        if candidate not in existing_codes:
+            return candidate
+        counter += 1
+
+
 def _check_duplicate_room_name(
     db: Session,
     *,
@@ -1592,6 +1648,13 @@ def create_clinic_opd_room(
     room_code = _clean_optional_str(payload.roomCode)
     if room_code:
         room_code = room_code.upper()[:24]
+    else:
+        room_code = _generate_unique_room_code(
+            db,
+            clinic_id=ctx.clinic.id,
+            branch_id=branch_id,
+            room_name=room_name,
+        )
 
     room = ClinicOpdRoom(
         clinic_id=ctx.clinic.id,
@@ -1658,6 +1721,14 @@ def update_clinic_opd_room(
     room_code = _clean_optional_str(payload.roomCode)
     if room_code:
         room_code = room_code.upper()[:24]
+    else:
+        room_code = _generate_unique_room_code(
+            db,
+            clinic_id=ctx.clinic.id,
+            branch_id=target_branch_id,
+            room_name=room_name,
+            exclude_room_id=room.id,
+        )
 
     room.room_name = room_name[:80]
     room.room_code = room_code

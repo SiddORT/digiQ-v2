@@ -48,6 +48,46 @@ interface ClinicOpdRoomsPanelProps {
   onProfileChanged: () => Promise<void>;
 }
 
+const MAX_AUTO_ROOM_CODE_LEN = 12;
+
+function deriveBaseRoomCode(roomName: string): string {
+  const words = roomName.toUpperCase().match(/[A-Z0-9]+/g) ?? [];
+  if (words.length === 0) {
+    return 'RM';
+  }
+  if (words.length === 1) {
+    const word = words[0];
+    if (/^\d+$/.test(word)) {
+      return `R${word}`.slice(0, MAX_AUTO_ROOM_CODE_LEN);
+    }
+    if (/\d/.test(word)) {
+      return word.slice(0, MAX_AUTO_ROOM_CODE_LEN);
+    }
+    return (word.length <= 4 ? word : word.slice(0, 3)).slice(0, MAX_AUTO_ROOM_CODE_LEN);
+  }
+  const code = words
+    .map((w) => (/\d/.test(w) ? w : w[0]))
+    .join('')
+    .slice(0, MAX_AUTO_ROOM_CODE_LEN);
+  return code || 'RM';
+}
+
+function generateUniqueRoomCode(roomName: string, existingCodes: Set<string>): string {
+  const base = deriveBaseRoomCode(roomName);
+  if (!existingCodes.has(base)) {
+    return base;
+  }
+  let counter = 2;
+  while (true) {
+    const suffix = String(counter);
+    const candidate = `${base.slice(0, MAX_AUTO_ROOM_CODE_LEN - suffix.length)}${suffix}`;
+    if (!existingCodes.has(candidate)) {
+      return candidate;
+    }
+    counter += 1;
+  }
+}
+
 interface RoomFormState {
   roomName: string;
   roomCode: string;
@@ -101,9 +141,28 @@ export function ClinicOpdRoomsPanel({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState<ClinicOpdRoom | null>(null);
   const [form, setForm] = useState<RoomFormState>(EMPTY_ROOM_FORM);
+  const [roomCodeManuallyEdited, setRoomCodeManuallyEdited] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [savingRoom, setSavingRoom] = useState(false);
   const [togglingRoomId, setTogglingRoomId] = useState<string | null>(null);
+
+  function getExistingRoomCodesInScope(targetBranchId: string, excludeRoomId?: string): Set<string> {
+    const effectiveBranchId = isBranchSession && me.branch
+      ? me.branch.id
+      : isGroup
+        ? (targetBranchId || null)
+        : null;
+
+    const codes = new Set<string>();
+    for (const r of rooms) {
+      if (excludeRoomId && r.id === excludeRoomId) continue;
+      const roomBranchId = r.branchId ?? null;
+      if (roomBranchId !== effectiveBranchId) continue;
+      const code = r.roomCode?.trim().toUpperCase();
+      if (code) codes.add(code);
+    }
+    return codes;
+  }
 
   const visibleRooms = rooms.filter((r) => {
     if (!isGroup || isBranchSession || branchFilter === 'all') return true;
@@ -123,6 +182,7 @@ export function ClinicOpdRoomsPanel({
       ...EMPTY_ROOM_FORM,
       branchId: defaultBranchId,
     });
+    setRoomCodeManuallyEdited(false);
     setFormError(null);
     setDialogOpen(true);
   }
@@ -137,6 +197,7 @@ export function ClinicOpdRoomsPanel({
       branchId: room.branchId ?? '',
       status: room.status,
     });
+    setRoomCodeManuallyEdited(true);
     setFormError(null);
     setDialogOpen(true);
   }
@@ -428,7 +489,18 @@ export function ClinicOpdRoomsPanel({
                 <Label className="text-xs font-bold">Clinic Branch *</Label>
                 <Select
                   value={form.branchId}
-                  onValueChange={(v) => setForm((f) => ({ ...f, branchId: v }))}
+                  onValueChange={(v) =>
+                    setForm((f) => ({
+                      ...f,
+                      branchId: v,
+                      roomCode:
+                        !editingRoom && !roomCodeManuallyEdited
+                          ? f.roomName.trim()
+                            ? generateUniqueRoomCode(f.roomName, getExistingRoomCodesInScope(v))
+                            : ''
+                          : f.roomCode,
+                    }))
+                  }
                 >
                   <SelectTrigger className="h-10 rounded-xl">
                     <SelectValue placeholder="Select branch" />
@@ -453,7 +525,19 @@ export function ClinicOpdRoomsPanel({
                   id="opd-room-name"
                   required
                   value={form.roomName}
-                  onChange={(e) => setForm((f) => ({ ...f, roomName: e.target.value }))}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setForm((f) => ({
+                      ...f,
+                      roomName: nextName,
+                      roomCode:
+                        !editingRoom && !roomCodeManuallyEdited
+                          ? nextName.trim()
+                            ? generateUniqueRoomCode(nextName, getExistingRoomCodesInScope(f.branchId))
+                            : ''
+                          : f.roomCode,
+                    }));
+                  }}
                   placeholder="e.g. Room 101, Cabin B"
                   className="h-10 rounded-xl"
                   data-testid="input-opd-room-name"
@@ -461,18 +545,22 @@ export function ClinicOpdRoomsPanel({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="opd-room-code" className="text-xs font-bold">
-                  Short Code (Optional)
+                  Short Code (Auto-generated)
                 </Label>
                 <Input
                   id="opd-room-code"
                   value={form.roomCode}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, roomCode: e.target.value.toUpperCase().slice(0, 12) }))
-                  }
-                  placeholder="e.g. R101"
+                  onChange={(e) => {
+                    setRoomCodeManuallyEdited(true);
+                    setForm((f) => ({ ...f, roomCode: e.target.value.toUpperCase().slice(0, 12) }));
+                  }}
+                  placeholder="Auto-filled (e.g. R101)"
                   className="h-10 rounded-xl font-mono uppercase"
                   data-testid="input-opd-room-code"
                 />
+                <p className="text-[11px] text-slate-500">
+                  Auto-filled from room name; edit anytime.
+                </p>
               </div>
             </div>
 
