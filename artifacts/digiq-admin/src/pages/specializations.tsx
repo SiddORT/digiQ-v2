@@ -13,6 +13,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Stethoscope,
+  Sparkles,
+  Loader2,
 } from 'lucide-react';
 import {
   PageHeader,
@@ -78,7 +80,22 @@ interface SpecializationListResponse {
   };
 }
 
+interface SeedSpecializationsResponse {
+  inserted: number;
+  skipped: number;
+  total: number;
+  message: string;
+}
+
 const API_BASE = `${import.meta.env.BASE_URL}api/specializations`;
+
+async function seedDefaultSpecializations(): Promise<SeedSpecializationsResponse> {
+  return adminFetchJson<SeedSpecializationsResponse>(
+    `${API_BASE}/seed`,
+    { method: 'POST' },
+    'Failed to seed default specializations.',
+  );
+}
 
 async function fetchSpecializations(params: {
   status: string;
@@ -215,6 +232,33 @@ export default function SpecializationsPage() {
     },
   });
 
+  const seedMutation = useMutation({
+    mutationFn: () => seedDefaultSpecializations(),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['superadmin-specializations'] });
+      qc.invalidateQueries({ queryKey: ['superadmin-specializations-options'] });
+      qc.invalidateQueries({ queryKey: ['superadmin-doctors'] });
+      toast({
+        title:
+          res.inserted > 0
+            ? 'Default specializations seeded'
+            : 'Specializations already up to date',
+        description: res.message,
+      });
+    },
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      toast({
+        title: 'Could not seed specializations',
+        description: errorMessage(e, 'Failed to seed default specializations.'),
+        variant: 'destructive',
+      });
+    },
+  });
+
   const openCreateModal = () => {
     setEditing(null);
     setFormName('');
@@ -274,15 +318,32 @@ export default function SpecializationsPage() {
               Refresh
             </Button>
             {canAddSpec && (
-              <Button
-                type="button"
-                onClick={openCreateModal}
-                className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
-                data-testid="button-add-specialization"
-              >
-                <Plus className="mr-1.5 h-4 w-4" />
-                Add Specialization
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => seedMutation.mutate()}
+                  disabled={seedMutation.isPending}
+                  className="rounded-xl"
+                  data-testid="button-seed-specializations"
+                >
+                  {seedMutation.isPending ? (
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="mr-1.5 h-4 w-4 text-[#315CEB]" />
+                  )}
+                  {seedMutation.isPending ? 'Seeding…' : 'Seed Defaults'}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
+                  data-testid="button-add-specialization"
+                >
+                  <Plus className="mr-1.5 h-4 w-4" />
+                  Add Specialization
+                </Button>
+              </>
             )}
           </>
         }
@@ -412,7 +473,27 @@ export default function SpecializationsPage() {
             description={
               hasFilters
                 ? 'Try clearing or adjusting your search and status filter.'
-                : 'Add your first medical specialization to start assigning specialties to doctors.'
+                : canAddSpec
+                  ? 'Seed the 20 standard medical specializations or add your first specialization manually.'
+                  : 'Add your first medical specialization to start assigning specialties to doctors.'
+            }
+            action={
+              !hasFilters && canAddSpec ? (
+                <Button
+                  type="button"
+                  onClick={() => seedMutation.mutate()}
+                  disabled={seedMutation.isPending}
+                  className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
+                  data-testid="button-seed-specializations-empty"
+                >
+                  {seedMutation.isPending ? (
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="mr-1.5 h-4 w-4" />
+                  )}
+                  {seedMutation.isPending ? 'Seeding…' : 'Seed Defaults'}
+                </Button>
+              ) : undefined
             }
           />
         ) : (

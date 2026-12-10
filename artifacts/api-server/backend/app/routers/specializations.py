@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
+from app.cli.seed_specializations import seed_standard_specializations
 from app.database import get_db
 from app.dependencies import AuthContext, require_any_permission, require_permission
 from app.models import ClinicDoctor, DoctorSpecialization, utcnow
@@ -181,6 +182,48 @@ def create_specialization(
     return {
         "specialization": _serialize(spec, 0),
         "message": f"Specialization '{spec.name}' created.",
+    }
+
+
+@router.post("/seed")
+def seed_default_specializations(
+    ctx: AuthContext = Depends(require_permission("specializations", "add")),
+    db: Session = Depends(get_db),
+) -> dict:
+    inserted, skipped = seed_standard_specializations(db, commit=False)
+
+    if inserted > 0:
+        record_audit_log(
+            db,
+            action="SPECIALIZATIONS_SEEDED",
+            status="success",
+            admin_user_id=ctx.user.id,
+            description=(
+                f"Seeded {inserted} standard specialization{'s' if inserted != 1 else ''} "
+                f"({skipped} already existed)."
+            ),
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+        )
+        db.commit()
+
+    total = int(db.scalar(select(func.count(DoctorSpecialization.id))) or 0)
+
+    if inserted == 0:
+        message = f"All {skipped} standard specializations already exist (0 added)."
+    elif skipped == 0:
+        message = f"Added {inserted} standard specialization{'s' if inserted != 1 else ''}."
+    else:
+        message = (
+            f"Added {inserted} standard specialization{'s' if inserted != 1 else ''}; "
+            f"{skipped} already existed."
+        )
+
+    return {
+        "inserted": inserted,
+        "skipped": skipped,
+        "total": total,
+        "message": message,
     }
 
 

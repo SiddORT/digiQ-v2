@@ -85,7 +85,7 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
   );
 }
 
-export function EmptyState({ title, description, icon }: { title: string; description?: string; icon?: ReactNode }) {
+export function EmptyState({ title, description, icon, action }: { title: string; description?: string; icon?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center" data-testid="state-empty">
       <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[#EAF0FE] text-[#315CEB]">{icon ?? <Inbox className="h-5 w-5" />}</span>
@@ -93,6 +93,7 @@ export function EmptyState({ title, description, icon }: { title: string; descri
         <div className="font-semibold text-[#172B4D]">{title}</div>
         {description && <div className="mt-0.5 max-w-sm text-sm text-[#718096]">{description}</div>}
       </div>
+      {action && <div className="mt-1">{action}</div>}
     </div>
   );
 }

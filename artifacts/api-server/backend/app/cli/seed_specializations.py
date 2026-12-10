@@ -35,7 +35,7 @@ STANDARD_SPECIALIZATIONS: list[tuple[str, str]] = [
 ]
 
 
-def seed_standard_specializations(db: Session) -> tuple[int, int]:
+def seed_standard_specializations(db: Session, *, commit: bool = True) -> tuple[int, int]:
     """Insert missing standard specializations without duplicating existing rows."""
     existing_lower = {
         name.strip().lower()
@@ -60,7 +60,10 @@ def seed_standard_specializations(db: Session) -> tuple[int, int]:
         inserted += 1
 
     if inserted > 0:
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
     return inserted, skipped
 
 
