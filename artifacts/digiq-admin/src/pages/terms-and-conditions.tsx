@@ -191,8 +191,8 @@ export default function TermsAndConditionsPage() {
           <div className="font-bold text-[#172C83]">Legal &amp; Compliance Contact — DigiQ</div>
           <p className="mt-1.5 text-[#3B4B6B]">
             For questions about these Terms &amp; Conditions or data protection compliance, contact{' '}
-            <a href="mailto:privacy@digiq.health" className="font-semibold text-[#087DE5] hover:underline">
-              privacy@digiq.health
+            <a href="mailto:onerooftech@gmail.com" className="font-semibold text-[#087DE5] hover:underline">
+              onerooftech@gmail.com
             </a>
             .
           </p>

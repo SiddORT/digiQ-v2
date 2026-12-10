@@ -266,8 +266,8 @@ export default function PrivacyPolicyPage() {
           <div className="mt-2 space-y-1 text-[#3B4B6B]">
             <p>
               <strong>Email:</strong>{' '}
-              <a href="mailto:privacy@digiq.health" className="font-semibold text-[#087DE5] hover:underline">
-                privacy@digiq.health
+              <a href="mailto:onerooftech@gmail.com" className="font-semibold text-[#087DE5] hover:underline">
+                onerooftech@gmail.com
               </a>
             </p>
             <p>
