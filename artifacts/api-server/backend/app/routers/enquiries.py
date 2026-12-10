@@ -1,12 +1,10 @@
-import csv
 import html
-import io
 import re
 import secrets
 import time
 import uuid
 from collections import defaultdict, deque
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from threading import Lock
 from typing import Literal
 
@@ -15,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.csv_utils import build_csv_response, format_csv_datetime_ist, safe_filename_slug
 from app.database import get_db
 from app.dependencies import AuthContext, require_superadmin
 from app.models import (
@@ -32,8 +31,6 @@ public_router = APIRouter(prefix="/public/enquiries", tags=["public-enquiries"])
 router = APIRouter(prefix="/enquiries", tags=["enquiries"])
 
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_CSV_PHONE_OR_NUM_RE = re.compile(r"^[+-]?\d[\d\s().-]*$")
-_IST = timezone(timedelta(hours=5, minutes=30))
 
 
 class _EnquiryRateLimiter:
@@ -111,33 +108,6 @@ def _iso(dt: datetime | None) -> str | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.isoformat()
-
-
-def _fmt_csv_dt(dt: datetime | None) -> str:
-    if dt is None:
-        return ""
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(_IST).strftime("%Y-%m-%d %H:%M")
-
-
-def _csv_safe(value: object) -> str:
-    if value is None:
-        return ""
-    text = str(value)
-    if not text:
-        return ""
-    first = text[0]
-    if first in ("=", "@", "\t", "\r"):
-        return f"'{text}"
-    if first in ("+", "-") and not _CSV_PHONE_OR_NUM_RE.match(text):
-        return f"'{text}"
-    return text
-
-
-def _safe_filename_slug(value: str) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", value.strip().lower()).strip("-")
-    return cleaned[:48]
 
 
 def _apply_enquiry_filters(
@@ -621,12 +591,8 @@ def export_enquiries_csv(
         "Created Date (IST)",
     ]
 
-    buf = io.StringIO()
-    buf.write("\ufeff")
-    writer = csv.writer(buf, lineterminator="\r\n")
-    writer.writerow(headers)
-    for item in items:
-        row = [
+    rows: list[list[object]] = [
+        [
             item.enquiry_number,
             item.full_name,
             item.email,
@@ -639,12 +605,13 @@ def export_enquiries_csv(
             item.plan_name or "",
             STATUS_LABELS.get(item.status, item.status),
             item.message or "",
-            _fmt_csv_dt(item.created_at),
+            format_csv_datetime_ist(item.created_at),
         ]
-        writer.writerow([_csv_safe(cell) for cell in row])
+        for item in items
+    ]
 
     state_slug = (
-        _safe_filename_slug(state)
+        safe_filename_slug(state, max_length=48, lowercase=True)
         if state and state.strip() and state.strip().lower() != "all"
         else ""
     )
@@ -654,14 +621,7 @@ def export_enquiries_csv(
     filename_parts.append(today_ist().isoformat())
     filename = f"{'-'.join(filename_parts)}.csv"
 
-    return Response(
-        content=buf.getvalue().encode("utf-8"),
-        media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "no-store",
-        },
-    )
+    return build_csv_response(headers, rows, filename)
 
 
 @router.get("/{enquiry_id}")

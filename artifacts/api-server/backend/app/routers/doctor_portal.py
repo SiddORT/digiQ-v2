@@ -1,5 +1,3 @@
-import csv
-import io
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -11,11 +9,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.csv_utils import build_csv_response
 from app.database import get_db
 from app.models import (
     ClinicBranch,
     ClinicDoctor,
     ClinicDoctorBranchMapping,
+    ClinicDoctorSlot,
     ClinicDoctorUnavailability,
     ClinicRegistration,
     QueueBooking,
@@ -1082,21 +1082,6 @@ AnalyticsPreset = Literal["today", "last_7_days", "last_30_days", "this_month", 
 AnalyticsGranularity = Literal["day", "week", "month"]
 MAX_ANALYTICS_RANGE_DAYS = 366
 MAX_VALID_CONSULTATION_MINUTES = 240.0
-_CSV_PHONE_OR_NUM_RE = re.compile(r"^[+-]?\d[\d\s().-]*$")
-
-
-def _csv_safe(value: object) -> str:
-    if value is None:
-        return ""
-    text = str(value)
-    if not text:
-        return ""
-    first = text[0]
-    if first in ("=", "@", "\t", "\r"):
-        return f"'{text}"
-    if first in ("+", "-") and not _CSV_PHONE_OR_NUM_RE.match(text):
-        return f"'{text}"
-    return text
 
 
 def _parse_analytics_date(raw: str | None, field_name: str) -> date:
@@ -1865,20 +1850,6 @@ def export_doctor_opd_summary_csv(
             ]
         )
 
-    buf = io.StringIO()
-    buf.write("\ufeff")
-    writer = csv.writer(buf, lineterminator="\r\n")
-    writer.writerow(headers)
-    for r in rows:
-        writer.writerow([_csv_safe(cell) for cell in r])
-
     filename = f"my-opd-summary-{filters['startDate']}-to-{filters['endDate']}.csv"
-    return Response(
-        content=buf.getvalue().encode("utf-8"),
-        media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "no-store",
-        },
-    )
+    return build_csv_response(headers, rows, filename)
 

@@ -1,6 +1,3 @@
-import csv
-import io
-import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
@@ -10,6 +7,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.csv_utils import (
+    build_csv_response,
+    format_csv_datetime_ist,
+    format_csv_iso_ist,
+    safe_filename_slug,
+)
 from app.database import get_db
 from app.dependencies import AuthContext, require_any_permission, require_permission
 from app.models import (
@@ -445,8 +448,6 @@ def _safe_norm_phone(raw: str | None) -> str:
         return "".join(ch for ch in raw if ch.isdigit())
 
 
-_IST = timezone(timedelta(hours=5, minutes=30))
-_PHONE_OR_NUM_RE = re.compile(r"^[+-]?\d[\d\s\-().]*$")
 _TOKEN_STATUS_LABELS: dict[str, str] = {
     "booked": "Booked",
     "checked_in": "Arrived",
@@ -456,59 +457,6 @@ _TOKEN_STATUS_LABELS: dict[str, str] = {
     "cancelled": "Cancelled",
     "no_show": "No Show",
 }
-
-
-def _fmt_csv_dt(dt: datetime | None) -> str:
-    if dt is None:
-        return ""
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(_IST).strftime("%Y-%m-%d %H:%M")
-
-
-def _fmt_csv_iso(iso_str: str | None) -> str:
-    if not iso_str:
-        return ""
-    try:
-        return _fmt_csv_dt(datetime.fromisoformat(iso_str))
-    except ValueError:
-        return iso_str
-
-
-def _csv_safe(value: object) -> str:
-    if value is None:
-        return ""
-    text = str(value)
-    if not text:
-        return ""
-    first = text[0]
-    if first in ("=", "@", "\t", "\r"):
-        return f"'{text}"
-    if first in ("+", "-") and not _PHONE_OR_NUM_RE.match(text):
-        return f"'{text}"
-    return text
-
-
-def _safe_filename_slug(slug: str) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", (slug or "clinic").strip()).strip("-")
-    return cleaned[:64] or "clinic"
-
-
-def _build_csv_response(headers: list[str], rows: list[list[object]], filename: str) -> Response:
-    buf = io.StringIO()
-    buf.write("\ufeff")
-    writer = csv.writer(buf, lineterminator="\r\n")
-    writer.writerow(headers)
-    for row in rows:
-        writer.writerow([_csv_safe(cell) for cell in row])
-    return Response(
-        content=buf.getvalue().encode("utf-8"),
-        media_type="text/csv; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Cache-Control": "no-store",
-        },
-    )
 
 
 @router.get("/{clinic_id}/details")
@@ -806,11 +754,11 @@ def export_clinic_token_history_csv(
                 _TOKEN_STATUS_LABELS.get(b.status, b.status),
                 format_hhmm_12h(b.tentative_time),
                 format_hhmm_12h(b.recommended_arrival_time),
-                _fmt_csv_dt(b.created_at),
-                _fmt_csv_dt(b.checked_in_at),
-                _fmt_csv_dt(b.consultation_started_at),
-                _fmt_csv_dt(b.completed_at),
-                _fmt_csv_dt(b.cancelled_at),
+                format_csv_datetime_ist(b.created_at),
+                format_csv_datetime_ist(b.checked_in_at),
+                format_csv_datetime_ist(b.consultation_started_at),
+                format_csv_datetime_ist(b.completed_at),
+                format_csv_datetime_ist(b.cancelled_at),
                 b.cancel_reason or "",
                 "Yes" if b.is_overbooked else "No",
                 int(b.miss_count or 0),
@@ -818,8 +766,8 @@ def export_clinic_token_history_csv(
             ]
         )
 
-    filename = f"{_safe_filename_slug(clinic.slug)}-token-history-{start_dt.isoformat()}-to-{end_dt.isoformat()}.csv"
-    return _build_csv_response(headers, rows, filename)
+    filename = f"{safe_filename_slug(clinic.slug, default='clinic')}-token-history-{start_dt.isoformat()}-to-{end_dt.isoformat()}.csv"
+    return build_csv_response(headers, rows, filename)
 
 
 def _query_clinic_patients(
@@ -1035,10 +983,10 @@ def export_clinic_patients_csv(
                 p["gender"] or "",
                 "Registered" if p["hasAccount"] else "Guest",
                 p["accountStatus"] or "",
-                _fmt_csv_iso(p["firstBookedAt"]),
-                _fmt_csv_iso(p["lastBookedAt"]),
+                format_csv_iso_ist(p["firstBookedAt"]),
+                format_csv_iso_ist(p["lastBookedAt"]),
                 p["lastBookingDate"] or "",
-                _fmt_csv_iso(p["lastLoginAt"]),
+                format_csv_iso_ist(p["lastLoginAt"]),
                 p["totalBookings"],
                 p["completedBookings"],
                 p["activeBookings"],
@@ -1049,8 +997,8 @@ def export_clinic_patients_csv(
             ]
         )
 
-    filename = f"{_safe_filename_slug(clinic.slug)}-patients-{today_ist().isoformat()}.csv"
-    return _build_csv_response(headers, rows, filename)
+    filename = f"{safe_filename_slug(clinic.slug, default='clinic')}-patients-{today_ist().isoformat()}.csv"
+    return build_csv_response(headers, rows, filename)
 
 
 @router.get("/{clinic_id}/patients/{patient_key}")
