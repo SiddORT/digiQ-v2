@@ -163,7 +163,7 @@ const SESSION_META: Record<
   },
 };
 
-const SESSION_REASON_PRESETS: Record<'pause' | 'stop' | 'end', string[]> = {
+export const SESSION_REASON_PRESETS: Record<'pause' | 'stop' | 'end', string[]> = {
   pause: [
     'Doctor attending an urgent emergency case',
     'Short 15-minute break — resuming shortly',

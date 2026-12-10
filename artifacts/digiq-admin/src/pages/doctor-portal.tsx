@@ -40,6 +40,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
+import { SESSION_REASON_PRESETS } from '@/components/clinic-queue-workspace';
 import { DigiQFeedbackModal } from '@/components/digiq-feedback-modal';
 import { DoctorOpdAnalytics } from '@/components/doctor-opd-analytics';
 import {
@@ -2396,25 +2397,53 @@ export default function DoctorPortalPage() {
               {sessionDialog?.description}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-1.5 py-2">
-            <Label htmlFor="opd-session-reason" className="text-xs font-semibold text-[#172B4D]">
-              Reason *
-            </Label>
-            <Input
-              id="opd-session-reason"
-              value={sessionReason}
-              onChange={(e) => setSessionReason(e.target.value)}
-              placeholder="Enter the reason shown to staff and patients..."
-              className="h-10 rounded-xl"
-              data-testid="input-opd-session-reason"
-            />
+          <div className="space-y-3 py-2">
+            {sessionDialog && (
+              <div className="flex flex-wrap gap-1.5" data-testid="opd-session-reason-presets">
+                {SESSION_REASON_PRESETS[sessionDialog.action].map((preset, index) => {
+                  const isSelected = sessionReason === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={updatingSession}
+                      onClick={() => setSessionReason(preset)}
+                      className={
+                        isSelected
+                          ? 'rounded-full border border-[#172C83] bg-[#EAF3FF] px-2.5 py-1 text-left text-[11px] font-semibold text-[#172C83] transition-colors'
+                          : 'rounded-full border border-[#DCE6F7] bg-[#F8FAFE] px-2.5 py-1 text-left text-[11px] font-semibold text-[#172C83] transition-colors hover:bg-[#EAF3FF]'
+                      }
+                      data-testid={`button-opd-reason-preset-${index}`}
+                    >
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="opd-session-reason" className="text-xs font-semibold text-[#172B4D]">
+                Reason *
+              </Label>
+              <Input
+                id="opd-session-reason"
+                value={sessionReason}
+                onChange={(e) => setSessionReason(e.target.value)}
+                placeholder="Enter the reason shown to staff and patients..."
+                className="h-10 rounded-xl"
+                data-testid="input-opd-session-reason"
+              />
+            </div>
           </div>
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
               disabled={updatingSession}
-              onClick={() => setSessionDialog(null)}
+              onClick={() => {
+                setSessionDialog(null);
+                setSessionReason('');
+              }}
               className="rounded-xl text-xs"
             >
               Cancel
