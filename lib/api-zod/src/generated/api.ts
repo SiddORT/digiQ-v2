@@ -110,7 +110,7 @@ export const RequestPasswordResetResponse = zod.object({
  */
 export const changeAdminPasswordBodyCurrentPasswordMin = 1;
 
-export const changeAdminPasswordBodyNewPasswordMin = 12;
+export const changeAdminPasswordBodyNewPasswordMin = 8;
 
 
 

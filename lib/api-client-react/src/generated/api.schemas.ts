@@ -42,7 +42,7 @@ export interface ForgotPasswordInput {
 export interface ChangePasswordInput {
   /** @minLength 1 */
   currentPassword: string;
-  /** @minLength 12 */
+  /** @minLength 8 */
   newPassword: string;
 }
 

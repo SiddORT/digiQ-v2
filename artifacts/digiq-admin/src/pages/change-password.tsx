@@ -22,7 +22,7 @@ export default function ChangePasswordPage() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setLocalErr(null);
-    if (next.length < 12) return setLocalErr('New password must be at least 12 characters.');
+    if (next.length < 8) return setLocalErr('New password must be at least 8 characters.');
     if (next !== confirmPw) return setLocalErr('New password and confirmation do not match.');
     if (next === cur) return setLocalErr('New password must differ from the current one.');
     change.mutate({ data: { currentPassword: cur, newPassword: next } }, {
@@ -38,7 +38,7 @@ export default function ChangePasswordPage() {
   const strength = Math.min(
     4,
     [
-      next.length >= 12,
+      next.length >= 8,
       /[A-Z]/.test(next) && /[a-z]/.test(next),
       /\d/.test(next),
       /[^A-Za-z0-9]/.test(next),
@@ -53,7 +53,7 @@ export default function ChangePasswordPage() {
         description="Rotate your administrator credentials to keep this console secure."
       />
       <div className="max-w-xl">
-        <Panel title="Change password" subtitle="Minimum 12 characters" bodyClass="p-5">
+        <Panel title="Change password" subtitle="Minimum 8 characters" bodyClass="p-5">
           <form onSubmit={submit} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="cur">Current password</Label>

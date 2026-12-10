@@ -64,7 +64,7 @@ def _resolve_password(generate: bool) -> tuple[str, bool]:
         return env_password, False
 
     if sys.stdin.isatty():
-        pwd = getpass.getpass("Enter Super Admin password (min 12 chars, mixed case, digit, symbol): ")
+        pwd = getpass.getpass("Enter Super Admin password (min 8 chars, mixed case, digit, symbol): ")
         confirm = getpass.getpass("Confirm Super Admin password: ")
         if pwd != confirm:
             print("ERROR: Passwords do not match.", file=sys.stderr)

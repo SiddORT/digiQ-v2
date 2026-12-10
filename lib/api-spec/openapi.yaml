@@ -465,7 +465,7 @@ components:
           minLength: 1
         newPassword:
           type: string
-          minLength: 12
+          minLength: 8
       required:
         - currentPassword
         - newPassword

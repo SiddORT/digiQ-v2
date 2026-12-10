@@ -27,7 +27,7 @@ const BG_SRC = `${import.meta.env.BASE_URL}login-bg.jpg`;
 
 export function evaluateClinicPasswordRules(password: string) {
   return [
-    { key: 'length', label: 'At least 12 characters', met: password.length >= 12 },
+    { key: 'length', label: 'At least 8 characters', met: password.length >= 8 },
     { key: 'upper', label: 'One uppercase letter', met: /[A-Z]/.test(password) },
     { key: 'lower', label: 'One lowercase letter', met: /[a-z]/.test(password) },
     { key: 'digit', label: 'One number', met: /\d/.test(password) },

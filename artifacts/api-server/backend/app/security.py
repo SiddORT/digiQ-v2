@@ -43,8 +43,8 @@ def password_needs_rehash(password_hash: str) -> bool:
 
 def validate_password_strength(password: str) -> list[str]:
     errors: list[str] = []
-    if len(password) < 12:
-        errors.append("Password must be at least 12 characters long.")
+    if len(password) < 8:
+        errors.append("Password must be at least 8 characters long.")
     if not any(c.isupper() for c in password):
         errors.append("Password must include at least one uppercase letter.")
     if not any(c.islower() for c in password):

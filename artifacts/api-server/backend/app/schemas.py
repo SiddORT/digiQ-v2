@@ -37,7 +37,7 @@ class ForgotPasswordInput(CamelModel):
 
 class ChangePasswordInput(CamelModel):
     currentPassword: str = Field(min_length=1, max_length=256)
-    newPassword: str = Field(min_length=12, max_length=256)
+    newPassword: str = Field(min_length=8, max_length=256)
 
 
 class AdminClinicScopeSchema(CamelModel):
