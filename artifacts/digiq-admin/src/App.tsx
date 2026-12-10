@@ -58,6 +58,9 @@ import FeedbacksPage from '@/pages/feedbacks';
 import DocumentationPage from '@/pages/documentation';
 import { RouteSeoManager } from '@/components/route-seo-manager';
 
+import PrivacyPolicyPage from '@/pages/privacy-policy';
+import TermsAndConditionsPage from '@/pages/terms-and-conditions';
+
 const PUBLIC_PATHS = new Set([
   '/',
   '/portals',
@@ -75,6 +78,8 @@ const PUBLIC_PATHS = new Set([
   '/doctor-portal',
   '/register-clinic',
   '/guest-booking',
+  '/privacy-policy',
+  '/terms-and-conditions',
 ]);
 
 const queryClient = new QueryClient({
@@ -139,6 +144,8 @@ function Router() {
         <Route path="/c/:slug" component={PublicClinicPage} />
         <Route path="/register-clinic" component={RegisterClinicPage} />
         <Route path="/guest-booking" component={GuestBookingPage} />
+        <Route path="/privacy-policy" component={PrivacyPolicyPage} />
+        <Route path="/terms-and-conditions" component={TermsAndConditionsPage} />
         <Route>
           <ProtectedShell>
             <Switch>

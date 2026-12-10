@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { PortalSplitLayout } from '@/components/portal-split-layout';
 import { IndiaLocationFields } from '@/components/india-location-fields';
+import { GdprDpdpConsentCheckbox } from '@/components/gdpr-dpdp-consent-checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -174,6 +175,7 @@ export function RegisterClinicPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [consentAccepted, setConsentAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [step2Error, setStep2Error] = useState<string | null>(null);
 
@@ -425,6 +427,13 @@ export function RegisterClinicPage() {
       return;
     }
 
+    if (!consentAccepted) {
+      setStep2Error(
+        'Please accept the Privacy Policy and Terms & Conditions (GDPR & DPDP Act, 2023) to complete clinic registration.',
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await fetch(`${API_BASE}/complete`, {
@@ -437,6 +446,7 @@ export function RegisterClinicPage() {
           clinicType,
           password,
           confirmPassword,
+          consentAccepted,
           ...(clinicType === 'individual'
             ? {
                 pincode: pincode.trim(),
@@ -1278,6 +1288,21 @@ export function RegisterClinicPage() {
               </div>
             </div>
           </div>
+
+          <GdprDpdpConsentCheckbox
+            id="register-clinic-consent"
+            checked={consentAccepted}
+            onCheckedChange={(checked) => {
+              setConsentAccepted(checked);
+              if (checked && step2Error?.includes('Privacy Policy')) {
+                setStep2Error(null);
+              }
+            }}
+            accountLabel="clinic"
+            tone="navy"
+            hasError={Boolean(step2Error?.includes('Privacy Policy') && !consentAccepted)}
+            testId="checkbox-clinic-consent"
+          />
 
           <Button
             type="submit"

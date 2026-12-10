@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { BookingTokenCard } from '@/components/booking-token-card';
 import { DigiQFeedbackModal } from '@/components/digiq-feedback-modal';
+import { GdprDpdpConsentCheckbox } from '@/components/gdpr-dpdp-consent-checkbox';
 import { PublicBookingHero, PublicBookingShell } from '@/components/public-booking-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -84,6 +85,8 @@ export default function PublicDoctorPage() {
   const [returningPatientNotice, setReturningPatientNotice] = useState<string | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<QueueBookingItem | null>(null);
   const [justCreatedAccount, setJustCreatedAccount] = useState(false);
+  const [guestAccountExists, setGuestAccountExists] = useState(false);
+  const [consentAccepted, setConsentAccepted] = useState(false);
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
   const [feedbackSubmittedBookingId, setFeedbackSubmittedBookingId] = useState<string | null>(null);
 
@@ -217,6 +220,7 @@ export default function PublicDoctorPage() {
       );
       setOtpChallengeId(res.challengeId);
       setOtpPhoneSentTo(res.phone);
+      setGuestAccountExists(Boolean(res.accountExists));
       setDevOtpHint(res.devOtp ?? null);
       setResendCooldown(res.resendAfterSeconds || 30);
       setOtpNotice(
@@ -293,6 +297,14 @@ export default function PublicDoctorPage() {
       let verifiedPhoneToUse = verifiedPhone;
 
       if (!activePatient) {
+        if (!guestAccountExists && !consentAccepted) {
+          setBookingError(
+            'Please accept the Privacy Policy and Terms & Conditions (GDPR & DPDP Act, 2023) to create your patient account and confirm your booking.',
+          );
+          setSubmittingBooking(false);
+          return;
+        }
+
         // If not yet verified, verify the OTP right now
         if (!verificationTokenToUse || verifiedPhoneToUse !== otpPhoneSentTo) {
           if (!otpChallengeId || otpInput.trim().length < 4) {
@@ -317,6 +329,14 @@ export default function PublicDoctorPage() {
           setSubmittingBooking(false);
           return;
         }
+
+        if (!activePatient && !consentAccepted) {
+          setBookingError(
+            'Please accept the Privacy Policy and Terms & Conditions (GDPR & DPDP Act, 2023) to create your patient account and confirm your booking.',
+          );
+          setSubmittingBooking(false);
+          return;
+        }
       }
 
       const res = await patientApi.createBooking(params.slug, params.doctorId, {
@@ -331,6 +351,7 @@ export default function PublicDoctorPage() {
         notes: notes.trim() || null,
         guestVerificationToken: activePatient ? null : verificationTokenToUse,
         bookingSource: activePatient ? 'qr_patient' : 'qr_guest',
+        consentAccepted: activePatient ? undefined : consentAccepted,
       });
 
       if (res.patient) {
@@ -349,6 +370,8 @@ export default function PublicDoctorPage() {
       setVerifiedPhone(null);
       setOtpNotice(null);
       setReturningPatientNotice(null);
+      setGuestAccountExists(false);
+      setConsentAccepted(false);
       setSelectedSlotId(null);
       await loadAvailability(availability?.branch?.id ?? selectedBranchId, true);
     } catch (err: any) {
@@ -943,6 +966,7 @@ export default function PublicDoctorPage() {
                                 setPatientPhone(e.target.value);
                                 setGuestVerificationToken(null);
                                 setVerifiedPhone(null);
+                                setGuestAccountExists(false);
                               }}
                               placeholder="+91 98765 43210"
                               className="h-10 rounded-xl border-[#CBE4EA] bg-white/95 focus-visible:border-[#12BFD0] focus-visible:ring-[#12BFD0]/25 disabled:bg-[#F2F8FA]"
@@ -1108,6 +1132,23 @@ export default function PublicDoctorPage() {
                           />
                         </div>
                       </div>
+
+                      {!patient && !guestAccountExists && (
+                        <GdprDpdpConsentCheckbox
+                          id="guest-booking-consent"
+                          checked={consentAccepted}
+                          onCheckedChange={(checked) => {
+                            setConsentAccepted(checked);
+                            if (checked && bookingError?.includes('Privacy Policy')) {
+                              setBookingError(null);
+                            }
+                          }}
+                          accountLabel="patient"
+                          tone="teal"
+                          hasError={Boolean(bookingError?.includes('Privacy Policy') && !consentAccepted)}
+                          testId="checkbox-guest-booking-consent"
+                        />
+                      )}
 
                       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                         {!patient && (

@@ -263,6 +263,7 @@ export interface CreateSlotBookingPayload {
   notes?: string | null;
   guestVerificationToken?: string | null;
   bookingSource?: 'qr_guest' | 'qr_patient' | 'portal_guest';
+  consentAccepted?: boolean;
 }
 
 export interface CreateSlotBookingResponse {
@@ -350,6 +351,7 @@ export const patientApi = {
     fullName?: string;
     email?: string;
     rememberMe?: boolean;
+    consentAccepted?: boolean;
   }) =>
     patientFetch<PatientOtpVerifyResponse>('/auth/otp/verify', {
       method: 'POST',

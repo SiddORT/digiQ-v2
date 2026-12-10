@@ -269,6 +269,26 @@ def test_individual_registration_and_welcome_email_and_slug_uniqueness():
         assert mismatch.status_code == 400
         assert mismatch.json()["code"] == "PASSWORD_MISMATCH"
 
+        # Missing GDPR/DPDP consent fails
+        no_consent = client.post(
+            "/api/clinic-registration/complete",
+            json={
+                "verificationToken": token,
+                "clinicName": "Sunrise Heart Clinic",
+                "clinicType": "individual",
+                "password": STRONG_PW,
+                "confirmPassword": STRONG_PW,
+                "pincode": "400001",
+                "country": "India",
+                "state": "Maharashtra",
+                "city": "Mumbai",
+                "addressLine1": "12 Marine Drive",
+                "consentAccepted": False,
+            },
+        )
+        assert no_consent.status_code == 400
+        assert no_consent.json()["code"] == "CONSENT_REQUIRED"
+
         # Complete Individual clinic registration
         comp_res = client.post(
             "/api/clinic-registration/complete",
@@ -284,6 +304,7 @@ def test_individual_registration_and_welcome_email_and_slug_uniqueness():
                 "city": "Mumbai",
                 "addressLine1": "12 Marine Drive",
                 "addressLine2": "Near Flora Fountain",
+                "consentAccepted": True,
             },
         )
 
@@ -312,6 +333,7 @@ def test_individual_registration_and_welcome_email_and_slug_uniqueness():
         assert row is not None
         assert row.password_hash != STRONG_PW
         assert verify_password(row.password_hash, STRONG_PW) is True
+        assert row.consent_accepted_at is not None
     finally:
         db.close()
 
@@ -364,6 +386,7 @@ def test_group_clinic_registration_without_email_or_address():
                 "clinicType": "group",
                 "password": STRONG_PW,
                 "confirmPassword": STRONG_PW,
+                "consentAccepted": True,
             },
         )
 

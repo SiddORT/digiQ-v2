@@ -68,6 +68,7 @@ class CompleteRegistrationPayload(BaseModel):
     city: str | None = Field(default=None, max_length=120)
     addressLine1: str | None = Field(default=None, max_length=255)
     addressLine2: str | None = Field(default=None, max_length=255)
+    consentAccepted: bool = Field(default=False)
 
 
 def normalize_phone(raw: str) -> str:
@@ -518,6 +519,15 @@ def complete_clinic_registration(
             detail={"error": pw_errors[0], "errors": pw_errors, "code": "WEAK_PASSWORD"},
         )
 
+    if not payload.consentAccepted:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Please accept the Privacy Policy and Terms & Conditions (GDPR & DPDP Act, 2023) to complete clinic registration.",
+                "code": "CONSENT_REQUIRED",
+            },
+        )
+
     pincode: str | None = None
     country: str | None = None
     state: str | None = None
@@ -578,6 +588,7 @@ def complete_clinic_registration(
         status="active",
         phone_verified_at=challenge.verified_at,
         email_verified_at=challenge.verified_at if challenge.email else None,
+        consent_accepted_at=now,
     )
     challenge.consumed_at = now
     db.add(clinic)

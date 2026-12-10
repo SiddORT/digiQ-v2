@@ -518,6 +518,7 @@ def verify_patient_login_otp(
     full_name: str | None,
     email: str | None,
     remember_me: bool,
+    consent_accepted: bool = False,
     metadata: ClientMetadata,
 ) -> tuple[PatientAccount, PatientSession, str]:
     challenge = _validate_otp_challenge(
@@ -540,11 +541,18 @@ def verify_patient_login_otp(
                 code="FULL_NAME_REQUIRED",
                 status_code=400,
             )
+        if not consent_accepted:
+            raise PatientBookingError(
+                "Please accept the Privacy Policy and Terms & Conditions (GDPR & DPDP Act, 2023) to create your DigiQ patient account.",
+                code="CONSENT_REQUIRED",
+                status_code=400,
+            )
         patient = PatientAccount(
             phone=challenge.phone,
             full_name=clean_name[:160],
             email=clean_email,
             status="active",
+            consent_accepted_at=now,
             last_login_at=now,
         )
         db.add(patient)
@@ -1363,6 +1371,7 @@ def create_slot_booking(
     guest_verification_token: str | None,
     signed_in_patient: PatientAccount | None,
     booking_source_hint: str | None = None,
+    consent_accepted: bool = False,
     metadata: ClientMetadata | None = None,
 ) -> tuple[dict, PatientAccount | None, PatientSession | None, str | None, bool]:
     raw_date = booking_date_raw.strip()
@@ -1603,6 +1612,12 @@ def create_slot_booking(
             select(PatientAccount).where(PatientAccount.phone == resolved_phone)
         )
         if existing_account is None:
+            if not consent_accepted:
+                raise PatientBookingError(
+                    "Please accept the Privacy Policy and Terms & Conditions (GDPR & DPDP Act, 2023) before creating your patient account and confirming your booking.",
+                    code="CONSENT_REQUIRED",
+                    status_code=400,
+                )
             provisioned_patient = PatientAccount(
                 phone=resolved_phone,
                 full_name=resolved_name[:160],
@@ -1610,6 +1625,7 @@ def create_slot_booking(
                 age=patient_age,
                 gender=clean_gender,
                 status="active",
+                consent_accepted_at=now,
                 last_login_at=now,
             )
             db.add(provisioned_patient)

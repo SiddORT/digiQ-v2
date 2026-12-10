@@ -53,6 +53,7 @@ import {
   PasswordStrengthChecklist,
 } from '@/pages/clinic-reset-password';
 import { patientApi, type PatientAccount, type PublicClinicListItem } from '@/lib/patient-api';
+import { GdprDpdpConsentCheckbox } from '@/components/gdpr-dpdp-consent-checkbox';
 
 const CLINIC_BG_SRC = `${import.meta.env.BASE_URL}clinic-login-bg.jpg`;
 const PATIENT_BG_SRC = `${import.meta.env.BASE_URL}patient-login-bg.jpg`;
@@ -72,6 +73,7 @@ export function PatientLoginPage() {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
+  const [consentAccepted, setConsentAccepted] = useState(false);
 
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [normalizedPhone, setNormalizedPhone] = useState<string | null>(null);
@@ -138,6 +140,12 @@ export function PatientLoginPage() {
       setError('Please enter your full name to create your patient account.');
       return;
     }
+    if (!accountExists && !consentAccepted) {
+      setError(
+        'Please accept the Privacy Policy and Terms & Conditions (GDPR & DPDP Act, 2023) to create your patient account.',
+      );
+      return;
+    }
     setLoading(true);
     try {
       await patientApi.verifyLoginOtp({
@@ -146,6 +154,7 @@ export function PatientLoginPage() {
         fullName: !accountExists ? fullName.trim() : undefined,
         email: !accountExists && email.trim() ? email.trim() : undefined,
         rememberMe,
+        consentAccepted: !accountExists ? consentAccepted : undefined,
       });
       setLocation(nextPath);
     } catch (err: any) {
@@ -293,6 +302,7 @@ export function PatientLoginPage() {
                 setDevOtpHint(null);
                 setNotice(null);
                 setError(null);
+                setConsentAccepted(false);
               }}
               className="font-bold text-[#0A7D8C] hover:underline"
             >
@@ -378,6 +388,23 @@ export function PatientLoginPage() {
             />
             Keep me signed in on this device
           </label>
+
+          {!accountExists && (
+            <GdprDpdpConsentCheckbox
+              id="patient-login-consent"
+              checked={consentAccepted}
+              onCheckedChange={(checked) => {
+                setConsentAccepted(checked);
+                if (checked && error?.includes('Privacy Policy')) {
+                  setError(null);
+                }
+              }}
+              accountLabel="patient"
+              tone="teal"
+              hasError={Boolean(error?.includes('Privacy Policy') && !consentAccepted)}
+              testId="checkbox-patient-login-consent"
+            />
+          )}
 
           <Button
             type="submit"

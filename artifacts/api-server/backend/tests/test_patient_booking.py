@@ -388,6 +388,7 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
             "patientName": "Riya Sharma",
             "patientPhone": phone1,
             "guestVerificationToken": v_token_1,
+            "consentAccepted": True,
         },
     )
     assert book1.status_code == 201
@@ -417,6 +418,7 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
             "patientName": "Arjun Verma",
             "patientPhone": phone2,
             "guestVerificationToken": v_token_2,
+            "consentAccepted": True,
         },
     )
     assert book2.status_code == 201
@@ -475,7 +477,8 @@ def test_signed_in_patient_otp_auth_direct_booking_and_my_tokens():
     assert send_data["accountExists"] is False
     assert send_data.get("devOtp")
 
-    verify_resp = client.post(
+    # Missing consent fails for new patient account creation
+    no_consent_resp = client.post(
         "/api/patient/auth/otp/verify",
         json={
             "challengeId": send_data["challengeId"],
@@ -485,9 +488,31 @@ def test_signed_in_patient_otp_auth_direct_booking_and_my_tokens():
             "rememberMe": True,
         },
     )
+    assert no_consent_resp.status_code == 400
+    assert no_consent_resp.json()["code"] == "CONSENT_REQUIRED"
+
+    verify_resp = client.post(
+        "/api/patient/auth/otp/verify",
+        json={
+            "challengeId": send_data["challengeId"],
+            "otp": send_data["devOtp"],
+            "fullName": "Karan Malhotra",
+            "email": "karan@example.com",
+            "rememberMe": True,
+            "consentAccepted": True,
+        },
+    )
     assert verify_resp.status_code == 200
     csrf_token = verify_resp.json()["csrfToken"]
     assert verify_resp.json()["patient"]["fullName"] == "Karan Malhotra"
+
+    db = SessionLocal()
+    try:
+        created_patient = db.scalar(select(PatientAccount).where(PatientAccount.phone == patient_phone))
+        assert created_patient is not None
+        assert created_patient.consent_accepted_at is not None
+    finally:
+        db.close()
 
     # /auth/me works with cookie
     me_resp = client.get("/api/patient/auth/me")
@@ -572,6 +597,7 @@ def test_otp_send_hides_pii_and_cancellation_compacts_queue_positions():
                 "challengeId": send_data["challengeId"],
                 "otp": send_data["devOtp"],
                 "fullName": name,
+                "consentAccepted": True,
             },
         )
         assert verify_resp.status_code == 200
@@ -656,7 +682,8 @@ def test_guest_booking_auto_creates_patient_account_and_sets_session_cookies():
     assert verify_data["signedIn"] is False
     assert verify_data["patient"] is None
 
-    book_resp = client.post(
+    # Guest booking without consentAccepted is rejected before provisioning a new account
+    no_consent_book = client.post(
         f"/api/patient/public/{seed['clinic_slug']}/doctors/{seed['doctor_id']}/book",
         json={
             "branchId": seed["branch_a_id"],
@@ -670,10 +697,35 @@ def test_guest_booking_auto_creates_patient_account_and_sets_session_cookies():
             "guestVerificationToken": verify_data["verificationToken"],
         },
     )
+    assert no_consent_book.status_code == 400
+    assert no_consent_book.json()["code"] == "CONSENT_REQUIRED"
+
+    book_resp = client.post(
+        f"/api/patient/public/{seed['clinic_slug']}/doctors/{seed['doctor_id']}/book",
+        json={
+            "branchId": seed["branch_a_id"],
+            "bookingDate": seed["tomorrow"],
+            "slotId": seed["slot_a_id"],
+            "patientName": "Meera Nair",
+            "patientPhone": phone,
+            "patientEmail": "meera.nair@example.com",
+            "patientAge": 32,
+            "patientGender": "Female",
+            "guestVerificationToken": verify_data["verificationToken"],
+            "consentAccepted": True,
+        },
+    )
     assert book_resp.status_code == 201
     book_data = book_resp.json()
     assert book_data["signedIn"] is True
     assert book_data["accountCreated"] is True
+    db = SessionLocal()
+    try:
+        guest_account = db.scalar(select(PatientAccount).where(PatientAccount.phone == phone))
+        assert guest_account is not None
+        assert guest_account.consent_accepted_at is not None
+    finally:
+        db.close()
     assert book_data["patient"]["fullName"] == "Meera Nair"
     assert book_data["patient"]["email"] == "meera.nair@example.com"
     assert book_data["patient"]["age"] == 32
@@ -816,6 +868,7 @@ def test_patient_bookings_summary_counts_and_scope_filters():
             "challengeId": send_resp.json()["challengeId"],
             "otp": send_resp.json()["devOtp"],
             "fullName": "Anjali Deshmukh",
+            "consentAccepted": True,
         },
     )
     assert verify_resp.status_code == 200
@@ -904,6 +957,7 @@ def test_patient_profile_update_persists_and_enforces_csrf_and_validation():
             "challengeId": send_resp.json()["challengeId"],
             "otp": send_resp.json()["devOtp"],
             "fullName": "Karan Mehta",
+            "consentAccepted": True,
         },
     )
     assert verify_resp.status_code == 200

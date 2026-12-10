@@ -1269,6 +1269,8 @@ export default function WebsiteHomePage() {
               <a href="#enquire" className="hover:text-[#172C83]">Enquire</a>
               <Link href="/register-clinic" className="hover:text-[#172C83]">Register Clinic</Link>
               <Link href="/guest-booking" className="hover:text-[#172C83]">Guest Booking</Link>
+              <Link href="/privacy-policy" data-testid="footer-link-privacy-policy" className="hover:text-[#172C83]">Privacy Policy</Link>
+              <Link href="/terms-and-conditions" data-testid="footer-link-terms" className="hover:text-[#172C83]">Terms &amp; Conditions</Link>
             </nav>
           </div>
           <div className="mt-6 flex flex-col items-center justify-between gap-3 border-t border-[#CBD5E1]/50 pt-5 text-center sm:flex-row sm:text-left">

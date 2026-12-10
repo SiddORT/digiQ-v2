@@ -371,6 +371,7 @@ class ClinicRegistration(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
     )
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consent_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
     )
@@ -1021,6 +1022,7 @@ class PatientAccount(Base):
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="active", server_default="active", index=True
     )
+    consent_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")

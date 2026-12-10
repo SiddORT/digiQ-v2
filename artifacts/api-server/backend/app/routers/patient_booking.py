@@ -54,6 +54,7 @@ class PatientOtpVerifyInput(BaseModel):
     fullName: str | None = Field(default=None, max_length=160)
     email: str | None = Field(default=None, max_length=255)
     rememberMe: bool = True
+    consentAccepted: bool = False
 
 
 class GuestOtpSendInput(BaseModel):
@@ -85,6 +86,7 @@ class CreateSlotBookingInput(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
     guestVerificationToken: str | None = Field(default=None, max_length=256)
     bookingSource: Literal["qr_guest", "qr_patient", "portal_guest"] | None = None
+    consentAccepted: bool = False
 
 
 def _error_response(exc: PatientBookingError) -> JSONResponse:
@@ -243,6 +245,7 @@ def patient_verify_otp(
             full_name=payload.fullName,
             email=payload.email,
             remember_me=payload.rememberMe,
+            consent_accepted=payload.consentAccepted,
             metadata=metadata,
         )
     except PatientBookingError as exc:
@@ -457,6 +460,7 @@ def public_create_slot_booking(
             guest_verification_token=payload.guestVerificationToken,
             signed_in_patient=patient_ctx.patient if patient_ctx else None,
             booking_source_hint=payload.bookingSource,
+            consent_accepted=payload.consentAccepted,
             metadata=metadata,
         )
     except PatientBookingError as exc:

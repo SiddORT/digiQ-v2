@@ -40,6 +40,22 @@ function resolveRouteMeta(pathname: string): RouteMeta {
       indexable: true,
     };
   }
+  if (cleanPath === '/privacy-policy') {
+    return {
+      title: 'Privacy Policy — DigiQ Healthcare Operations Platform',
+      description:
+        'How DigiQ collects, uses, protects, and governs personal data across our healthcare OPD queue management platform under GDPR and India DPDP Act, 2023.',
+      indexable: true,
+    };
+  }
+  if (cleanPath === '/terms-and-conditions') {
+    return {
+      title: 'Terms & Conditions — DigiQ Healthcare Operations Platform',
+      description:
+        'Terms governing clinic registration, doctor portal access, patient accounts, and QR-based OPD slot booking on the DigiQ Healthcare Operations Platform.',
+      indexable: true,
+    };
+  }
 
   const exactTitles: Record<string, string> = {
     '/portals': 'Portals | DigiQ',
@@ -218,8 +234,9 @@ export function RouteSeoManager() {
     upsertMeta('name', 'description', meta.description);
 
     if (meta.indexable) {
+      const cleanPath = location === '/' ? '/' : location.replace(/\/+$/, '');
       const origin = getSiteOrigin();
-      const canonicalUrl = origin ? `${origin}/` : '/';
+      const canonicalUrl = origin ? `${origin}${cleanPath}` : cleanPath;
       const ogImageUrl = origin ? `${origin}${OG_IMAGE_PATH}` : OG_IMAGE_PATH;
 
       upsertMeta('name', 'robots', 'index, follow');
