@@ -1,14 +1,16 @@
+import csv
 import html
+import io
 import re
 import secrets
 import time
 import uuid
 from collections import defaultdict, deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -24,11 +26,14 @@ from app.models import (
 from app.services.audit_service import record_audit_log
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import send_raw_email
+from app.services.patient_booking_service import today_ist
 
 public_router = APIRouter(prefix="/public/enquiries", tags=["public-enquiries"])
 router = APIRouter(prefix="/enquiries", tags=["enquiries"])
 
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_CSV_PHONE_OR_NUM_RE = re.compile(r"^[+-]?\d[\d\s().-]*$")
+_IST = timezone(timedelta(hours=5, minutes=30))
 
 
 class _EnquiryRateLimiter:
@@ -106,6 +111,68 @@ def _iso(dt: datetime | None) -> str | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.isoformat()
+
+
+def _fmt_csv_dt(dt: datetime | None) -> str:
+    if dt is None:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(_IST).strftime("%Y-%m-%d %H:%M")
+
+
+def _csv_safe(value: object) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return ""
+    first = text[0]
+    if first in ("=", "@", "\t", "\r"):
+        return f"'{text}"
+    if first in ("+", "-") and not _CSV_PHONE_OR_NUM_RE.match(text):
+        return f"'{text}"
+    return text
+
+
+def _safe_filename_slug(value: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", value.strip().lower()).strip("-")
+    return cleaned[:48]
+
+
+def _apply_enquiry_filters(
+    stmt,
+    *,
+    status: str,
+    inquiry_type: str,
+    state: str | None,
+    city: str | None = None,
+    search: str | None,
+):
+    if status != "all":
+        stmt = stmt.where(WebsiteEnquiry.status == status)
+    if inquiry_type != "all":
+        stmt = stmt.where(WebsiteEnquiry.inquiry_type == inquiry_type)
+    if state and state.strip() and state.strip().lower() != "all":
+        stmt = stmt.where(func.lower(WebsiteEnquiry.state) == state.strip().lower())
+    if city and city.strip() and city.strip().lower() != "all":
+        stmt = stmt.where(func.lower(WebsiteEnquiry.city) == city.strip().lower())
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(
+                WebsiteEnquiry.enquiry_number.ilike(like),
+                WebsiteEnquiry.full_name.ilike(like),
+                WebsiteEnquiry.email.ilike(like),
+                WebsiteEnquiry.phone.ilike(like),
+                WebsiteEnquiry.clinic_name.ilike(like),
+                WebsiteEnquiry.state.ilike(like),
+                WebsiteEnquiry.city.ilike(like),
+                WebsiteEnquiry.plan_name.ilike(like),
+                WebsiteEnquiry.message.ilike(like),
+            )
+        )
+    return stmt
 
 
 def _clean_optional(val: str | None) -> str | None:
@@ -463,35 +530,22 @@ def list_enquiries(
     )
     count_stmt = select(func.count(WebsiteEnquiry.id))
 
-    if status != "all":
-        stmt = stmt.where(WebsiteEnquiry.status == status)
-        count_stmt = count_stmt.where(WebsiteEnquiry.status == status)
-    if inquiryType != "all":
-        stmt = stmt.where(WebsiteEnquiry.inquiry_type == inquiryType)
-        count_stmt = count_stmt.where(WebsiteEnquiry.inquiry_type == inquiryType)
-    if state and state.strip() and state.strip().lower() != "all":
-        state_cond = func.lower(WebsiteEnquiry.state) == state.strip().lower()
-        stmt = stmt.where(state_cond)
-        count_stmt = count_stmt.where(state_cond)
-    if city and city.strip() and city.strip().lower() != "all":
-        city_cond = func.lower(WebsiteEnquiry.city) == city.strip().lower()
-        stmt = stmt.where(city_cond)
-        count_stmt = count_stmt.where(city_cond)
-    if search and search.strip():
-        like = f"%{search.strip()}%"
-        search_cond = or_(
-            WebsiteEnquiry.enquiry_number.ilike(like),
-            WebsiteEnquiry.full_name.ilike(like),
-            WebsiteEnquiry.email.ilike(like),
-            WebsiteEnquiry.phone.ilike(like),
-            WebsiteEnquiry.clinic_name.ilike(like),
-            WebsiteEnquiry.state.ilike(like),
-            WebsiteEnquiry.city.ilike(like),
-            WebsiteEnquiry.plan_name.ilike(like),
-            WebsiteEnquiry.message.ilike(like),
-        )
-        stmt = stmt.where(search_cond)
-        count_stmt = count_stmt.where(search_cond)
+    stmt = _apply_enquiry_filters(
+        stmt,
+        status=status,
+        inquiry_type=inquiryType,
+        state=state,
+        city=city,
+        search=search,
+    )
+    count_stmt = _apply_enquiry_filters(
+        count_stmt,
+        status=status,
+        inquiry_type=inquiryType,
+        state=state,
+        city=city,
+        search=search,
+    )
 
     total = int(db.scalar(count_stmt) or 0)
     total_pages = max(1, (total + pageSize - 1) // pageSize)
@@ -527,6 +581,87 @@ def list_enquiries(
             "closed": counts.get("closed", 0),
         },
     }
+
+
+@router.get("/export")
+def export_enquiries_csv(
+    status: Literal["all", "new", "in_review", "replied", "converted", "closed"] = Query(default="all"),
+    inquiryType: Literal["all", "demo", "pricing", "onboarding", "enterprise", "support", "other"] = Query(
+        default="all"
+    ),
+    state: str | None = Query(default=None, max_length=120),
+    city: str | None = Query(default=None, max_length=120),
+    search: str | None = Query(default=None, max_length=120),
+    _ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> Response:
+    stmt = _apply_enquiry_filters(
+        select(WebsiteEnquiry),
+        status=status,
+        inquiry_type=inquiryType,
+        state=state,
+        city=city,
+        search=search,
+    )
+    items = db.scalars(stmt.order_by(WebsiteEnquiry.created_at.desc())).all()
+
+    headers = [
+        "Reference Number",
+        "Contact Name",
+        "Email",
+        "Phone",
+        "Clinic Name",
+        "Clinic Type",
+        "State",
+        "City",
+        "Enquiry Type",
+        "Interested Plan",
+        "Status",
+        "Message",
+        "Created Date (IST)",
+    ]
+
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf, lineterminator="\r\n")
+    writer.writerow(headers)
+    for item in items:
+        row = [
+            item.enquiry_number,
+            item.full_name,
+            item.email,
+            item.phone or "",
+            item.clinic_name or "",
+            item.clinic_type or "",
+            item.state or "",
+            item.city or "",
+            INQUIRY_TYPE_LABELS.get(item.inquiry_type, item.inquiry_type),
+            item.plan_name or "",
+            STATUS_LABELS.get(item.status, item.status),
+            item.message or "",
+            _fmt_csv_dt(item.created_at),
+        ]
+        writer.writerow([_csv_safe(cell) for cell in row])
+
+    state_slug = (
+        _safe_filename_slug(state)
+        if state and state.strip() and state.strip().lower() != "all"
+        else ""
+    )
+    filename_parts = ["digiq-enquiries"]
+    if state_slug:
+        filename_parts.append(state_slug)
+    filename_parts.append(today_ist().isoformat())
+    filename = f"{'-'.join(filename_parts)}.csv"
+
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/{enquiry_id}")

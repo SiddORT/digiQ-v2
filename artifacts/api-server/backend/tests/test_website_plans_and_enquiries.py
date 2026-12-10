@@ -3,6 +3,8 @@ End-to-end backend tests for Public Plans (/api/plans/public) and
 Website Enquiries (/api/public/enquiries & /api/enquiries).
 """
 
+import csv
+import io
 import secrets
 import sys
 from pathlib import Path
@@ -392,3 +394,58 @@ def test_public_enquiry_submission_and_admin_workflow():
         assert "website_enquiry_reply" in keys
     finally:
         db.close()
+
+    # CSV export requires superadmin auth
+    assert pub.get("/api/enquiries/export").status_code == 401
+
+    # CSV export respects state, status, inquiryType, and search filters
+    csv_res = admin_client.get(
+        f"/api/enquiries/export?state=Maharashtra&status=replied&inquiryType=pricing&search={TEST_TAG}"
+    )
+    assert csv_res.status_code == 200, csv_res.text
+    assert csv_res.headers["content-type"].startswith("text/csv")
+    disposition = csv_res.headers.get("content-disposition", "")
+    assert "attachment;" in disposition
+    assert "digiq-enquiries-maharashtra-" in disposition
+    assert csv_res.content.startswith(b"\xef\xbb\xbf")
+
+    decoded = csv_res.content.decode("utf-8-sig")
+    rows = list(csv.reader(io.StringIO(decoded)))
+    assert rows[0] == [
+        "Reference Number",
+        "Contact Name",
+        "Email",
+        "Phone",
+        "Clinic Name",
+        "Clinic Type",
+        "State",
+        "City",
+        "Enquiry Type",
+        "Interested Plan",
+        "Status",
+        "Message",
+        "Created Date (IST)",
+    ]
+    assert len(rows) == 2
+    data_row = rows[1]
+    assert data_row[0] == created["enquiry"]["enquiryNumber"]
+    assert data_row[1] == f"{TEST_TAG} Dr. Meera Patel"
+    assert data_row[2] == test_email
+    assert data_row[3] == "+919876543210"
+    assert data_row[4] == f"{TEST_TAG} Sunrise Clinic"
+    assert data_row[5] == "group"
+    assert data_row[6] == "Maharashtra"
+    assert data_row[7] == "Pune"
+    assert data_row[8] == "Pricing & Plans"
+    assert data_row[9] == first_plan["name"]
+    assert data_row[10] == "Replied"
+    assert data_row[12]  # Created Date (IST) populated
+
+    # Exporting with a non-matching state returns only the header row
+    empty_csv_res = admin_client.get(
+        f"/api/enquiries/export?state=Karnataka&search={TEST_TAG}"
+    )
+    assert empty_csv_res.status_code == 200, empty_csv_res.text
+    empty_rows = list(csv.reader(io.StringIO(empty_csv_res.content.decode("utf-8-sig"))))
+    assert len(empty_rows) == 1
+    assert empty_rows[0] == rows[0]

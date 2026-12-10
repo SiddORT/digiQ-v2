@@ -17,6 +17,8 @@ import {
   AlertTriangle,
   Eye,
   X,
+  Download,
+  Loader2,
 } from 'lucide-react';
 import {
   PageHeader,
@@ -58,6 +60,7 @@ import {
   type EnquiryInquiryType,
   type EnquiryStatus,
   type WebsiteEnquiry,
+  exportAdminEnquiriesCsv,
 } from '@/lib/enquiries-api';
 import { INDIA_STATES, getCitiesForIndiaState } from '@/lib/india-locations';
 
@@ -92,6 +95,7 @@ export default function EnquiriesPage() {
   const [cityFilter, setCityFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   const availableCities = stateFilter !== 'all' ? getCitiesForIndiaState(stateFilter) : [];
 
@@ -190,6 +194,36 @@ export default function EnquiriesPage() {
     });
   }
 
+  async function handleExportCsv() {
+    if (exportingCsv) return;
+    setExportingCsv(true);
+    try {
+      const filename = await exportAdminEnquiriesCsv({
+        status: statusFilter,
+        inquiryType: typeFilter,
+        state: stateFilter,
+        city: cityFilter,
+        search,
+      });
+      toast({
+        title: 'Enquiries exported',
+        description: `Downloaded ${filename}`,
+      });
+    } catch (err) {
+      if (isUnauthorized(err)) {
+        triggerUnauthorized();
+        return;
+      }
+      toast({
+        title: 'Export failed',
+        description: errorMessage(err),
+        variant: 'destructive',
+      });
+    } finally {
+      setExportingCsv(false);
+    }
+  }
+
   function handleSendReply(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedEnquiry) return;
@@ -212,16 +246,32 @@ export default function EnquiriesPage() {
         title="Website Enquiries"
         description="Manage incoming demo, pricing, and onboarding requests submitted from the DigiQ public website and reply via SMTP email."
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => listQuery.refetch()}
-            disabled={listQuery.isFetching}
-            data-testid="button-refresh-enquiries"
-          >
-            <RotateCw className={`mr-1.5 h-3.5 w-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`} />
-            Refresh
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExportCsv}
+              disabled={exportingCsv || listQuery.isLoading || (listQuery.data?.total ?? 0) === 0}
+              data-testid="button-export-enquiries-csv"
+            >
+              {exportingCsv ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Export CSV
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => listQuery.refetch()}
+              disabled={listQuery.isFetching}
+              data-testid="button-refresh-enquiries"
+            >
+              <RotateCw className={`mr-1.5 h-3.5 w-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`} />
+              Refresh
+            </Button>
+          </div>
         }
       />
 

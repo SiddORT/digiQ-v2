@@ -202,6 +202,63 @@ export async function fetchAdminEnquiries(params: {
   );
 }
 
+export async function exportAdminEnquiriesCsv(params: {
+  status: string;
+  inquiryType: string;
+  state?: string;
+  city?: string;
+  search: string;
+}): Promise<string> {
+  const qs = new URLSearchParams();
+  qs.set('status', params.status);
+  qs.set('inquiryType', params.inquiryType);
+  if (params.state && params.state !== 'all') qs.set('state', params.state);
+  if (params.city && params.city !== 'all') qs.set('city', params.city);
+  if (params.search.trim()) qs.set('search', params.search.trim());
+
+  let res: Response;
+  try {
+    res = await fetch(`${ADMIN_ENQUIRIES_URL}/export?${qs.toString()}`, {
+      credentials: 'include',
+      headers: { Accept: 'text/csv' },
+    });
+  } catch {
+    throw new Error('Unable to reach the server. Please check your connection and try again.');
+  }
+
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    const detail =
+      body && typeof body.detail === 'object' && body.detail !== null
+        ? (body.detail as Record<string, unknown>)
+        : null;
+    const msg =
+      (typeof body?.error === 'string' && body.error) ||
+      (typeof detail?.error === 'string' && detail.error) ||
+      (typeof body?.detail === 'string' && body.detail) ||
+      'Failed to export website enquiries.';
+    const err = new Error(msg) as ApiError;
+    err.status = res.status;
+    err.data = { error: msg };
+    throw err;
+  }
+
+  const blob = await res.blob();
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || 'digiq-enquiries.csv';
+
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  return filename;
+}
+
 export async function fetchAdminEnquiryDetail(id: string): Promise<{ enquiry: WebsiteEnquiry }> {
   return requestJson<{ enquiry: WebsiteEnquiry }>(
     `${ADMIN_ENQUIRIES_URL}/${id}`,
