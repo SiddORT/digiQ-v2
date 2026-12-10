@@ -1,0 +1,56 @@
+# Git and repository metadata
+.git
+.gitignore
+.github
+
+# Replit and agent workspace metadata
+.local
+.replit
+.agents
+.cache
+.config
+.upm
+replit.md
+
+# Local environment files and secrets (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# Node / JS build outputs and caches
+node_modules
+**/node_modules
+**/dist
+**/build
+**/out-tsc
+*.tsbuildinfo
+.turbo
+coverage
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Python virtualenvs and caches
+.pythonlibs
+.venv
+venv
+__pycache__
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Unused workspace artifacts and local assets
+artifacts/mockup-sandbox/src
+artifacts/api-server/src
+attached_assets
+generated-artifacts
+screenshots
+tmp
+
+# IDE and OS files
+.idea
+.vscode
+.DS_Store
+Thumbs.db
