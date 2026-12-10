@@ -964,6 +964,7 @@ export default function ClinicDetailsPage() {
             branches={branches}
             initialSelection={queueSelection}
             api={queueApi}
+            canEdit={canEditClinic}
           />
         </div>
       )}

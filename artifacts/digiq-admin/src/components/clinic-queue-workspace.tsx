@@ -73,6 +73,7 @@ import {
   formatSlotRange,
   getOffsetIsoIst,
   getTodayIsoIst,
+  addDaysIso,
 } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
 
@@ -99,6 +100,7 @@ interface ClinicQueueWorkspaceProps {
   branches: ClinicBranch[];
   initialSelection?: QueueWorkspaceInitialSelection | null;
   api?: ClinicQueueApiAdapter;
+  canEdit?: boolean;
 }
 
 const TOKEN_STATUS_META: Record<
@@ -185,6 +187,7 @@ export function ClinicQueueWorkspace({
   branches,
   initialSelection,
   api,
+  canEdit = true,
 }: ClinicQueueWorkspaceProps) {
   const queueApi = api ?? clinicApi;
   const { toast } = useToast();
@@ -305,8 +308,16 @@ export function ClinicQueueWorkspace({
     setSelectedSlotId(opd.slotId);
   }
 
-  // Manual token modal state
+  // Manual token / 3-month advance booking modal state
   const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [manualBranchId, setManualBranchId] = useState<string>('');
+  const [manualDoctorId, setManualDoctorId] = useState<string>('');
+  const [manualDate, setManualDate] = useState<string>(() => getTodayIsoIst());
+  const [manualSlots, setManualSlots] = useState<ClinicQueueSlotSummary[]>([]);
+  const [manualSlotDayOfWeek, setManualSlotDayOfWeek] = useState<string>('');
+  const [loadingManualSlots, setLoadingManualSlots] = useState(false);
+  const [manualSlotsError, setManualSlotsError] = useState<string | null>(null);
+  const [manualSlotId, setManualSlotId] = useState<string>('');
   const [manualSource, setManualSource] = useState<'walk_in' | 'phone'>('walk_in');
   const [manualName, setManualName] = useState('');
   const [manualPhone, setManualPhone] = useState('');
@@ -388,27 +399,233 @@ export function ClinicQueueWorkspace({
     [queueData],
   );
 
+  const todayIso = getTodayIsoIst();
+  const bookingMinDate = queueData?.bookingWindow?.minDate || todayIso;
+  const bookingMaxDate = queueData?.bookingWindow?.maxDate || getOffsetIsoIst(90);
+  const bookingMaxAdvanceDays = queueData?.bookingWindow?.maxAdvanceDays ?? 90;
+
+  const manualScopedDoctors = useMemo(() => {
+    const activeDocs = doctors.filter((d) => d.status === 'active');
+    const source = activeDocs.length > 0 ? activeDocs : doctors;
+    if (!isGroup || !manualBranchId) return source;
+    return source.filter((doc) => {
+      const mappedIds = (doc.branchMappings || []).map((m) => m.branchId);
+      return mappedIds.includes(manualBranchId) || doc.branchId === manualBranchId;
+    });
+  }, [doctors, isGroup, manualBranchId]);
+
+  const selectedManualDoctor = useMemo(
+    () =>
+      manualScopedDoctors.find((d) => d.id === manualDoctorId) ||
+      doctors.find((d) => d.id === manualDoctorId) ||
+      null,
+    [manualScopedDoctors, doctors, manualDoctorId],
+  );
+
+  const selectedManualSlot = useMemo(
+    () => manualSlots.find((s) => s.id === manualSlotId) || null,
+    [manualSlots, manualSlotId],
+  );
+
+  const isManualFutureDate = Boolean(manualDate && manualDate > bookingMinDate);
+
+  function isSlotBookable(slot: ClinicQueueSlotSummary): boolean {
+    return (
+      !slot.isUnavailable &&
+      slot.queueStatus !== 'stopped' &&
+      slot.queueStatus !== 'ended'
+    );
+  }
+
+  // Keep manualDoctorId valid when manualBranchId changes inside modal
+  useEffect(() => {
+    if (!manualModalOpen) return;
+    if (manualScopedDoctors.length === 0) {
+      setManualDoctorId('');
+      return;
+    }
+    if (!manualScopedDoctors.some((d) => d.id === manualDoctorId)) {
+      setManualDoctorId(manualScopedDoctors[0].id);
+      setManualSlotId('');
+    }
+  }, [manualModalOpen, manualScopedDoctors, manualDoctorId]);
+
+  // Load slots for the selected branch, doctor, and date inside the booking dialog
+  useEffect(() => {
+    if (!manualModalOpen) return;
+    if (!manualDoctorId || !manualDate) {
+      setManualSlots([]);
+      setManualSlotDayOfWeek('');
+      setManualSlotId('');
+      setManualSlotsError(null);
+      return;
+    }
+    if (manualDate < bookingMinDate || manualDate > bookingMaxDate) {
+      setManualSlots([]);
+      setManualSlotDayOfWeek('');
+      setManualSlotId('');
+      setManualNeedsOverride(false);
+      setManualSlotsError(
+        `Please pick a date between ${formatIsoDateShort(bookingMinDate)} and ${formatIsoDateShort(bookingMaxDate)} (up to ${bookingMaxAdvanceDays} days ahead).`,
+      );
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingManualSlots(true);
+    setManualSlotsError(null);
+
+    queueApi
+      .getSlotQueue({
+        doctorId: manualDoctorId,
+        date: manualDate,
+        branchId: isGroup ? manualBranchId || null : null,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const slots = res.availableSlots || [];
+        setManualSlots(slots);
+        setManualSlotDayOfWeek(res.dayOfWeek || '');
+        setManualSlotId((prevSlotId) => {
+          const prevValid = slots.find((s) => s.id === prevSlotId && isSlotBookable(s));
+          const chosen = prevValid || slots.find((s) => isSlotBookable(s)) || null;
+          const isFull = Boolean(
+            chosen && chosen.totalSpots > 0 && chosen.bookedCount >= chosen.totalSpots,
+          );
+          setManualNeedsOverride(isFull);
+          setManualConfirmOverbook(false);
+          setManualOverbookReason('');
+          return chosen?.id || '';
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setManualSlots([]);
+        setManualSlotDayOfWeek('');
+        setManualSlotId('');
+        setManualNeedsOverride(false);
+        setManualSlotsError(
+          err instanceof Error ? err.message : 'Unable to load slots for this date.',
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingManualSlots(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    manualModalOpen,
+    manualBranchId,
+    manualDoctorId,
+    manualDate,
+    bookingMinDate,
+    bookingMaxDate,
+    bookingMaxAdvanceDays,
+    isGroup,
+    queueApi,
+  ]);
+
   function openManualTokenModal(defaultSource: 'walk_in' | 'phone' = 'walk_in') {
-    const slotFull = Boolean(queueData?.capacity.isFull);
-    setManualSource(defaultSource);
+    if (!canEdit) return;
+    const initialBranch =
+      lockedBranchId ||
+      selectedBranchId ||
+      (isGroup && branches.length > 0
+        ? (branches.find((b) => b.isPrimary)?.id ?? branches[0].id)
+        : '');
+
+    const activeDocs = doctors.filter((d) => d.status === 'active');
+    const sourceDocs = activeDocs.length > 0 ? activeDocs : doctors;
+    const branchDocs =
+      isGroup && initialBranch
+        ? sourceDocs.filter((doc) => {
+            const mappedIds = (doc.branchMappings || []).map((m) => m.branchId);
+            return mappedIds.includes(initialBranch) || doc.branchId === initialBranch;
+          })
+        : sourceDocs;
+
+    const initialDoctor =
+      (selectedDoctorId && branchDocs.some((d) => d.id === selectedDoctorId)
+        ? selectedDoctorId
+        : branchDocs[0]?.id || doctors[0]?.id) || '';
+
+    const initialDate =
+      selectedDate >= bookingMinDate && selectedDate <= bookingMaxDate
+        ? selectedDate
+        : bookingMinDate;
+    const isFuture = initialDate > bookingMinDate;
+    const initialSource: 'walk_in' | 'phone' = isFuture ? 'phone' : defaultSource;
+
+    const sameWorkspaceTarget =
+      initialBranch === selectedBranchId &&
+      initialDoctor === selectedDoctorId &&
+      initialDate === selectedDate;
+    const initialSlotId = sameWorkspaceTarget && queueData?.selectedSlot ? queueData.selectedSlot.id : '';
+
+    setManualBranchId(initialBranch);
+    setManualDoctorId(initialDoctor);
+    setManualDate(initialDate);
+    setManualSlotId(initialSlotId);
+    setManualSlots([]);
+    setManualSlotDayOfWeek('');
+    setManualSlotsError(null);
+    setManualSource(initialSource);
     setManualName('');
     setManualPhone('');
     setManualAge('');
     setManualGender('');
     setManualNotes('');
-    setManualMarkArrived(defaultSource === 'walk_in');
-    setManualNeedsOverride(slotFull);
+    setManualMarkArrived(!isFuture && initialSource === 'walk_in');
+    setManualNeedsOverride(false);
     setManualConfirmOverbook(false);
     setManualOverbookReason('');
     setManualError(null);
     setManualModalOpen(true);
   }
 
+  function handleManualDateChange(newDate: string) {
+    if (!newDate) return;
+    setManualDate(newDate);
+    setManualSlotId('');
+    setManualError(null);
+    if (newDate > bookingMinDate) {
+      setManualSource('phone');
+      setManualMarkArrived(false);
+    } else if (newDate === bookingMinDate && manualSource === 'walk_in') {
+      setManualMarkArrived(true);
+    }
+  }
+
+  function handleSelectManualSlot(slot: ClinicQueueSlotSummary) {
+    if (!isSlotBookable(slot)) return;
+    setManualSlotId(slot.id);
+    const isFull = slot.totalSpots > 0 && slot.bookedCount >= slot.totalSpots;
+    setManualNeedsOverride(isFull);
+    setManualConfirmOverbook(false);
+    setManualOverbookReason('');
+    setManualError(null);
+  }
+
   async function handleManualTokenSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!queueData?.selectedSlot || !selectedDoctorId) return;
     setManualError(null);
 
+    if (!manualDoctorId) {
+      setManualError('Please select a doctor.');
+      return;
+    }
+    if (!manualDate || manualDate < bookingMinDate || manualDate > bookingMaxDate) {
+      setManualError(
+        `Please select a date between ${formatIsoDateShort(bookingMinDate)} and ${formatIsoDateShort(bookingMaxDate)}.`,
+      );
+      return;
+    }
+    if (!selectedManualSlot || !isSlotBookable(selectedManualSlot)) {
+      setManualError('Please select an available OPD time slot.');
+      return;
+    }
     if (manualName.trim().length < 2) {
       setManualError('Patient full name is required (at least 2 characters).');
       return;
@@ -425,26 +642,42 @@ export function ClinicQueueWorkspace({
     setSavingManual(true);
     try {
       const res = await queueApi.createManualToken({
-        doctorId: selectedDoctorId,
-        branchId: isGroup ? selectedBranchId || null : null,
-        bookingDate: selectedDate,
-        slotId: queueData.selectedSlot.id,
+        doctorId: manualDoctorId,
+        branchId: isGroup ? manualBranchId || null : null,
+        bookingDate: manualDate,
+        slotId: selectedManualSlot.id,
         bookingSource: manualSource,
         patientName: manualName.trim(),
         patientPhone: manualPhone.trim(),
         patientAge: manualAge.trim() ? Number(manualAge) : null,
         patientGender: manualGender || null,
         notes: manualNotes.trim() || null,
-        markArrived: manualMarkArrived,
+        markArrived: isManualFutureDate ? false : manualMarkArrived,
         confirmOverbook: manualConfirmOverbook,
         overbookReason: manualConfirmOverbook ? manualOverbookReason.trim() || null : null,
       });
       toast({
         title: `Token ${res.token.tokenCode} issued`,
-        description: `${res.token.patientName} · Tentative ${res.token.tentativeTimeDisplay} (${res.token.arrivalNotice})`,
+        description: `${res.token.patientName} · ${formatIsoDateShort(res.token.bookingDate)} · Tentative ${res.token.tentativeTimeDisplay} (${res.token.arrivalNotice})`,
       });
       setManualModalOpen(false);
-      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
+
+      const sameView =
+        (!isGroup || lockedBranchId || manualBranchId === selectedBranchId) &&
+        manualDoctorId === selectedDoctorId &&
+        manualDate === selectedDate &&
+        selectedManualSlot.id === selectedSlotId;
+
+      if (sameView) {
+        await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
+      } else {
+        if (isGroup && !lockedBranchId && manualBranchId && manualBranchId !== selectedBranchId) {
+          setSelectedBranchId(manualBranchId);
+        }
+        setSelectedDoctorId(manualDoctorId);
+        setSelectedDate(manualDate);
+        setSelectedSlotId(selectedManualSlot.id);
+      }
     } catch (err) {
       if (err instanceof ClinicApiError && err.code === 'SLOT_CAPACITY_REACHED') {
         setManualNeedsOverride(true);
@@ -938,17 +1171,19 @@ export function ClinicQueueWorkspace({
               <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', loadingQueue && 'animate-spin')} />
               Refresh
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={!queueData?.selectedSlot || isQueueClosed}
-              onClick={() => openManualTokenModal('walk_in')}
-              className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-bold text-white hover:opacity-95"
-              data-testid="button-issue-manual-token"
-            >
-              <UserPlus className="mr-1.5 h-3.5 w-3.5" />
-              Issue Manual Token
-            </Button>
+            {canEdit && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={doctors.length === 0}
+                onClick={() => openManualTokenModal('walk_in')}
+                className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-bold text-white hover:opacity-95"
+                data-testid="button-issue-manual-token"
+              >
+                <UserPlus className="mr-1.5 h-3.5 w-3.5" />
+                Book Slot &amp; Issue Token
+              </Button>
+            )}
           </div>
         }
       >
@@ -1025,11 +1260,12 @@ export function ClinicQueueWorkspace({
           {/* Date Selector */}
           <div className={isGroup ? 'md:col-span-5' : 'md:col-span-7'}>
             <Label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-[#5F6F86]">
-              Queue Date
+              Queue Date <span className="font-normal normal-case text-[#7B8BA6]">(up to {bookingMaxAdvanceDays} days ahead)</span>
             </Label>
             <div className="flex flex-wrap items-center gap-2">
               <Input
                 type="date"
+                max={bookingMaxDate}
                 value={selectedDate}
                 onChange={(e) => {
                   if (e.target.value) {
@@ -1045,12 +1281,12 @@ export function ClinicQueueWorkspace({
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setSelectedDate(getTodayIsoIst());
+                  setSelectedDate(bookingMinDate);
                   setSelectedSlotId('');
                 }}
                 className={cn(
-                  'h-10 rounded-xl border-[#DCE6F7] px-3.5 text-xs font-semibold',
-                  selectedDate === getTodayIsoIst()
+                  'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
+                  selectedDate === bookingMinDate
                     ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
                     : 'text-[#4A5975]',
                 )}
@@ -1063,18 +1299,54 @@ export function ClinicQueueWorkspace({
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setSelectedDate(getOffsetIsoIst(1));
+                  setSelectedDate(addDaysIso(bookingMinDate, 1));
                   setSelectedSlotId('');
                 }}
                 className={cn(
-                  'h-10 rounded-xl border-[#DCE6F7] px-3.5 text-xs font-semibold',
-                  selectedDate === getOffsetIsoIst(1)
+                  'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
+                  selectedDate === addDaysIso(bookingMinDate, 1)
                     ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
                     : 'text-[#4A5975]',
                 )}
                 data-testid="button-queue-date-tomorrow"
               >
                 Tomorrow
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSelectedDate(addDaysIso(bookingMinDate, 7));
+                  setSelectedSlotId('');
+                }}
+                className={cn(
+                  'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
+                  selectedDate === addDaysIso(bookingMinDate, 7)
+                    ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
+                    : 'text-[#4A5975]',
+                )}
+                data-testid="button-queue-date-plus7"
+              >
+                +7 Days
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSelectedDate(addDaysIso(bookingMinDate, 30));
+                  setSelectedSlotId('');
+                }}
+                className={cn(
+                  'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
+                  selectedDate === addDaysIso(bookingMinDate, 30)
+                    ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
+                    : 'text-[#4A5975]',
+                )}
+                data-testid="button-queue-date-plus30"
+              >
+                +1 Month
               </Button>
             </div>
           </div>
@@ -1164,11 +1436,25 @@ export function ClinicQueueWorkspace({
         </div>
       ) : queueData && !queueData.selectedSlot ? (
         <Panel title="No OPD Slots Scheduled">
-          <EmptyState
-            icon={<Calendar className="h-8 w-8 text-[#9AA8C2]" />}
-            title={`No slots configured for ${formatDoctorName(queueData.doctor)} on ${queueData.dayOfWeek}`}
-            description="Choose another date when this doctor has OPD hours, or update the doctor's weekly schedule."
-          />
+          <div className="flex flex-col items-center">
+            <EmptyState
+              icon={<Calendar className="h-8 w-8 text-[#9AA8C2]" />}
+              title={`No slots configured for ${formatDoctorName(queueData.doctor)} on ${queueData.dayOfWeek}`}
+              description="Choose another date when this doctor has OPD hours, or open the advance booking dialog to book a slot up to 3 months ahead."
+            />
+            {canEdit && doctors.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => openManualTokenModal('phone')}
+                className="-mt-4 mb-4 rounded-xl bg-[#315CEB] text-xs font-bold text-white hover:bg-[#172C83]"
+                data-testid="button-empty-book-advance-slot"
+              >
+                <CalendarClock className="mr-1.5 h-3.5 w-3.5" />
+                Book Slot &amp; Issue Token
+              </Button>
+            )}
+          </div>
         </Panel>
       ) : queueData && queueData.selectedSlot ? (
         <>
@@ -1526,32 +1812,34 @@ export function ClinicQueueWorkspace({
             title={`Registered Queue Tokens (${queueData.tokens.length})`}
             subtitle="Tokens are ordered by live consultation sequence. First miss moves a patient back by 3 tokens; second miss cancels automatically."
             actions={
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isQueueClosed}
-                  onClick={() => openManualTokenModal('phone')}
-                  className="h-8 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
-                  data-testid="button-add-phone-token"
-                >
-                  <Phone className="mr-1.5 h-3.5 w-3.5" />
-                  Phone Booking
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isQueueClosed}
-                  onClick={() => openManualTokenModal('walk_in')}
-                  className="h-8 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
-                  data-testid="button-add-walkin-token"
-                >
-                  <Footprints className="mr-1.5 h-3.5 w-3.5" />
-                  Walk-in Token
-                </Button>
-              </div>
+              canEdit ? (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isQueueClosed}
+                    onClick={() => openManualTokenModal('phone')}
+                    className="h-8 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
+                    data-testid="button-add-phone-token"
+                  >
+                    <Phone className="mr-1.5 h-3.5 w-3.5" />
+                    Phone Booking
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isQueueClosed}
+                    onClick={() => openManualTokenModal('walk_in')}
+                    className="h-8 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
+                    data-testid="button-add-walkin-token"
+                  >
+                    <Footprints className="mr-1.5 h-3.5 w-3.5" />
+                    Walk-in Token
+                  </Button>
+                </div>
+              ) : undefined
             }
           >
             {queueData.tokens.length === 0 ? (
@@ -1561,7 +1849,7 @@ export function ClinicQueueWorkspace({
                   title="No patients registered in this slot yet"
                   description="Patients who scan the clinic or doctor QR code will appear here automatically, or you can issue a manual Phone or Walk-in token."
                 />
-                {!isQueueClosed && (
+                {canEdit && !isQueueClosed && (
                   <Button
                     type="button"
                     size="sm"
@@ -1846,45 +2134,255 @@ export function ClinicQueueWorkspace({
         </>
       ) : null}
 
-      {/* Manual Token Registration Dialog */}
+      {/* Book Slot & Issue Token Dialog (supports up to 3 months / 90 days ahead) */}
       <Dialog open={manualModalOpen} onOpenChange={setManualModalOpen}>
-        <DialogContent className="max-w-lg rounded-2xl">
+        <DialogContent
+          className="max-h-[90vh] max-w-2xl overflow-y-auto rounded-2xl"
+          data-testid="book-slot-token-dialog"
+        >
           <DialogHeader>
             <DialogTitle className="text-lg font-extrabold text-[#172B4D]">
-              Issue Manual Queue Token
+              Book Slot &amp; Issue Token
             </DialogTitle>
             <DialogDescription className="text-xs text-[#5F6F86]">
-              Register a walk-in or phone-call patient into{' '}
-              {formatDoctorName(queueData?.doctor)} ·{' '}
-              {queueData?.selectedSlot
-                ? formatSlotRange(
-                    queueData.selectedSlot.startTime,
-                    queueData.selectedSlot.endTime,
-                  )
-                : ''}
+              Book an OPD slot and generate a queue token for today or up to 3 months ahead (
+              {formatIsoDateShort(bookingMinDate)} – {formatIsoDateShort(bookingMaxDate)}).
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleManualTokenSubmit} className="space-y-4">
+            {/* Branch & Doctor Selection */}
+            <div className={cn('grid gap-3', isGroup ? 'sm:grid-cols-2' : 'grid-cols-1')}>
+              {isGroup && (
+                <div>
+                  <Label className="text-xs font-bold text-[#172B4D]">Clinic / Branch *</Label>
+                  {isBranchSession && me.branch ? (
+                    <div
+                      className="mt-1 flex h-10 items-center gap-2 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 text-xs font-bold text-[#172B4D]"
+                      data-testid="manual-locked-branch"
+                    >
+                      <Building2 className="h-3.5 w-3.5 text-[#315CEB]" />
+                      <span className="truncate">{me.branch.branchName}</span>
+                    </div>
+                  ) : (
+                    <Select
+                      value={manualBranchId}
+                      onValueChange={(val) => {
+                        setManualBranchId(val);
+                        setManualSlotId('');
+                        setManualError(null);
+                      }}
+                    >
+                      <SelectTrigger
+                        className="mt-1 h-10 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                        data-testid="select-manual-branch"
+                      >
+                        <SelectValue placeholder="Select branch" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {branches.map((b) => (
+                          <SelectItem key={b.id} value={b.id}>
+                            {b.branchName} ({b.city})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <Label className="text-xs font-bold text-[#172B4D]">Doctor *</Label>
+                <Select
+                  value={manualDoctorId}
+                  onValueChange={(val) => {
+                    setManualDoctorId(val);
+                    setManualSlotId('');
+                    setManualError(null);
+                  }}
+                  disabled={manualScopedDoctors.length === 0}
+                >
+                  <SelectTrigger
+                    className="mt-1 h-10 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                    data-testid="select-manual-doctor"
+                  >
+                    <SelectValue placeholder="Select a doctor" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {manualScopedDoctors.map((doc) => (
+                      <SelectItem key={doc.id} value={doc.id}>
+                        {formatDoctorName(doc)} · {doc.specialization}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* Date Picker & Quick Presets (Today through +90 Days) */}
+            <div>
+              <Label className="mb-1.5 block text-xs font-bold text-[#172B4D]">
+                Appointment Date *{' '}
+                <span className="font-normal text-[#5F6F86]">
+                  (Today – {formatIsoDateShort(bookingMaxDate)}, max {bookingMaxAdvanceDays} days)
+                </span>
+              </Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="date"
+                  min={bookingMinDate}
+                  max={bookingMaxDate}
+                  value={manualDate}
+                  onChange={(e) => handleManualDateChange(e.target.value)}
+                  className="h-10 w-[172px] shrink-0 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold text-[#172B4D]"
+                  required
+                  data-testid="input-manual-booking-date"
+                />
+                {[
+                  { label: 'Today', date: bookingMinDate, testId: 'button-manual-date-today' },
+                  {
+                    label: 'Tomorrow',
+                    date: addDaysIso(bookingMinDate, 1),
+                    testId: 'button-manual-date-tomorrow',
+                  },
+                  {
+                    label: '+7 Days',
+                    date: addDaysIso(bookingMinDate, 7),
+                    testId: 'button-manual-date-plus7',
+                  },
+                  {
+                    label: '+1 Month',
+                    date: addDaysIso(bookingMinDate, 30),
+                    testId: 'button-manual-date-plus30',
+                  },
+                  {
+                    label: '+3 Months',
+                    date: bookingMaxDate,
+                    testId: 'button-manual-date-plus90',
+                  },
+                ].map((preset) => (
+                  <Button
+                    key={preset.label}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleManualDateChange(preset.date)}
+                    className={cn(
+                      'h-9 rounded-xl border-[#DCE6F7] px-2.5 text-[11.5px] font-semibold',
+                      manualDate === preset.date
+                        ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
+                        : 'text-[#4A5975]',
+                    )}
+                    data-testid={preset.testId}
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            {/* OPD Time Slot Selection */}
+            <div>
+              <Label className="mb-1.5 block text-xs font-bold text-[#172B4D]">
+                OPD Time Slot on {formatIsoDateShort(manualDate)}
+                {manualSlotDayOfWeek ? ` (${manualSlotDayOfWeek})` : ''} *
+              </Label>
+              {loadingManualSlots ? (
+                <div className="flex items-center gap-2 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-4 text-xs text-[#5F6F86]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#315CEB]" />
+                  Loading slots for {selectedManualDoctor ? formatDoctorName(selectedManualDoctor) : 'doctor'}...
+                </div>
+              ) : manualSlotsError ? (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-semibold text-rose-700">
+                  {manualSlotsError}
+                </div>
+              ) : manualSlots.length === 0 ? (
+                <div
+                  className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-3 text-xs text-amber-900"
+                  data-testid="manual-no-slots-notice"
+                >
+                  No OPD slots are configured for{' '}
+                  <strong>{selectedManualDoctor ? formatDoctorName(selectedManualDoctor) : 'this doctor'}</strong> on{' '}
+                  {formatIsoDateShort(manualDate)}
+                  {manualSlotDayOfWeek ? ` (${manualSlotDayOfWeek})` : ''}. Pick another date within
+                  the next 3 months.
+                </div>
+              ) : (
+                <div
+                  className="grid max-h-52 gap-2 overflow-y-auto sm:grid-cols-2"
+                  data-testid="manual-slot-list"
+                >
+                  {manualSlots.map((slot) => {
+                    const isClosed =
+                      slot.queueStatus === 'stopped' || slot.queueStatus === 'ended';
+                    const bookable = !slot.isUnavailable && !isClosed;
+                    const isSelected = manualSlotId === slot.id;
+                    const remainingSpots = Math.max(0, slot.totalSpots - slot.bookedCount);
+                    const isFull = slot.totalSpots > 0 && slot.bookedCount >= slot.totalSpots;
+
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        disabled={!bookable}
+                        onClick={() => handleSelectManualSlot(slot)}
+                        className={cn(
+                          'rounded-xl border px-3 py-2.5 text-left text-xs transition-all',
+                          !bookable
+                            ? 'cursor-not-allowed border-[#E6ECF7] bg-slate-50 text-slate-400'
+                            : isSelected
+                              ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-xs'
+                              : 'border-[#DCE6F7] bg-white text-[#172B4D] hover:border-[#B6CBF0] hover:bg-[#F8FAFE]',
+                        )}
+                        data-testid={`button-manual-slot-${slot.id}`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="font-bold">
+                            {formatSlotRange(slot.startTime, slot.endTime)}
+                            {slot.label ? ` · ${slot.label}` : ''}
+                          </span>
+                          {slot.roomName && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-extrabold text-[#172C83] ring-1 ring-[#D4E2F8]">
+                              <DoorOpen className="h-2.5 w-2.5 text-[#315CEB]" />
+                              {slot.roomName}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                          {slot.isUnavailable ? (
+                            <span className="rounded bg-rose-100 px-1.5 py-0.5 font-semibold text-rose-700">
+                              Unavailable
+                              {slot.unavailabilityReason ? ` · ${slot.unavailabilityReason}` : ''}
+                            </span>
+                          ) : isClosed ? (
+                            <span className="rounded bg-rose-100 px-1.5 py-0.5 font-semibold text-rose-700">
+                              Queue {slot.queueStatus}
+                            </span>
+                          ) : isFull ? (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800">
+                              Full ({slot.bookedCount}/{slot.totalSpots}) · Override available
+                            </span>
+                          ) : (
+                            <span className="text-[#5F6F86]">
+                              {remainingSpots} {remainingSpots === 1 ? 'spot' : 'spots'} left (
+                              {slot.bookedCount}/{slot.totalSpots})
+                            </span>
+                          )}
+                          {bookable && slot.queueStatus === 'paused' && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800">
+                              Paused
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             {/* Booking Source Toggle */}
             <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setManualSource('walk_in');
-                  setManualMarkArrived(true);
-                }}
-                className={cn(
-                  'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-bold transition-all',
-                  manualSource === 'walk_in'
-                    ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83]'
-                    : 'border-[#DCE6F7] bg-white text-[#5F6F86]',
-                )}
-                data-testid="button-source-walkin"
-              >
-                <Footprints className="h-4 w-4" />
-                Walk-in Patient
-              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1900,7 +2398,24 @@ export function ClinicQueueWorkspace({
                 data-testid="button-source-phone"
               >
                 <Phone className="h-4 w-4" />
-                Phone Call Booking
+                {isManualFutureDate ? 'Advance / Phone Booking' : 'Phone Call Booking'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualSource('walk_in');
+                  setManualMarkArrived(!isManualFutureDate);
+                }}
+                className={cn(
+                  'flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-bold transition-all',
+                  manualSource === 'walk_in'
+                    ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83]'
+                    : 'border-[#DCE6F7] bg-white text-[#5F6F86]',
+                )}
+                data-testid="button-source-walkin"
+              >
+                <Footprints className="h-4 w-4" />
+                {isManualFutureDate ? 'Front-Desk Advance' : 'Walk-in Patient'}
               </button>
             </div>
 
@@ -1967,17 +2482,30 @@ export function ClinicQueueWorkspace({
               />
             </div>
 
-            <label className="flex items-center gap-2.5 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3 py-2.5 text-xs font-semibold text-[#172B4D]">
-              <Checkbox
-                checked={manualMarkArrived}
-                onCheckedChange={(v) => setManualMarkArrived(Boolean(v))}
-                data-testid="checkbox-manual-arrived"
-              />
-              Mark patient as Arrived immediately
-            </label>
+            {isManualFutureDate ? (
+              <div
+                className="flex items-center gap-2 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 py-2.5 text-xs font-medium text-[#4A5975]"
+                data-testid="manual-future-booked-notice"
+              >
+                <CalendarClock className="h-4 w-4 shrink-0 text-[#315CEB]" />
+                <span>
+                  Advance bookings for future dates start in <strong>Booked</strong> status until
+                  the patient checks in on {formatIsoDateShort(manualDate)}.
+                </span>
+              </div>
+            ) : (
+              <label className="flex items-center gap-2.5 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3 py-2.5 text-xs font-semibold text-[#172B4D]">
+                <Checkbox
+                  checked={manualMarkArrived}
+                  onCheckedChange={(v) => setManualMarkArrived(Boolean(v))}
+                  data-testid="checkbox-manual-arrived"
+                />
+                Mark patient as Arrived immediately
+              </label>
+            )}
 
             {/* Explicit Capacity Override Confirmation */}
-            {manualNeedsOverride && (
+            {manualNeedsOverride && selectedManualSlot && (
               <div
                 className="space-y-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5"
                 data-testid="manual-overbook-warning"
@@ -1989,7 +2517,7 @@ export function ClinicQueueWorkspace({
                     <p className="mt-0.5 text-[11.5px]">
                       This slot already has{' '}
                       <strong>
-                        {queueData?.capacity.activeCount}/{queueData?.capacity.totalSpots}
+                        {selectedManualSlot.bookedCount}/{selectedManualSlot.totalSpots}
                       </strong>{' '}
                       tokens registered. Confirm below to override capacity and issue an overbooked
                       token.
@@ -2033,14 +2561,20 @@ export function ClinicQueueWorkspace({
               </Button>
               <Button
                 type="submit"
-                disabled={savingManual}
+                disabled={
+                  savingManual ||
+                  loadingManualSlots ||
+                  !manualDoctorId ||
+                  !selectedManualSlot ||
+                  !isSlotBookable(selectedManualSlot)
+                }
                 className="rounded-xl bg-[#315CEB] font-bold text-white hover:bg-[#172C83]"
                 data-testid="button-submit-manual-token"
               >
                 {savingManual && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
                 {manualNeedsOverride && manualConfirmOverbook
                   ? 'Confirm Override & Issue Token'
-                  : 'Issue Token'}
+                  : 'Book Slot & Issue Token'}
               </Button>
             </DialogFooter>
           </form>

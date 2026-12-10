@@ -690,6 +690,12 @@ export interface ClinicQueueToken {
   createdAt: string | null;
 }
 
+export interface ClinicQueueBookingWindow {
+  minDate: string;
+  maxDate: string;
+  maxAdvanceDays: number;
+}
+
 export interface ClinicSlotQueueResponse {
   doctor: {
     id: string;
@@ -707,6 +713,7 @@ export interface ClinicSlotQueueResponse {
   } | null;
   date: string;
   dayOfWeek: DayOfWeek;
+  bookingWindow?: ClinicQueueBookingWindow;
   availableSlots: ClinicQueueSlotSummary[];
   availableRooms?: ClinicOpdRoomBrief[];
   selectedSlot: ClinicQueueSlotSummary | null;

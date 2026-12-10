@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -63,6 +63,17 @@ BOOKING_SOURCE_LABELS = {
     "phone": "Phone Call",
     "walk_in": "Walk-in",
 }
+STAFF_MAX_ADVANCE_BOOKING_DAYS = 90
+
+
+def _build_staff_booking_window(base_date: date | None = None) -> dict:
+    today = base_date or today_ist()
+    max_date = today + timedelta(days=STAFF_MAX_ADVANCE_BOOKING_DAYS)
+    return {
+        "minDate": today.isoformat(),
+        "maxDate": max_date.isoformat(),
+        "maxAdvanceDays": STAFF_MAX_ADVANCE_BOOKING_DAYS,
+    }
 
 
 class ClinicQueueError(Exception):
@@ -769,6 +780,7 @@ def get_clinic_slot_queue(
             else None,
             "date": target_date.isoformat(),
             "dayOfWeek": target_dow,
+            "bookingWindow": _build_staff_booking_window(),
             "availableSlots": available_slots_out,
             "availableRooms": available_rooms_out,
             "selectedSlot": None,
@@ -859,6 +871,7 @@ def get_clinic_slot_queue(
         else None,
         "date": target_date.isoformat(),
         "dayOfWeek": target_dow,
+        "bookingWindow": _build_staff_booking_window(),
         "availableSlots": available_slots_out,
         "availableRooms": available_rooms_out,
         "selectedSlot": selected_slot_summary,
@@ -912,6 +925,25 @@ def create_manual_queue_token(
         )
 
     target_date = _parse_date(booking_date_raw)
+    today = today_ist()
+    max_booking_date = today + timedelta(days=STAFF_MAX_ADVANCE_BOOKING_DAYS)
+    if target_date < today:
+        raise ClinicQueueError(
+            f"Cannot book appointments in the past ({target_date.isoformat()}). Select today or a future date up to {max_booking_date.isoformat()}.",
+            code="PAST_BOOKING_DATE",
+            status_code=400,
+        )
+    if target_date > max_booking_date:
+        raise ClinicQueueError(
+            f"Advance bookings can only be made up to 3 months ahead ({today.isoformat()} to {max_booking_date.isoformat()}, max {STAFF_MAX_ADVANCE_BOOKING_DAYS} days).",
+            code="BOOKING_HORIZON_EXCEEDED",
+            status_code=400,
+            extra={
+                "minDate": today.isoformat(),
+                "maxDate": max_booking_date.isoformat(),
+                "maxAdvanceDays": STAFF_MAX_ADVANCE_BOOKING_DAYS,
+            },
+        )
     target_dow = VALID_DAYS[target_date.weekday()]
     s_uuid = _parse_uuid(slot_id_raw, "slot")
 
@@ -955,6 +987,29 @@ def create_manual_queue_token(
             f"Selected slot is for {slot.day_of_week}, which does not match {target_date.isoformat()} ({target_dow}).",
             code="SLOT_DAY_MISMATCH",
             status_code=400,
+        )
+
+    day_unavails = [
+        u
+        for u in (doctor.unavailabilities or [])
+        if u.unavailable_date == target_date
+        and (u.branch_id == scope_branch_id if scope_branch_id is not None else u.branch_id is None)
+    ]
+    full_day_u = next((u for u in day_unavails if u.is_full_day), None)
+    if full_day_u is not None:
+        reason_suffix = f" ({full_day_u.reason})" if full_day_u.reason else ""
+        raise ClinicQueueError(
+            f"{doctor.full_name} is marked unavailable for the full day on {target_date.isoformat()}{reason_suffix}.",
+            code="DOCTOR_UNAVAILABLE",
+            status_code=409,
+        )
+    slot_u = next((u for u in day_unavails if not u.is_full_day and u.slot_id == slot.id), None)
+    if slot_u is not None:
+        reason_suffix = f" ({slot_u.reason})" if slot_u.reason else ""
+        raise ClinicQueueError(
+            f"{doctor.full_name} is marked unavailable for this slot on {target_date.isoformat()}{reason_suffix}.",
+            code="DOCTOR_UNAVAILABLE",
+            status_code=409,
         )
 
     slot_session = _fetch_queue_session(
@@ -1012,7 +1067,8 @@ def create_manual_queue_token(
         )
 
     now = utcnow()
-    initial_status = "checked_in" if mark_arrived else "booked"
+    effective_mark_arrived = bool(mark_arrived and target_date == today)
+    initial_status = "checked_in" if effective_mark_arrived else "booked"
     effective_room = _resolve_effective_session_room(slot, slot_session)
     next_token_number, token_code = allocate_next_token(
         db,
@@ -1051,7 +1107,7 @@ def create_manual_queue_token(
         tentative_time=tentative_time,
         recommended_arrival_time=recommended_arrival_time,
         status=initial_status,
-        checked_in_at=now if mark_arrived else None,
+        checked_in_at=now if effective_mark_arrived else None,
         is_overbooked=bool(is_at_capacity and confirm_overbook),
         overbook_reason=(
             (overbook_reason.strip()[:255] if overbook_reason and overbook_reason.strip() else "Staff capacity override")
