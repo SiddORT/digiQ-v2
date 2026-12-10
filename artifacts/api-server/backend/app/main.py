@@ -12,6 +12,10 @@ from app.services.appointment_reminder_service import (
     appointment_reminder_scheduler_loop,
     should_run_reminder_scheduler,
 )
+from app.services.daily_summary_service import (
+    daily_summary_scheduler_loop,
+    should_run_daily_summary_scheduler,
+)
 from app.routers import (
     admin_users,
     audit,
@@ -49,17 +53,19 @@ logger = logging.getLogger("digiq.api")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     stop_event = asyncio.Event()
-    scheduler_task: asyncio.Task | None = None
+    scheduler_tasks: list[asyncio.Task] = []
     if should_run_reminder_scheduler():
-        scheduler_task = asyncio.create_task(appointment_reminder_scheduler_loop(stop_event))
+        scheduler_tasks.append(asyncio.create_task(appointment_reminder_scheduler_loop(stop_event)))
+    if should_run_daily_summary_scheduler():
+        scheduler_tasks.append(asyncio.create_task(daily_summary_scheduler_loop(stop_event)))
     try:
         yield
     finally:
         stop_event.set()
-        if scheduler_task is not None:
-            scheduler_task.cancel()
+        for task in scheduler_tasks:
+            task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
-                await scheduler_task
+                await task
 
 
 app = FastAPI(

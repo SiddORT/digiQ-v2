@@ -65,6 +65,26 @@ export const SAMPLE_TEMPLATE_VALUES: Record<string, string> = {
   ticket_subject: 'Appointment slot confirmation issue',
   category_label: 'Booking / Token Issue',
   reply_preview: 'We have reviewed your slot booking and updated your queue token.',
+  summary_date: '10 Dec 2026',
+  opds_run: '4',
+  doctors_on_duty: '3',
+  active_doctors: '6',
+  active_branches: '3',
+  clinics_count: '2',
+  total_tokens: '48',
+  completed_tokens: '41',
+  active_tokens: '2',
+  missed_tokens: '3',
+  cancelled_tokens: '2',
+  doctor_breakdown_rows:
+    '<tr><td style="padding:9px 12px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">Dr. Ananya Sharma</td><td align="right" style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#4A5975;">2</td><td align="right" style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">28</td><td align="right" style="padding:9px 12px;border-bottom:1px solid #EDF2FA;color:#0F766E;font-weight:600;">25</td></tr>' +
+    '<tr><td style="padding:9px 12px;color:#172B4D;font-weight:600;">Dr. Vikram Rao</td><td align="right" style="padding:9px 10px;color:#4A5975;">2</td><td align="right" style="padding:9px 10px;color:#172B4D;font-weight:600;">20</td><td align="right" style="padding:9px 12px;color:#0F766E;font-weight:600;">16</td></tr>',
+  branch_breakdown_rows:
+    '<tr><td style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">Indiranagar Flagship</td><td align="right" style="padding:9px 8px;border-bottom:1px solid #EDF2FA;color:#4A5975;">2</td><td align="right" style="padding:9px 8px;border-bottom:1px solid #EDF2FA;color:#4A5975;">3</td><td align="right" style="padding:9px 8px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">30</td><td align="right" style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#0F766E;font-weight:600;">26</td></tr>' +
+    '<tr><td style="padding:9px 10px;color:#172B4D;font-weight:600;">Koramangala Annex</td><td align="right" style="padding:9px 8px;color:#4A5975;">2</td><td align="right" style="padding:9px 8px;color:#4A5975;">3</td><td align="right" style="padding:9px 8px;color:#172B4D;font-weight:600;">18</td><td align="right" style="padding:9px 10px;color:#0F766E;font-weight:600;">15</td></tr>',
+  clinic_breakdown_rows:
+    '<tr><td style="padding:9px 12px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">Apex Care Clinic — Indiranagar</td><td align="right" style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#4A5975;">2</td><td align="right" style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">28</td><td align="right" style="padding:9px 12px;border-bottom:1px solid #EDF2FA;color:#0F766E;font-weight:600;">25</td></tr>' +
+    '<tr><td style="padding:9px 12px;color:#172B4D;font-weight:600;">City Heart Centre</td><td align="right" style="padding:9px 10px;color:#4A5975;">1</td><td align="right" style="padding:9px 10px;color:#172B4D;font-weight:600;">14</td><td align="right" style="padding:9px 12px;color:#0F766E;font-weight:600;">12</td></tr>',
 };
 
 export function renderTemplateWithSample(text: string): string {

@@ -97,6 +97,15 @@ class Settings:
     appointment_reminder_batch_size: int = field(
         default_factory=lambda: max(1, _get_int_env("DIGIQ_APPOINTMENT_REMINDER_BATCH_SIZE", 50))
     )
+    daily_summary_enabled: bool = field(
+        default_factory=lambda: _get_bool_env("DIGIQ_DAILY_SUMMARY_ENABLED", True)
+    )
+    daily_summary_hour_ist: int = field(
+        default_factory=lambda: min(23, max(0, _get_int_env("DIGIQ_DAILY_SUMMARY_HOUR_IST", 20)))
+    )
+    daily_summary_poll_seconds: int = field(
+        default_factory=lambda: max(10, _get_int_env("DIGIQ_DAILY_SUMMARY_POLL_SECONDS", 300))
+    )
     allowed_origins: list[str] = field(default_factory=_build_allowed_origins)
 
 

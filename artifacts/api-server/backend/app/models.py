@@ -1875,4 +1875,46 @@ class FeedbackPromptState(Base):
     doctor_account: Mapped["DoctorAccount | None"] = relationship("DoctorAccount", foreign_keys=[doctor_account_id])
 
 
+class DailySummaryDispatch(Base):
+    __tablename__ = "daily_summary_dispatches"
+    __table_args__ = (
+        CheckConstraint(
+            "recipient_type IN ('clinic', 'branch', 'clinic_group', 'doctor')",
+            name="ck_daily_summary_dispatches_recipient_type",
+        ),
+        CheckConstraint(
+            "status IN ('claimed', 'sent', 'failed')",
+            name="ck_daily_summary_dispatches_status",
+        ),
+        UniqueConstraint(
+            "summary_date",
+            "recipient_type",
+            "recipient_id",
+            name="uq_daily_summary_dispatches_date_type_recipient",
+        ),
+        Index(
+            "ix_daily_summary_dispatches_date_status",
+            "summary_date",
+            "status",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    summary_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    recipient_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    recipient_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    recipient_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    template_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="claimed", server_default="claimed"
+    )
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dispatched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+
+
 

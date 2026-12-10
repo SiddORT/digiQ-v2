@@ -1131,6 +1131,200 @@ DEFAULT_SUPPORT_TICKET_CREATED_SMS_BODY = (
     "Our team will respond shortly. - DigiQ"
 )
 
+DEFAULT_CLINIC_DAILY_SUMMARY_EMAIL_HTML = _branded_email_html(
+    title="Clinic Daily OPD & Token Summary",
+    header_title="DigiQ Doctors",
+    header_subtitle="Clinic Daily Summary",
+    body_html="""<p style="margin:0 0 6px;font-size:15px;line-height:1.5;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:13px;line-height:1.6;color:#4A5975;">
+                Here is your end-of-day OPD and token snapshot for <strong>{{summary_date}}</strong>.
+              </p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px;border-collapse:separate;border-spacing:8px 0;">
+                <tr>
+                  <td width="33%" style="padding:14px 12px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#315CEB;">OPDs Run</div>
+                    <div style="margin-top:4px;font-size:24px;font-weight:800;color:#10235D;">{{opds_run}}</div>
+                  </td>
+                  <td width="33%" style="padding:14px 12px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#315CEB;">Total Tokens</div>
+                    <div style="margin-top:4px;font-size:24px;font-weight:800;color:#10235D;">{{total_tokens}}</div>
+                  </td>
+                  <td width="33%" style="padding:14px 12px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#315CEB;">Doctors On Duty</div>
+                    <div style="margin-top:4px;font-size:24px;font-weight:800;color:#10235D;">{{doctors_on_duty}}</div>
+                  </td>
+                </tr>
+              </table>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border-radius:12px;background-color:#F8FAFE;border:1px solid #E2EAF6;">
+                <tr>
+                  <td width="25%" style="padding:12px 8px;text-align:center;border-right:1px solid #E2EAF6;">
+                    <div style="font-size:11px;color:#64748B;">Completed</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#0F766E;">{{completed_tokens}}</div>
+                  </td>
+                  <td width="25%" style="padding:12px 8px;text-align:center;border-right:1px solid #E2EAF6;">
+                    <div style="font-size:11px;color:#64748B;">Waiting / Active</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#1D4ED8;">{{active_tokens}}</div>
+                  </td>
+                  <td width="25%" style="padding:12px 8px;text-align:center;border-right:1px solid #E2EAF6;">
+                    <div style="font-size:11px;color:#64748B;">Missed / No-Show</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#B45309;">{{missed_tokens}}</div>
+                  </td>
+                  <td width="25%" style="padding:12px 8px;text-align:center;">
+                    <div style="font-size:11px;color:#64748B;">Cancelled</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#B91C1C;">{{cancelled_tokens}}</div>
+                  </td>
+                </tr>
+              </table>
+              <div style="margin:0 0 8px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#4A5975;">Doctor-Wise Breakdown</div>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border-collapse:collapse;border:1px solid #E2EAF6;border-radius:10px;overflow:hidden;font-size:13px;">
+                <thead>
+                  <tr style="background-color:#F0F6FF;color:#10235D;">
+                    <th align="left" style="padding:9px 12px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">Doctor</th>
+                    <th align="right" style="padding:9px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">OPDs</th>
+                    <th align="right" style="padding:9px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">Tokens</th>
+                    <th align="right" style="padding:9px 12px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">Completed</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {{doctor_breakdown_rows}}
+                </tbody>
+              </table>
+              <div style="margin:0 0 8px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:12px 26px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:13px;font-weight:700;text-decoration:none;">Open Clinic Portal</a>
+              </div>""",
+)
+
+DEFAULT_CLINIC_GROUP_DAILY_SUMMARY_EMAIL_HTML = _branded_email_html(
+    title="Clinic Group Daily OPD & Token Summary",
+    header_title="DigiQ Doctors",
+    header_subtitle="Clinic Group Daily Summary",
+    body_html="""<p style="margin:0 0 6px;font-size:15px;line-height:1.5;color:#172B4D;">Hello <strong>{{group_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:13px;line-height:1.6;color:#4A5975;">
+                Here is your group-wide end-of-day OPD and token summary for <strong>{{summary_date}}</strong>.
+              </p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px;border-collapse:separate;border-spacing:6px 0;">
+                <tr>
+                  <td width="25%" style="padding:13px 8px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                    <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#315CEB;">Branches</div>
+                    <div style="margin-top:4px;font-size:22px;font-weight:800;color:#10235D;">{{active_branches}}</div>
+                  </td>
+                  <td width="25%" style="padding:13px 8px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                    <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#315CEB;">OPDs Run</div>
+                    <div style="margin-top:4px;font-size:22px;font-weight:800;color:#10235D;">{{opds_run}}</div>
+                  </td>
+                  <td width="25%" style="padding:13px 8px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                    <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#315CEB;">Total Tokens</div>
+                    <div style="margin-top:4px;font-size:22px;font-weight:800;color:#10235D;">{{total_tokens}}</div>
+                  </td>
+                  <td width="25%" style="padding:13px 8px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                    <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#315CEB;">Active Doctors</div>
+                    <div style="margin-top:4px;font-size:22px;font-weight:800;color:#10235D;">{{active_doctors}}</div>
+                  </td>
+                </tr>
+              </table>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border-radius:12px;background-color:#F8FAFE;border:1px solid #E2EAF6;">
+                <tr>
+                  <td width="25%" style="padding:12px 8px;text-align:center;border-right:1px solid #E2EAF6;">
+                    <div style="font-size:11px;color:#64748B;">Completed</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#0F766E;">{{completed_tokens}}</div>
+                  </td>
+                  <td width="25%" style="padding:12px 8px;text-align:center;border-right:1px solid #E2EAF6;">
+                    <div style="font-size:11px;color:#64748B;">Waiting / Active</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#1D4ED8;">{{active_tokens}}</div>
+                  </td>
+                  <td width="25%" style="padding:12px 8px;text-align:center;border-right:1px solid #E2EAF6;">
+                    <div style="font-size:11px;color:#64748B;">Missed / No-Show</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#B45309;">{{missed_tokens}}</div>
+                  </td>
+                  <td width="25%" style="padding:12px 8px;text-align:center;">
+                    <div style="font-size:11px;color:#64748B;">Cancelled</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#B91C1C;">{{cancelled_tokens}}</div>
+                  </td>
+                </tr>
+              </table>
+              <div style="margin:0 0 8px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#4A5975;">Branch-Wise Breakdown</div>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border-collapse:collapse;border:1px solid #E2EAF6;border-radius:10px;overflow:hidden;font-size:13px;">
+                <thead>
+                  <tr style="background-color:#F0F6FF;color:#10235D;">
+                    <th align="left" style="padding:9px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">Branch</th>
+                    <th align="right" style="padding:9px 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">OPDs</th>
+                    <th align="right" style="padding:9px 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">Doctors</th>
+                    <th align="right" style="padding:9px 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">Tokens</th>
+                    <th align="right" style="padding:9px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">Done</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {{branch_breakdown_rows}}
+                </tbody>
+              </table>
+              <div style="margin:0 0 8px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:12px 26px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:13px;font-weight:700;text-decoration:none;">Open Group Dashboard</a>
+              </div>""",
+)
+
+DEFAULT_DOCTOR_DAILY_SUMMARY_EMAIL_HTML = _branded_email_html(
+    title="Doctor Daily OPD & Token Summary",
+    header_title="DigiQ Doctors",
+    header_subtitle="Doctor Daily Summary",
+    body_html="""<p style="margin:0 0 6px;font-size:15px;line-height:1.5;color:#172B4D;">Hello <strong>Dr. {{doctor_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:13px;line-height:1.6;color:#4A5975;">
+                Here is your consolidated end-of-day OPD and token summary for <strong>{{summary_date}}</strong>.
+              </p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px;border-collapse:separate;border-spacing:8px 0;">
+                <tr>
+                  <td width="33%" style="padding:14px 12px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#315CEB;">OPDs Run</div>
+                    <div style="margin-top:4px;font-size:24px;font-weight:800;color:#10235D;">{{opds_run}}</div>
+                  </td>
+                  <td width="33%" style="padding:14px 12px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#315CEB;">Total Tokens</div>
+                    <div style="margin-top:4px;font-size:24px;font-weight:800;color:#10235D;">{{total_tokens}}</div>
+                  </td>
+                  <td width="33%" style="padding:14px 12px;border-radius:12px;background-color:#F0F6FF;border:1px solid #C8DDF8;text-align:center;">
+                    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#315CEB;">Clinics</div>
+                    <div style="margin-top:4px;font-size:24px;font-weight:800;color:#10235D;">{{clinics_count}}</div>
+                  </td>
+                </tr>
+              </table>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border-radius:12px;background-color:#F8FAFE;border:1px solid #E2EAF6;">
+                <tr>
+                  <td width="25%" style="padding:12px 8px;text-align:center;border-right:1px solid #E2EAF6;">
+                    <div style="font-size:11px;color:#64748B;">Completed</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#0F766E;">{{completed_tokens}}</div>
+                  </td>
+                  <td width="25%" style="padding:12px 8px;text-align:center;border-right:1px solid #E2EAF6;">
+                    <div style="font-size:11px;color:#64748B;">Waiting / Active</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#1D4ED8;">{{active_tokens}}</div>
+                  </td>
+                  <td width="25%" style="padding:12px 8px;text-align:center;border-right:1px solid #E2EAF6;">
+                    <div style="font-size:11px;color:#64748B;">Missed / No-Show</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#B45309;">{{missed_tokens}}</div>
+                  </td>
+                  <td width="25%" style="padding:12px 8px;text-align:center;">
+                    <div style="font-size:11px;color:#64748B;">Cancelled</div>
+                    <div style="margin-top:2px;font-size:16px;font-weight:700;color:#B91C1C;">{{cancelled_tokens}}</div>
+                  </td>
+                </tr>
+              </table>
+              <div style="margin:0 0 8px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#4A5975;">Clinic / Branch Breakdown</div>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 22px;border-collapse:collapse;border:1px solid #E2EAF6;border-radius:10px;overflow:hidden;font-size:13px;">
+                <thead>
+                  <tr style="background-color:#F0F6FF;color:#10235D;">
+                    <th align="left" style="padding:9px 12px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">Clinic / Branch</th>
+                    <th align="right" style="padding:9px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">OPDs</th>
+                    <th align="right" style="padding:9px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">Tokens</th>
+                    <th align="right" style="padding:9px 12px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2EAF6;">Completed</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {{clinic_breakdown_rows}}
+                </tbody>
+              </table>
+              <div style="margin:0 0 8px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:12px 26px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:13px;font-weight:700;text-decoration:none;">Open Doctor Portal</a>
+              </div>""",
+)
+
 DEFAULT_TEMPLATES = [
     {
         "channel": "email",
@@ -2083,6 +2277,77 @@ DEFAULT_TEMPLATES = [
         "variables": ["ticket_number", "ticket_subject"],
         "is_active": True,
     },
+    # --- Daily End-of-Day Summaries (Email only) ---
+    {
+        "channel": "email",
+        "template_key": "clinic_daily_summary",
+        "name": "Clinic Daily Summary",
+        "description": "Concise end-of-day OPD, token, and doctor summary sent to each individual clinic or branch.",
+        "subject": "Daily OPD & Token Summary — {{clinic_name}} ({{summary_date}})",
+        "body": DEFAULT_CLINIC_DAILY_SUMMARY_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "clinic_name",
+            "summary_date",
+            "opds_run",
+            "doctors_on_duty",
+            "total_tokens",
+            "completed_tokens",
+            "active_tokens",
+            "missed_tokens",
+            "cancelled_tokens",
+            "doctor_breakdown_rows",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_group_daily_summary",
+        "name": "Clinic Group Daily Summary",
+        "description": "Concise end-of-day group-wide OPD, token, doctor, and branch breakdown sent to each clinic group.",
+        "subject": "Daily Group OPD & Token Summary — {{group_name}} ({{summary_date}})",
+        "body": DEFAULT_CLINIC_GROUP_DAILY_SUMMARY_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "group_name",
+            "summary_date",
+            "active_branches",
+            "opds_run",
+            "active_doctors",
+            "total_tokens",
+            "completed_tokens",
+            "active_tokens",
+            "missed_tokens",
+            "cancelled_tokens",
+            "branch_breakdown_rows",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "doctor_daily_summary",
+        "name": "Doctor Daily Summary",
+        "description": "Concise end-of-day OPD and token summary sent to each doctor across their clinics and branches.",
+        "subject": "Daily OPD & Token Summary — Dr. {{doctor_name}} ({{summary_date}})",
+        "body": DEFAULT_DOCTOR_DAILY_SUMMARY_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "doctor_name",
+            "summary_date",
+            "opds_run",
+            "clinics_count",
+            "total_tokens",
+            "completed_tokens",
+            "active_tokens",
+            "missed_tokens",
+            "cancelled_tokens",
+            "clinic_breakdown_rows",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
 ]
 
 SAMPLE_TEMPLATE_DATA: dict[str, str] = {
@@ -2126,6 +2391,49 @@ SAMPLE_TEMPLATE_DATA: dict[str, str] = {
     "category_label": "Booking / Token Issue",
     "reply_preview": "We have reviewed your slot booking and updated your queue token.",
     "portal_url": "https://app.digi-q.in/my-tokens?tab=support",
+    "summary_date": "10 Dec 2026",
+    "opds_run": "4",
+    "doctors_on_duty": "3",
+    "active_doctors": "6",
+    "active_branches": "3",
+    "clinics_count": "2",
+    "total_tokens": "48",
+    "completed_tokens": "41",
+    "active_tokens": "2",
+    "missed_tokens": "3",
+    "cancelled_tokens": "2",
+    "doctor_breakdown_rows": (
+        '<tr><td style="padding:9px 12px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">Dr. Ananya Sharma</td>'
+        '<td align="right" style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#4A5975;">2</td>'
+        '<td align="right" style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">28</td>'
+        '<td align="right" style="padding:9px 12px;border-bottom:1px solid #EDF2FA;color:#0F766E;font-weight:600;">25</td></tr>'
+        '<tr><td style="padding:9px 12px;color:#172B4D;font-weight:600;">Dr. Vikram Rao</td>'
+        '<td align="right" style="padding:9px 10px;color:#4A5975;">2</td>'
+        '<td align="right" style="padding:9px 10px;color:#172B4D;font-weight:600;">20</td>'
+        '<td align="right" style="padding:9px 12px;color:#0F766E;font-weight:600;">16</td></tr>'
+    ),
+    "branch_breakdown_rows": (
+        '<tr><td style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">Indiranagar Flagship</td>'
+        '<td align="right" style="padding:9px 8px;border-bottom:1px solid #EDF2FA;color:#4A5975;">2</td>'
+        '<td align="right" style="padding:9px 8px;border-bottom:1px solid #EDF2FA;color:#4A5975;">3</td>'
+        '<td align="right" style="padding:9px 8px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">30</td>'
+        '<td align="right" style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#0F766E;font-weight:600;">26</td></tr>'
+        '<tr><td style="padding:9px 10px;color:#172B4D;font-weight:600;">Koramangala Annex</td>'
+        '<td align="right" style="padding:9px 8px;color:#4A5975;">2</td>'
+        '<td align="right" style="padding:9px 8px;color:#4A5975;">3</td>'
+        '<td align="right" style="padding:9px 8px;color:#172B4D;font-weight:600;">18</td>'
+        '<td align="right" style="padding:9px 10px;color:#0F766E;font-weight:600;">15</td></tr>'
+    ),
+    "clinic_breakdown_rows": (
+        '<tr><td style="padding:9px 12px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">Apex Care Clinic — Indiranagar</td>'
+        '<td align="right" style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#4A5975;">2</td>'
+        '<td align="right" style="padding:9px 10px;border-bottom:1px solid #EDF2FA;color:#172B4D;font-weight:600;">28</td>'
+        '<td align="right" style="padding:9px 12px;border-bottom:1px solid #EDF2FA;color:#0F766E;font-weight:600;">25</td></tr>'
+        '<tr><td style="padding:9px 12px;color:#172B4D;font-weight:600;">City Heart Centre</td>'
+        '<td align="right" style="padding:9px 10px;color:#4A5975;">1</td>'
+        '<td align="right" style="padding:9px 10px;color:#172B4D;font-weight:600;">14</td>'
+        '<td align="right" style="padding:9px 12px;color:#0F766E;font-weight:600;">12</td></tr>'
+    ),
 }
 
 
