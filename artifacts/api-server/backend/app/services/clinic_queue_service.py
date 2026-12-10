@@ -658,18 +658,28 @@ def _reindex_slot_queue(
         [b for b in all_bookings if b.status == "in_consultation"],
         key=lambda b: (b.queue_position, b.token_number),
     )
+    today = today_ist()
+    current_hhmm = now_ist_hhmm()
+    completed_count = len(completed)
     combined = completed + in_consult + ordered_waiting
     for idx, token in enumerate(combined, start=1):
-        new_tentative, new_arrival = compute_tentative_and_arrival_times(
-            token.slot_start_time,
-            idx,
-            token.avg_consultation_minutes or 15,
-        )
         changed = False
         if token.queue_position != idx:
             token.queue_position = idx
             changed = True
         if token.status in WAITING_STATUSES:
+            token_current_hhmm = current_hhmm if token.booking_date == today else None
+            is_mid_slot_today = (
+                token_current_hhmm is not None
+                and parse_hhmm_to_minutes(token_current_hhmm) > parse_hhmm_to_minutes(token.slot_start_time)
+            )
+            estimate_position = (idx - completed_count) if is_mid_slot_today else idx
+            new_tentative, new_arrival = compute_tentative_and_arrival_times(
+                token.slot_start_time,
+                estimate_position,
+                token.avg_consultation_minutes or 15,
+                current_time_hhmm=token_current_hhmm,
+            )
             if token.tentative_time != new_tentative:
                 token.tentative_time = new_tentative
                 changed = True
@@ -1116,8 +1126,21 @@ def create_manual_queue_token(
         booking_date=target_date,
     )
     next_queue_position = max((b.queue_position for b in active_bookings), default=0) + 1
+    current_hhmm = now_ist_hhmm() if target_date == today else None
+    is_mid_slot_today = (
+        current_hhmm is not None
+        and parse_hhmm_to_minutes(current_hhmm) > parse_hhmm_to_minutes(slot.start_time)
+    )
+    if is_mid_slot_today:
+        active_ahead = sum(1 for b in active_bookings if b.status in ACTIVE_QUEUE_STATUSES)
+        estimate_position = active_ahead + 1
+    else:
+        estimate_position = next_queue_position
     tentative_time, recommended_arrival_time = compute_tentative_and_arrival_times(
-        slot.start_time, next_queue_position, avg_mins
+        slot.start_time,
+        estimate_position,
+        avg_mins,
+        current_time_hhmm=current_hhmm,
     )
 
     booking = QueueBooking(
@@ -1867,8 +1890,21 @@ def reschedule_queue_token(
         exclude_booking_id=booking.id,
     )
     next_queue_position = max((b.queue_position for b in active_target_bookings), default=0) + 1
+    current_hhmm = now_ist_hhmm() if target_date == today_ist() else None
+    is_mid_slot_today = (
+        current_hhmm is not None
+        and parse_hhmm_to_minutes(current_hhmm) > parse_hhmm_to_minutes(slot.start_time)
+    )
+    if is_mid_slot_today:
+        active_ahead = sum(1 for b in active_target_bookings if b.status in ACTIVE_QUEUE_STATUSES)
+        estimate_position = active_ahead + 1
+    else:
+        estimate_position = next_queue_position
     tentative_time, recommended_arrival_time = compute_tentative_and_arrival_times(
-        slot.start_time, next_queue_position, avg_mins
+        slot.start_time,
+        estimate_position,
+        avg_mins,
+        current_time_hhmm=current_hhmm,
     )
 
     booking.slot_id = slot.id

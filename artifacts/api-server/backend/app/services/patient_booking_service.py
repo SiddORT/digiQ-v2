@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
@@ -152,11 +152,16 @@ def compute_tentative_and_arrival_times(
     slot_start_time: str,
     queue_position: int,
     avg_consultation_minutes: int | None,
+    *,
+    current_time_hhmm: str | None = None,
 ) -> tuple[str, str]:
     avg_mins = avg_consultation_minutes if (avg_consultation_minutes and avg_consultation_minutes > 0) else 15
     start_mins = parse_hhmm_to_minutes(slot_start_time)
-    tentative_mins = start_mins + max(0, queue_position - 1) * avg_mins
-    arrival_mins = max(0, tentative_mins - EARLY_ARRIVAL_MINUTES)
+    now_mins = parse_hhmm_to_minutes(current_time_hhmm) if current_time_hhmm is not None else None
+    base_mins = max(start_mins, now_mins) if now_mins is not None else start_mins
+    tentative_mins = base_mins + max(0, queue_position - 1) * avg_mins
+    raw_arrival_mins = max(0, tentative_mins - EARLY_ARRIVAL_MINUTES)
+    arrival_mins = max(now_mins, raw_arrival_mins) if now_mins is not None else raw_arrival_mins
     return format_minutes_to_hhmm(tentative_mins), format_minutes_to_hhmm(arrival_mins)
 
 
@@ -902,6 +907,7 @@ def _compute_dynamic_booking_horizon(
     )
 
     booked_counts: dict[tuple[date, str, str], int] = {}
+    active_ahead_counts: dict[tuple[date, str, str], int] = {}
     sessions_by_key: dict[tuple[date, str, str], QueueSession] = {}
     unavails_by_date: dict[date, list[ClinicDoctorUnavailability]] = {}
 
@@ -916,6 +922,12 @@ def _compute_dynamic_booking_horizon(
                 QueueBooking.slot_start_time,
                 QueueBooking.slot_end_time,
                 func.count(QueueBooking.id),
+                func.sum(
+                    case(
+                        (QueueBooking.status.in_(ACTIVE_QUEUE_AHEAD_STATUSES), 1),
+                        else_=0,
+                    )
+                ),
             )
             .where(
                 QueueBooking.doctor_id == doctor.id,
@@ -935,7 +947,9 @@ def _compute_dynamic_booking_horizon(
             booking_query = booking_query.where(QueueBooking.branch_id.is_(None))
 
         for row in db.execute(booking_query).all():
-            booked_counts[(row[0], row[1], row[2])] = int(row[3])
+            key = (row[0], row[1], row[2])
+            booked_counts[key] = int(row[3])
+            active_ahead_counts[key] = int(row[4] or 0)
 
         session_query = (
             select(QueueSession)
@@ -1026,6 +1040,7 @@ def _compute_dynamic_booking_horizon(
         "sorted_slots": sorted_slots,
         "avg_mins": avg_mins,
         "booked_counts": booked_counts,
+        "active_ahead_counts": active_ahead_counts,
         "sessions_by_key": sessions_by_key,
         "unavails_by_date": unavails_by_date,
     }
@@ -1068,6 +1083,7 @@ def get_doctor_booking_availability(
     avg_mins = horizon_state["avg_mins"]
     unavails_by_date = horizon_state["unavails_by_date"]
     booked_counts = horizon_state["booked_counts"]
+    active_ahead_counts = horizon_state["active_ahead_counts"]
     sessions_by_key = horizon_state["sessions_by_key"]
 
     days_out: list[dict] = []
@@ -1102,9 +1118,21 @@ def get_doctor_booking_availability(
                 bookable_slot_count += 1
                 total_day_remaining += remaining_spots
 
-            next_pos = booked_spots + 1
+            slot_current_hhmm = current_hhmm if offset == 0 else None
+            is_mid_slot_today = (
+                slot_current_hhmm is not None
+                and parse_hhmm_to_minutes(slot_current_hhmm) > parse_hhmm_to_minutes(s.start_time)
+            )
+            if is_mid_slot_today:
+                active_ahead = active_ahead_counts.get((d, s.start_time, s.end_time), 0)
+                next_pos = active_ahead + 1
+            else:
+                next_pos = booked_spots + 1
             next_tentative, next_arrival = compute_tentative_and_arrival_times(
-                s.start_time, next_pos, avg_mins
+                s.start_time,
+                next_pos,
+                avg_mins,
+                current_time_hhmm=slot_current_hhmm,
             )
             effective_room = qs.room if qs is not None else s.room
             serialized_slots.append(
@@ -1805,7 +1833,8 @@ def create_slot_booking(
             status_code=400,
         )
 
-    if target_date == today and slot.end_time <= now_ist_hhmm():
+    current_hhmm = now_ist_hhmm() if target_date == today else None
+    if current_hhmm is not None and slot.end_time <= current_hhmm:
         raise PatientBookingError(
             "This time slot has already ended for today. Please select an upcoming slot.",
             code="SLOT_PAST",
@@ -1981,8 +2010,20 @@ def create_slot_booking(
         booking_date=target_date,
     )
     queue_position = max((b.queue_position for b in active_bookings), default=0) + 1
+    is_mid_slot_today = (
+        current_hhmm is not None
+        and parse_hhmm_to_minutes(current_hhmm) > parse_hhmm_to_minutes(slot.start_time)
+    )
+    if is_mid_slot_today:
+        active_ahead = sum(1 for b in active_bookings if b.status in ACTIVE_QUEUE_AHEAD_STATUSES)
+        estimate_position = active_ahead + 1
+    else:
+        estimate_position = queue_position
     tentative_time, recommended_arrival_time = compute_tentative_and_arrival_times(
-        slot.start_time, queue_position, avg_mins
+        slot.start_time,
+        estimate_position,
+        avg_mins,
+        current_time_hhmm=current_hhmm,
     )
 
     booking = QueueBooking(
@@ -2314,18 +2355,34 @@ def cancel_patient_booking(
         remaining_stmt = remaining_stmt.where(QueueBooking.branch_id.is_(None))
 
     remaining_active = db.scalars(remaining_stmt).all()
+    current_hhmm = now_ist_hhmm() if booking.booking_date == today_ist() else None
+    active_ahead_seen = 0
     for idx, peer in enumerate(remaining_active, start=1):
-        new_tentative, new_arrival = compute_tentative_and_arrival_times(
-            peer.slot_start_time, idx, peer.avg_consultation_minutes or 15
-        )
-        if (
-            peer.queue_position != idx
-            or peer.tentative_time != new_tentative
-            or peer.recommended_arrival_time != new_arrival
-        ):
+        if peer.status in ACTIVE_QUEUE_AHEAD_STATUSES:
+            active_ahead_seen += 1
+        changed = False
+        if peer.queue_position != idx:
             peer.queue_position = idx
-            peer.tentative_time = new_tentative
-            peer.recommended_arrival_time = new_arrival
+            changed = True
+        if peer.status in WAITING_QUEUE_STATUSES:
+            is_mid_slot_today = (
+                current_hhmm is not None
+                and parse_hhmm_to_minutes(current_hhmm) > parse_hhmm_to_minutes(peer.slot_start_time)
+            )
+            estimate_position = active_ahead_seen if is_mid_slot_today else idx
+            new_tentative, new_arrival = compute_tentative_and_arrival_times(
+                peer.slot_start_time,
+                estimate_position,
+                peer.avg_consultation_minutes or 15,
+                current_time_hhmm=current_hhmm,
+            )
+            if peer.tentative_time != new_tentative:
+                peer.tentative_time = new_tentative
+                changed = True
+            if peer.recommended_arrival_time != new_arrival:
+                peer.recommended_arrival_time = new_arrival
+                changed = True
+        if changed:
             peer.updated_at = now
 
     booking_doctor_display = format_doctor(booking.doctor)
