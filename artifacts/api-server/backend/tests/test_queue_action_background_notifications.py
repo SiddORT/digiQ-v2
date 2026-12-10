@@ -36,6 +36,7 @@ from app.models import (  # noqa: E402
     InAppNotification,
     PatientAccount,
     QueueBooking,
+    utcnow,
 )
 from app.security import hash_password, login_rate_limiter  # noqa: E402
 from app.services import notification_jobs, notification_service  # noqa: E402
@@ -87,6 +88,7 @@ def _create_booking(
         tentative_time="09:00",
         recommended_arrival_time="08:50",
         status=status,
+        checked_in_at=utcnow() if status == "checked_in" else None,
     )
     db.add(booking)
     db.flush()
@@ -238,6 +240,7 @@ def test_queue_actions_dispatch_notifications_in_background_without_blocking(mon
             patient_phone=patient_phone,
             booking_date=today,
             token_number=1,
+            status="checked_in",
         )
         b_miss = _create_booking(
             db,

@@ -1326,6 +1326,16 @@ def update_queue_token_action(
     now = utcnow()
     clean_reason = reason.strip()[:255] if reason and reason.strip() else None
 
+    if (
+        action in ("arrived", "start_consultation", "complete", "missed", "late_insert")
+        and booking.booking_date > today_ist()
+    ):
+        raise ClinicQueueError(
+            f"Live queue actions are only available on the OPD date. This token is scheduled for {booking.booking_date.isoformat()}.",
+            code="FUTURE_DATE_ACTION_NOT_ALLOWED",
+            status_code=400,
+        )
+
     if action == "arrived":
         if booking.status not in ("booked", "missed"):
             raise ClinicQueueError(
@@ -1339,7 +1349,13 @@ def update_queue_token_action(
         message = f"Token {booking.token_code} marked as Arrived."
 
     elif action == "start_consultation":
-        if booking.status not in WAITING_STATUSES:
+        if booking.status in ("booked", "missed"):
+            raise ClinicQueueError(
+                "Patient must be checked in before starting consultation.",
+                code="CHECK_IN_REQUIRED",
+                status_code=400,
+            )
+        if booking.status != "checked_in":
             raise ClinicQueueError(
                 f"Cannot start consultation from status '{booking.status}'.",
                 code="INVALID_TRANSITION",
@@ -1395,14 +1411,25 @@ def update_queue_token_action(
         message = f"Token {booking.token_code} is now in consultation."
 
     elif action == "complete":
+        if booking.status in ("booked", "missed"):
+            raise ClinicQueueError(
+                "Patient must be checked in before completing consultation.",
+                code="CHECK_IN_REQUIRED",
+                status_code=400,
+            )
         if booking.status not in ("in_consultation", "checked_in"):
             raise ClinicQueueError(
                 f"Cannot complete consultation from status '{booking.status}'.",
                 code="INVALID_TRANSITION",
                 status_code=400,
             )
+        if booking.checked_in_at is None:
+            raise ClinicQueueError(
+                "Patient must be checked in before completing consultation.",
+                code="CHECK_IN_REQUIRED",
+                status_code=400,
+            )
         booking.status = "completed"
-        booking.checked_in_at = booking.checked_in_at or now
         booking.consultation_started_at = booking.consultation_started_at or booking.called_at or now
         booking.called_at = booking.called_at or now
         booking.completed_at = now
@@ -2115,6 +2142,12 @@ def update_queue_session_status(
         )
 
     target_date = _parse_date(booking_date_raw)
+    if target_date > today_ist():
+        raise ClinicQueueError(
+            f"Live OPD session controls are only available on the OPD date. {target_date.isoformat()} is in the future.",
+            code="FUTURE_DATE_ACTION_NOT_ALLOWED",
+            status_code=400,
+        )
     target_dow = VALID_DAYS[target_date.weekday()]
     s_uuid = _parse_uuid(slot_id_raw, "slot")
 

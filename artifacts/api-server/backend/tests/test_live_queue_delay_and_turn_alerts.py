@@ -328,12 +328,19 @@ def test_turn_alerts_3_2_next_sms_email_dedup_cabin_and_reschedule_reset(monkeyp
         db.commit()
 
         try:
-            # Step A: Start consultation for T-01 -> waiting list becomes [T-02, T-03, T-04, T-05, T-06]
+            # Step A: Check in and start consultation for T-01 -> waiting list becomes [T-02, T-03, T-04, T-05, T-06]
             # Expected milestones:
             # - T-02 (0 ahead) -> queue_turn_next (SMS + Email)
             # - T-04 (2 ahead) -> queue_turn_approaching (SMS + Email)
             # - T-05 (3 ahead) -> queue_turn_approaching (SMS + Email)
             # Plus T-01 receives token_called SMS with room_name
+            clinic_queue_service.update_queue_token_action(
+                db,
+                clinic=clinic,
+                scoped_branch=None,
+                booking_id=str(bookings[0].id),
+                action="arrived",
+            )
             clinic_queue_service.update_queue_token_action(
                 db,
                 clinic=clinic,
@@ -397,10 +404,17 @@ def test_turn_alerts_3_2_next_sms_email_dedup_cabin_and_reschedule_reset(monkeyp
             assert [m for m in sent_sms if m["template_key"] in ("queue_turn_approaching", "queue_turn_next")] == []
             assert [m for m in sent_emails if m["template_key"] in ("queue_turn_approaching", "queue_turn_next")] == []
 
-            # Step C: Start T-02 -> waiting list becomes [T-03, T-04, T-05, T-06]
+            # Step C: Check in and start T-02 -> waiting list becomes [T-03, T-04, T-05, T-06]
             # T-03 gets next, T-05 (previously got "3") now gets "2", T-06 gets "3"!
             sent_emails.clear()
             sent_sms.clear()
+            clinic_queue_service.update_queue_token_action(
+                db,
+                clinic=clinic,
+                scoped_branch=None,
+                booking_id=str(bookings[1].id),
+                action="arrived",
+            )
             clinic_queue_service.update_queue_token_action(
                 db,
                 clinic=clinic,
@@ -667,7 +681,14 @@ def test_turn_alerts_enqueue_asynchronously_without_blocking_queue_action(monkey
         db.commit()
 
         try:
-            # Queue action returns immediately even while external SMS/SMTP gateways are blocked.
+            # Check in T-01 first, then start consultation; action returns immediately even while external SMS/SMTP gateways are blocked.
+            clinic_queue_service.update_queue_token_action(
+                db,
+                clinic=clinic,
+                scoped_branch=None,
+                booking_id=str(booking_ids[0]),
+                action="arrived",
+            )
             clinic_queue_service.update_queue_token_action(
                 db,
                 clinic=clinic,

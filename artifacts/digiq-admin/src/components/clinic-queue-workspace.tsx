@@ -1055,6 +1055,10 @@ export function ClinicQueueWorkspace({
         }
       : SESSION_META[sessionStatus];
   const isQueueClosed = sessionStatus === 'stopped' || sessionStatus === 'ended';
+  const todayIsoIst = getTodayIsoIst();
+  const effectiveQueueDate = queueData?.date || selectedDate;
+  const isFutureQueueDate = Boolean(effectiveQueueDate && effectiveQueueDate > todayIsoIst);
+  const futureDateTooltip = 'Live queue actions are only available on the OPD date';
 
   const tvBranchScope = isGroup ? (lockedBranchId || selectedBranchId || null) : null;
   const activeTvSlot = queueData?.selectedSlot ?? null;
@@ -1524,6 +1528,21 @@ export function ClinicQueueWorkspace({
         </Panel>
       ) : queueData && queueData.selectedSlot ? (
         <>
+          {isFutureQueueDate && (
+            <div
+              className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900"
+              data-testid="clinic-future-date-notice"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div>
+                <span className="font-bold">
+                  Scheduled future OPD date ({formatIsoDateShort(queueData.date)}).
+                </span>{' '}
+                Live queue actions and OPD session controls are only available on the OPD date. You can still book scheduled tokens, reschedule, or cancel bookings.
+              </div>
+            </div>
+          )}
+
           {/* Queue Session Status Banner + Controls */}
           <section
             className={cn(
@@ -1669,7 +1688,8 @@ export function ClinicQueueWorkspace({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={savingSession}
+                    disabled={savingSession || isFutureQueueDate}
+                    title={isFutureQueueDate ? futureDateTooltip : undefined}
                     onClick={handleStartQueue}
                     className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
                     data-testid="button-queue-start"
@@ -1683,7 +1703,8 @@ export function ClinicQueueWorkspace({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={savingSession}
+                    disabled={savingSession || isFutureQueueDate}
+                    title={isFutureQueueDate ? futureDateTooltip : undefined}
                     onClick={() => openSessionActionModal('pause')}
                     className="h-9 rounded-xl border-amber-300 bg-white text-xs font-bold text-amber-800 hover:bg-amber-50"
                     data-testid="button-queue-pause"
@@ -1696,7 +1717,8 @@ export function ClinicQueueWorkspace({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={savingSession}
+                    disabled={savingSession || isFutureQueueDate}
+                    title={isFutureQueueDate ? futureDateTooltip : undefined}
                     onClick={handleResumeQueue}
                     className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
                     data-testid="button-queue-resume"
@@ -1710,7 +1732,8 @@ export function ClinicQueueWorkspace({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={savingSession}
+                    disabled={savingSession || isFutureQueueDate}
+                    title={isFutureQueueDate ? futureDateTooltip : undefined}
                     onClick={() => openSessionActionModal('stop')}
                     className="h-9 rounded-xl border-rose-300 bg-white text-xs font-bold text-rose-700 hover:bg-rose-50"
                     data-testid="button-queue-stop"
@@ -1724,7 +1747,8 @@ export function ClinicQueueWorkspace({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={savingSession}
+                    disabled={savingSession || isFutureQueueDate}
+                    title={isFutureQueueDate ? futureDateTooltip : undefined}
                     onClick={() => openSessionActionModal('end')}
                     className="h-9 rounded-xl border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100"
                     data-testid="button-queue-end"
@@ -1772,7 +1796,8 @@ export function ClinicQueueWorkspace({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={actioningTokenId === queueData.currentlyServing.id}
+                    disabled={actioningTokenId === queueData.currentlyServing.id || isFutureQueueDate}
+                    title={isFutureQueueDate ? futureDateTooltip : undefined}
                     onClick={() => handleTokenAction(queueData.currentlyServing!, 'complete')}
                     className="h-8 shrink-0 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white hover:bg-emerald-700"
                     data-testid="button-quick-complete-serving"
@@ -1813,7 +1838,18 @@ export function ClinicQueueWorkspace({
                     <Button
                       type="button"
                       size="sm"
-                      disabled={actioningTokenId === queueData.nextUp.id}
+                      disabled={
+                        actioningTokenId === queueData.nextUp.id ||
+                        isFutureQueueDate ||
+                        queueData.nextUp.status !== 'checked_in'
+                      }
+                      title={
+                        isFutureQueueDate
+                          ? futureDateTooltip
+                          : queueData.nextUp.status !== 'checked_in'
+                            ? 'Mark patient as Arrived before starting consultation'
+                            : 'Start consultation (In)'
+                      }
                       onClick={() => handleTokenAction(queueData.nextUp!, 'start_consultation')}
                       className="h-8 shrink-0 rounded-lg bg-[#315CEB] px-2.5 text-[11px] font-bold text-white hover:bg-[#172C83]"
                       data-testid="button-quick-call-next"
@@ -2122,7 +2158,8 @@ export function ClinicQueueWorkspace({
                             type="button"
                             variant="outline"
                             size="sm"
-                            disabled={isBusy}
+                            disabled={isBusy || isFutureQueueDate}
+                            title={isFutureQueueDate ? futureDateTooltip : undefined}
                             onClick={() => handleTokenAction(token, 'arrived')}
                             className="h-8 rounded-lg border-sky-200 bg-sky-50 px-2.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
                             data-testid={`button-arrived-${token.tokenCode}`}
@@ -2136,12 +2173,21 @@ export function ClinicQueueWorkspace({
                           <Button
                             type="button"
                             size="sm"
-                            disabled={isBusy || Boolean(queueData.currentlyServing)}
+                            disabled={
+                              isBusy ||
+                              Boolean(queueData.currentlyServing) ||
+                              isFutureQueueDate ||
+                              token.status !== 'checked_in'
+                            }
                             onClick={() => handleTokenAction(token, 'start_consultation')}
                             title={
-                              queueData.currentlyServing
-                                ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
-                                : 'Start consultation (In)'
+                              isFutureQueueDate
+                                ? futureDateTooltip
+                                : token.status !== 'checked_in'
+                                  ? 'Mark patient as Arrived before starting consultation'
+                                  : queueData.currentlyServing
+                                    ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
+                                    : 'Start consultation (In)'
                             }
                             className="h-8 rounded-lg bg-[#315CEB] px-2.5 text-xs font-bold text-white hover:bg-[#172C83]"
                             data-testid={`button-in-${token.tokenCode}`}
@@ -2151,11 +2197,12 @@ export function ClinicQueueWorkspace({
                           </Button>
                         )}
 
-                        {isInConsult && (
+                        {(isInConsult || token.status === 'checked_in') && (
                           <Button
                             type="button"
                             size="sm"
-                            disabled={isBusy}
+                            disabled={isBusy || isFutureQueueDate}
+                            title={isFutureQueueDate ? futureDateTooltip : undefined}
                             onClick={() => handleTokenAction(token, 'complete')}
                             className="h-8 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"
                             data-testid={`button-out-${token.tokenCode}`}
@@ -2171,12 +2218,14 @@ export function ClinicQueueWorkspace({
                               type="button"
                               variant="outline"
                               size="sm"
-                              disabled={isBusy}
+                              disabled={isBusy || isFutureQueueDate}
                               onClick={() => handleTokenAction(token, 'missed')}
                               title={
-                                token.missCount >= 1
-                                  ? '2nd miss will automatically cancel this appointment'
-                                  : '1st miss moves token back after 3 waiting tokens'
+                                isFutureQueueDate
+                                  ? futureDateTooltip
+                                  : token.missCount >= 1
+                                    ? '2nd miss will automatically cancel this appointment'
+                                    : '1st miss moves token back after 3 waiting tokens'
                               }
                               className="h-8 rounded-lg border-amber-200 bg-amber-50 px-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100"
                               data-testid={`button-missed-${token.tokenCode}`}
@@ -2189,7 +2238,8 @@ export function ClinicQueueWorkspace({
                               type="button"
                               variant="outline"
                               size="sm"
-                              disabled={isBusy}
+                              disabled={isBusy || isFutureQueueDate}
+                              title={isFutureQueueDate ? futureDateTooltip : undefined}
                               onClick={() => openLateInsertDialog(token)}
                               className="h-8 rounded-lg border-purple-200 bg-purple-50 px-2.5 text-xs font-bold text-purple-800 hover:bg-purple-100"
                               data-testid={`button-late-${token.tokenCode}`}

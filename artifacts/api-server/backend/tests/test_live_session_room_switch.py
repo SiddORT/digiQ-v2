@@ -888,7 +888,7 @@ def test_live_room_switch_preserves_existing_tokens_even_with_prior_room_booking
     from datetime import timedelta
 
     clinic_client, _clinic = _create_logged_in_clinic()
-    target_day = today_ist() + timedelta(days=1)
+    target_day = today_ist()
     target_iso = target_day.isoformat()
     target_dow = VALID_DAYS[target_day.weekday()]
 
@@ -1057,7 +1057,7 @@ def test_live_room_switch_to_empty_room_and_waiting_a1_with_completed_a2():
     from datetime import timedelta
 
     clinic_client, _clinic = _create_logged_in_clinic()
-    target_day = today_ist() + timedelta(days=2)
+    target_day = today_ist()
     target_iso = target_day.isoformat()
     target_dow = VALID_DAYS[target_day.weekday()]
 

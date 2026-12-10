@@ -365,6 +365,7 @@ def test_completed_tokens_do_not_offset_same_day_mid_slot_online_booking_preview
             tentative_time="16:00",
             recommended_arrival_time="15:50",
             status="in_consultation",
+            checked_in_at=now - timedelta(minutes=10),
             consultation_started_at=now - timedelta(minutes=5),
         )
         db.add_all([c1, c2, s1])
