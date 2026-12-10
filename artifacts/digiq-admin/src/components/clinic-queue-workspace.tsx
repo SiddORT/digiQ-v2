@@ -1610,7 +1610,7 @@ export function ClinicQueueWorkspace({
                       : isNotStartedActive
                         ? 'Click Start Queue when the doctor is ready to begin. Waiting patients will be notified.'
                         : sessionStatus === 'active'
-                          ? 'Queue is live. Patients can book open spots via QR code and staff can issue manual tokens.'
+                          ? 'Queue is live. Patients can book open spots via QR code.'
                           : 'Status updated by clinic staff.'}
                   </p>
                 </div>
