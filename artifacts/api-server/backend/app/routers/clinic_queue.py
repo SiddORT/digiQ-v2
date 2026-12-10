@@ -66,6 +66,7 @@ class QueueSessionRoomInput(BaseModel):
     bookingDate: str = Field(..., min_length=10, max_length=10)
     slotId: str = Field(..., min_length=1, max_length=64)
     roomId: str | None = Field(default=None, max_length=64)
+    notifyWaitingPatients: bool = False
 
 
 def _error_response(exc: ClinicQueueError) -> JSONResponse:
@@ -234,6 +235,7 @@ def clinic_update_session_room(
             booking_date_raw=payload.bookingDate,
             slot_id_raw=payload.slotId,
             room_id_raw=payload.roomId,
+            notify_waiting_patients=payload.notifyWaitingPatients,
         )
     except ClinicQueueError as exc:
         return _error_response(exc)

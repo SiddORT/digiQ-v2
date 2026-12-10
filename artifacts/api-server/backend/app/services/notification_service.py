@@ -44,6 +44,7 @@ EVENT_APPOINTMENT_BOOKED_ONLINE = "appointment_booked_online"
 EVENT_APPOINTMENT_BOOKED_MANUAL = "appointment_booked_manual"
 EVENT_APPOINTMENT_RESCHEDULED = "appointment_rescheduled"
 EVENT_APPOINTMENT_CANCELLED = "appointment_cancelled"
+EVENT_OPD_ROOM_CHANGED = "opd_room_changed"
 
 EVENT_SUPPORT_TICKET_CREATED = "support_ticket_created"
 EVENT_SUPPORT_TICKET_REPLIED = "support_ticket_replied"
@@ -475,6 +476,63 @@ def notify_patient_appointment_rescheduled(
             "slotDisplay": slot_text,
             "tentativeTime": booking.tentative_time,
             "rescheduleReason": reason or None,
+            "linkTarget": "/my-tokens",
+        },
+    )
+
+
+def notify_patient_opd_room_changed(
+    db: Session,
+    booking: QueueBooking,
+    *,
+    patient_id: uuid.UUID,
+    doctor_name: str,
+    clinic_name: str,
+    room_name: str,
+    previous_room_name: str | None = None,
+    branch_name: str | None = None,
+) -> InAppNotification | None:
+    slot_text = _format_slot_range(booking.slot_start_time, booking.slot_end_time, booking.slot_label)
+    date_text = booking.booking_date.isoformat() if booking.booking_date else ""
+    branch_suffix = f" ({branch_name})" if branch_name else ""
+    prev_suffix = (
+        f" (moved from {previous_room_name})"
+        if previous_room_name and previous_room_name != "Unassigned"
+        else ""
+    )
+
+    title = f"OPD room changed: {room_name} (Token {booking.token_code})"
+    message = (
+        f"Dr. {doctor_name}'s OPD session at {clinic_name}{branch_suffix} "
+        f"({date_text}, {slot_text}) is now in {room_name}{prev_suffix}. "
+        f"Please proceed to {room_name} for Token {booking.token_code}."
+    )
+    return create_notification(
+        db,
+        recipient_scope=SCOPE_PATIENT,
+        clinic_id=booking.clinic_id,
+        branch_id=booking.branch_id,
+        patient_id=patient_id,
+        event_type=EVENT_OPD_ROOM_CHANGED,
+        title=title,
+        message=message,
+        metadata={
+            "bookingId": str(booking.id),
+            "tokenCode": booking.token_code,
+            "tokenNumber": booking.token_number,
+            "doctorId": str(booking.doctor_id),
+            "doctorName": doctor_name,
+            "clinicId": str(booking.clinic_id),
+            "clinicName": clinic_name,
+            "branchId": str(booking.branch_id) if booking.branch_id else None,
+            "branchName": branch_name,
+            "bookingDate": date_text,
+            "slotStartTime": booking.slot_start_time,
+            "slotEndTime": booking.slot_end_time,
+            "slotLabel": booking.slot_label,
+            "slotDisplay": slot_text,
+            "roomName": room_name,
+            "previousRoomName": previous_room_name,
             "linkTarget": "/my-tokens",
         },
     )

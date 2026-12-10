@@ -82,6 +82,8 @@ import { doctorFeedbackApi } from '@/lib/feedback-api';
 
 import { DailySummaryPreferencesCard } from '@/components/daily-summary-preferences-card';
 
+import { Checkbox } from '@/components/ui/checkbox';
+
 type SectionKey =
   | 'overview'
   | 'opd'
@@ -198,6 +200,7 @@ export default function DoctorPortalPage() {
   const [updatingSession, setUpdatingSession] = useState(false);
   const [updatingRoom, setUpdatingRoom] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
+  const [notifyOnRoomSwitch, setNotifyOnRoomSwitch] = useState(false);
 
   // Schedule & Unavailability state
   const [editableSlots, setEditableSlots] = useState<EditableSlot[]>([]);
@@ -349,6 +352,7 @@ export default function DoctorPortalPage() {
         });
         setQueueData(res);
         setRoomError(null);
+        setNotifyOnRoomSwitch(false);
         if (res.selectedSlot?.id) {
           setSelectedSlotId(res.selectedSlot.id);
         } else {
@@ -477,6 +481,7 @@ export default function DoctorPortalPage() {
     setUpdatingRoom(true);
     setRoomError(null);
     setBanner(null);
+    const shouldNotify = nextRoomId !== null && notifyOnRoomSwitch;
     try {
       const res = await doctorPortalApi.updateSessionRoom({
         clinicDoctorId: selectedClinic.clinicDoctorId,
@@ -484,8 +489,12 @@ export default function DoctorPortalPage() {
         bookingDate: queueData.date,
         slotId: queueData.selectedSlot.id,
         roomId: nextRoomId,
+        notifyWaitingPatients: shouldNotify,
       });
       setBanner({ type: 'success', text: res.message });
+      if (shouldNotify) {
+        setNotifyOnRoomSwitch(false);
+      }
       await loadQueue(queueData.selectedSlot.id);
       await loadOverview(true);
     } catch (err) {
@@ -806,7 +815,7 @@ export default function DoctorPortalPage() {
           </div>
         )}
 
-        {/* ==================== OVERVIEW SECTION ==================== */}
+        {/* -------------------- OVERVIEW SECTION -------------------- */}
         {activeSection === 'overview' && (
           <div className="space-y-6">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -1042,7 +1051,7 @@ export default function DoctorPortalPage() {
           </div>
         )}
 
-        {/* ==================== LIVE OPD & QUEUE SECTION ==================== */}
+        {/* -------------------- LIVE OPD & QUEUE SECTION -------------------- */}
         {activeSection === 'opd' && (
           <div className="space-y-5">
             {overview.clinics.length === 0 ? (
@@ -1185,7 +1194,7 @@ export default function DoctorPortalPage() {
 
                         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                           {/* Live OPD Room Switcher */}
-                          <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:gap-1.5">
+                          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:gap-1.5">
                             <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[#4A5975]">
                               {updatingRoom ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#315CEB]" />
@@ -1204,39 +1213,60 @@ export default function DoctorPortalPage() {
                                   : 'Unassigned'}
                               </span>
                             ) : (
-                              <Select
-                                value={queueData.session.roomId ?? '__none__'}
-                                onValueChange={handleSessionRoomChange}
-                                disabled={updatingRoom}
-                              >
-                                <SelectTrigger
-                                  className="h-9 min-w-0 flex-1 rounded-lg border-[#DCE6F7] bg-[#F8FAFE] text-xs font-semibold text-[#172B4D] sm:h-8 sm:w-[210px] sm:flex-none"
-                                  data-testid="select-doctor-session-room"
+                              <>
+                                <Select
+                                  value={queueData.session.roomId ?? '__none__'}
+                                  onValueChange={handleSessionRoomChange}
+                                  disabled={updatingRoom}
                                 >
-                                  <SelectValue placeholder="Assign OPD room" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="__none__">Unassigned (Clear room)</SelectItem>
-                                  {queueData.session.roomId &&
-                                    !(queueData.availableRooms ?? []).some(
-                                      (r) => r.id === queueData.session.roomId,
-                                    ) && (
-                                      <SelectItem value={queueData.session.roomId}>
-                                        {queueData.session.roomName || 'Current room'}
-                                        {queueData.session.roomCode
-                                          ? ` (${queueData.session.roomCode})`
-                                          : ''}
+                                  <SelectTrigger
+                                    className="h-9 min-w-0 flex-1 rounded-lg border-[#DCE6F7] bg-[#F8FAFE] text-xs font-semibold text-[#172B4D] sm:h-8 sm:w-[210px] sm:flex-none"
+                                    data-testid="select-doctor-session-room"
+                                  >
+                                    <SelectValue placeholder="Assign OPD room" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="__none__">Unassigned (Clear room)</SelectItem>
+                                    {queueData.session.roomId &&
+                                      !(queueData.availableRooms ?? []).some(
+                                        (r) => r.id === queueData.session.roomId,
+                                      ) && (
+                                        <SelectItem value={queueData.session.roomId}>
+                                          {queueData.session.roomName || 'Current room'}
+                                          {queueData.session.roomCode
+                                            ? ` (${queueData.session.roomCode})`
+                                            : ''}
+                                        </SelectItem>
+                                      )}
+                                    {(queueData.availableRooms ?? []).map((room) => (
+                                      <SelectItem key={room.id} value={room.id}>
+                                        {room.roomName}
+                                        {room.roomCode ? ` (${room.roomCode})` : ''}
+                                        {room.floorOrWing ? ` · ${room.floorOrWing}` : ''}
                                       </SelectItem>
-                                    )}
-                                  {(queueData.availableRooms ?? []).map((room) => (
-                                    <SelectItem key={room.id} value={room.id}>
-                                      {room.roomName}
-                                      {room.roomCode ? ` (${room.roomCode})` : ''}
-                                      {room.floorOrWing ? ` · ${room.floorOrWing}` : ''}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <label
+                                  className="inline-flex h-9 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg border border-[#DCE6F7] bg-[#F8FAFE] px-2.5 text-[11px] font-semibold text-[#172B4D] transition-colors hover:bg-white sm:h-8"
+                                  title="Send an immediate SMS/email alert to waiting patients when switching OPD rooms"
+                                >
+                                  <Checkbox
+                                    checked={notifyOnRoomSwitch}
+                                    onCheckedChange={(checked) =>
+                                      setNotifyOnRoomSwitch(Boolean(checked))
+                                    }
+                                    disabled={updatingRoom}
+                                    data-testid="checkbox-doctor-notify-room-switch"
+                                  />
+                                  <span className="whitespace-nowrap">
+                                    Notify waiting
+                                    {queueData.capacity.waitingCount > 0
+                                      ? ` (${queueData.capacity.waitingCount})`
+                                      : ''}
+                                  </span>
+                                </label>
+                              </>
                             )}
                           </div>
 
@@ -1538,7 +1568,7 @@ export default function DoctorPortalPage() {
           </div>
         )}
 
-        {/* ==================== SCHEDULE & UNAVAILABILITY SECTION ==================== */}
+        {/* -------------------- SCHEDULE & UNAVAILABILITY SECTION -------------------- */}
         {activeSection === 'schedule' && (
           <div className="space-y-6">
             {overview.clinics.length === 0 || !selectedClinic ? (
@@ -1831,7 +1861,7 @@ export default function DoctorPortalPage() {
           </div>
         )}
 
-        {/* ==================== PATIENTS SECTION ==================== */}
+        {/* -------------------- PATIENTS SECTION -------------------- */}
         {activeSection === 'patients' && (
           <div className="space-y-5">
             <Panel
@@ -1998,7 +2028,7 @@ export default function DoctorPortalPage() {
           </div>
         )}
 
-        {/* ==================== ANALYTICS SECTION ==================== */}
+        {/* -------------------- ANALYTICS SECTION -------------------- */}
         {activeSection === 'analytics' && (
           <DoctorOpdAnalytics
             clinics={overview.clinics}
@@ -2007,7 +2037,7 @@ export default function DoctorPortalPage() {
           />
         )}
 
-        {/* ==================== FEEDBACK SECTION ==================== */}
+        {/* -------------------- FEEDBACK SECTION -------------------- */}
         {activeSection === 'feedback' && (
           <PortalFeedbackSection
             role="doctor"
@@ -2022,7 +2052,7 @@ export default function DoctorPortalPage() {
           />
         )}
 
-        {/* ==================== EMAIL PREFERENCES / SETTINGS SECTION ==================== */}
+        {/* -------------------- EMAIL PREFERENCES / SETTINGS SECTION -------------------- */}
         {activeSection === 'settings' && (
           <div className="mx-auto max-w-2xl space-y-5" data-testid="doctor-settings-section">
             <DailySummaryPreferencesCard
@@ -2050,7 +2080,7 @@ export default function DoctorPortalPage() {
           </div>
         )}
 
-        {/* ==================== CHANGE PASSWORD SECTION ==================== */}
+        {/* -------------------- CHANGE PASSWORD SECTION -------------------- */}
         {activeSection === 'change-password' && (
           <PortalChangePasswordSection
             portalLabel="Doctor Portal"

@@ -205,6 +205,8 @@ export function getEventLabel(eventType: string): string {
       return 'Manual Booking';
     case 'appointment_cancelled':
       return 'Cancellation';
+    case 'opd_room_changed':
+      return 'OPD Room Changed';
     case 'support_ticket_created':
       return 'New Ticket';
     case 'support_ticket_replied':
@@ -229,6 +231,7 @@ export function getEventTone(
       return 'warning';
     case 'clinic_branch_added':
     case 'appointment_booked_manual':
+    case 'opd_room_changed':
     case 'support_ticket_created':
       return 'info';
     case 'clinic_doctor_added':

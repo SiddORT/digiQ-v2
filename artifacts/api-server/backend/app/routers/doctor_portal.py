@@ -98,6 +98,7 @@ class DoctorQueueSessionRoomInput(BaseModel):
     bookingDate: str = Field(..., min_length=10, max_length=10)
     slotId: str = Field(..., min_length=1, max_length=64)
     roomId: str | None = Field(default=None, max_length=64)
+    notifyWaitingPatients: bool = False
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -953,6 +954,7 @@ def doctor_update_session_room(
             booking_date_raw=payload.bookingDate,
             slot_id_raw=payload.slotId,
             room_id_raw=payload.roomId,
+            notify_waiting_patients=payload.notifyWaitingPatients,
         )
     except ClinicQueueError as exc:
         return _queue_error_response(exc)

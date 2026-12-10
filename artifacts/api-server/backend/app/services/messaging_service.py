@@ -955,6 +955,24 @@ DEFAULT_OPD_SESSION_STATUS_EMAIL_HTML = _branded_email_html(
               </div>""",
 )
 
+DEFAULT_OPD_ROOM_CHANGED_EMAIL_HTML = _branded_email_html(
+    title="OPD Room Updated — {{room_name}}",
+    header_title="DigiQ Doctors",
+    header_subtitle="OPD Room Update",
+    body_html="""<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{patient_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Please note that <strong>Dr. {{doctor_name}}</strong>'s OPD session at <strong>{{clinic_name}}</strong> ({{booking_date}}, {{slot_time}}) has moved to a new consultation room.
+              </p>
+              <div style="margin:0 0 24px;padding:16px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;font-size:13.5px;line-height:1.65;color:#172B4D;">
+                <strong>Your Token:</strong> {{token_code}}<br/>
+                <strong>New OPD Room:</strong> {{room_name}}<br/>
+                <strong>Previous Room:</strong> {{previous_room_name}}
+              </div>
+              <div style="margin:0 0 16px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Live Queue</a>
+              </div>""",
+)
+
 DEFAULT_CONSULTATION_COMPLETED_EMAIL_HTML = _branded_email_html(
     title="Consultation Completed — Token {{token_code}}",
     header_title="DigiQ Doctors",
@@ -1109,6 +1127,10 @@ DEFAULT_TOKEN_LATE_INSERTED_SMS_BODY = (
 DEFAULT_OPD_SESSION_STATUS_SMS_BODY = (
     "OPD Update ({{clinic_name}}): Dr. {{doctor_name}}'s {{slot_time}} queue on {{booking_date}} "
     "is {{session_status}}. Token {{token_code}}. Note: {{reason}} - DigiQ"
+)
+DEFAULT_OPD_ROOM_CHANGED_SMS_BODY = (
+    "OPD Room Update ({{clinic_name}}): Dr. {{doctor_name}}'s {{slot_time}} consultation has moved "
+    "to {{room_name}} (was {{previous_room_name}}). Token {{token_code}} - DigiQ"
 )
 DEFAULT_CONSULTATION_COMPLETED_SMS_BODY = (
     "Thank you {{patient_name}}! Your consultation (Token {{token_code}}) with Dr. {{doctor_name}} "
@@ -2153,6 +2175,45 @@ DEFAULT_TEMPLATES = [
     },
     {
         "channel": "email",
+        "template_key": "opd_room_changed",
+        "name": "OPD Room Changed",
+        "description": "Optional email alert sent to waiting patients when a doctor switches OPD rooms during a live session.",
+        "subject": "OPD Room Updated: {{room_name}} — Dr. {{doctor_name}} ({{clinic_name}})",
+        "body": DEFAULT_OPD_ROOM_CHANGED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "patient_name",
+            "token_code",
+            "doctor_name",
+            "clinic_name",
+            "booking_date",
+            "slot_time",
+            "previous_room_name",
+            "room_name",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "sms",
+        "template_key": "opd_room_changed",
+        "name": "OPD Room Changed",
+        "description": "Optional SMS alert sent to waiting patients when a doctor switches OPD rooms during a live session.",
+        "subject": None,
+        "body": DEFAULT_OPD_ROOM_CHANGED_SMS_BODY,
+        "dlt_template_id": "",
+        "variables": [
+            "clinic_name",
+            "doctor_name",
+            "slot_time",
+            "room_name",
+            "previous_room_name",
+            "token_code",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
         "template_key": "consultation_completed",
         "name": "Consultation Completed",
         "description": "Follow-up email sent to a patient when their consultation is marked completed.",
@@ -2378,6 +2439,7 @@ SAMPLE_TEMPLATE_DATA: dict[str, str] = {
     "arrival_time": "10:35 AM",
     "booking_source": "QR Patient Booking",
     "room_name": "OPD Room 2 (Cabin B)",
+    "previous_room_name": "OPD Room 1 (Cabin A)",
     "queue_position": "5",
     "patients_ahead": "2",
     "miss_count": "1",

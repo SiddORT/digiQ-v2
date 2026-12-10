@@ -26,6 +26,7 @@ from app.services.notification_service import (
     notify_clinic_appointment_booked,
     notify_clinic_appointment_cancelled,
     notify_patient_appointment_rescheduled,
+    notify_patient_opd_room_changed,
 )
 from app.services.patient_booking_service import (
     ACTIVE_CAPACITY_EXCLUDED_STATUSES,
@@ -2059,6 +2060,7 @@ def update_queue_session_room(
     booking_date_raw: str,
     slot_id_raw: str,
     room_id_raw: str | None,
+    notify_waiting_patients: bool = False,
 ) -> dict:
     """Switch or clear the OPD room for a live date/slot QueueSession without modifying the weekly schedule."""
     target_date = _parse_date(booking_date_raw)
@@ -2250,6 +2252,13 @@ def update_queue_session_room(
             )
 
     now = utcnow()
+    previous_room = _resolve_effective_session_room(slot, session)
+    previous_room_id = previous_room.id if previous_room is not None else None
+    previous_room_name = (
+        previous_room.room_name
+        if previous_room is not None and previous_room.room_name
+        else "Unassigned"
+    )
     new_room_id = target_room.id if target_room is not None else None
     new_room_name = target_room.room_name if target_room is not None else None
 
@@ -2294,7 +2303,61 @@ def update_queue_session_room(
             b.updated_at = now
             updated_count += 1
 
+    notifications: list[dict] = []
+    if (
+        notify_waiting_patients
+        and target_room is not None
+        and new_room_id != previous_room_id
+    ):
+        waiting_patients = [b for b in slot_bookings if b.status in WAITING_STATUSES]
+        slot_time_display = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
+        portal_url = build_portal_url("/my-tokens")
+        branch_name = _branch.branch_name if _branch is not None else None
+        for wb in waiting_patients:
+            linked_patient = (
+                db.get(PatientAccount, wb.patient_id)
+                if wb.patient_id
+                else db.scalar(select(PatientAccount).where(PatientAccount.phone == wb.patient_phone))
+            )
+            if linked_patient is not None:
+                notify_patient_opd_room_changed(
+                    db,
+                    wb,
+                    patient_id=linked_patient.id,
+                    doctor_name=doctor.full_name,
+                    clinic_name=clinic.clinic_name,
+                    room_name=target_room.room_name,
+                    previous_room_name=previous_room_name,
+                    branch_name=branch_name,
+                )
+            notifications.append(
+                dict(
+                    template_key="opd_room_changed",
+                    owner_type="patient",
+                    owner_name=wb.patient_name,
+                    to_email=linked_patient.email if linked_patient else None,
+                    to_phone=wb.patient_phone,
+                    variables={
+                        "patient_name": wb.patient_name,
+                        "token_code": wb.token_code,
+                        "doctor_name": doctor.full_name,
+                        "clinic_name": clinic.clinic_name,
+                        "booking_date": target_date.isoformat(),
+                        "slot_time": slot_time_display,
+                        "previous_room_name": previous_room_name,
+                        "room_name": target_room.room_name,
+                        "portal_url": portal_url,
+                    },
+                )
+            )
+
     db.commit()
+
+    notifications_queued = False
+    if notifications:
+        # Only primitive values cross the thread boundary; deliveries own their sessions.
+        notifications_queued = bool(enqueue_template_notifications(notifications))
+
     session = (
         _fetch_queue_session(
             db,
@@ -2306,14 +2369,23 @@ def update_queue_session_room(
         )
         or session
     )
-    message = (
-        f"OPD room switched to {target_room.room_name}."
-        if target_room is not None
-        else "OPD room cleared for this live session."
-    )
+    notified_count = len(notifications)
+    if target_room is not None:
+        if notified_count > 0:
+            patient_word = "patient" if notified_count == 1 else "patients"
+            message = (
+                f"OPD room switched to {target_room.room_name}. "
+                f"Notifying {notified_count} waiting {patient_word}."
+            )
+        else:
+            message = f"OPD room switched to {target_room.room_name}."
+    else:
+        message = "OPD room cleared for this live session."
     return {
         "session": serialize_queue_session(session),
         "updatedBookingsCount": updated_count,
+        "notifiedPatientsCount": notified_count,
+        "notificationsQueued": notifications_queued,
         "message": message,
     }
 

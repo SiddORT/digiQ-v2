@@ -281,6 +281,7 @@ export function ClinicQueueWorkspace({
   const [actioningTokenId, setActioningTokenId] = useState<string | null>(null);
   const [savingRoom, setSavingRoom] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
+  const [notifyOnRoomSwitch, setNotifyOnRoomSwitch] = useState(false);
 
   // Concurrent Active OPDs switcher state (Clinic Portal mode)
   const showActiveOpdsBar = queueApi === clinicApi;
@@ -732,6 +733,7 @@ export function ClinicQueueWorkspace({
 
     setSavingRoom(true);
     setRoomError(null);
+    const shouldNotify = nextRoomId !== null && notifyOnRoomSwitch;
     try {
       const res = await queueApi.updateQueueSessionRoom({
         doctorId: selectedDoctorId,
@@ -739,14 +741,31 @@ export function ClinicQueueWorkspace({
         bookingDate: selectedDate,
         slotId: queueData.selectedSlot.id,
         roomId: nextRoomId,
+        notifyWaitingPatients: shouldNotify,
       });
+      const notifiedCount = res.notifiedPatientsCount ?? 0;
+      const descParts: string[] = [];
+      if (res.updatedBookingsCount > 0) {
+        descParts.push(
+          `Updated room on ${res.updatedBookingsCount} active token${res.updatedBookingsCount === 1 ? '' : 's'}.`,
+        );
+      } else {
+        descParts.push('Live display and new bookings will reflect this room.');
+      }
+      if (shouldNotify && notifiedCount > 0) {
+        descParts.push(
+          `SMS/email alerts queued for ${notifiedCount} waiting patient${notifiedCount === 1 ? '' : 's'}.`,
+        );
+      } else if (shouldNotify && notifiedCount === 0) {
+        descParts.push('No waiting patients needed an alert.');
+      }
       toast({
         title: res.message,
-        description:
-          res.updatedBookingsCount > 0
-            ? `Updated room on ${res.updatedBookingsCount} active token${res.updatedBookingsCount === 1 ? '' : 's'}.`
-            : 'Live display and new bookings will reflect this room.',
+        description: descParts.join(' '),
       });
+      if (shouldNotify) {
+        setNotifyOnRoomSwitch(false);
+      }
       await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
     } catch (err) {
       setRoomError(
@@ -759,6 +778,7 @@ export function ClinicQueueWorkspace({
 
   useEffect(() => {
     setRoomError(null);
+    setNotifyOnRoomSwitch(false);
   }, [selectedDoctorId, selectedBranchId, selectedDate, selectedSlotId]);
 
   const sessionStatus: QueueSessionStatus = queueData?.session.status || 'active';
@@ -1206,7 +1226,7 @@ export function ClinicQueueWorkspace({
 
               <div className="flex flex-wrap items-center gap-2">
                 {queueApi.updateQueueSessionRoom && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold opacity-85">
                       {savingRoom ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1225,39 +1245,58 @@ export function ClinicQueueWorkspace({
                           : 'Unassigned'}
                       </span>
                     ) : (
-                      <Select
-                        value={queueData.session.roomId ?? '__none__'}
-                        onValueChange={handleSessionRoomChange}
-                        disabled={savingRoom}
-                      >
-                        <SelectTrigger
-                          className="h-9 min-w-[180px] max-w-[240px] rounded-xl border-slate-300/80 bg-white text-xs font-bold text-[#172B4D]"
-                          data-testid="select-clinic-session-room"
+                      <>
+                        <Select
+                          value={queueData.session.roomId ?? '__none__'}
+                          onValueChange={handleSessionRoomChange}
+                          disabled={savingRoom}
                         >
-                          <SelectValue placeholder="Assign OPD room" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__none__">Unassigned (Clear room)</SelectItem>
-                          {queueData.session.roomId &&
-                            !(queueData.availableRooms ?? []).some(
-                              (r) => r.id === queueData.session.roomId,
-                            ) && (
-                              <SelectItem value={queueData.session.roomId}>
-                                {queueData.session.roomName || 'Current room'}
-                                {queueData.session.roomCode
-                                  ? ` (${queueData.session.roomCode})`
-                                  : ''}
+                          <SelectTrigger
+                            className="h-9 min-w-[180px] max-w-[240px] rounded-xl border-slate-300/80 bg-white text-xs font-bold text-[#172B4D]"
+                            data-testid="select-clinic-session-room"
+                          >
+                            <SelectValue placeholder="Assign OPD room" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__none__">Unassigned (Clear room)</SelectItem>
+                            {queueData.session.roomId &&
+                              !(queueData.availableRooms ?? []).some(
+                                (r) => r.id === queueData.session.roomId,
+                              ) && (
+                                <SelectItem value={queueData.session.roomId}>
+                                  {queueData.session.roomName || 'Current room'}
+                                  {queueData.session.roomCode
+                                    ? ` (${queueData.session.roomCode})`
+                                    : ''}
+                                </SelectItem>
+                              )}
+                            {(queueData.availableRooms ?? []).map((room) => (
+                              <SelectItem key={room.id} value={room.id}>
+                                {room.roomName}
+                                {room.roomCode ? ` (${room.roomCode})` : ''}
+                                {room.floorOrWing ? ` · ${room.floorOrWing}` : ''}
                               </SelectItem>
-                            )}
-                          {(queueData.availableRooms ?? []).map((room) => (
-                            <SelectItem key={room.id} value={room.id}>
-                              {room.roomName}
-                              {room.roomCode ? ` (${room.roomCode})` : ''}
-                              {room.floorOrWing ? ` · ${room.floorOrWing}` : ''}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <label
+                          className="inline-flex h-9 cursor-pointer select-none items-center gap-1.5 rounded-xl border border-slate-300/80 bg-white/90 px-2.5 text-[11px] font-semibold text-[#172B4D] transition-colors hover:bg-white"
+                          title="Send an immediate SMS/email alert to waiting patients when switching OPD rooms"
+                        >
+                          <Checkbox
+                            checked={notifyOnRoomSwitch}
+                            onCheckedChange={(checked) => setNotifyOnRoomSwitch(Boolean(checked))}
+                            disabled={savingRoom}
+                            data-testid="checkbox-clinic-notify-room-switch"
+                          />
+                          <span className="whitespace-nowrap">
+                            Notify waiting
+                            {queueData.capacity.waitingCount > 0
+                              ? ` (${queueData.capacity.waitingCount})`
+                              : ''}
+                          </span>
+                        </label>
+                      </>
                     )}
                   </div>
                 )}

@@ -764,6 +764,7 @@ export interface QueueSessionRoomPayload {
   bookingDate: string;
   slotId: string;
   roomId: string | null;
+  notifyWaitingPatients?: boolean;
 }
 
 export interface ClinicDashboardKpis {
@@ -1220,6 +1221,8 @@ export const clinicApi = {
     clinicFetch<{
       session: ClinicQueueSession;
       updatedBookingsCount: number;
+      notifiedPatientsCount?: number;
+      notificationsQueued?: boolean;
       message: string;
     }>('/queue/session/room', {
       method: 'POST',

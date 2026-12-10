@@ -585,3 +585,301 @@ def test_live_room_conflict_detection_and_doctor_portal_switch():
     rooms_by_doc = {item["doctorId"]: item["roomName"] for item in tv["opds"]}
     assert rooms_by_doc[doc1["id"]] == "OPD Room 3"
     assert rooms_by_doc[doc2["id"]] == "OPD Room 1"
+
+
+def test_opt_in_waiting_patient_notifications_and_communication_logs(monkeypatch):
+    """Opt-in notifyWaitingPatients notifies only waiting patients, creates in-app alerts,
+    and records email/SMS deliveries in Communication Logs via the opd_room_changed template.
+    """
+    from app.models import (
+        CommunicationChannelSetting,
+        CommunicationLog,
+        CommunicationTemplate,
+        InAppNotification,
+    )
+    from app.services import messaging_service
+    from app.services.messaging_service import DeliveryResult, ensure_default_templates
+
+    clinic_client, _clinic = _create_logged_in_clinic()
+    today = today_ist()
+    today_iso = today.isoformat()
+    today_dow = VALID_DAYS[today.weekday()]
+
+    room_a = clinic_client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Cabin Alpha", "roomCode": "CA", "floorOrWing": "1st Floor"},
+    ).json()["room"]
+    room_b = clinic_client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Cabin Beta", "roomCode": "CB", "floorOrWing": "2nd Floor"},
+    ).json()["room"]
+    room_c = clinic_client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Cabin Gamma", "roomCode": "CG", "floorOrWing": "3rd Floor"},
+    ).json()["room"]
+
+    doc = clinic_client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Meera Iyer",
+            "specialization": "Cardiology",
+            "avgConsultationMinutes": 10,
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": today_dow,
+                    "startTime": "09:00",
+                    "endTime": "13:00",
+                    "roomId": room_a["id"],
+                }
+            ],
+        },
+    ).json()["doctor"]
+    slot_id = doc["slots"][0]["id"]
+    doc_client = _create_logged_in_doctor_client(doc["id"])
+
+    # Create a linked patient account + 4 bookings:
+    # 1) completed, 2) in_consultation, 3) booked (linked patient), 4) checked_in (walk-in)
+    linked_phone = f"+9195{uuid.uuid4().int % 100000000:08d}"
+    linked_email = f"{TEST_SLUG_PREFIX}patient-{uuid.uuid4().hex[:6]}@example.com"
+    walkin_phone = f"+9196{uuid.uuid4().int % 100000000:08d}"
+    with SessionLocal() as db:
+        patient_acc = PatientAccount(
+            phone=linked_phone,
+            full_name="Priya Linked",
+            email=linked_email,
+            status="active",
+        )
+        db.add(patient_acc)
+        db.commit()
+        patient_acc_id = patient_acc.id
+
+    def _add_token(name: str, phone: str):
+        r = clinic_client.post(
+            "/api/clinic-portal/queue/tokens",
+            json={
+                "doctorId": doc["id"],
+                "bookingDate": today_iso,
+                "slotId": slot_id,
+                "bookingSource": "walk_in",
+                "patientName": name,
+                "patientPhone": phone,
+            },
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["token"]
+
+    tok_completed = _add_token("Done Patient", f"+9197{uuid.uuid4().int % 100000000:08d}")
+    tok_in_consult = _add_token("In Consult Patient", f"+9198{uuid.uuid4().int % 100000000:08d}")
+    tok_waiting_linked = _add_token("Priya Linked", linked_phone)
+    tok_waiting_walkin = _add_token("Ravi Walkin", walkin_phone)
+
+    # Link Priya's booking to her PatientAccount and set statuses
+    with SessionLocal() as db:
+        b1 = db.get(QueueBooking, uuid.UUID(tok_completed["id"]))
+        b2 = db.get(QueueBooking, uuid.UUID(tok_in_consult["id"]))
+        b3 = db.get(QueueBooking, uuid.UUID(tok_waiting_linked["id"]))
+        b4 = db.get(QueueBooking, uuid.UUID(tok_waiting_walkin["id"]))
+        assert b1 and b2 and b3 and b4
+        b1.status = "completed"
+        b2.status = "in_consultation"
+        b3.patient_id = patient_acc_id
+        b4.status = "checked_in"
+        db.commit()
+
+    # 1) Default switch (notifyWaitingPatients omitted / False) -> 0 notifications
+    captured_batches: list[list[dict]] = []
+    monkeypatch.setattr(
+        clinic_queue_service,
+        "enqueue_template_notifications",
+        lambda batch: (captured_batches.append(list(batch)), True)[1],
+    )
+    res_silent = clinic_client.post(
+        "/api/clinic-portal/queue/session/room",
+        json={
+            "doctorId": doc["id"],
+            "bookingDate": today_iso,
+            "slotId": slot_id,
+            "roomId": room_b["id"],
+        },
+    )
+    assert res_silent.status_code == 200, res_silent.text
+    assert res_silent.json()["notifiedPatientsCount"] == 0
+    assert res_silent.json()["notificationsQueued"] is False
+    assert captured_batches == []
+
+    # 2) Opt-in switch via Clinic Portal (Cabin Beta -> Cabin Gamma) -> notifies ONLY the 2 waiting patients
+    res_notify = clinic_client.post(
+        "/api/clinic-portal/queue/session/room",
+        json={
+            "doctorId": doc["id"],
+            "bookingDate": today_iso,
+            "slotId": slot_id,
+            "roomId": room_c["id"],
+            "notifyWaitingPatients": True,
+        },
+    )
+    assert res_notify.status_code == 200, res_notify.text
+    body_notify = res_notify.json()
+    assert body_notify["notifiedPatientsCount"] == 2
+    assert body_notify["notificationsQueued"] is True
+    assert "Notifying 2 waiting patients" in body_notify["message"]
+    assert len(captured_batches) == 1
+    batch = captured_batches[0]
+    assert len(batch) == 2
+    assert all(item["template_key"] == "opd_room_changed" for item in batch)
+    by_token = {item["variables"]["token_code"]: item for item in batch}
+    assert set(by_token.keys()) == {tok_waiting_linked["tokenCode"], tok_waiting_walkin["tokenCode"]}
+    linked_item = by_token[tok_waiting_linked["tokenCode"]]
+    assert linked_item["to_email"] == linked_email
+    assert linked_item["to_phone"] == linked_phone
+    assert linked_item["variables"]["room_name"] == "Cabin Gamma"
+    assert linked_item["variables"]["previous_room_name"] == "Cabin Beta"
+    assert linked_item["variables"]["doctor_name"] == "Dr. Meera Iyer"
+
+    # Linked patient also received an in-app notification
+    with SessionLocal() as db:
+        in_app_rows = db.scalars(
+            select(InAppNotification).where(
+                InAppNotification.patient_id == patient_acc_id,
+                InAppNotification.event_type == "opd_room_changed",
+            )
+        ).all()
+        assert len(in_app_rows) == 1
+        assert "Cabin Gamma" in in_app_rows[0].title
+        assert "Cabin Beta" in in_app_rows[0].message
+
+    # 3) Switching to the same room or clearing the room with notifyWaitingPatients=True -> 0 notifications
+    captured_batches.clear()
+    res_same = clinic_client.post(
+        "/api/clinic-portal/queue/session/room",
+        json={
+            "doctorId": doc["id"],
+            "bookingDate": today_iso,
+            "slotId": slot_id,
+            "roomId": room_c["id"],
+            "notifyWaitingPatients": True,
+        },
+    )
+    assert res_same.status_code == 200
+    assert res_same.json()["notifiedPatientsCount"] == 0
+    assert captured_batches == []
+
+    res_clear = clinic_client.post(
+        "/api/clinic-portal/queue/session/room",
+        json={
+            "doctorId": doc["id"],
+            "bookingDate": today_iso,
+            "slotId": slot_id,
+            "roomId": None,
+            "notifyWaitingPatients": True,
+        },
+    )
+    assert res_clear.status_code == 200
+    assert res_clear.json()["notifiedPatientsCount"] == 0
+    assert captured_batches == []
+
+    # 4) Opt-in switch via Doctor Portal (Unassigned -> Cabin Alpha) -> notifies waiting patients
+    res_doc = doc_client.post(
+        "/api/doctor-portal/queue/session/room",
+        json={
+            "clinicDoctorId": doc["id"],
+            "bookingDate": today_iso,
+            "slotId": slot_id,
+            "roomId": room_a["id"],
+            "notifyWaitingPatients": True,
+        },
+    )
+    assert res_doc.status_code == 200, res_doc.text
+    assert res_doc.json()["notifiedPatientsCount"] == 2
+    assert len(captured_batches) == 1
+    assert captured_batches[0][0]["variables"]["room_name"] == "Cabin Alpha"
+    assert captured_batches[0][0]["variables"]["previous_room_name"] == "Unassigned"
+
+    # 5) Verify real dispatch_template_notifications records Communication Logs for opd_room_changed
+    # Isolate only outbound transports (keep active-template checks and DB logging real).
+    real_dispatch = notification_service.__dict__.get("dispatch_template_notifications")
+    assert real_dispatch is not None
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        notification_service,
+        "send_template_email",
+        lambda db, **kw: DeliveryResult(attempted=True, sent=True, reason=None),
+    )
+    monkeypatch.setattr(
+        notification_service,
+        "send_template_sms",
+        lambda db, **kw: DeliveryResult(attempted=True, sent=True, reason=None),
+    )
+
+    with SessionLocal() as db:
+        ensure_default_templates(db)
+        smtp_row = db.get(CommunicationChannelSetting, "smtp")
+        sms_row = db.get(CommunicationChannelSetting, "sms")
+        orig_smtp_enabled = smtp_row.enabled if smtp_row else None
+        orig_sms_enabled = sms_row.enabled if sms_row else None
+        if smtp_row is None:
+            smtp_row = CommunicationChannelSetting(channel="smtp", enabled=True, config_json="{}")
+            db.add(smtp_row)
+        else:
+            smtp_row.enabled = True
+        if sms_row is None:
+            sms_row = CommunicationChannelSetting(channel="sms", enabled=True, config_json="{}")
+            db.add(sms_row)
+        else:
+            sms_row.enabled = True
+
+        email_tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "email",
+                CommunicationTemplate.template_key == "opd_room_changed",
+            )
+        )
+        sms_tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "sms",
+                CommunicationTemplate.template_key == "opd_room_changed",
+            )
+        )
+        assert email_tpl is not None and email_tpl.is_active is True
+        assert sms_tpl is not None and sms_tpl.is_active is True
+        db.commit()
+
+        try:
+            summary = notification_service.dispatch_template_notifications(
+                db,
+                template_key="opd_room_changed",
+                owner_type="patient",
+                owner_name="Priya Linked",
+                to_email=linked_email,
+                to_phone=linked_phone,
+                variables=linked_item["variables"],
+            )
+            assert summary["email"]["sent"] is True
+            assert summary["sms"]["sent"] is True
+
+            logs = db.scalars(
+                select(CommunicationLog).where(
+                    CommunicationLog.template_key == "opd_room_changed",
+                    CommunicationLog.recipient.in_([linked_email, linked_phone]),
+                )
+            ).all()
+            channels_logged = {log.channel: log for log in logs}
+            assert set(channels_logged.keys()) == {"email", "sms"}
+            assert channels_logged["email"].status == "sent"
+            assert "Cabin Gamma" in (channels_logged["email"].subject or "")
+            assert channels_logged["sms"].status == "sent"
+            assert "Cabin Gamma" in (channels_logged["sms"].message_preview or "")
+        finally:
+            for log in db.scalars(
+                select(CommunicationLog).where(
+                    CommunicationLog.template_key == "opd_room_changed",
+                    CommunicationLog.recipient.in_([linked_email, linked_phone]),
+                )
+            ).all():
+                db.delete(log)
+            if orig_smtp_enabled is not None and smtp_row is not None:
+                smtp_row.enabled = orig_smtp_enabled
+            if orig_sms_enabled is not None and sms_row is not None:
+                sms_row.enabled = orig_sms_enabled
+            db.commit()
