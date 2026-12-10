@@ -15,6 +15,7 @@ from app.security import (
     clinic_login_rate_limiter,
     clinic_otp_send_rate_limiter,
     clinic_otp_verify_rate_limiter,
+    clinic_password_change_rate_limiter,
     clinic_password_reset_rate_limiter,
     constant_time_equals,
     generate_csrf_token,
@@ -641,6 +642,22 @@ def change_clinic_password(
     confirm_password: str,
     metadata: ClientMetadata,
 ) -> dict:
+    account_key = f"branch:{branch.id}" if branch is not None else f"clinic:{clinic.id}"
+    ip_allowed, ip_retry = clinic_password_change_rate_limiter.check_and_record(
+        f"ip:{metadata.ip_address}"
+    )
+    account_allowed, account_retry = clinic_password_change_rate_limiter.check_and_record(
+        account_key
+    )
+    if not ip_allowed or not account_allowed:
+        retry_after = max(ip_retry, account_retry)
+        raise ClinicAuthError(
+            f"Too many password change attempts. Please try again in {retry_after} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=retry_after,
+        )
+
     target_hash = branch.password_hash if branch is not None else clinic.password_hash
     if not target_hash or not verify_password(target_hash, current_password):
         raise ClinicAuthError(

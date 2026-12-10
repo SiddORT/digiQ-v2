@@ -23,6 +23,7 @@ from app.security import (
     doctor_login_rate_limiter,
     doctor_otp_send_rate_limiter,
     doctor_otp_verify_rate_limiter,
+    doctor_password_change_rate_limiter,
     doctor_password_reset_rate_limiter,
     generate_csrf_token,
     generate_session_token,
@@ -364,6 +365,21 @@ def change_doctor_password(
     confirm_password: str,
     metadata: ClientMetadata,
 ) -> dict:
+    ip_allowed, ip_retry = doctor_password_change_rate_limiter.check_and_record(
+        f"ip:{metadata.ip_address}"
+    )
+    account_allowed, account_retry = doctor_password_change_rate_limiter.check_and_record(
+        f"doctor:{account.id}"
+    )
+    if not ip_allowed or not account_allowed:
+        retry_after = max(ip_retry, account_retry)
+        raise DoctorAuthError(
+            f"Too many password change attempts. Please try again in {retry_after} seconds.",
+            status_code=429,
+            code="RATE_LIMITED",
+            retry_after_seconds=retry_after,
+        )
+
     if not account.password_hash or not verify_password(account.password_hash, current_password):
         raise DoctorAuthError(
             "Current password is incorrect.",

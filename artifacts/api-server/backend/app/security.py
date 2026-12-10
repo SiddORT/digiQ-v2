@@ -193,6 +193,11 @@ clinic_password_reset_rate_limiter = SlidingWindowRateLimiter(
     window_seconds=60,
 )
 
+clinic_password_change_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=settings.rate_limit_per_minute,
+    window_seconds=60,
+)
+
 patient_otp_send_rate_limiter = SlidingWindowRateLimiter(
     max_requests=10,
     window_seconds=60,
@@ -220,5 +225,10 @@ doctor_otp_verify_rate_limiter = SlidingWindowRateLimiter(
 
 doctor_password_reset_rate_limiter = SlidingWindowRateLimiter(
     max_requests=10,
+    window_seconds=60,
+)
+
+doctor_password_change_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=settings.rate_limit_per_minute,
     window_seconds=60,
 )

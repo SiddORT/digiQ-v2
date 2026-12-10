@@ -28,7 +28,9 @@ from app.models import (  # noqa: E402
 )
 from app.security import (  # noqa: E402
     clinic_login_rate_limiter,
+    clinic_password_change_rate_limiter,
     doctor_login_rate_limiter,
+    doctor_password_change_rate_limiter,
     hash_password,
 )
 from app.services import clinic_auth_service, doctor_auth_service  # noqa: E402
@@ -144,16 +146,20 @@ def _seed_doctor(
 
 @pytest.fixture(autouse=True)
 def _isolate_and_cleanup(monkeypatch):
-    clinic_login_rate_limiter._buckets.clear()
-    doctor_login_rate_limiter._buckets.clear()
+    clinic_login_rate_limiter.reset()
+    clinic_password_change_rate_limiter.reset()
+    doctor_login_rate_limiter.reset()
+    doctor_password_change_rate_limiter.reset()
     _cleanup()
     # Isolate external messaging transports so tests never reach real SMTP/SMS gateways
     monkeypatch.setattr(clinic_auth_service, "dispatch_template_notifications", lambda *a, **kw: None)
     monkeypatch.setattr(doctor_auth_service, "dispatch_template_notifications", lambda *a, **kw: None)
     yield
     _cleanup()
-    clinic_login_rate_limiter._buckets.clear()
-    doctor_login_rate_limiter._buckets.clear()
+    clinic_login_rate_limiter.reset()
+    clinic_password_change_rate_limiter.reset()
+    doctor_login_rate_limiter.reset()
+    doctor_password_change_rate_limiter.reset()
 
 
 def test_main_clinic_change_password_validation_and_session_handling():
@@ -502,3 +508,223 @@ def test_doctor_change_password_validation_and_session_handling():
         ).status_code
         == 200
     )
+
+
+def test_clinic_change_password_rate_limited_per_account_and_per_ip():
+    _seed_clinic_with_branch()
+
+    main_client = TestClient(app)
+    branch_client = TestClient(app)
+
+    login_main = main_client.post(
+        "/api/clinic-auth/login",
+        json={"identifier": "+919999600001", "password": INITIAL_CLINIC_PW, "rememberMe": False},
+    )
+    assert login_main.status_code == 200
+    csrf_main = login_main.json()["csrfToken"]
+
+    login_branch = branch_client.post(
+        "/api/clinic-auth/login",
+        json={"identifier": "PWBRN01", "password": INITIAL_BRANCH_PW, "rememberMe": False},
+    )
+    assert login_branch.status_code == 200
+    csrf_branch = login_branch.json()["csrfToken"]
+
+    limit = clinic_password_change_rate_limiter.max_requests
+
+    # Per-account rate limit: rotate source IP so only the account bucket fills up
+    for i in range(limit):
+        resp = main_client.post(
+            "/api/clinic-auth/change-password",
+            headers={
+                "X-CSRF-Token": csrf_main,
+                "X-Forwarded-For": f"198.51.100.{i + 1}",
+            },
+            json={
+                "currentPassword": f"WrongClinic#{i}!",
+                "newPassword": NEW_CLINIC_PW,
+                "confirmPassword": NEW_CLINIC_PW,
+            },
+        )
+        assert resp.status_code == 401
+        assert resp.json()["code"] == "INVALID_PASSWORD"
+
+    # Next attempt for the same clinic account (even from a fresh IP) is rate-limited
+    blocked_account = main_client.post(
+        "/api/clinic-auth/change-password",
+        headers={
+            "X-CSRF-Token": csrf_main,
+            "X-Forwarded-For": "198.51.100.250",
+        },
+        json={
+            "currentPassword": INITIAL_CLINIC_PW,
+            "newPassword": NEW_CLINIC_PW,
+            "confirmPassword": NEW_CLINIC_PW,
+        },
+    )
+    assert blocked_account.status_code == 429
+    assert blocked_account.json()["code"] == "RATE_LIMITED"
+    assert blocked_account.json()["retryAfterSeconds"] >= 1
+    assert "Retry-After" in blocked_account.headers
+    assert int(blocked_account.headers["Retry-After"]) >= 1
+
+    # Reset and verify per-IP rate limit blocks a second account sharing the same IP
+    clinic_password_change_rate_limiter.reset()
+    shared_ip = "203.0.113.42"
+    for i in range(limit):
+        resp = main_client.post(
+            "/api/clinic-auth/change-password",
+            headers={
+                "X-CSRF-Token": csrf_main,
+                "X-Forwarded-For": shared_ip,
+            },
+            json={
+                "currentPassword": f"WrongClinicIp#{i}!",
+                "newPassword": NEW_CLINIC_PW,
+                "confirmPassword": NEW_CLINIC_PW,
+            },
+        )
+        assert resp.status_code == 401
+
+    # Branch account from the same IP is blocked by the per-IP limit
+    blocked_ip = branch_client.post(
+        "/api/clinic-auth/change-password",
+        headers={
+            "X-CSRF-Token": csrf_branch,
+            "X-Forwarded-For": shared_ip,
+        },
+        json={
+            "currentPassword": "WrongBranch#1!",
+            "newPassword": NEW_BRANCH_PW,
+            "confirmPassword": NEW_BRANCH_PW,
+        },
+    )
+    assert blocked_ip.status_code == 429
+    assert blocked_ip.json()["code"] == "RATE_LIMITED"
+    assert int(blocked_ip.headers["Retry-After"]) >= 1
+
+    # Same branch account from a different IP is not blocked
+    other_ip = branch_client.post(
+        "/api/clinic-auth/change-password",
+        headers={
+            "X-CSRF-Token": csrf_branch,
+            "X-Forwarded-For": "203.0.113.99",
+        },
+        json={
+            "currentPassword": "WrongBranch#2!",
+            "newPassword": NEW_BRANCH_PW,
+            "confirmPassword": NEW_BRANCH_PW,
+        },
+    )
+    assert other_ip.status_code == 401
+    assert other_ip.json()["code"] == "INVALID_PASSWORD"
+
+
+def test_doctor_change_password_rate_limited_per_account_and_per_ip():
+    _seed_doctor(phone="+919888600001", email="pwtest1@doctor.digiq.in")
+    _seed_doctor(phone="+919888600002", email="pwtest2@doctor.digiq.in")
+
+    doc1 = TestClient(app)
+    doc2 = TestClient(app)
+
+    login_1 = doc1.post(
+        "/api/doctor-auth/login",
+        json={"phone": "+919888600001", "password": INITIAL_DOCTOR_PW, "rememberMe": False},
+    )
+    assert login_1.status_code == 200
+    csrf_1 = login_1.json()["csrfToken"]
+
+    login_2 = doc2.post(
+        "/api/doctor-auth/login",
+        json={"phone": "+919888600002", "password": INITIAL_DOCTOR_PW, "rememberMe": False},
+    )
+    assert login_2.status_code == 200
+    csrf_2 = login_2.json()["csrfToken"]
+
+    limit = doctor_password_change_rate_limiter.max_requests
+
+    # Per-account rate limit: rotate source IP so only the account bucket fills up
+    for i in range(limit):
+        resp = doc1.post(
+            "/api/doctor-auth/change-password",
+            headers={
+                "X-CSRF-Token": csrf_1,
+                "X-Forwarded-For": f"198.51.101.{i + 1}",
+            },
+            json={
+                "currentPassword": f"WrongDoctor#{i}!",
+                "newPassword": NEW_DOCTOR_PW,
+                "confirmPassword": NEW_DOCTOR_PW,
+            },
+        )
+        assert resp.status_code == 401
+        assert resp.json()["code"] == "INVALID_PASSWORD"
+
+    # Next attempt for the same doctor account (even from a fresh IP) is rate-limited
+    blocked_account = doc1.post(
+        "/api/doctor-auth/change-password",
+        headers={
+            "X-CSRF-Token": csrf_1,
+            "X-Forwarded-For": "198.51.101.250",
+        },
+        json={
+            "currentPassword": INITIAL_DOCTOR_PW,
+            "newPassword": NEW_DOCTOR_PW,
+            "confirmPassword": NEW_DOCTOR_PW,
+        },
+    )
+    assert blocked_account.status_code == 429
+    assert blocked_account.json()["code"] == "RATE_LIMITED"
+    assert blocked_account.json()["retryAfterSeconds"] >= 1
+    assert "Retry-After" in blocked_account.headers
+    assert int(blocked_account.headers["Retry-After"]) >= 1
+
+    # Reset and verify per-IP rate limit blocks a second doctor sharing the same IP
+    doctor_password_change_rate_limiter.reset()
+    shared_ip = "203.0.114.55"
+    for i in range(limit):
+        resp = doc1.post(
+            "/api/doctor-auth/change-password",
+            headers={
+                "X-CSRF-Token": csrf_1,
+                "X-Forwarded-For": shared_ip,
+            },
+            json={
+                "currentPassword": f"WrongDoctorIp#{i}!",
+                "newPassword": NEW_DOCTOR_PW,
+                "confirmPassword": NEW_DOCTOR_PW,
+            },
+        )
+        assert resp.status_code == 401
+
+    blocked_ip = doc2.post(
+        "/api/doctor-auth/change-password",
+        headers={
+            "X-CSRF-Token": csrf_2,
+            "X-Forwarded-For": shared_ip,
+        },
+        json={
+            "currentPassword": "WrongDoctor2#1!",
+            "newPassword": NEW_DOCTOR_PW,
+            "confirmPassword": NEW_DOCTOR_PW,
+        },
+    )
+    assert blocked_ip.status_code == 429
+    assert blocked_ip.json()["code"] == "RATE_LIMITED"
+    assert int(blocked_ip.headers["Retry-After"]) >= 1
+
+    # Doctor 2 from a different IP is still allowed
+    other_ip = doc2.post(
+        "/api/doctor-auth/change-password",
+        headers={
+            "X-CSRF-Token": csrf_2,
+            "X-Forwarded-For": "203.0.114.99",
+        },
+        json={
+            "currentPassword": "WrongDoctor2#2!",
+            "newPassword": NEW_DOCTOR_PW,
+            "confirmPassword": NEW_DOCTOR_PW,
+        },
+    )
+    assert other_ip.status_code == 401
+    assert other_ip.json()["code"] == "INVALID_PASSWORD"
