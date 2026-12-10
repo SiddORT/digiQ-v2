@@ -78,7 +78,6 @@ export const NAV_GROUPS: Array<{ id: string; label: string; items: NavItemDef[] 
     label: 'Security & Governance',
     items: [
       { href: '/reports-analytics', label: 'Reports & Analytics', icon: BarChart3, moduleKey: 'reports_analytics' },
-      { href: '/audit-logs', label: 'Audit Logs', icon: ScrollText, moduleKey: 'audit_logs' },
       { href: '/admin-users', label: 'Admin Users', icon: UserCog, moduleKey: 'admin_users' },
       { href: '/role-master', label: 'Role Master', icon: Shield, moduleKey: 'role_master' },
       { href: '/change-password', label: 'Change Password', icon: KeyRound, moduleKey: 'settings' },
@@ -152,6 +151,7 @@ function firstPermittedRoute(admin: EnrichedAdminResponse): string | null {
       return item.href;
     }
   }
+  if (hasAdminPermission(admin, 'audit_logs', 'view')) return '/audit-logs';
   if (hasAdminPermission(admin, 'sessions', 'view')) return '/sessions';
   if (hasAdminPermission(admin, 'notifications', 'view')) return '/notifications';
   return null;
@@ -329,7 +329,6 @@ function HeaderUserMenu({ admin }: { admin: EnrichedAdminResponse }) {
   const canViewSessions = hasAdminPermission(admin, 'sessions', 'view');
   const canViewAudit = hasAdminPermission(admin, 'audit_logs', 'view');
   const canViewCommLogs = hasAdminPermission(admin, 'communication_logs', 'view');
-  const canViewCommSettings = hasAdminPermission(admin, 'communication_settings', 'view');
 
   const sessionsParams = { status: 'active' as const };
   const attemptsParams = { limit: 4 };
@@ -534,14 +533,6 @@ function HeaderUserMenu({ admin }: { admin: EnrichedAdminResponse }) {
                 </Link>
               </DropdownMenuItem>
             )}
-            {canViewCommSettings && (
-              <DropdownMenuItem asChild className="rounded-lg">
-                <Link href="/communication-settings" data-testid="menu-communication-settings">
-                  <Radio className="mr-2 h-4 w-4 text-[#315CEB]" />
-                  Communication Settings
-                </Link>
-              </DropdownMenuItem>
-            )}
             <DropdownMenuItem asChild className="rounded-lg">
               <Link href="/documentation" onClick={() => setMenuOpen(false)} data-testid="menu-documentation">
                 <BookOpen className="mr-2 h-4 w-4 text-[#315CEB]" />
@@ -664,6 +655,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
     { href: '/settings', label: 'Security & Account Settings' },
     { href: '/notifications', label: 'Notifications' },
     { href: '/sessions', label: 'Active Sessions' },
+    { href: '/audit-logs', label: 'Audit Logs' },
     { href: '/communication-logs', label: 'Communication Logs' },
     { href: '/documentation', label: 'Documentation' },
   ].find((n) => location === n.href || location.startsWith(`${n.href}/`));
