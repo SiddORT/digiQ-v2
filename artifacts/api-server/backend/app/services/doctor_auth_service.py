@@ -757,23 +757,36 @@ def send_doctor_invite_otp(
     db.add(otp_challenge)
     db.flush()
 
+    used_template_key = "doctor_activation_otp"
+    otp_variables = {
+        "doctor_name": account.full_name,
+        "otp": otp,
+        "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
+    }
     sms_result = send_template_sms(
         db,
-        template_key="doctor_activation_otp",
+        template_key=used_template_key,
         to_phone=account.phone,
-        variables={
-            "doctor_name": account.full_name,
-            "otp": otp,
-            "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
-        },
+        variables=otp_variables,
     )
+    if not sms_result.attempted:
+        fallback_result = send_template_sms(
+            db,
+            template_key="doctor_login_otp",
+            to_phone=account.phone,
+            variables=otp_variables,
+        )
+        if fallback_result.attempted or fallback_result.sent:
+            sms_result = fallback_result
+            used_template_key = "doctor_login_otp"
+
     record_communication_log(
         db,
         channel="sms",
         recipient=account.phone,
         owner_name=account.full_name,
         owner_type="doctor",
-        template_key="doctor_activation_otp",
+        template_key=used_template_key,
         message_preview=f"Doctor activation OTP sent to {mask_phone(account.phone)}",
         provider="kit_sms" if sms_result.attempted else "system",
         status="sent" if sms_result.sent else ("failed" if sms_result.attempted else "queued"),
