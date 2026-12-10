@@ -4,6 +4,7 @@
 
 import json
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,10 +12,10 @@ from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.main import app
-from app.models import ClinicBranch, ClinicRegistration
+from app.models import ClinicBranch, ClinicRegistration, QueueSession
 from app.security import hash_password
 from app.services import notification_service
-from app.services.patient_booking_service import VALID_DAYS, today_ist
+from app.services.patient_booking_service import IST, VALID_DAYS, today_ist
 
 TEST_SLUG_PREFIX = "test-waiting-tv-"
 
@@ -236,6 +237,11 @@ def test_public_waiting_room_display_concurrent_opds_and_privacy():
     assert first["roomName"] == "OPD Room 101"
     assert first["floorOrWing"] == "Ground Floor"
     assert first["displayStatus"] == "serving"
+    assert first["isStarted"] is True
+    assert first["startedAt"] is not None
+    assert first["startedAtDisplay"] is not None
+    assert isinstance(first["lateStartMinutes"], int)
+    assert first["lateStartMinutes"] >= 0
     assert first["nowServing"]["tokenCode"] == t1["tokenCode"]
     assert [n["tokenCode"] for n in first["nextUp"]] == [t2["tokenCode"], t3["tokenCode"]]
     assert first["nextUp"][0]["arrived"] is True
@@ -362,3 +368,109 @@ def test_public_waiting_room_display_branch_filtering_and_404s():
     )
     assert bad_branch.status_code == 404
     assert bad_branch.json()["code"] == "BRANCH_NOT_FOUND"
+
+
+def test_public_waiting_room_display_started_status_and_late_start_minutes():
+    client, clinic = _create_logged_in_clinic(token_prefix="LST")
+    today = today_ist()
+    today_iso = today.isoformat()
+    today_dow = VALID_DAYS[today.weekday()]
+
+    d1 = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Kavita Deshpande",
+            "tokenPrefix": "KD",
+            "specialization": "General Medicine",
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": today_dow,
+                    "startTime": "09:00",
+                    "endTime": "23:59",
+                    "label": "Morning OPD",
+                }
+            ],
+        },
+    ).json()["doctor"]
+    d1_slot_id = d1["slots"][0]["id"]
+
+    d2 = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Vikram Joshi",
+            "tokenPrefix": "VJ",
+            "specialization": "Orthopedics",
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": today_dow,
+                    "startTime": "00:01",
+                    "endTime": "23:59",
+                    "label": "Ortho OPD",
+                }
+            ],
+        },
+    ).json()["doctor"]
+
+    public_client = TestClient(app)
+
+    # Before starting either queue, both OPDs report not_started and isStarted=False
+    before_res = public_client.get(f"/api/clinic-portal/public/{clinic['slug']}/display")
+    assert before_res.status_code == 200, before_res.text
+    before_data = before_res.json()
+    assert before_data["summary"]["notStartedCount"] == 2
+    assert before_data["summary"]["liveOpds"] == 0
+    for opd in before_data["opds"]:
+        assert opd["displayStatus"] == "not_started"
+        assert opd["isStarted"] is False
+        assert opd["startedAt"] is None
+        assert opd["startedAtDisplay"] is None
+        assert opd["lateStartMinutes"] is None
+
+    # Explicitly start Dr. Kavita's queue
+    start_res = client.post(
+        "/api/clinic-portal/queue/session/status",
+        json={
+            "doctorId": d1["id"],
+            "bookingDate": today_iso,
+            "slotId": d1_slot_id,
+            "action": "start",
+        },
+    )
+    assert start_res.status_code == 200, start_res.text
+
+    # Set deterministic started_at = 09:22 IST (22 min late for 09:00 slot)
+    with SessionLocal() as db:
+        qs = db.scalar(
+            select(QueueSession).where(
+                QueueSession.doctor_id == uuid.UUID(d1["id"]),
+                QueueSession.queue_date == today,
+            )
+        )
+        assert qs is not None
+        started_ist = datetime(today.year, today.month, today.day, 9, 22, tzinfo=IST)
+        qs.started_at = started_ist.astimezone(timezone.utc)
+        db.commit()
+
+    after_res = public_client.get(f"/api/clinic-portal/public/{clinic['slug']}/display")
+    assert after_res.status_code == 200, after_res.text
+    after_data = after_res.json()
+    assert after_data["summary"]["liveOpds"] == 1
+    assert after_data["summary"]["notStartedCount"] == 1
+
+    by_doc = {o["doctorId"]: o for o in after_data["opds"]}
+    started_opd = by_doc[d1["id"]]
+    unstarted_opd = by_doc[d2["id"]]
+
+    assert started_opd["displayStatus"] == "active"
+    assert started_opd["isStarted"] is True
+    assert started_opd["startedAt"] is not None
+    assert started_opd["startedAtDisplay"] == "9:22 AM"
+    assert started_opd["lateStartMinutes"] == 22
+
+    assert unstarted_opd["displayStatus"] == "not_started"
+    assert unstarted_opd["isStarted"] is False
+    assert unstarted_opd["startedAt"] is None
+    assert unstarted_opd["lateStartMinutes"] is None
+

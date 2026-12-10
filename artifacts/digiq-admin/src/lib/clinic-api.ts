@@ -446,6 +446,10 @@ export interface WaitingRoomDisplayOpd {
   sessionStatus: QueueSessionStatus;
   displayStatus: WaitingRoomDisplayStatus;
   statusReason: string | null;
+  startedAt: string | null;
+  startedAtDisplay: string | null;
+  isStarted: boolean;
+  lateStartMinutes: number | null;
   nowServing: {
     tokenCode: string;
     tokenNumber: number;

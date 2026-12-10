@@ -2945,6 +2945,11 @@ def get_public_waiting_room_display(
         )
         cur = in_consult[0] if in_consult else None
         room_obj = _resolve_effective_session_room(slot, sess)
+        started_at_iso, started_at_display, late_start_minutes = _compute_session_start_meta(sess)
+        has_consultation_activity = bool(cur is not None or completed_count > 0)
+        is_started = bool(
+            (sess is not None and sess.started_at is not None) or has_consultation_activity
+        )
 
         if is_unavail:
             display_status = "unavailable"
@@ -2961,7 +2966,7 @@ def get_public_waiting_room_display(
         elif win_state == "ended" and len(waiting) == 0:
             display_status = "ended"
             status_reason = None
-        elif win_state == "upcoming" and sess is None:
+        elif not is_started:
             display_status = "not_started"
             status_reason = None
         else:
@@ -3008,6 +3013,10 @@ def get_public_waiting_room_display(
                 "sessionStatus": sess_status,
                 "displayStatus": display_status,
                 "statusReason": status_reason,
+                "startedAt": started_at_iso,
+                "startedAtDisplay": started_at_display,
+                "isStarted": is_started,
+                "lateStartMinutes": late_start_minutes,
                 "nowServing": (
                     {
                         "tokenCode": cur.token_code,

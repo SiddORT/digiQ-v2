@@ -69,16 +69,17 @@ function getStatusBadge(status: WaitingRoomDisplayStatus): {
   switch (status) {
     case 'serving':
       return {
-        label: 'Active',
+        label: 'Live',
         className: 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30',
         dotClass: 'bg-emerald-500',
         pulse: true,
       };
     case 'active':
       return {
-        label: 'Active',
-        className: 'bg-teal-500/15 text-teal-700 border-teal-500/30',
-        dotClass: 'bg-teal-500',
+        label: 'Live',
+        className: 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30',
+        dotClass: 'bg-emerald-500',
+        pulse: true,
       };
     case 'paused':
       return {
@@ -448,7 +449,15 @@ export default function WaitingRoomDisplayPage() {
                   <>
                     <span className="opacity-40">•</span>
                     <span className="text-[#7CECF6]">
-                      {data.summary.liveOpds} Active OPD{data.summary.liveOpds === 1 ? '' : 's'}
+                      {data.summary.liveOpds} Live OPD{data.summary.liveOpds === 1 ? '' : 's'}
+                    </span>
+                  </>
+                )}
+                {data && data.summary.notStartedCount > 0 && (
+                  <>
+                    <span className="opacity-40">•</span>
+                    <span className="text-sky-300">
+                      {data.summary.notStartedCount} Not Started
                     </span>
                   </>
                 )}
@@ -720,6 +729,9 @@ function OpdDisplayCard({
   const isServing = opd.displayStatus === 'serving' && Boolean(opd.nowServing);
   const isPaused = opd.displayStatus === 'paused';
   const isNotStarted = opd.displayStatus === 'not_started';
+  const isStarted = Boolean(opd.isStarted || opd.startedAt || isServing);
+  const lateStartMinutes = opd.lateStartMinutes ?? 0;
+  const hasLateStart = isStarted && lateStartMinutes > 0;
 
   const roomLabel = opd.roomName || opd.label || 'OPD Consultation';
 
@@ -733,7 +745,9 @@ function OpdDisplayCard({
             ? 'border-amber-400/90'
             : isServing
               ? 'border-[#315CEB]/55'
-              : 'border-white/90',
+              : isNotStarted
+                ? 'border-sky-300/80'
+                : 'border-white/90',
       )}
       data-testid={`tv-opd-card-${opd.slotId}`}
     >
@@ -806,6 +820,27 @@ function OpdDisplayCard({
               {opd.timeRangeDisplay}
             </span>
           </div>
+          {(hasLateStart || (isStarted && opd.startedAtDisplay)) && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {hasLateStart && (
+                <span
+                  className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-extrabold text-amber-900"
+                  data-testid={`tv-opd-late-start-${opd.slotId}`}
+                >
+                  <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span>Delayed · Started {lateStartMinutes} min late</span>
+                </span>
+              )}
+              {isStarted && opd.startedAtDisplay && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800"
+                  data-testid={`tv-opd-started-at-${opd.slotId}`}
+                >
+                  Started at {opd.startedAtDisplay}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -821,7 +856,9 @@ function OpdDisplayCard({
                 : 'bg-gradient-to-br from-[#0F1F5C] via-[#172C83] to-[#1245A8] text-white shadow-inner'
               : isPaused
                 ? 'border border-amber-300 bg-amber-50 text-amber-950'
-                : 'border border-[#DCE6F7] bg-[#F4F8FF] text-[#172C83]',
+                : isNotStarted
+                  ? 'border border-sky-200 bg-sky-50/75 text-[#172C83]'
+                  : 'border border-[#DCE6F7] bg-[#F4F8FF] text-[#172C83]',
           )}
           data-testid={`tv-now-serving-${opd.slotId}`}
         >
@@ -833,10 +870,16 @@ function OpdDisplayCard({
                   ? 'text-[#7CECF6]'
                   : isPaused
                     ? 'text-amber-700'
-                    : 'text-[#526586]',
+                    : isNotStarted
+                      ? 'text-sky-700'
+                      : 'text-[#526586]',
               )}
             >
-              {isPaused ? 'OPD Temporarily Paused' : 'Now Serving'}
+              {isPaused
+                ? 'OPD Temporarily Paused'
+                : isNotStarted
+                  ? 'Queue Not Started'
+                  : 'Now Serving'}
             </span>
             {isHighlighted && isServing && (
               <span
@@ -868,10 +911,14 @@ function OpdDisplayCard({
           ) : isNotStarted ? (
             <div className="mt-2.5">
               <div className="font-mono text-2xl font-extrabold text-[#172C83] sm:text-3xl">
-                Starts at {formatTime12h(opd.startTime)}
+                {opd.windowState === 'upcoming'
+                  ? `Starts at ${formatTime12h(opd.startTime)}`
+                  : 'Waiting to Start'}
               </div>
               <p className="mt-1 text-xs font-semibold text-[#5F6F86] sm:text-sm">
-                Session has not started yet
+                {opd.windowState === 'upcoming'
+                  ? 'OPD has not started yet — please wait in the lobby'
+                  : `Scheduled for ${formatTime12h(opd.startTime)} · Queue will begin shortly`}
               </p>
             </div>
           ) : (
