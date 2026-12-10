@@ -31,7 +31,11 @@ from app.models import (
     utcnow,
 )
 from app.services.messaging_service import ensure_default_templates
-from app.services.notification_service import build_portal_url, dispatch_template_notifications
+from app.services.notification_service import (
+    build_portal_url,
+    dispatch_template_notifications,
+    notify_super_admin_daily_summary_failed,
+)
 from app.services.patient_booking_service import IST
 
 logger = logging.getLogger("digiq.daily_summary")
@@ -656,6 +660,7 @@ def process_daily_summaries(
     force: bool = False,
     retry_failed: bool = False,
     retry_only: bool = False,
+    notify_on_failure: bool = True,
 ) -> dict[str, int]:
     """
     Aggregate the day's OPD, token, and doctor metrics and dispatch end-of-day summary emails
@@ -986,6 +991,33 @@ def process_daily_summaries(
             else:
                 stats["failed"] += 1
 
+    if notify_on_failure and stats["failed"] > 0:
+        total_sent = (
+            stats["clinics_sent"]
+            + stats["branches_sent"]
+            + stats["groups_sent"]
+            + stats["doctors_sent"]
+        )
+        notif = notify_super_admin_daily_summary_failed(
+            db,
+            summary_date=target_date,
+            failed_count=stats["failed"],
+            sent_count=total_sent,
+            clinics_sent=stats["clinics_sent"],
+            branches_sent=stats["branches_sent"],
+            groups_sent=stats["groups_sent"],
+            doctors_sent=stats["doctors_sent"],
+        )
+        if notif is not None:
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception(
+                    "Failed to commit daily summary failure notification for %s",
+                    target_date.isoformat(),
+                )
+
     return stats
 
 
@@ -996,6 +1028,7 @@ def run_daily_summary_sweep(
     force: bool = False,
     retry_failed: bool = False,
     retry_only: bool = False,
+    notify_on_failure: bool = True,
 ) -> dict[str, int]:
     """Run a single daily summary sweep using an independent database session."""
     with SessionLocal() as db:
@@ -1006,6 +1039,7 @@ def run_daily_summary_sweep(
             force=force,
             retry_failed=retry_failed,
             retry_only=retry_only,
+            notify_on_failure=notify_on_failure,
         )
 
 

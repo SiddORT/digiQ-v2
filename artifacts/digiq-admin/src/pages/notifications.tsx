@@ -28,6 +28,7 @@ const ADMIN_EVENT_OPTIONS: NotificationEventFilterOption[] = [
   { value: 'support_ticket_created', label: 'New Support Tickets' },
   { value: 'support_ticket_replied', label: 'Support Ticket Replies' },
   { value: 'support_ticket_resolved', label: 'Support Tickets Resolved' },
+  { value: 'daily_summary_failed', label: 'Daily Summary Failures' },
 ];
 
 export default function NotificationsPage() {

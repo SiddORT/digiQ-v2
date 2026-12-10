@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   Bell,
   Building2,
   CalendarCheck2,
@@ -59,6 +60,8 @@ export function NotificationEventIcon({
       return <MessageSquareReply className={cn('h-4 w-4 text-[#0D9488]', className)} />;
     case 'support_ticket_resolved':
       return <CheckCircle2 className={cn('h-4 w-4 text-[#16A34A]', className)} />;
+    case 'daily_summary_failed':
+      return <AlertTriangle className={cn('h-4 w-4 text-[#DC2626]', className)} />;
     default:
       return <Bell className={cn('h-4 w-4 text-[#315CEB]', className)} />;
   }
@@ -80,6 +83,7 @@ export function getEventIconBg(eventType: string): string {
     case 'support_ticket_replied':
       return 'bg-[#CCFBF1] border-[#99F6E4]';
     case 'appointment_cancelled':
+    case 'daily_summary_failed':
       return 'bg-[#FEE2E2] border-[#FECACA]';
     default:
       return 'bg-[#F1F5FD] border-[#DCE6F7]';

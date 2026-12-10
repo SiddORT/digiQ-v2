@@ -3,7 +3,7 @@ import logging
 import math
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import func, or_, select, update
@@ -48,6 +48,8 @@ EVENT_APPOINTMENT_CANCELLED = "appointment_cancelled"
 EVENT_SUPPORT_TICKET_CREATED = "support_ticket_created"
 EVENT_SUPPORT_TICKET_REPLIED = "support_ticket_replied"
 EVENT_SUPPORT_TICKET_RESOLVED = "support_ticket_resolved"
+
+EVENT_DAILY_SUMMARY_FAILED = "daily_summary_failed"
 
 BOOKING_SOURCE_LABELS: dict[str, str] = {
     "qr_guest": "QR Guest Booking",
@@ -265,6 +267,46 @@ def notify_super_admin_doctor_added(
             "branchId": str(doctor.branch_id) if doctor.branch_id else None,
             "branchName": branch_name,
             "linkTarget": "/doctors",
+        },
+    )
+
+
+def notify_super_admin_daily_summary_failed(
+    db: Session,
+    *,
+    summary_date: date,
+    failed_count: int,
+    sent_count: int = 0,
+    clinics_sent: int = 0,
+    branches_sent: int = 0,
+    groups_sent: int = 0,
+    doctors_sent: int = 0,
+) -> InAppNotification | None:
+    if failed_count <= 0:
+        return None
+    summary_date_iso = summary_date.isoformat()
+    formatted_date = summary_date.strftime("%d %b %Y")
+    email_word = "email" if failed_count == 1 else "emails"
+    sent_suffix = f" ({sent_count} sent)" if sent_count > 0 else ""
+    return create_notification(
+        db,
+        recipient_scope=SCOPE_SUPER_ADMIN,
+        event_type=EVENT_DAILY_SUMMARY_FAILED,
+        title=f"Daily summary delivery failed: {failed_count} {email_word} ({formatted_date})",
+        message=(
+            f"Scheduled daily summary sweep for {formatted_date} ({summary_date_iso}) recorded "
+            f"{failed_count} failed {email_word}{sent_suffix}. Open Email Templates to review errors and retry."
+        ),
+        metadata={
+            "summaryDate": summary_date_iso,
+            "summaryDateDisplay": formatted_date,
+            "failedCount": failed_count,
+            "sentCount": sent_count,
+            "clinicsSent": clinics_sent,
+            "branchesSent": branches_sent,
+            "groupsSent": groups_sent,
+            "doctorsSent": doctors_sent,
+            "linkTarget": "/email-templates",
         },
     )
 

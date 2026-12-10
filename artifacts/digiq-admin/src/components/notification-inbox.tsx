@@ -239,6 +239,33 @@ function buildCompactDetails(item: InAppNotificationItem): {
     };
   }
 
+  if (item.eventType === 'daily_summary_failed') {
+    const dateLabel = meta.summaryDateDisplay || meta.summaryDate;
+    if (dateLabel) {
+      segments.push({
+        key: 'summaryDate',
+        icon: <CalendarClock className="h-3 w-3 shrink-0 text-[#DC2626]" />,
+        text: dateLabel,
+        emphasis: true,
+      });
+    }
+    if (typeof meta.failedCount === 'number') {
+      const countText =
+        typeof meta.sentCount === 'number' && meta.sentCount > 0
+          ? `${meta.failedCount} failed, ${meta.sentCount} sent`
+          : `${meta.failedCount} failed`;
+      segments.push({
+        key: 'deliveryCounts',
+        text: countText,
+      });
+    }
+    return {
+      segments,
+      fallbackMessage:
+        segments.length > 0 ? 'Open Email Templates to inspect errors and retry' : item.message || null,
+    };
+  }
+
   return {
     segments: [],
     fallbackMessage: item.message || null,

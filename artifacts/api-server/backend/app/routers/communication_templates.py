@@ -209,6 +209,7 @@ def trigger_daily_summary_dispatch(
         force=True,
         retry_failed=True,
         retry_only=retry_only,
+        notify_on_failure=False,
     )
     total_sent = (
         raw_stats["clinics_sent"]

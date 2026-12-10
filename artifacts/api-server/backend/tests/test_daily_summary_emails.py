@@ -44,6 +44,7 @@ from app.models import (  # noqa: E402
     CommunicationTemplate,
     DailySummaryDispatch,
     DoctorAccount,
+    InAppNotification,
     QueueBooking,
     QueueSession,
 )
@@ -1302,6 +1303,12 @@ def test_manual_daily_summary_dispatch_and_retry_without_duplicates(superadmin_c
                     AdminAuditLog.description.like(f"%{summary_day.isoformat()}%"),
                 )
             )
+            db.execute(
+                delete(InAppNotification).where(
+                    InAppNotification.event_type == notification_service.EVENT_DAILY_SUMMARY_FAILED,
+                    InAppNotification.message.like(f"%{summary_day.isoformat()}%"),
+                )
+            )
             for cid in created_clinic_ids:
                 db.execute(delete(ClinicRegistration).where(ClinicRegistration.id == cid))
             db.commit()
@@ -1343,5 +1350,141 @@ def test_manual_daily_summary_dispatch_validation_guards(superadmin_client):
             assert no_tpl_res.status_code == 400
             assert no_tpl_res.json()["code"] == "NO_ACTIVE_SUMMARY_TEMPLATES"
         finally:
+            _restore_summary_state(db, prev)
+
+
+def test_scheduled_daily_summary_failure_creates_super_admin_notification(
+    superadmin_client, monkeypatch
+):
+    tag = secrets.token_hex(4)
+    summary_day_ok = date(2026, 11, 22)
+    summary_day_fail = date(2026, 11, 23)
+    clinic_ok_email = f"notif-ok-{tag}@example.com"
+    clinic_fail_email = f"notif-fail-{tag}@example.com"
+    created_emails = [clinic_ok_email, clinic_fail_email]
+    created_clinic_ids: list[uuid.UUID] = []
+
+    failing_emails: set[str] = set()
+
+    def fake_send_template_email(db, *, template_key: str, to_email: str, variables: dict):
+        if to_email in failing_emails:
+            return DeliveryResult(attempted=True, sent=False, reason="Simulated SMTP connection refused")
+        return DeliveryResult(attempted=True, sent=True)
+
+    monkeypatch.setattr(notification_service, "send_template_email", fake_send_template_email)
+
+    with SessionLocal() as db:
+        prev = _save_and_set_summary_state(
+            db,
+            smtp_enabled=True,
+            active_keys={CLINIC_DAILY_SUMMARY_KEY},
+        )
+        try:
+            clinic_ok = ClinicRegistration(
+                id=uuid.uuid4(),
+                phone=f"+9178{secrets.randbelow(90000000) + 10000000}",
+                email=clinic_ok_email,
+                clinic_name=f"Notif OK Clinic {tag}",
+                slug=f"notif-ok-clinic-{tag}",
+                clinic_type="individual",
+                password_hash=hash_password("Clinic@12345!"),
+                status="active",
+            )
+            clinic_fail = ClinicRegistration(
+                id=uuid.uuid4(),
+                phone=f"+9179{secrets.randbelow(90000000) + 10000000}",
+                email=clinic_fail_email,
+                clinic_name=f"Notif Fail Clinic {tag}",
+                slug=f"notif-fail-clinic-{tag}",
+                clinic_type="individual",
+                password_hash=hash_password("Clinic@12345!"),
+                status="active",
+            )
+            db.add_all([clinic_ok, clinic_fail])
+            created_clinic_ids.extend([clinic_ok.id, clinic_fail.id])
+            db.commit()
+
+            # 1. Clean sweep with 0 failures -> no failure notification created
+            stats_ok = process_daily_summaries(db, summary_date=summary_day_ok)
+            assert stats_ok["failed"] == 0
+            ok_notifs = db.scalars(
+                select(InAppNotification).where(
+                    InAppNotification.event_type == notification_service.EVENT_DAILY_SUMMARY_FAILED,
+                    InAppNotification.message.like(f"%{summary_day_ok.isoformat()}%"),
+                )
+            ).all()
+            assert len(ok_notifs) == 0
+
+            # 2. Scheduled sweep with failure -> creates Super Admin notification linking to /email-templates
+            failing_emails.add(clinic_fail_email)
+            stats_fail = process_daily_summaries(db, summary_date=summary_day_fail)
+            assert stats_fail["failed"] >= 1
+            assert stats_fail["clinics_sent"] >= 1
+
+            res = superadmin_client.get(
+                f"/api/admin/notifications?eventType={notification_service.EVENT_DAILY_SUMMARY_FAILED}"
+                f"&search={summary_day_fail.isoformat()}"
+            )
+            assert res.status_code == 200, res.text
+            items = res.json()["items"]
+            assert len(items) == 1
+            notif = items[0]
+            assert notif["recipientScope"] == notification_service.SCOPE_SUPER_ADMIN
+            assert notif["eventType"] == notification_service.EVENT_DAILY_SUMMARY_FAILED
+            assert notif["isRead"] is False
+            assert "23 Nov 2026" in notif["title"]
+            assert str(stats_fail["failed"]) in notif["title"]
+            assert summary_day_fail.isoformat() in notif["message"]
+            assert notif["metadata"]["linkTarget"] == "/email-templates"
+            assert notif["metadata"]["summaryDate"] == summary_day_fail.isoformat()
+            assert notif["metadata"]["failedCount"] == stats_fail["failed"]
+
+            # 3. Subsequent scheduled sweep tick does not create a duplicate notification
+            stats_repeat = process_daily_summaries(db, summary_date=summary_day_fail)
+            assert stats_repeat["failed"] == 0
+            res_after_repeat = superadmin_client.get(
+                f"/api/admin/notifications?eventType={notification_service.EVENT_DAILY_SUMMARY_FAILED}"
+                f"&search={summary_day_fail.isoformat()}"
+            )
+            assert res_after_repeat.status_code == 200
+            assert len(res_after_repeat.json()["items"]) == 1
+
+            # 4. Manual retry that still fails does NOT emit an extra scheduled-sweep notification
+            retry_res = superadmin_client.post(
+                "/api/communication-templates/daily-summaries/dispatch",
+                json={"summaryDate": summary_day_fail.isoformat(), "mode": "retry_failed_only"},
+            )
+            assert retry_res.status_code == 200, retry_res.text
+            assert retry_res.json()["stats"]["failed"] >= 1
+            res_after_manual = superadmin_client.get(
+                f"/api/admin/notifications?eventType={notification_service.EVENT_DAILY_SUMMARY_FAILED}"
+                f"&search={summary_day_fail.isoformat()}"
+            )
+            assert res_after_manual.status_code == 200
+            assert len(res_after_manual.json()["items"]) == 1
+        finally:
+            db.execute(
+                delete(DailySummaryDispatch).where(
+                    DailySummaryDispatch.summary_date.in_([summary_day_ok, summary_day_fail])
+                )
+            )
+            db.execute(
+                delete(CommunicationLog).where(CommunicationLog.recipient.in_(created_emails))
+            )
+            db.execute(
+                delete(AdminAuditLog).where(
+                    AdminAuditLog.action == "DAILY_SUMMARY_MANUAL_DISPATCH",
+                    AdminAuditLog.description.like(f"%{summary_day_fail.isoformat()}%"),
+                )
+            )
+            db.execute(
+                delete(InAppNotification).where(
+                    InAppNotification.event_type == notification_service.EVENT_DAILY_SUMMARY_FAILED,
+                    InAppNotification.message.like(f"%{summary_day_fail.isoformat()}%"),
+                )
+            )
+            for cid in created_clinic_ids:
+                db.execute(delete(ClinicRegistration).where(ClinicRegistration.id == cid))
+            db.commit()
             _restore_summary_state(db, prev)
 

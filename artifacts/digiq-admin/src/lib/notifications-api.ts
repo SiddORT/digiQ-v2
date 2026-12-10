@@ -41,6 +41,10 @@ export interface NotificationMetadata {
   ticketStatus?: string;
   requesterType?: string;
   targetType?: string;
+  summaryDate?: string;
+  summaryDateDisplay?: string;
+  failedCount?: number;
+  sentCount?: number;
   linkTarget?: string;
   [key: string]: unknown;
 }
@@ -207,6 +211,8 @@ export function getEventLabel(eventType: string): string {
       return 'Ticket Reply';
     case 'support_ticket_resolved':
       return 'Ticket Resolved';
+    case 'daily_summary_failed':
+      return 'Summary Delivery Failed';
     default:
       return 'Update';
   }
@@ -230,6 +236,7 @@ export function getEventTone(
     case 'support_ticket_replied':
       return 'teal';
     case 'appointment_cancelled':
+    case 'daily_summary_failed':
       return 'failure';
     default:
       return 'navy';
