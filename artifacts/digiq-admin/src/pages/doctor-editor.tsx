@@ -922,11 +922,6 @@ export default function DoctorEditorPage() {
     );
   }
 
-  const clinicTokenPrefixPreview =
-    clinicContext?.clinic.effectiveTokenPrefix || 'CLN';
-  const doctorTokenPrefixPreview =
-    form.tokenPrefix || editingDoctor?.effectiveTokenPrefix || 'DR';
-
   return (
     <div className="space-y-5" data-testid="page-admin-doctor-editor">
       <PageHeader
@@ -1110,16 +1105,6 @@ export default function DoctorEditorPage() {
                   className="h-10 rounded-xl font-mono uppercase tracking-wider"
                   data-testid="input-doctor-token-prefix"
                 />
-                <p className="text-[11px] text-[#718096]">
-                  2–6 letters/digits used in token codes like{' '}
-                  <span
-                    className="font-mono font-semibold text-[#172C83]"
-                    data-testid="text-token-code-preview"
-                  >
-                    {clinicTokenPrefixPreview}-{doctorTokenPrefixPreview}-01
-                  </span>
-                  .
-                </p>
               </div>
             </div>
 

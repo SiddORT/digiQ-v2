@@ -2291,14 +2291,6 @@ export default function ClinicPortalPage() {
                             className="h-10 rounded-xl font-mono uppercase tracking-wider"
                             data-testid="input-doctor-token-prefix"
                           />
-                          <p className="text-[11px] text-[#718096]">
-                            2–6 letters/digits used in token codes like{' '}
-                            <span className="font-mono font-semibold text-[#172C83]">
-                              {me?.clinic.effectiveTokenPrefix || 'CLN'}-
-                              {doctorForm.tokenPrefix || editingDoctor?.effectiveTokenPrefix || 'DR'}-01
-                            </span>
-                            .
-                          </p>
                         </div>
                       </div>
 
