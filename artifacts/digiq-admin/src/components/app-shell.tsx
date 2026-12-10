@@ -84,13 +84,6 @@ export const NAV_GROUPS: Array<{ id: string; label: string; items: NavItemDef[] 
       { href: '/change-password', label: 'Change Password', icon: KeyRound, moduleKey: 'settings' },
     ],
   },
-  {
-    id: 'resources',
-    label: 'Resources',
-    items: [
-      { href: '/documentation', label: 'Documentation', icon: BookOpen },
-    ],
-  },
 ];
 
 export const NAV = NAV_GROUPS.flatMap((g) => g.items);
@@ -231,7 +224,6 @@ function SidebarContent({
     operations: true,
     communications: true,
     governance: true,
-    resources: true,
   });
 
   const superAdmin = isAdminSuperAdmin(admin);
@@ -550,9 +542,13 @@ function HeaderUserMenu({ admin }: { admin: EnrichedAdminResponse }) {
                 </Link>
               </DropdownMenuItem>
             )}
-            {(canViewSettings || canViewSessions || canViewAudit || canViewCommLogs || canViewCommSettings) && (
-              <DropdownMenuSeparator />
-            )}
+            <DropdownMenuItem asChild className="rounded-lg">
+              <Link href="/documentation" onClick={() => setMenuOpen(false)} data-testid="menu-documentation">
+                <BookOpen className="mr-2 h-4 w-4 text-[#315CEB]" />
+                Documentation
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setConfirm('current')} className="rounded-lg" data-testid="menu-logout-current">
               <LogOut className="mr-2 h-4 w-4" />
               Logout this device
@@ -669,6 +665,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
     { href: '/notifications', label: 'Notifications' },
     { href: '/sessions', label: 'Active Sessions' },
     { href: '/communication-logs', label: 'Communication Logs' },
+    { href: '/documentation', label: 'Documentation' },
   ].find((n) => location === n.href || location.startsWith(`${n.href}/`));
 
   const permitted = canAccessRoute(admin, location);
