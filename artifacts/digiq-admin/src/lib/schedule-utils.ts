@@ -64,6 +64,34 @@ export function getTodayIsoLocal(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getTodayIsoIst(now: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now);
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  } catch {
+    // Fallback to fixed UTC+05:30 offset (IST has no DST)
+  }
+  const ist = new Date(now.getTime() + 330 * 60_000);
+  const y = ist.getUTCFullYear();
+  const m = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(ist.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getOffsetIsoIst(offsetDays: number, now: Date = new Date()): string {
+  return addDaysIso(getTodayIsoIst(now), offsetDays);
+}
+
 export function addDaysIso(isoDate: string, days: number): string {
   const parts = isoDate.split('-').map(Number);
   if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;

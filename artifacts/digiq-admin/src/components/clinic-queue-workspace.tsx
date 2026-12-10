@@ -67,7 +67,12 @@ import {
   type QueueSessionStatus,
   type QueueTokenStatus,
 } from '@/lib/clinic-api';
-import { formatIsoDateShort, formatSlotRange } from '@/lib/schedule-utils';
+import {
+  formatIsoDateShort,
+  formatSlotRange,
+  getOffsetIsoIst,
+  getTodayIsoIst,
+} from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
 
 export interface QueueWorkspaceInitialSelection {
@@ -93,23 +98,6 @@ interface ClinicQueueWorkspaceProps {
   branches: ClinicBranch[];
   initialSelection?: QueueWorkspaceInitialSelection | null;
   api?: ClinicQueueApiAdapter;
-}
-
-function getTodayIsoLocal(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function getOffsetIsoLocal(offsetDays: number): string {
-  const dt = new Date();
-  dt.setDate(dt.getDate() + offsetDays);
-  const y = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, '0');
-  const d = String(dt.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
 }
 
 const TOKEN_STATUS_META: Record<
@@ -239,7 +227,7 @@ export function ClinicQueueWorkspace({
     () => initialSelection?.doctorId || '',
   );
   const [selectedDate, setSelectedDate] = useState<string>(
-    () => initialSelection?.date || getTodayIsoLocal(),
+    () => initialSelection?.date || getTodayIsoIst(),
   );
   const [selectedSlotId, setSelectedSlotId] = useState<string>(
     () => initialSelection?.slotId || '',
@@ -345,7 +333,7 @@ export function ClinicQueueWorkspace({
 
   // Reschedule Appointment modal state
   const [rescheduleToken, setRescheduleToken] = useState<ClinicQueueToken | null>(null);
-  const [rescheduleDate, setRescheduleDate] = useState<string>(() => getTodayIsoLocal());
+  const [rescheduleDate, setRescheduleDate] = useState<string>(() => getTodayIsoIst());
   const [rescheduleSlots, setRescheduleSlots] = useState<ClinicQueueSlotSummary[]>([]);
   const [rescheduleDayOfWeek, setRescheduleDayOfWeek] = useState<string>('');
   const [loadingRescheduleSlots, setLoadingRescheduleSlots] = useState(false);
@@ -561,7 +549,7 @@ export function ClinicQueueWorkspace({
   );
 
   function openRescheduleDialog(token: ClinicQueueToken) {
-    const todayIso = getTodayIsoLocal();
+    const todayIso = getTodayIsoIst();
     const initialDate = token.bookingDate >= todayIso ? token.bookingDate : todayIso;
     setRescheduleToken(token);
     setRescheduleDate(initialDate);
@@ -1056,12 +1044,12 @@ export function ClinicQueueWorkspace({
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setSelectedDate(getTodayIsoLocal());
+                  setSelectedDate(getTodayIsoIst());
                   setSelectedSlotId('');
                 }}
                 className={cn(
                   'h-10 rounded-xl border-[#DCE6F7] px-3.5 text-xs font-semibold',
-                  selectedDate === getTodayIsoLocal()
+                  selectedDate === getTodayIsoIst()
                     ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
                     : 'text-[#4A5975]',
                 )}
@@ -1074,12 +1062,12 @@ export function ClinicQueueWorkspace({
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setSelectedDate(getOffsetIsoLocal(1));
+                  setSelectedDate(getOffsetIsoIst(1));
                   setSelectedSlotId('');
                 }}
                 className={cn(
                   'h-10 rounded-xl border-[#DCE6F7] px-3.5 text-xs font-semibold',
-                  selectedDate === getOffsetIsoLocal(1)
+                  selectedDate === getOffsetIsoIst(1)
                     ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
                     : 'text-[#4A5975]',
                 )}
@@ -2284,7 +2272,7 @@ export function ClinicQueueWorkspace({
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
                     type="date"
-                    min={getTodayIsoLocal()}
+                    min={getTodayIsoIst()}
                     value={rescheduleDate}
                     onChange={(e) => handleRescheduleDateChange(e.target.value)}
                     className="h-10 w-[176px] rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold text-[#172B4D]"
@@ -2295,10 +2283,10 @@ export function ClinicQueueWorkspace({
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => handleRescheduleDateChange(getTodayIsoLocal())}
+                    onClick={() => handleRescheduleDateChange(getTodayIsoIst())}
                     className={cn(
                       'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
-                      rescheduleDate === getTodayIsoLocal()
+                      rescheduleDate === getTodayIsoIst()
                         ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
                         : 'text-[#4A5975]',
                     )}
@@ -2309,10 +2297,10 @@ export function ClinicQueueWorkspace({
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => handleRescheduleDateChange(getOffsetIsoLocal(1))}
+                    onClick={() => handleRescheduleDateChange(getOffsetIsoIst(1))}
                     className={cn(
                       'h-10 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold',
-                      rescheduleDate === getOffsetIsoLocal(1)
+                      rescheduleDate === getOffsetIsoIst(1)
                         ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
                         : 'text-[#4A5975]',
                     )}

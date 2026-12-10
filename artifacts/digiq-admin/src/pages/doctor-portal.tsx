@@ -83,6 +83,7 @@ import { doctorFeedbackApi } from '@/lib/feedback-api';
 import { DailySummaryPreferencesCard } from '@/components/daily-summary-preferences-card';
 
 import { Checkbox } from '@/components/ui/checkbox';
+import { getTodayIsoIst } from '@/lib/schedule-utils';
 
 type SectionKey =
   | 'overview'
@@ -95,14 +96,6 @@ type SectionKey =
   | 'change-password';
 
 const VALID_DAYS_JS: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-function todayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
 
 function toEditableSlots(slots: DoctorSlot[]): EditableSlot[] {
   return slots.map((s, idx) => ({
@@ -186,7 +179,7 @@ export default function DoctorPortalPage() {
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
 
   // Live OPD state
-  const [opdDate, setOpdDate] = useState<string>(() => todayIso());
+  const [opdDate, setOpdDate] = useState<string>(() => getTodayIsoIst());
   const [selectedSlotId, setSelectedSlotId] = useState<string>('');
   const [queueData, setQueueData] = useState<ClinicSlotQueueResponse | null>(null);
   const [loadingQueue, setLoadingQueue] = useState(false);
@@ -206,7 +199,7 @@ export default function DoctorPortalPage() {
   const [editableSlots, setEditableSlots] = useState<EditableSlot[]>([]);
   const [avgMinutes, setAvgMinutes] = useState<number>(15);
   const [savingSchedule, setSavingSchedule] = useState(false);
-  const [unavailDate, setUnavailDate] = useState<string>(() => todayIso());
+  const [unavailDate, setUnavailDate] = useState<string>(() => getTodayIsoIst());
   const [unavailEndDate, setUnavailEndDate] = useState<string>('');
   const [unavailFullDay, setUnavailFullDay] = useState(true);
   const [unavailSlotIds, setUnavailSlotIds] = useState<string[]>([]);
