@@ -37,13 +37,14 @@ from app.models import (  # noqa: E402
     QueueBooking,
 )
 from app.security import hash_password, login_rate_limiter  # noqa: E402
-from app.services import notification_jobs, notification_service  # noqa: E402
+from app.services import clinic_queue_service, notification_jobs, notification_service  # noqa: E402
 from app.services.messaging_service import DeliveryResult, ensure_default_templates  # noqa: E402
 from app.services.patient_booking_service import VALID_DAYS, today_ist  # noqa: E402
 
 
 def test_manual_token_booking_dispatches_notifications_in_background_without_blocking(monkeypatch):
     login_rate_limiter.reset()
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "08:30")
     suffix = secrets.token_hex(4)
     today = today_ist()
     today_dow = VALID_DAYS[today.weekday()]

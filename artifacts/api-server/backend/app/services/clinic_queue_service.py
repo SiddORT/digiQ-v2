@@ -690,6 +690,23 @@ def _reindex_slot_queue(
             token.updated_at = now
 
 
+def _is_slot_past(
+    target_date: date,
+    slot_end_time: str,
+    *,
+    today: date | None = None,
+    current_hhmm: str | None = None,
+) -> bool:
+    """Return True when the target date is in the past or today's slot end time has passed (IST)."""
+    resolved_today = today if today is not None else today_ist()
+    if target_date < resolved_today:
+        return True
+    if target_date > resolved_today:
+        return False
+    resolved_now = current_hhmm if current_hhmm is not None else now_ist_hhmm()
+    return parse_hhmm_to_minutes(slot_end_time) <= parse_hhmm_to_minutes(resolved_now)
+
+
 def get_clinic_slot_queue(
     db: Session,
     *,
@@ -765,6 +782,9 @@ def get_clinic_slot_queue(
     for b in day_bookings:
         bookings_by_slot_key.setdefault((b.slot_start_time, b.slot_end_time), []).append(b)
 
+    today = today_ist()
+    current_hhmm = now_ist_hhmm() if target_date == today else None
+
     available_slots_out: list[dict] = []
     for s in day_slots:
         key = (s.start_time, s.end_time)
@@ -776,6 +796,7 @@ def get_clinic_slot_queue(
         slot_u = slot_unavail_map.get(s.id)
         total_spots = compute_slot_capacity(s.start_time, s.end_time, avg_mins)
         effective_room = _resolve_effective_session_room(s, qs)
+        is_past = _is_slot_past(target_date, s.end_time, today=today, current_hhmm=current_hhmm)
         available_slots_out.append(
             {
                 "id": str(s.id),
@@ -793,6 +814,7 @@ def get_clinic_slot_queue(
                 "completedCount": len(completed_b),
                 "queueStatus": qs.status if qs else "active",
                 "queueStatusReason": qs.status_reason if qs else None,
+                "isPast": is_past,
                 "isUnavailable": bool(full_day_u or slot_u),
                 "unavailabilityReason": (
                     full_day_u.reason if full_day_u else (slot_u.reason if slot_u else None)
@@ -1034,6 +1056,13 @@ def create_manual_queue_token(
         raise ClinicQueueError(
             f"Selected slot is for {slot.day_of_week}, which does not match {target_date.isoformat()} ({target_dow}).",
             code="SLOT_DAY_MISMATCH",
+            status_code=400,
+        )
+
+    if _is_slot_past(target_date, slot.end_time, today=today):
+        raise ClinicQueueError(
+            "This time slot has already ended for today. Please select an upcoming slot or date.",
+            code="SLOT_PAST",
             status_code=400,
         )
 
@@ -1729,7 +1758,8 @@ def reschedule_queue_token(
             status_code=400,
         )
 
-    if target_date < today_ist():
+    today = today_ist()
+    if target_date < today:
         raise ClinicQueueError(
             "Cannot reschedule an appointment to a past date.",
             code="PAST_DATE_NOT_ALLOWED",
@@ -1771,6 +1801,13 @@ def reschedule_queue_token(
         raise ClinicQueueError(
             "Please select a different date or time slot to reschedule this appointment.",
             code="SAME_SLOT_RESCHEDULE",
+            status_code=400,
+        )
+
+    if _is_slot_past(target_date, slot.end_time, today=today):
+        raise ClinicQueueError(
+            "Cannot reschedule to a time slot that has already ended for today. Please select an upcoming slot or date.",
+            code="SLOT_PAST",
             status_code=400,
         )
 

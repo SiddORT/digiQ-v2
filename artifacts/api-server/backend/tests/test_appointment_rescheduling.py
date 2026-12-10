@@ -223,6 +223,7 @@ def test_reschedule_end_to_end_notifications_and_metadata(superadmin_client, mon
     monkeypatch.setattr(notification_service, "send_template_email", fake_send_email)
     monkeypatch.setattr(notification_service, "send_template_sms", fake_send_sms)
     monkeypatch.setattr(clinic_queue_service, "enqueue_template_notifications", sync_enqueue)
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "08:30")
 
     clinic_client, meta = _create_clinic_and_login(suffix)
 
@@ -399,11 +400,7 @@ def test_reschedule_validations_and_overbook_override(monkeypatch):
     phone_b = f"+9194{secrets.randbelow(90000000) + 10000000}"
 
     monkeypatch.setattr(clinic_queue_service, "enqueue_template_notifications", lambda _items: True)
-    monkeypatch.setattr(
-        clinic_queue_service,
-        "dispatch_template_notifications",
-        lambda *a, **kw: {"email": {"sent": False}, "sms": {"sent": False}},
-    )
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "08:30")
 
     clinic_client, meta = _create_clinic_and_login(suffix)
 

@@ -584,6 +584,7 @@ export interface ClinicQueueSlotSummary {
   completedCount: number;
   queueStatus: QueueSessionStatus;
   queueStatusReason: string | null;
+  isPast: boolean;
   isUnavailable: boolean;
   unavailabilityReason: string | null;
 }

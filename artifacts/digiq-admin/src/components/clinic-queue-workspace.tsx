@@ -431,6 +431,7 @@ export function ClinicQueueWorkspace({
 
   function isSlotBookable(slot: ClinicQueueSlotSummary): boolean {
     return (
+      !slot.isPast &&
       !slot.isUnavailable &&
       slot.queueStatus !== 'stopped' &&
       slot.queueStatus !== 'ended'
@@ -562,7 +563,10 @@ export function ClinicQueueWorkspace({
       initialBranch === selectedBranchId &&
       initialDoctor === selectedDoctorId &&
       initialDate === selectedDate;
-    const initialSlotId = sameWorkspaceTarget && queueData?.selectedSlot ? queueData.selectedSlot.id : '';
+    const initialSlotId =
+      sameWorkspaceTarget && queueData?.selectedSlot && isSlotBookable(queueData.selectedSlot)
+        ? queueData.selectedSlot.id
+        : '';
 
     setManualBranchId(initialBranch);
     setManualDoctorId(initialDoctor);
@@ -737,6 +741,7 @@ export function ClinicQueueWorkspace({
     slot: ClinicQueueSlotSummary,
   ): boolean {
     if (isSameScheduleSlot(token, targetDate, slot)) return false;
+    if (slot.isPast) return false;
     if (slot.isUnavailable) return false;
     if (slot.queueStatus === 'stopped' || slot.queueStatus === 'ended') return false;
     return true;
@@ -805,6 +810,7 @@ export function ClinicQueueWorkspace({
   }
 
   function handleSelectRescheduleSlot(slot: ClinicQueueSlotSummary) {
+    if (!isSlotEligibleForReschedule(rescheduleToken, rescheduleDate, slot)) return;
     setRescheduleSlotId(slot.id);
     const isFull = slot.totalSpots > 0 && slot.bookedCount >= slot.totalSpots;
     setRescheduleNeedsOverride(isFull);
@@ -2387,75 +2393,92 @@ export function ClinicQueueWorkspace({
                   the next 3 months.
                 </div>
               ) : (
-                <div
-                  className="grid max-h-52 gap-2 overflow-y-auto sm:grid-cols-2"
-                  data-testid="manual-slot-list"
-                >
-                  {manualSlots.map((slot) => {
-                    const isClosed =
-                      slot.queueStatus === 'stopped' || slot.queueStatus === 'ended';
-                    const bookable = !slot.isUnavailable && !isClosed;
-                    const isSelected = manualSlotId === slot.id;
-                    const remainingSpots = Math.max(0, slot.totalSpots - slot.bookedCount);
-                    const isFull = slot.totalSpots > 0 && slot.bookedCount >= slot.totalSpots;
+                <div className="space-y-2">
+                  <div
+                    className="grid max-h-52 gap-2 overflow-y-auto sm:grid-cols-2"
+                    data-testid="manual-slot-list"
+                  >
+                    {manualSlots.map((slot) => {
+                      const isPast = Boolean(slot.isPast);
+                      const isClosed =
+                        slot.queueStatus === 'stopped' || slot.queueStatus === 'ended';
+                      const bookable = isSlotBookable(slot);
+                      const isSelected = manualSlotId === slot.id;
+                      const remainingSpots = Math.max(0, slot.totalSpots - slot.bookedCount);
+                      const isFull = slot.totalSpots > 0 && slot.bookedCount >= slot.totalSpots;
 
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        disabled={!bookable}
-                        onClick={() => handleSelectManualSlot(slot)}
-                        className={cn(
-                          'rounded-xl border px-3 py-2.5 text-left text-xs transition-all',
-                          !bookable
-                            ? 'cursor-not-allowed border-[#E6ECF7] bg-slate-50 text-slate-400'
-                            : isSelected
-                              ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-xs'
-                              : 'border-[#DCE6F7] bg-white text-[#172B4D] hover:border-[#B6CBF0] hover:bg-[#F8FAFE]',
-                        )}
-                        data-testid={`button-manual-slot-${slot.id}`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                          <span className="font-bold">
-                            {formatSlotRange(slot.startTime, slot.endTime)}
-                            {slot.label ? ` · ${slot.label}` : ''}
-                          </span>
-                          {slot.roomName && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-extrabold text-[#172C83] ring-1 ring-[#D4E2F8]">
-                              <DoorOpen className="h-2.5 w-2.5 text-[#315CEB]" />
-                              {slot.roomName}
-                            </span>
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          disabled={!bookable}
+                          onClick={() => handleSelectManualSlot(slot)}
+                          className={cn(
+                            'rounded-xl border px-3 py-2.5 text-left text-xs transition-all',
+                            !bookable
+                              ? 'cursor-not-allowed border-[#E6ECF7] bg-slate-50 text-slate-400'
+                              : isSelected
+                                ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-xs'
+                                : 'border-[#DCE6F7] bg-white text-[#172B4D] hover:border-[#B6CBF0] hover:bg-[#F8FAFE]',
                           )}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px]">
-                          {slot.isUnavailable ? (
-                            <span className="rounded bg-rose-100 px-1.5 py-0.5 font-semibold text-rose-700">
-                              Unavailable
-                              {slot.unavailabilityReason ? ` · ${slot.unavailabilityReason}` : ''}
+                          data-testid={`button-manual-slot-${slot.id}`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="font-bold">
+                              {formatSlotRange(slot.startTime, slot.endTime)}
+                              {slot.label ? ` · ${slot.label}` : ''}
                             </span>
-                          ) : isClosed ? (
-                            <span className="rounded bg-rose-100 px-1.5 py-0.5 font-semibold text-rose-700">
-                              Queue {slot.queueStatus}
-                            </span>
-                          ) : isFull ? (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800">
-                              Full ({slot.bookedCount}/{slot.totalSpots}) · Override available
-                            </span>
-                          ) : (
-                            <span className="text-[#5F6F86]">
-                              {remainingSpots} {remainingSpots === 1 ? 'spot' : 'spots'} left (
-                              {slot.bookedCount}/{slot.totalSpots})
-                            </span>
-                          )}
-                          {bookable && slot.queueStatus === 'paused' && (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800">
-                              Paused
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
+                            {slot.roomName && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-extrabold text-[#172C83] ring-1 ring-[#D4E2F8]">
+                                <DoorOpen className="h-2.5 w-2.5 text-[#315CEB]" />
+                                {slot.roomName}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                            {slot.isUnavailable ? (
+                              <span className="rounded bg-rose-100 px-1.5 py-0.5 font-semibold text-rose-700">
+                                Unavailable
+                                {slot.unavailabilityReason ? ` · ${slot.unavailabilityReason}` : ''}
+                              </span>
+                            ) : isClosed ? (
+                              <span className="rounded bg-rose-100 px-1.5 py-0.5 font-semibold text-rose-700">
+                                Queue {slot.queueStatus}
+                              </span>
+                            ) : isPast ? (
+                              <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-semibold text-slate-600">
+                                Ended · Past slot
+                              </span>
+                            ) : isFull ? (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800">
+                                Full ({slot.bookedCount}/{slot.totalSpots}) · Override available
+                              </span>
+                            ) : (
+                              <span className="text-[#5F6F86]">
+                                {remainingSpots} {remainingSpots === 1 ? 'spot' : 'spots'} left (
+                                {slot.bookedCount}/{slot.totalSpots})
+                              </span>
+                            )}
+                            {bookable && slot.queueStatus === 'paused' && (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800">
+                                Paused
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!manualSlots.some((s) => isSlotBookable(s)) && (
+                    <div
+                      className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900"
+                      data-testid="manual-no-bookable-slots-notice"
+                    >
+                      {manualSlots.every((s) => s.isPast)
+                        ? `All OPD slots for ${formatIsoDateShort(manualDate)} have already ended. Pick an upcoming date to book a token.`
+                        : `No upcoming bookable OPD slots remain on ${formatIsoDateShort(manualDate)}. Pick an upcoming date or another doctor.`}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -2941,60 +2964,81 @@ export function ClinicQueueWorkspace({
                     . Please pick another date.
                   </div>
                 ) : (
-                  <div className="grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-2">
-                    {rescheduleSlots.map((slot) => {
-                      const isCurrent = isSameScheduleSlot(rescheduleToken, rescheduleDate, slot);
-                      const isClosed =
-                        slot.queueStatus === 'stopped' || slot.queueStatus === 'ended';
-                      const disabled = isCurrent || slot.isUnavailable || isClosed;
-                      const isSelected = rescheduleSlotId === slot.id;
-                      const isFull = slot.totalSpots > 0 && slot.bookedCount >= slot.totalSpots;
+                  <div className="space-y-2">
+                    <div className="grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-2">
+                      {rescheduleSlots.map((slot) => {
+                        const isCurrent = isSameScheduleSlot(rescheduleToken, rescheduleDate, slot);
+                        const isPast = Boolean(slot.isPast);
+                        const isClosed =
+                          slot.queueStatus === 'stopped' || slot.queueStatus === 'ended';
+                        const disabled = isCurrent || isPast || slot.isUnavailable || isClosed;
+                        const isSelected = rescheduleSlotId === slot.id;
+                        const isFull = slot.totalSpots > 0 && slot.bookedCount >= slot.totalSpots;
 
-                      return (
-                        <button
-                          key={slot.id}
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => handleSelectRescheduleSlot(slot)}
-                          className={cn(
-                            'rounded-xl border px-3 py-2.5 text-left text-xs transition-all',
-                            disabled
-                              ? 'cursor-not-allowed border-[#E6ECF7] bg-slate-50 text-slate-400'
-                              : isSelected
-                                ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-xs'
-                                : 'border-[#DCE6F7] bg-white text-[#172B4D] hover:border-[#B6CBF0] hover:bg-[#F8FAFE]',
-                          )}
-                          data-testid={`button-reschedule-slot-${slot.id}`}
-                        >
-                          <div className="font-bold">
-                            {formatSlotRange(slot.startTime, slot.endTime)}
-                            {slot.label ? ` · ${slot.label}` : ''}
-                          </div>
-                          <div className="mt-0.5 text-[10.5px]">
-                            {isCurrent ? (
-                              <span className="font-semibold text-slate-500">Current slot</span>
-                            ) : slot.isUnavailable ? (
-                              <span className="font-semibold text-rose-600">
-                                Unavailable
-                                {slot.unavailabilityReason ? ` (${slot.unavailabilityReason})` : ''}
-                              </span>
-                            ) : isClosed ? (
-                              <span className="font-semibold text-rose-600">
-                                Queue {slot.queueStatus}
-                              </span>
-                            ) : isFull ? (
-                              <span className="font-semibold text-amber-700">
-                                Full ({slot.bookedCount}/{slot.totalSpots}) · Override required
-                              </span>
-                            ) : (
-                              <span className="text-[#5F6F86]">
-                                {slot.bookedCount}/{slot.totalSpots} spots booked
-                              </span>
+                        return (
+                          <button
+                            key={slot.id}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => handleSelectRescheduleSlot(slot)}
+                            className={cn(
+                              'rounded-xl border px-3 py-2.5 text-left text-xs transition-all',
+                              disabled
+                                ? 'cursor-not-allowed border-[#E6ECF7] bg-slate-50 text-slate-400'
+                                : isSelected
+                                  ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-xs'
+                                  : 'border-[#DCE6F7] bg-white text-[#172B4D] hover:border-[#B6CBF0] hover:bg-[#F8FAFE]',
                             )}
-                          </div>
-                        </button>
-                      );
-                    })}
+                            data-testid={`button-reschedule-slot-${slot.id}`}
+                          >
+                            <div className="font-bold">
+                              {formatSlotRange(slot.startTime, slot.endTime)}
+                              {slot.label ? ` · ${slot.label}` : ''}
+                            </div>
+                            <div className="mt-0.5 text-[10.5px]">
+                              {isCurrent ? (
+                                <span className="font-semibold text-slate-500">
+                                  {isPast ? 'Current slot · Ended' : 'Current slot'}
+                                </span>
+                              ) : slot.isUnavailable ? (
+                                <span className="font-semibold text-rose-600">
+                                  Unavailable
+                                  {slot.unavailabilityReason ? ` (${slot.unavailabilityReason})` : ''}
+                                </span>
+                              ) : isClosed ? (
+                                <span className="font-semibold text-rose-600">
+                                  Queue {slot.queueStatus}
+                                </span>
+                              ) : isPast ? (
+                                <span className="font-semibold text-slate-500">
+                                  Ended · Past slot
+                                </span>
+                              ) : isFull ? (
+                                <span className="font-semibold text-amber-700">
+                                  Full ({slot.bookedCount}/{slot.totalSpots}) · Override required
+                                </span>
+                              ) : (
+                                <span className="text-[#5F6F86]">
+                                  {slot.bookedCount}/{slot.totalSpots} spots booked
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {!rescheduleSlots.some((s) =>
+                      isSlotEligibleForReschedule(rescheduleToken, rescheduleDate, s),
+                    ) && (
+                      <div
+                        className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900"
+                        data-testid="reschedule-no-bookable-slots-notice"
+                      >
+                        {rescheduleSlots.every((s) => s.isPast)
+                          ? `All OPD slots for ${formatIsoDateShort(rescheduleDate)} have already ended. Pick an upcoming date to reschedule.`
+                          : `No upcoming slots are available for rescheduling on ${formatIsoDateShort(rescheduleDate)}. Pick another date.`}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

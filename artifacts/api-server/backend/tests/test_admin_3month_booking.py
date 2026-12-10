@@ -36,9 +36,9 @@ from app.models import (  # noqa: E402
     ClinicDoctorUnavailability,
     ClinicRegistration,
 )
-from app.routers.clinic_portal import clinic_login_rate_limiter  # noqa: E402
 from app.security import hash_password, login_rate_limiter  # noqa: E402
 from app.services import clinic_queue_service, notification_service  # noqa: E402
+from app.services.clinic_auth_service import clinic_login_rate_limiter  # noqa: E402
 from app.services.patient_booking_service import VALID_DAYS, today_ist  # noqa: E402
 
 TEST_SLUG_PREFIX = "test-3month-book-"
@@ -87,14 +87,10 @@ def isolate_and_cleanup(monkeypatch):
     )
     monkeypatch.setattr(
         clinic_queue_service,
-        "dispatch_template_notifications",
-        lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
-        clinic_queue_service,
         "enqueue_template_notifications",
         lambda notifications: len(notifications),
     )
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "08:30")
     login_rate_limiter.reset()
     clinic_login_rate_limiter.reset()
     _cleanup_test_clinics()
