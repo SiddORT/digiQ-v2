@@ -603,6 +603,131 @@ def revoke_all_clinic_sessions(db: Session, *, clinic_id: uuid.UUID, now: dateti
     return result.rowcount or 0
 
 
+def revoke_other_clinic_sessions(
+    db: Session,
+    *,
+    clinic_id: uuid.UUID,
+    branch_id: uuid.UUID | None,
+    keep_session_id: uuid.UUID,
+    now: datetime | None = None,
+) -> int:
+    ts = now or utcnow()
+    scope_filter = (
+        ClinicSession.branch_id == branch_id
+        if branch_id is not None
+        else ClinicSession.branch_id.is_(None)
+    )
+    result = db.execute(
+        update(ClinicSession)
+        .where(
+            ClinicSession.clinic_id == clinic_id,
+            scope_filter,
+            ClinicSession.id != keep_session_id,
+            ClinicSession.status == "active",
+        )
+        .values(status="revoked", revoked_at=ts)
+    )
+    return result.rowcount or 0
+
+
+def change_clinic_password(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None,
+    current_session_id: uuid.UUID,
+    current_password: str,
+    new_password: str,
+    confirm_password: str,
+    metadata: ClientMetadata,
+) -> dict:
+    target_hash = branch.password_hash if branch is not None else clinic.password_hash
+    if not target_hash or not verify_password(target_hash, current_password):
+        raise ClinicAuthError(
+            "Current password is incorrect.",
+            status_code=401,
+            code="INVALID_PASSWORD",
+        )
+
+    if new_password != confirm_password:
+        raise ClinicAuthError(
+            "New password and confirmation password do not match.",
+            status_code=400,
+            code="PASSWORD_MISMATCH",
+        )
+
+    strength_errors = validate_password_strength(new_password)
+    if strength_errors:
+        raise ClinicAuthError(
+            strength_errors[0],
+            status_code=400,
+            code="WEAK_PASSWORD",
+            details=strength_errors,
+        )
+
+    if verify_password(target_hash, new_password):
+        raise ClinicAuthError(
+            "New password must be different from your current password.",
+            status_code=400,
+            code="PASSWORD_REUSE",
+        )
+
+    now = utcnow()
+    new_hash = hash_password(new_password)
+
+    if branch is not None:
+        branch.password_hash = new_hash
+        branch.failed_login_count = 0
+        branch.locked_until = None
+        branch.updated_at = now
+        owner_name = f"{clinic.clinic_name} - {branch.branch_name}"
+        display_name = f"{clinic.clinic_name} ({branch.branch_name})"
+        to_email = branch.email or clinic.email
+        to_phone = branch.phone or clinic.phone
+    else:
+        clinic.password_hash = new_hash
+        clinic.failed_login_count = 0
+        clinic.locked_until = None
+        clinic.updated_at = now
+        owner_name = clinic.clinic_name
+        display_name = clinic.clinic_name
+        to_email = clinic.email
+        to_phone = clinic.phone
+
+    revoked_count = revoke_other_clinic_sessions(
+        db,
+        clinic_id=clinic.id,
+        branch_id=branch.id if branch is not None else None,
+        keep_session_id=current_session_id,
+        now=now,
+    )
+    db.commit()
+
+    dispatch_template_notifications(
+        db,
+        template_key="clinic_password_changed",
+        owner_type="clinic",
+        owner_name=owner_name,
+        to_email=to_email,
+        to_phone=to_phone,
+        variables={
+            "clinic_name": display_name,
+            "changed_at": format_ist_timestamp(now),
+            "login_url": build_portal_url("/clinic-login"),
+        },
+    )
+
+    message = (
+        "Password updated successfully. Other active sessions have been signed out."
+        if revoked_count > 0
+        else "Password updated successfully."
+    )
+    return {
+        "message": message,
+        "revokedSessionCount": revoked_count,
+    }
+
+
 def send_clinic_login_otp(
     db: Session,
     *,

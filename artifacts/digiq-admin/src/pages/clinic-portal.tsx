@@ -53,6 +53,8 @@ import { ClinicSupportView } from '@/components/clinic-support-view';
 import { GlassPortalShell, type GlassPortalNavGroup } from '@/components/glass-portal-shell';
 import { IndiaLocationFields } from '@/components/india-location-fields';
 import { NotificationsBell } from '@/components/notifications-bell';
+import { PortalChangePasswordSection } from '@/components/portal-change-password-section';
+import { changeClinicPassword } from '@/lib/clinic-auth';
 import {
   DEFAULT_INDIA_CITY,
   DEFAULT_INDIA_STATE,
@@ -451,6 +453,7 @@ export default function ClinicPortalPage() {
   const [isNotificationsRoute] = useRoute('/clinic-portal/notifications');
   const [isSupportRoute] = useRoute('/clinic-portal/support');
   const [isFeedbackRoute] = useRoute('/clinic-portal/feedback');
+  const [isChangePasswordRoute] = useRoute('/clinic-portal/change-password');
   const editDoctorId = isEditDoctorRoute ? (editDoctorParams?.doctorId ?? null) : null;
   const isDoctorFormRoute = isAddDoctorRoute || isEditDoctorRoute;
   const isDoctorsSection = isDoctorsListRoute || isDoctorFormRoute;
@@ -1788,7 +1791,8 @@ export default function ClinicPortalPage() {
     !isReportsRoute &&
     !isNotificationsRoute &&
     !isSupportRoute &&
-    !isFeedbackRoute;
+    !isFeedbackRoute &&
+    !isChangePasswordRoute;
 
   const selectWorkspaceTab = (tab: 'dashboard' | 'queue' | 'rooms' | 'qr' | 'branches', path: string) => {
     setActiveTab(tab);
@@ -1912,6 +1916,20 @@ export default function ClinicPortalPage() {
         },
       ],
     },
+    {
+      label: 'Account',
+      items: [
+        {
+          key: 'change-password',
+          label: 'Change Password',
+          icon: KeyRound,
+          active: isChangePasswordRoute,
+          onClick: () => setLocation('/clinic-portal/change-password'),
+          testId: 'button-header-change-password',
+          mobileTestId: 'mobile-button-header-change-password',
+        },
+      ],
+    },
   ];
 
   const headerMeta = isDoctorFormRoute
@@ -1945,7 +1963,15 @@ export default function ClinicPortalPage() {
                 title: 'Feedback & Reviews',
                 subtitle: 'Share your DigiQ experience, check approval status, and manage clinic reviews.',
               }
-            : activeTab === 'queue'
+            : isChangePasswordRoute
+              ? {
+                  title: 'Change Password',
+                  subtitle:
+                    isBranchSession && scopedBranch
+                      ? `Update the sign-in password for ${scopedBranch.branchName}.`
+                      : 'Update your Clinic Portal password while keeping this session active.',
+                }
+              : activeTab === 'queue'
             ? {
                 title: 'Live Queue Management',
                 subtitle: 'Call tokens, record walk-ins, and control active OPD sessions.',
@@ -3113,6 +3139,24 @@ export default function ClinicPortalPage() {
               : clinic.clinicName
           }
           refreshSignal={feedbackRefreshSignal}
+          onUnauthorized={() => setLocation('/clinic-login')}
+        />
+      ) : isChangePasswordRoute ? (
+        <PortalChangePasswordSection
+          portalLabel="Clinic Portal"
+          accountLabel={
+            isBranchSession && scopedBranch
+              ? `${scopedBranch.branchName} (${clinic.clinicName})`
+              : clinic.clinicName
+          }
+          accountDetail={
+            isBranchSession && scopedBranch
+              ? [scopedBranch.loginId ? `Clinic ID: ${scopedBranch.loginId}` : null, scopedBranch.email || scopedBranch.phone]
+                  .filter(Boolean)
+                  .join(' · ')
+              : [clinic.phone, clinic.email].filter(Boolean).join(' · ')
+          }
+          onSubmitPassword={(payload) => changeClinicPassword(payload, me.csrfToken)}
           onUnauthorized={() => setLocation('/clinic-login')}
         />
       ) : (

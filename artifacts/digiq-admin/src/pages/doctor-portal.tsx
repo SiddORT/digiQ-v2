@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  KeyRound,
   LayoutDashboard,
   ListOrdered,
   Loader2,
@@ -41,6 +42,7 @@ import {
   type EditableSlot,
 } from '@/components/doctor-schedule-editor';
 import { EmptyState, Panel, StatCard, StatusPill, type Tone } from '@/components/kit';
+import { PortalChangePasswordSection } from '@/components/portal-change-password-section';
 import { PortalFeedbackSection } from '@/components/portal-feedback-section';
 import { Button } from '@/components/ui/button';
 import {
@@ -76,7 +78,14 @@ import {
 } from '@/lib/doctor-api';
 import { doctorFeedbackApi } from '@/lib/feedback-api';
 
-type SectionKey = 'overview' | 'opd' | 'schedule' | 'patients' | 'analytics' | 'feedback';
+type SectionKey =
+  | 'overview'
+  | 'opd'
+  | 'schedule'
+  | 'patients'
+  | 'analytics'
+  | 'feedback'
+  | 'change-password';
 
 const VALID_DAYS_JS: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -147,6 +156,7 @@ export default function DoctorPortalPage() {
       raw === 'patients' ||
       raw === 'analytics' ||
       raw === 'feedback' ||
+      raw === 'change-password' ||
       raw === 'overview'
     ) {
       return raw;
@@ -596,6 +606,12 @@ export default function DoctorPortalPage() {
       label: 'Feedback',
       href: '/doctor-portal/feedback',
       icon: MessageSquareHeart,
+    },
+    {
+      key: 'change-password',
+      label: 'Change Password',
+      href: '/doctor-portal/change-password',
+      icon: KeyRound,
     },
   ];
 
@@ -1832,6 +1848,17 @@ export default function DoctorPortalPage() {
                 : overview.doctor.fullName
             }
             refreshSignal={feedbackRefreshSignal}
+            onUnauthorized={() => setLocation('/doctor-login')}
+          />
+        )}
+
+        {/* ==================== CHANGE PASSWORD SECTION ==================== */}
+        {activeSection === 'change-password' && (
+          <PortalChangePasswordSection
+            portalLabel="Doctor Portal"
+            accountLabel={overview.doctor.fullName}
+            accountDetail={[overview.doctor.phone, overview.doctor.email].filter(Boolean).join(' · ')}
+            onSubmitPassword={(payload) => doctorAuthApi.changePassword(payload)}
             onUnauthorized={() => setLocation('/doctor-login')}
           />
         )}

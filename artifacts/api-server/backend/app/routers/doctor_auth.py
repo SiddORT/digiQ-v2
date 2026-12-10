@@ -20,6 +20,7 @@ from app.security import (
 from app.services.doctor_auth_service import (
     DoctorAuthError,
     authenticate_doctor,
+    change_doctor_password,
     complete_doctor_invite_activation,
     complete_doctor_password_reset,
     revoke_doctor_session,
@@ -85,6 +86,12 @@ class DoctorForgotPasswordVerifyInput(BaseModel):
 class DoctorResetPasswordInput(BaseModel):
     resetToken: str = Field(..., min_length=8, max_length=256)
     password: str = Field(..., min_length=1, max_length=128)
+    confirmPassword: str = Field(..., min_length=1, max_length=128)
+
+
+class DoctorChangePasswordInput(BaseModel):
+    currentPassword: str = Field(..., min_length=1, max_length=128)
+    newPassword: str = Field(..., min_length=1, max_length=128)
     confirmPassword: str = Field(..., min_length=1, max_length=128)
 
 
@@ -495,6 +502,26 @@ def get_current_doctor(
         "csrfToken": ctx.session.csrf_token,
         "sessionExpiresAt": expires_at.isoformat(),
     }
+
+
+@router.post("/change-password")
+def doctor_change_password(
+    payload: DoctorChangePasswordInput,
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        return change_doctor_password(
+            db,
+            account=ctx.account,
+            current_session_id=ctx.session.id,
+            current_password=payload.currentPassword,
+            new_password=payload.newPassword,
+            confirm_password=payload.confirmPassword,
+            metadata=ctx.metadata,
+        )
+    except DoctorAuthError as exc:
+        return _auth_error_response(exc)
 
 
 @router.post("/logout")

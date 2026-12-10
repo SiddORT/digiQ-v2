@@ -505,6 +505,17 @@ export const doctorAuthApi = {
       AUTH_API,
     ),
 
+  changePassword: (payload: {
+    currentPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) =>
+    doctorFetch<{ message: string; revokedSessionCount?: number }>(
+      '/change-password',
+      { method: 'POST', body: JSON.stringify(payload) },
+      AUTH_API,
+    ),
+
   me: async (): Promise<DoctorMeResponse | null> => {
     try {
       return await doctorFetch<DoctorMeResponse>('/me', { method: 'GET' }, AUTH_API);

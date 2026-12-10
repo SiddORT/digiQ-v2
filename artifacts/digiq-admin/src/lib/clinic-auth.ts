@@ -120,6 +120,11 @@ export interface ClinicResetPasswordResponse {
   message: string;
 }
 
+export interface ClinicChangePasswordResponse {
+  message: string;
+  revokedSessionCount?: number;
+}
+
 export class ClinicAuthApiError extends Error {
   status: number;
   data: ClinicAuthErrorPayload;
@@ -357,4 +362,32 @@ export async function resetClinicPassword(payload: {
   }
 
   return (await res.json()) as ClinicResetPasswordResponse;
+}
+
+export async function changeClinicPassword(
+  payload: {
+    currentPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  },
+  csrfToken?: string,
+): Promise<ClinicChangePasswordResponse> {
+  const token = csrfToken || readCookie('digiq_clinic_csrf_token') || '';
+  const res = await fetch(`${API_BASE}/change-password`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'X-CSRF-Token': token,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const data = await parseJsonSafe(res);
+    throw new ClinicAuthApiError(res.status, data);
+  }
+
+  return (await res.json()) as ClinicChangePasswordResponse;
 }

@@ -334,6 +334,105 @@ def revoke_all_doctor_sessions(
     return result.rowcount or 0
 
 
+def revoke_other_doctor_sessions(
+    db: Session,
+    *,
+    doctor_account_id: uuid.UUID,
+    keep_session_id: uuid.UUID,
+    now: datetime | None = None,
+) -> int:
+    ts = now or utcnow()
+    result = db.execute(
+        update(DoctorSession)
+        .where(
+            DoctorSession.doctor_account_id == doctor_account_id,
+            DoctorSession.id != keep_session_id,
+            DoctorSession.status == "active",
+        )
+        .values(status="revoked", revoked_at=ts)
+    )
+    return result.rowcount or 0
+
+
+def change_doctor_password(
+    db: Session,
+    *,
+    account: DoctorAccount,
+    current_session_id: uuid.UUID,
+    current_password: str,
+    new_password: str,
+    confirm_password: str,
+    metadata: ClientMetadata,
+) -> dict:
+    if not account.password_hash or not verify_password(account.password_hash, current_password):
+        raise DoctorAuthError(
+            "Current password is incorrect.",
+            status_code=401,
+            code="INVALID_PASSWORD",
+        )
+
+    if new_password != confirm_password:
+        raise DoctorAuthError(
+            "New password and confirmation password do not match.",
+            status_code=400,
+            code="PASSWORD_MISMATCH",
+        )
+
+    pw_errors = validate_password_strength(new_password)
+    if pw_errors:
+        raise DoctorAuthError(
+            pw_errors[0],
+            status_code=400,
+            code="WEAK_PASSWORD",
+            details=pw_errors,
+        )
+
+    if verify_password(account.password_hash, new_password):
+        raise DoctorAuthError(
+            "New password must be different from your current password.",
+            status_code=400,
+            code="PASSWORD_REUSE",
+        )
+
+    now = utcnow()
+    account.password_hash = hash_password(new_password)
+    account.failed_login_count = 0
+    account.locked_until = None
+    account.updated_at = now
+
+    revoked_count = revoke_other_doctor_sessions(
+        db,
+        doctor_account_id=account.id,
+        keep_session_id=current_session_id,
+        now=now,
+    )
+    db.commit()
+
+    dispatch_template_notifications(
+        db,
+        template_key="doctor_password_changed",
+        owner_type="doctor",
+        owner_name=account.full_name,
+        to_email=_resolve_doctor_email(db, account),
+        to_phone=account.phone,
+        variables={
+            "doctor_name": account.full_name,
+            "changed_at": format_ist_timestamp(now),
+            "login_url": build_portal_url("/doctor-login"),
+        },
+    )
+
+    message = (
+        "Password updated successfully. Other active sessions have been signed out."
+        if revoked_count > 0
+        else "Password updated successfully."
+    )
+    return {
+        "message": message,
+        "revokedSessionCount": revoked_count,
+    }
+
+
 def auto_link_doctor_if_active_account(db: Session, *, clinic_doctor: ClinicDoctor) -> bool:
     """If a clinic doctor's normalized phone matches an active DoctorAccount, link as pending_acceptance.
 
