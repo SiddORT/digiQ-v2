@@ -450,6 +450,7 @@ def list_enquiries(
         default="all"
     ),
     state: str | None = Query(default=None, max_length=120),
+    city: str | None = Query(default=None, max_length=120),
     search: str | None = Query(default=None, max_length=120),
     page: int = Query(default=1, ge=1, le=500),
     pageSize: int = Query(default=20, ge=5, le=100),
@@ -472,6 +473,10 @@ def list_enquiries(
         state_cond = func.lower(WebsiteEnquiry.state) == state.strip().lower()
         stmt = stmt.where(state_cond)
         count_stmt = count_stmt.where(state_cond)
+    if city and city.strip() and city.strip().lower() != "all":
+        city_cond = func.lower(WebsiteEnquiry.city) == city.strip().lower()
+        stmt = stmt.where(city_cond)
+        count_stmt = count_stmt.where(city_cond)
     if search and search.strip():
         like = f"%{search.strip()}%"
         search_cond = or_(

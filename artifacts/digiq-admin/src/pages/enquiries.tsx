@@ -59,7 +59,7 @@ import {
   type EnquiryStatus,
   type WebsiteEnquiry,
 } from '@/lib/enquiries-api';
-import { INDIA_STATES } from '@/lib/india-locations';
+import { INDIA_STATES, getCitiesForIndiaState } from '@/lib/india-locations';
 
 function statusTone(status: EnquiryStatus): Tone {
   if (status === 'new') return 'info';
@@ -89,8 +89,11 @@ export default function EnquiriesPage() {
   const [statusFilter, setStatusFilter] = useState<'all' | EnquiryStatus>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | EnquiryInquiryType>('all');
   const [stateFilter, setStateFilter] = useState<string>('all');
+  const [cityFilter, setCityFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+
+  const availableCities = stateFilter !== 'all' ? getCitiesForIndiaState(stateFilter) : [];
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editStatus, setEditStatus] = useState<EnquiryStatus>('new');
@@ -100,12 +103,13 @@ export default function EnquiriesPage() {
   const [replyBanner, setReplyBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const listQuery = useQuery({
-    queryKey: ['superadmin-enquiries', statusFilter, typeFilter, stateFilter, search, page],
+    queryKey: ['superadmin-enquiries', statusFilter, typeFilter, stateFilter, cityFilter, search, page],
     queryFn: () =>
       fetchAdminEnquiries({
         status: statusFilter,
         inquiryType: typeFilter,
         state: stateFilter,
+        city: cityFilter,
         search,
         page,
         pageSize: 15,
@@ -342,6 +346,7 @@ export default function EnquiriesPage() {
               value={stateFilter}
               onValueChange={(v) => {
                 setStateFilter(v);
+                setCityFilter('all');
                 setPage(1);
               }}
             >
@@ -353,6 +358,35 @@ export default function EnquiriesPage() {
                 {INDIA_STATES.map((stateName) => (
                   <SelectItem key={stateName} value={stateName}>
                     {stateName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={cityFilter}
+              onValueChange={(v) => {
+                setCityFilter(v);
+                setPage(1);
+              }}
+              disabled={stateFilter === 'all'}
+            >
+              <SelectTrigger
+                className="h-9 w-44 text-xs"
+                data-testid="select-filter-city"
+                title={
+                  stateFilter === 'all'
+                    ? 'Select a state first to filter by city'
+                    : 'Filter by city'
+                }
+              >
+                <SelectValue placeholder="All Cities" />
+              </SelectTrigger>
+              <SelectContent className="max-h-72">
+                <SelectItem value="all">All Cities</SelectItem>
+                {availableCities.map((cityName) => (
+                  <SelectItem key={cityName} value={cityName}>
+                    {cityName}
                   </SelectItem>
                 ))}
               </SelectContent>

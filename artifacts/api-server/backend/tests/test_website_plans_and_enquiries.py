@@ -288,6 +288,40 @@ def test_public_enquiry_submission_and_admin_workflow():
     assert state_mismatch_res.json()["total"] == 0
     assert state_mismatch_res.json()["items"] == []
 
+    # Dedicated city filter (case-insensitive exact match), standalone and combined with state
+    city_filter_res = admin_client.get(
+        f"/api/enquiries?state=Maharashtra&city=Pune&search={TEST_TAG}"
+    )
+    assert city_filter_res.status_code == 200, city_filter_res.text
+    city_filter_ids = [item["id"] for item in city_filter_res.json()["items"]]
+    assert enquiry_id in city_filter_ids
+    assert legacy_id not in city_filter_ids
+
+    city_ci_res = admin_client.get(f"/api/enquiries?city=pune&search={TEST_TAG}")
+    assert city_ci_res.status_code == 200, city_ci_res.text
+    city_ci_ids = [item["id"] for item in city_ci_res.json()["items"]]
+    assert enquiry_id in city_ci_ids
+    assert legacy_id not in city_ci_ids
+
+    city_legacy_res = admin_client.get(f"/api/enquiries?city=INDORE&search={TEST_TAG}")
+    assert city_legacy_res.status_code == 200, city_legacy_res.text
+    city_legacy_ids = [item["id"] for item in city_legacy_res.json()["items"]]
+    assert legacy_id in city_legacy_ids
+    assert enquiry_id not in city_legacy_ids
+
+    city_all_res = admin_client.get(f"/api/enquiries?city=all&search={TEST_TAG}")
+    assert city_all_res.status_code == 200, city_all_res.text
+    city_all_ids = [item["id"] for item in city_all_res.json()["items"]]
+    assert enquiry_id in city_all_ids
+    assert legacy_id in city_all_ids
+
+    city_mismatch_res = admin_client.get(
+        f"/api/enquiries?state=Maharashtra&city=Mumbai&search={TEST_TAG}"
+    )
+    assert city_mismatch_res.status_code == 200, city_mismatch_res.text
+    assert city_mismatch_res.json()["total"] == 0
+    assert city_mismatch_res.json()["items"] == []
+
     detail_res = admin_client.get(f"/api/enquiries/{enquiry_id}")
     assert detail_res.status_code == 200, detail_res.text
     assert detail_res.json()["enquiry"]["ackEmailStatus"] == "sent"

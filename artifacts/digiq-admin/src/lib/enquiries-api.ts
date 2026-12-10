@@ -182,6 +182,7 @@ export async function fetchAdminEnquiries(params: {
   status: string;
   inquiryType: string;
   state?: string;
+  city?: string;
   search: string;
   page: number;
   pageSize?: number;
@@ -190,6 +191,7 @@ export async function fetchAdminEnquiries(params: {
   qs.set('status', params.status);
   qs.set('inquiryType', params.inquiryType);
   if (params.state && params.state !== 'all') qs.set('state', params.state);
+  if (params.city && params.city !== 'all') qs.set('city', params.city);
   if (params.search.trim()) qs.set('search', params.search.trim());
   qs.set('page', String(params.page));
   qs.set('pageSize', String(params.pageSize ?? 20));
