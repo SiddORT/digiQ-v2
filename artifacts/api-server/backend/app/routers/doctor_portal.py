@@ -87,6 +87,11 @@ class DoctorQueueSessionStatusInput(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class DoctorPreferencesUpdateInput(BaseModel):
+    dailySummaryEnabled: bool | None = None
+    dailySummaryHourIst: int | None = Field(default=None, ge=0, le=23)
+
+
 class DoctorQueueSessionRoomInput(BaseModel):
     clinicDoctorId: str = Field(..., min_length=1, max_length=64)
     branchId: str | None = Field(default=None, max_length=64)
@@ -437,6 +442,36 @@ def get_doctor_portal_overview(
             "todayTotalBookings": total_booked_today,
             "totalUniquePatients": len(all_patient_phones),
         },
+    }
+
+
+@router.get("/preferences")
+def get_doctor_preferences(
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+) -> dict:
+    return {
+        "doctor": serialize_doctor_account(ctx.account),
+    }
+
+
+@router.patch("/preferences")
+@router.put("/preferences")
+def update_doctor_preferences(
+    payload: DoctorPreferencesUpdateInput,
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    fields_set = payload.model_fields_set
+    if "dailySummaryEnabled" in fields_set and payload.dailySummaryEnabled is not None:
+        ctx.account.daily_summary_enabled = bool(payload.dailySummaryEnabled)
+    if "dailySummaryHourIst" in fields_set:
+        ctx.account.daily_summary_hour_ist = payload.dailySummaryHourIst
+    ctx.account.updated_at = utcnow()
+    db.commit()
+    db.refresh(ctx.account)
+    return {
+        "doctor": serialize_doctor_account(ctx.account),
+        "message": "Daily summary preferences updated.",
     }
 
 

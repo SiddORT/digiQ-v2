@@ -155,6 +155,10 @@ export interface ClinicProfile {
   addressLine1: string | null;
   addressLine2: string | null;
   status: string;
+  dailySummaryEnabled?: boolean;
+  dailySummaryHourIst?: number | null;
+  effectiveDailySummaryHourIst?: number;
+  defaultDailySummaryHourIst?: number;
   createdAt: string | null;
 }
 
@@ -273,6 +277,10 @@ export interface ClinicBranch {
   addressLine2: string | null;
   isPrimary: boolean;
   status: 'active' | 'inactive';
+  dailySummaryEnabled?: boolean;
+  dailySummaryHourIst?: number | null;
+  effectiveDailySummaryHourIst?: number;
+  defaultDailySummaryHourIst?: number;
   doctorCount: number;
   createdAt: string | null;
   updatedAt: string | null;
@@ -928,11 +936,30 @@ export const clinicApi = {
 
   me: () => clinicFetch<ClinicMeResponse>('/auth/me'),
 
-  updateProfile: (payload: { tokenPrefix?: string | null }) =>
+  updateProfile: (payload: {
+    tokenPrefix?: string | null;
+    dailySummaryEnabled?: boolean;
+    dailySummaryHourIst?: number | null;
+  }) =>
     clinicFetch<{ clinic: ClinicProfile; branch: ClinicBranch | null; message: string }>('/profile', {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+
+  updateBranchPreferences: (
+    branchId: string,
+    payload: {
+      dailySummaryEnabled?: boolean;
+      dailySummaryHourIst?: number | null;
+    },
+  ) =>
+    clinicFetch<{ branch: ClinicBranch; message: string }>(
+      `/branches/${encodeURIComponent(branchId)}/preferences`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    ),
 
   listRooms: (params?: { branchId?: string | null; status?: 'active' | 'inactive' }) => {
     const qs = new URLSearchParams();

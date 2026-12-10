@@ -33,6 +33,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Settings,
   ShieldCheck,
   Star,
   Stethoscope,
@@ -50,6 +51,7 @@ import { ClinicOpdRoomsPanel } from '@/components/clinic-opd-rooms-panel';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
 import { ClinicReportsView } from '@/components/clinic-reports-view';
 import { ClinicSupportView } from '@/components/clinic-support-view';
+import { DailySummaryPreferencesCard } from '@/components/daily-summary-preferences-card';
 import { GlassPortalShell, type GlassPortalNavGroup } from '@/components/glass-portal-shell';
 import { IndiaLocationFields } from '@/components/india-location-fields';
 import { NotificationsBell } from '@/components/notifications-bell';
@@ -453,6 +455,7 @@ export default function ClinicPortalPage() {
   const [isNotificationsRoute] = useRoute('/clinic-portal/notifications');
   const [isSupportRoute] = useRoute('/clinic-portal/support');
   const [isFeedbackRoute] = useRoute('/clinic-portal/feedback');
+  const [isSettingsRoute] = useRoute('/clinic-portal/settings');
   const [isChangePasswordRoute] = useRoute('/clinic-portal/change-password');
   const editDoctorId = isEditDoctorRoute ? (editDoctorParams?.doctorId ?? null) : null;
   const isDoctorFormRoute = isAddDoctorRoute || isEditDoctorRoute;
@@ -1792,6 +1795,7 @@ export default function ClinicPortalPage() {
     !isNotificationsRoute &&
     !isSupportRoute &&
     !isFeedbackRoute &&
+    !isSettingsRoute &&
     !isChangePasswordRoute;
 
   const selectWorkspaceTab = (tab: 'dashboard' | 'queue' | 'rooms' | 'qr' | 'branches', path: string) => {
@@ -1920,6 +1924,15 @@ export default function ClinicPortalPage() {
       label: 'Account',
       items: [
         {
+          key: 'settings',
+          label: 'Email Preferences',
+          icon: Settings,
+          active: isSettingsRoute,
+          onClick: () => setLocation('/clinic-portal/settings'),
+          testId: 'button-header-settings',
+          mobileTestId: 'mobile-button-header-settings',
+        },
+        {
           key: 'change-password',
           label: 'Change Password',
           icon: KeyRound,
@@ -1963,6 +1976,16 @@ export default function ClinicPortalPage() {
                 title: 'Feedback & Reviews',
                 subtitle: 'Share your DigiQ experience, check approval status, and manage clinic reviews.',
               }
+            : isSettingsRoute
+              ? {
+                  title: 'Email Preferences',
+                  subtitle:
+                    isBranchSession && scopedBranch
+                      ? `Control daily OPD summary email timing and opt-out for ${scopedBranch.branchName}.`
+                      : isGroup
+                        ? 'Choose when to receive group and branch daily OPD summary emails, or opt out anytime.'
+                        : 'Choose when to receive daily OPD & token summary emails, or opt out anytime.',
+                }
             : isChangePasswordRoute
               ? {
                   title: 'Change Password',
@@ -3141,6 +3164,123 @@ export default function ClinicPortalPage() {
           refreshSignal={feedbackRefreshSignal}
           onUnauthorized={() => setLocation('/clinic-login')}
         />
+      ) : isSettingsRoute ? (
+        <div className="mx-auto max-w-3xl space-y-6" data-testid="clinic-settings-section">
+          {isBranchSession && scopedBranch ? (
+            <DailySummaryPreferencesCard
+              title={`Daily OPD Summary — ${scopedBranch.branchName}`}
+              subtitle="Receive an end-of-day digest of OPDs run, doctor breakdown, and token status for this branch."
+              recipientEmail={scopedBranch.email}
+              missingEmailNote="No branch email is saved for this location. Ask your Group Admin to add a branch email to receive branch-specific daily summaries."
+              sharedGroupEmailNote={
+                scopedBranch.email &&
+                clinic.email &&
+                scopedBranch.email.trim().toLowerCase() === clinic.email.trim().toLowerCase()
+                  ? `This branch shares the group email (${clinic.email}), so it is covered by the consolidated group daily summary.`
+                  : null
+              }
+              enabled={scopedBranch.dailySummaryEnabled ?? true}
+              preferredHourIst={scopedBranch.dailySummaryHourIst ?? null}
+              defaultHourIst={scopedBranch.defaultDailySummaryHourIst ?? 20}
+              testIdPrefix="clinic-daily-summary"
+              onSave={async (payload) => {
+                const res = await clinicApi.updateProfile(payload);
+                setMe((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        clinic: res.clinic,
+                        branch: res.branch ?? prev.branch,
+                      }
+                    : prev,
+                );
+                return { message: res.message };
+              }}
+            />
+          ) : (
+            <>
+              <DailySummaryPreferencesCard
+                title={
+                  isGroup
+                    ? `Group Daily OPD Summary — ${clinic.clinicName}`
+                    : `Daily OPD Summary — ${clinic.clinicName}`
+                }
+                subtitle={
+                  isGroup
+                    ? 'Receive a consolidated end-of-day digest across all active branches, OPDs, and tokens.'
+                    : 'Receive an end-of-day digest of OPDs run, doctors on duty, and token outcomes.'
+                }
+                recipientEmail={clinic.email}
+                enabled={clinic.dailySummaryEnabled ?? true}
+                preferredHourIst={clinic.dailySummaryHourIst ?? null}
+                defaultHourIst={clinic.defaultDailySummaryHourIst ?? 20}
+                testIdPrefix="clinic-daily-summary"
+                onSave={async (payload) => {
+                  const res = await clinicApi.updateProfile(payload);
+                  setMe((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          clinic: res.clinic,
+                        }
+                      : prev,
+                  );
+                  return { message: res.message };
+                }}
+              />
+
+              {isGroup && branches.length > 0 && (
+                <div className="space-y-3" data-testid="group-branch-summary-preferences">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[#172B4D]">
+                      Individual Branch Daily Summaries
+                    </h3>
+                    <p className="text-xs text-[#4A5975]">
+                      Branches with their own distinct email address receive a branch-specific daily summary.
+                      You can adjust each branch&apos;s delivery hour or opt out individually.
+                    </p>
+                  </div>
+                  <div className="space-y-4">
+                    {branches.map((br) => {
+                      const groupEmailNorm = (clinic.email || '').trim().toLowerCase();
+                      const brEmail = (br.email || '').trim();
+                      const sharesGroupEmail =
+                        Boolean(brEmail) && Boolean(groupEmailNorm) && brEmail.toLowerCase() === groupEmailNorm;
+                      return (
+                        <DailySummaryPreferencesCard
+                          key={br.id}
+                          compact
+                          title={br.branchName}
+                          subtitle={[br.city, br.branchCode ? `Code: ${br.branchCode}` : null]
+                            .filter(Boolean)
+                            .join(' · ')}
+                          recipientEmail={br.email}
+                          missingEmailNote="Add a distinct email address to this branch under Clinics & Logins to send a branch-specific digest."
+                          sharedGroupEmailNote={
+                            sharesGroupEmail
+                              ? `Uses the same email as the group (${clinic.email}), so it is included in the consolidated group summary instead of a separate branch email.`
+                              : null
+                          }
+                          enabled={br.dailySummaryEnabled ?? true}
+                          preferredHourIst={br.dailySummaryHourIst ?? null}
+                          defaultHourIst={br.defaultDailySummaryHourIst ?? 20}
+                          testIdPrefix={`branch-daily-summary-${br.id}`}
+                          onSave={async (payload) => {
+                            const res = await clinicApi.updateBranchPreferences(br.id, payload);
+                            setBranches((prev) =>
+                              prev.map((item) => (item.id === br.id ? res.branch : item)),
+                            );
+                            return { message: res.message };
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
       ) : isChangePasswordRoute ? (
         <PortalChangePasswordSection
           portalLabel="Clinic Portal"

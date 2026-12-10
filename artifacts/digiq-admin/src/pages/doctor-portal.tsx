@@ -34,6 +34,7 @@ import {
   X,
   XCircle,
   DoorOpen,
+  Settings,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { DigiQFeedbackModal } from '@/components/digiq-feedback-modal';
@@ -79,6 +80,8 @@ import {
 } from '@/lib/doctor-api';
 import { doctorFeedbackApi } from '@/lib/feedback-api';
 
+import { DailySummaryPreferencesCard } from '@/components/daily-summary-preferences-card';
+
 type SectionKey =
   | 'overview'
   | 'opd'
@@ -86,6 +89,7 @@ type SectionKey =
   | 'patients'
   | 'analytics'
   | 'feedback'
+  | 'settings'
   | 'change-password';
 
 const VALID_DAYS_JS: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -157,6 +161,7 @@ export default function DoctorPortalPage() {
       raw === 'patients' ||
       raw === 'analytics' ||
       raw === 'feedback' ||
+      raw === 'settings' ||
       raw === 'change-password' ||
       raw === 'overview'
     ) {
@@ -639,6 +644,12 @@ export default function DoctorPortalPage() {
       label: 'Feedback',
       href: '/doctor-portal/feedback',
       icon: MessageSquareHeart,
+    },
+    {
+      key: 'settings',
+      label: 'Email Preferences',
+      href: '/doctor-portal/settings',
+      icon: Settings,
     },
     {
       key: 'change-password',
@@ -1951,6 +1962,34 @@ export default function DoctorPortalPage() {
             refreshSignal={feedbackRefreshSignal}
             onUnauthorized={() => setLocation('/doctor-login')}
           />
+        )}
+
+        {/* ==================== EMAIL PREFERENCES / SETTINGS SECTION ==================== */}
+        {activeSection === 'settings' && (
+          <div className="mx-auto max-w-2xl space-y-5" data-testid="doctor-settings-section">
+            <DailySummaryPreferencesCard
+              title="Daily OPD Summary Emails"
+              subtitle="Receive one consolidated end-of-day digest covering your OPDs and tokens across all linked clinics."
+              recipientEmail={overview.doctor.email}
+              missingEmailNote="No email address is saved on your doctor account. Ask your clinic admin to add your email so you can receive daily summary digests."
+              enabled={overview.doctor.dailySummaryEnabled ?? true}
+              preferredHourIst={overview.doctor.dailySummaryHourIst ?? null}
+              defaultHourIst={overview.doctor.defaultDailySummaryHourIst ?? 20}
+              testIdPrefix="doctor-daily-summary"
+              onSave={async (payload) => {
+                const res = await doctorPortalApi.updatePreferences(payload);
+                setOverview((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        doctor: res.doctor,
+                      }
+                    : prev,
+                );
+                return { message: res.message };
+              }}
+            />
+          </div>
         )}
 
         {/* ==================== CHANGE PASSWORD SECTION ==================== */}

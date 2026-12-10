@@ -215,6 +215,14 @@ def serialize_doctor_account(account: DoctorAccount) -> dict:
         "fullName": account.full_name,
         "email": account.email,
         "status": account.status,
+        "dailySummaryEnabled": bool(account.daily_summary_enabled),
+        "dailySummaryHourIst": account.daily_summary_hour_ist,
+        "effectiveDailySummaryHourIst": (
+            account.daily_summary_hour_ist
+            if account.daily_summary_hour_ist is not None
+            else settings.daily_summary_hour_ist
+        ),
+        "defaultDailySummaryHourIst": settings.daily_summary_hour_ist,
         "phoneVerifiedAt": _iso(account.phone_verified_at),
         "activatedAt": _iso(account.activated_at),
         "lastLoginAt": _iso(account.last_login_at),

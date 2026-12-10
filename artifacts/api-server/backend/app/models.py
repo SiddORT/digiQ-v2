@@ -339,6 +339,10 @@ class ClinicRegistration(Base):
     __table_args__ = (
         CheckConstraint("clinic_type IN ('individual', 'group')", name="ck_clinic_registrations_type"),
         CheckConstraint("status IN ('active', 'pending', 'suspended')", name="ck_clinic_registrations_status"),
+        CheckConstraint(
+            "daily_summary_hour_ist IS NULL OR (daily_summary_hour_ist >= 0 AND daily_summary_hour_ist <= 23)",
+            name="ck_clinic_registrations_daily_summary_hour_ist",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -356,6 +360,10 @@ class ClinicRegistration(Base):
     address_line_1: Mapped[str | None] = mapped_column(String(255), nullable=True)
     address_line_2: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active", server_default="active")
+    daily_summary_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    daily_summary_hour_ist: Mapped[int | None] = mapped_column(Integer, nullable=True)
     failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -479,6 +487,10 @@ class ClinicBranch(Base):
     __tablename__ = "clinic_branches"
     __table_args__ = (
         CheckConstraint("status IN ('active', 'inactive')", name="ck_clinic_branches_status"),
+        CheckConstraint(
+            "daily_summary_hour_ist IS NULL OR (daily_summary_hour_ist >= 0 AND daily_summary_hour_ist <= 23)",
+            name="ck_clinic_branches_daily_summary_hour_ist",
+        ),
         Index("ix_clinic_branches_clinic_status", "clinic_id", "status"),
     )
 
@@ -501,6 +513,10 @@ class ClinicBranch(Base):
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="active", server_default="active", index=True
     )
+    daily_summary_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    daily_summary_hour_ist: Mapped[int | None] = mapped_column(Integer, nullable=True)
     login_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
     password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     login_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
@@ -601,6 +617,10 @@ class DoctorAccount(Base):
     __tablename__ = "doctor_accounts"
     __table_args__ = (
         CheckConstraint("status IN ('pending', 'active', 'suspended')", name="ck_doctor_accounts_status"),
+        CheckConstraint(
+            "daily_summary_hour_ist IS NULL OR (daily_summary_hour_ist >= 0 AND daily_summary_hour_ist <= 23)",
+            name="ck_doctor_accounts_daily_summary_hour_ist",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -613,6 +633,10 @@ class DoctorAccount(Base):
     status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="pending", server_default="pending", index=True
     )
+    daily_summary_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    daily_summary_hour_ist: Mapped[int | None] = mapped_column(Integer, nullable=True)
     failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -29,6 +29,10 @@ export interface DoctorAccount {
   fullName: string;
   email: string | null;
   status: 'pending' | 'active' | 'suspended';
+  dailySummaryEnabled?: boolean;
+  dailySummaryHourIst?: number | null;
+  effectiveDailySummaryHourIst?: number;
+  defaultDailySummaryHourIst?: number;
   phoneVerifiedAt: string | null;
   activatedAt: string | null;
   lastLoginAt: string | null;
@@ -533,6 +537,15 @@ export const doctorAuthApi = {
 
 export const doctorPortalApi = {
   getOverview: () => doctorFetch<DoctorPortalOverviewResponse>('/overview'),
+
+  updatePreferences: (payload: {
+    dailySummaryEnabled?: boolean;
+    dailySummaryHourIst?: number | null;
+  }) =>
+    doctorFetch<{ doctor: DoctorAccount; message: string }>('/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 
   respondInvitation: (clinicDoctorId: string, action: 'accept' | 'decline') =>
     doctorFetch<{

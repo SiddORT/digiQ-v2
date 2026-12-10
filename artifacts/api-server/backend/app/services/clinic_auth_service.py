@@ -140,6 +140,14 @@ def serialize_branch_summary(branch: ClinicBranch) -> dict:
         "addressLine2": branch.address_line_2,
         "isPrimary": branch.is_primary,
         "status": branch.status,
+        "dailySummaryEnabled": bool(branch.daily_summary_enabled),
+        "dailySummaryHourIst": branch.daily_summary_hour_ist,
+        "effectiveDailySummaryHourIst": (
+            branch.daily_summary_hour_ist
+            if branch.daily_summary_hour_ist is not None
+            else settings.daily_summary_hour_ist
+        ),
+        "defaultDailySummaryHourIst": settings.daily_summary_hour_ist,
         "lastLoginAt": _iso(branch.last_login_at),
         "credentialsSentAt": _iso(branch.credentials_sent_at),
     }
@@ -160,6 +168,14 @@ def serialize_clinic(clinic: ClinicRegistration) -> dict:
         "addressLine1": clinic.address_line_1,
         "addressLine2": clinic.address_line_2,
         "status": clinic.status,
+        "dailySummaryEnabled": bool(clinic.daily_summary_enabled),
+        "dailySummaryHourIst": clinic.daily_summary_hour_ist,
+        "effectiveDailySummaryHourIst": (
+            clinic.daily_summary_hour_ist
+            if clinic.daily_summary_hour_ist is not None
+            else settings.daily_summary_hour_ist
+        ),
+        "defaultDailySummaryHourIst": settings.daily_summary_hour_ist,
         "createdAt": _iso(clinic.created_at) or "",
         "updatedAt": _iso(clinic.updated_at) or "",
         "lastLoginAt": _iso(clinic.last_login_at),

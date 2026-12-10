@@ -69,8 +69,32 @@ class DoctorDigestGroup:
     recipient_id: str
     display_name: str
     email: str
+    daily_summary_enabled: bool = True
+    daily_summary_hour_ist: int | None = None
     clinic_doctor_ids: set[uuid.UUID] = field(default_factory=set)
     assigned_locations: set[tuple[uuid.UUID, uuid.UUID | None]] = field(default_factory=set)
+
+
+def resolve_daily_summary_hour_ist(preferred_hour: int | None) -> int:
+    """Return a valid 0..23 IST hour, falling back to the global default."""
+    if preferred_hour is not None and 0 <= preferred_hour <= 23:
+        return preferred_hour
+    return settings.daily_summary_hour_ist
+
+
+def _check_recipient_eligibility(
+    *,
+    enabled: bool,
+    preferred_hour: int | None,
+    now_ist: datetime,
+    enforce_hour: bool,
+) -> str | None:
+    """Return skip reason ('opted_out' or 'not_due'), or None if eligible to dispatch."""
+    if not enabled:
+        return "opted_out"
+    if enforce_hour and now_ist.hour < resolve_daily_summary_hour_ist(preferred_hour):
+        return "not_due"
+    return None
 
 
 def _strip_dr_prefix(name: str) -> str:
@@ -527,6 +551,8 @@ def _collect_doctor_digest_groups(
             recipient_id=f"account:{acc.id}",
             display_name=_strip_dr_prefix(acc.full_name or docs[0].full_name),
             email=email,
+            daily_summary_enabled=bool(acc.daily_summary_enabled),
+            daily_summary_hour_ist=acc.daily_summary_hour_ist,
         )
         for d in docs:
             group.clinic_doctor_ids.add(d.id)
@@ -653,15 +679,17 @@ def process_daily_summaries(
         "groups_sent": 0,
         "doctors_sent": 0,
         "skipped_duplicate": 0,
+        "skipped_opted_out": 0,
+        "skipped_not_due": 0,
         "failed": 0,
     }
 
     if summary_date is None:
-        if not force and now_ist.hour < settings.daily_summary_hour_ist:
-            return stats
         target_date = now_ist.date()
+        enforce_hour = not force
     else:
         target_date = summary_date
+        enforce_hour = False
 
     active_templates = _active_summary_templates(db)
     if not any(active_templates.values()):
@@ -730,6 +758,18 @@ def process_daily_summaries(
                 to_email = (clinic.email or "").strip()
                 if not to_email:
                     continue
+                skip_reason = _check_recipient_eligibility(
+                    enabled=bool(clinic.daily_summary_enabled),
+                    preferred_hour=clinic.daily_summary_hour_ist,
+                    now_ist=now_ist,
+                    enforce_hour=enforce_hour,
+                )
+                if skip_reason == "opted_out":
+                    stats["skipped_opted_out"] += 1
+                    continue
+                if skip_reason == "not_due":
+                    stats["skipped_not_due"] += 1
+                    continue
                 claimed_id = _claim_dispatch(
                     db,
                     summary_date=target_date,
@@ -771,6 +811,18 @@ def process_daily_summaries(
                 for br in active_branches_by_clinic.get(clinic.id, []):
                     br_email = (br.email or "").strip()
                     if not br_email or br_email.lower() == group_email_norm:
+                        continue
+                    skip_reason = _check_recipient_eligibility(
+                        enabled=bool(br.daily_summary_enabled),
+                        preferred_hour=br.daily_summary_hour_ist,
+                        now_ist=now_ist,
+                        enforce_hour=enforce_hour,
+                    )
+                    if skip_reason == "opted_out":
+                        stats["skipped_opted_out"] += 1
+                        continue
+                    if skip_reason == "not_due":
+                        stats["skipped_not_due"] += 1
                         continue
                     claimed_id = _claim_dispatch(
                         db,
@@ -817,6 +869,18 @@ def process_daily_summaries(
                 continue
             to_email = (clinic.email or "").strip()
             if not to_email:
+                continue
+            skip_reason = _check_recipient_eligibility(
+                enabled=bool(clinic.daily_summary_enabled),
+                preferred_hour=clinic.daily_summary_hour_ist,
+                now_ist=now_ist,
+                enforce_hour=enforce_hour,
+            )
+            if skip_reason == "opted_out":
+                stats["skipped_opted_out"] += 1
+                continue
+            if skip_reason == "not_due":
+                stats["skipped_not_due"] += 1
                 continue
             claimed_id = _claim_dispatch(
                 db,
@@ -865,6 +929,18 @@ def process_daily_summaries(
             active_doctor_ids_from_day=active_doctor_ids_from_day,
         )
         for group in doctor_groups:
+            skip_reason = _check_recipient_eligibility(
+                enabled=group.daily_summary_enabled,
+                preferred_hour=group.daily_summary_hour_ist,
+                now_ist=now_ist,
+                enforce_hour=enforce_hour,
+            )
+            if skip_reason == "opted_out":
+                stats["skipped_opted_out"] += 1
+                continue
+            if skip_reason == "not_due":
+                stats["skipped_not_due"] += 1
+                continue
             claimed_id = _claim_dispatch(
                 db,
                 summary_date=target_date,

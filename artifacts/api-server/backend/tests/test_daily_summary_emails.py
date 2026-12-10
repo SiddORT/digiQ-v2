@@ -717,6 +717,429 @@ def test_daily_summary_time_and_template_active_gating(monkeypatch):
             _restore_summary_state(db, prev)
 
 
+def test_daily_summary_per_recipient_hour_opt_out_and_idempotency(monkeypatch):
+    sent = _isolate_email_transport(monkeypatch)
+    tag = secrets.token_hex(4)
+    summary_day = date(2026, 11, 26)
+    created_clinic_ids: list[uuid.UUID] = []
+    created_account_ids: list[uuid.UUID] = []
+    created_emails: list[str] = []
+
+    with SessionLocal() as db:
+        prev = _save_and_set_summary_state(db, smtp_enabled=True)
+        try:
+            # Individual clinics: early (18:00), default (None -> 20:00), late (22:00), opted-out
+            early_email = f"early-{tag}@example.com"
+            default_email = f"default-{tag}@example.com"
+            late_email = f"late-{tag}@example.com"
+            optout_email = f"optout-{tag}@example.com"
+            group_email = f"grp-pref-{tag}@example.com"
+            branch_late_email = f"br-late-{tag}@example.com"
+            branch_optout_email = f"br-optout-{tag}@example.com"
+            doc_early_email = f"doc-19-{tag}@example.com"
+            doc_optout_email = f"doc-optout-{tag}@example.com"
+            created_emails.extend(
+                [
+                    early_email,
+                    default_email,
+                    late_email,
+                    optout_email,
+                    group_email,
+                    branch_late_email,
+                    branch_optout_email,
+                    doc_early_email,
+                    doc_optout_email,
+                ]
+            )
+
+            def _new_clinic(email: str, name: str, ctype: str, *, enabled: bool = True, hour: int | None = None):
+                c = ClinicRegistration(
+                    id=uuid.uuid4(),
+                    phone=f"+9175{secrets.randbelow(90000000) + 10000000}",
+                    email=email,
+                    clinic_name=name,
+                    slug=f"{name.lower().replace(' ', '-')}-{tag}-{secrets.token_hex(2)}",
+                    clinic_type=ctype,
+                    password_hash=hash_password("Clinic@12345!"),
+                    status="active",
+                    daily_summary_enabled=enabled,
+                    daily_summary_hour_ist=hour,
+                )
+                db.add(c)
+                created_clinic_ids.append(c.id)
+                return c
+
+            early_clinic = _new_clinic(early_email, "Early Clinic", "individual", enabled=True, hour=18)
+            default_clinic = _new_clinic(default_email, "Default Clinic", "individual", enabled=True, hour=None)
+            late_clinic = _new_clinic(late_email, "Late Clinic", "individual", enabled=True, hour=22)
+            optout_clinic = _new_clinic(optout_email, "OptOut Clinic", "individual", enabled=False, hour=18)
+            group_clinic = _new_clinic(group_email, "Evening Group", "group", enabled=True, hour=21)
+
+            branch_late = ClinicBranch(
+                id=uuid.uuid4(),
+                clinic_id=group_clinic.id,
+                branch_name="Night Wing",
+                email=branch_late_email,
+                pincode="560001",
+                country="India",
+                state="Karnataka",
+                city="Bengaluru",
+                address_line_1="10 Night Rd",
+                is_primary=True,
+                status="active",
+                daily_summary_enabled=True,
+                daily_summary_hour_ist=23,
+            )
+            branch_optout = ClinicBranch(
+                id=uuid.uuid4(),
+                clinic_id=group_clinic.id,
+                branch_name="Quiet Wing",
+                email=branch_optout_email,
+                pincode="560002",
+                country="India",
+                state="Karnataka",
+                city="Bengaluru",
+                address_line_1="20 Quiet Rd",
+                is_primary=False,
+                status="active",
+                daily_summary_enabled=False,
+                daily_summary_hour_ist=18,
+            )
+            db.add_all([branch_late, branch_optout])
+
+            doc_19_acc = DoctorAccount(
+                id=uuid.uuid4(),
+                phone=f"+9176{secrets.randbelow(90000000) + 10000000}",
+                full_name="Dr. Evening Doc",
+                email=doc_early_email,
+                status="active",
+                daily_summary_enabled=True,
+                daily_summary_hour_ist=19,
+            )
+            doc_optout_acc = DoctorAccount(
+                id=uuid.uuid4(),
+                phone=f"+9176{secrets.randbelow(90000000) + 10000000}",
+                full_name="Dr. OptOut Doc",
+                email=doc_optout_email,
+                status="active",
+                daily_summary_enabled=False,
+                daily_summary_hour_ist=18,
+            )
+            db.add_all([doc_19_acc, doc_optout_acc])
+            created_account_ids.extend([doc_19_acc.id, doc_optout_acc.id])
+            db.flush()
+
+            db.add_all(
+                [
+                    ClinicDoctor(
+                        id=uuid.uuid4(),
+                        clinic_id=early_clinic.id,
+                        doctor_account_id=doc_19_acc.id,
+                        full_name="Dr. Evening Doc",
+                        specialization="General Medicine",
+                        status="active",
+                    ),
+                    ClinicDoctor(
+                        id=uuid.uuid4(),
+                        clinic_id=default_clinic.id,
+                        doctor_account_id=doc_optout_acc.id,
+                        full_name="Dr. OptOut Doc",
+                        specialization="Dermatology",
+                        status="active",
+                    ),
+                    # Standalone ClinicDoctor sharing the opted-out doctor's email must also respect opt-out
+                    ClinicDoctor(
+                        id=uuid.uuid4(),
+                        clinic_id=late_clinic.id,
+                        doctor_account_id=None,
+                        full_name="Dr. OptOut Doc",
+                        specialization="Dermatology",
+                        email=doc_optout_email,
+                        status="active",
+                    ),
+                ]
+            )
+            db.commit()
+
+            def _sent_ours() -> list[tuple[str, str]]:
+                return [(m["to_email"], m["template_key"]) for m in sent if m["to_email"] in created_emails]
+
+            # 17:30 IST -> nobody in our set is due
+            process_daily_summaries(db, now=datetime(2026, 11, 26, 17, 30, tzinfo=IST), force=False)
+            assert _sent_ours() == []
+
+            # 18:05 IST -> only early_clinic (18:00) is sent; optout_clinic (18:00, disabled) is skipped
+            process_daily_summaries(db, now=datetime(2026, 11, 26, 18, 5, tzinfo=IST), force=False)
+            assert _sent_ours() == [(early_email, CLINIC_DAILY_SUMMARY_KEY)]
+
+            # 19:05 IST -> doc_19 (19:00) sent; early_clinic NOT duplicated
+            process_daily_summaries(db, now=datetime(2026, 11, 26, 19, 5, tzinfo=IST), force=False)
+            assert _sent_ours() == [
+                (early_email, CLINIC_DAILY_SUMMARY_KEY),
+                (doc_early_email, DOCTOR_DAILY_SUMMARY_KEY),
+            ]
+
+            # 20:05 IST -> default_clinic (None -> 20:00) sent
+            process_daily_summaries(db, now=datetime(2026, 11, 26, 20, 5, tzinfo=IST), force=False)
+            assert (default_email, CLINIC_DAILY_SUMMARY_KEY) in _sent_ours()
+            assert (late_email, CLINIC_DAILY_SUMMARY_KEY) not in _sent_ours()
+            assert (group_email, CLINIC_GROUP_DAILY_SUMMARY_KEY) not in _sent_ours()
+
+            # 21:05 IST -> group_clinic (21:00) sent
+            process_daily_summaries(db, now=datetime(2026, 11, 26, 21, 5, tzinfo=IST), force=False)
+            assert (group_email, CLINIC_GROUP_DAILY_SUMMARY_KEY) in _sent_ours()
+            assert (late_email, CLINIC_DAILY_SUMMARY_KEY) not in _sent_ours()
+
+            # 22:05 IST -> late_clinic (22:00) sent
+            process_daily_summaries(db, now=datetime(2026, 11, 26, 22, 5, tzinfo=IST), force=False)
+            assert (late_email, CLINIC_DAILY_SUMMARY_KEY) in _sent_ours()
+            assert (branch_late_email, CLINIC_DAILY_SUMMARY_KEY) not in _sent_ours()
+
+            # 23:05 IST -> branch_late (23:00) sent; opted-out recipients NEVER sent
+            process_daily_summaries(db, now=datetime(2026, 11, 26, 23, 5, tzinfo=IST), force=False)
+            ours_now = _sent_ours()
+            assert (branch_late_email, CLINIC_DAILY_SUMMARY_KEY) in ours_now
+            assert len(ours_now) == 6  # each of the 6 eligible recipients sent exactly once
+            assert all(
+                email not in {optout_email, branch_optout_email, doc_optout_email}
+                for email, _ in ours_now
+            )
+
+            # Opted-out recipients must not have claimed dispatch rows
+            optout_dispatches = db.scalars(
+                select(DailySummaryDispatch).where(
+                    DailySummaryDispatch.summary_date == summary_day,
+                    DailySummaryDispatch.recipient_email.in_(
+                        [optout_email, branch_optout_email, doc_optout_email]
+                    ),
+                )
+            ).all()
+            assert optout_dispatches == []
+
+            # Changing early_clinic's hour after already dispatched does NOT send a duplicate
+            early_clinic.daily_summary_hour_ist = 23
+            # Re-enabling optout_clinic at 23:30 IST DOES dispatch once
+            optout_clinic.daily_summary_enabled = True
+            optout_clinic.daily_summary_hour_ist = None
+            db.commit()
+
+            process_daily_summaries(db, now=datetime(2026, 11, 26, 23, 30, tzinfo=IST), force=False)
+            ours_final = _sent_ours()
+            assert ours_final.count((early_email, CLINIC_DAILY_SUMMARY_KEY)) == 1
+            assert ours_final.count((optout_email, CLINIC_DAILY_SUMMARY_KEY)) == 1
+        finally:
+            db.execute(
+                delete(DailySummaryDispatch).where(DailySummaryDispatch.summary_date == summary_day)
+            )
+            db.execute(
+                delete(CommunicationLog).where(CommunicationLog.recipient.in_(created_emails))
+            )
+            for cid in created_clinic_ids:
+                db.execute(delete(ClinicDoctor).where(ClinicDoctor.clinic_id == cid))
+                db.execute(delete(ClinicBranch).where(ClinicBranch.clinic_id == cid))
+                db.execute(delete(ClinicRegistration).where(ClinicRegistration.id == cid))
+            for aid in created_account_ids:
+                db.execute(delete(DoctorAccount).where(DoctorAccount.id == aid))
+            db.commit()
+            _restore_summary_state(db, prev)
+
+
+def test_clinic_branch_and_doctor_portal_daily_summary_preference_endpoints():
+    login_rate_limiter.reset()
+    tag = secrets.token_hex(4)
+    clinic_pw = f"Clinic#{secrets.token_hex(4)}99!"
+    branch_pw = f"Branch#{secrets.token_hex(4)}99!"
+    doctor_pw = f"Doctor#{secrets.token_hex(4)}99!"
+
+    indiv_phone = f"+9177{secrets.randbelow(90000000) + 10000000}"
+    group_phone = f"+9178{secrets.randbelow(90000000) + 10000000}"
+    doctor_phone = f"+9179{secrets.randbelow(90000000) + 10000000}"
+    branch_login_id = f"BR{tag.upper()}"
+
+    created_clinic_ids: list[uuid.UUID] = []
+    created_account_ids: list[uuid.UUID] = []
+
+    with SessionLocal() as db:
+        indiv = ClinicRegistration(
+            id=uuid.uuid4(),
+            phone=indiv_phone,
+            email=f"pref-indiv-{tag}@example.com",
+            clinic_name=f"Pref Clinic {tag}",
+            slug=f"pref-clinic-{tag}",
+            token_prefix="PRF",
+            clinic_type="individual",
+            password_hash=hash_password(clinic_pw),
+            status="active",
+        )
+        group = ClinicRegistration(
+            id=uuid.uuid4(),
+            phone=group_phone,
+            email=f"pref-group-{tag}@example.com",
+            clinic_name=f"Pref Group {tag}",
+            slug=f"pref-group-{tag}",
+            clinic_type="group",
+            password_hash=hash_password(clinic_pw),
+            status="active",
+        )
+        db.add_all([indiv, group])
+        created_clinic_ids.extend([indiv.id, group.id])
+        db.flush()
+
+        branch = ClinicBranch(
+            id=uuid.uuid4(),
+            clinic_id=group.id,
+            branch_name="East Wing",
+            email=f"pref-branch-{tag}@example.com",
+            pincode="560001",
+            country="India",
+            state="Karnataka",
+            city="Bengaluru",
+            address_line_1="1 East St",
+            is_primary=True,
+            status="active",
+            login_id=branch_login_id,
+            password_hash=hash_password(branch_pw),
+            login_enabled=True,
+        )
+        doc_acc = DoctorAccount(
+            id=uuid.uuid4(),
+            phone=doctor_phone,
+            full_name="Dr. Pref Tester",
+            email=f"pref-doc-{tag}@example.com",
+            password_hash=hash_password(doctor_pw),
+            status="active",
+        )
+        db.add_all([branch, doc_acc])
+        created_account_ids.append(doc_acc.id)
+        db.commit()
+        branch_id = str(branch.id)
+
+    try:
+        # 1. Individual clinic updates daily summary prefs without clobbering tokenPrefix
+        c_client = TestClient(app)
+        res = c_client.post(
+            "/api/clinic-portal/auth/login",
+            json={"identifier": indiv_phone, "password": clinic_pw, "rememberMe": False},
+        )
+        assert res.status_code == 200, res.text
+        c_client.headers.update({"X-CSRF-Token": res.json()["csrfToken"]})
+
+        me1 = c_client.get("/api/clinic-portal/auth/me")
+        assert me1.status_code == 200
+        assert me1.json()["clinic"]["dailySummaryEnabled"] is True
+        assert me1.json()["clinic"]["dailySummaryHourIst"] is None
+        assert me1.json()["clinic"]["tokenPrefix"] == "PRF"
+
+        upd = c_client.patch(
+            "/api/clinic-portal/profile",
+            json={"dailySummaryEnabled": False, "dailySummaryHourIst": 22},
+        )
+        assert upd.status_code == 200, upd.text
+        assert upd.json()["clinic"]["dailySummaryEnabled"] is False
+        assert upd.json()["clinic"]["dailySummaryHourIst"] == 22
+        assert upd.json()["clinic"]["effectiveDailySummaryHourIst"] == 22
+        assert upd.json()["clinic"]["tokenPrefix"] == "PRF"
+
+        # Invalid hour rejected
+        bad = c_client.patch("/api/clinic-portal/profile", json={"dailySummaryHourIst": 24})
+        assert bad.status_code == 400
+
+        # Reset back to default hour and re-enable
+        upd2 = c_client.patch(
+            "/api/clinic-portal/profile",
+            json={"dailySummaryEnabled": True, "dailySummaryHourIst": None},
+        )
+        assert upd2.status_code == 200, upd2.text
+        assert upd2.json()["clinic"]["dailySummaryEnabled"] is True
+        assert upd2.json()["clinic"]["dailySummaryHourIst"] is None
+
+        # 2. Group clinic updates group & branch preferences
+        g_client = TestClient(app)
+        gres = g_client.post(
+            "/api/clinic-portal/auth/login",
+            json={"identifier": group_phone, "password": clinic_pw, "rememberMe": False},
+        )
+        assert gres.status_code == 200, gres.text
+        g_client.headers.update({"X-CSRF-Token": gres.json()["csrfToken"]})
+
+        gupd = g_client.patch(
+            "/api/clinic-portal/profile",
+            json={"dailySummaryEnabled": True, "dailySummaryHourIst": 21},
+        )
+        assert gupd.status_code == 200, gupd.text
+        assert gupd.json()["clinic"]["dailySummaryHourIst"] == 21
+
+        bupd = g_client.patch(
+            f"/api/clinic-portal/branches/{branch_id}/preferences",
+            json={"dailySummaryEnabled": False, "dailySummaryHourIst": 23},
+        )
+        assert bupd.status_code == 200, bupd.text
+        assert bupd.json()["branch"]["dailySummaryEnabled"] is False
+        assert bupd.json()["branch"]["dailySummaryHourIst"] == 23
+
+        # 3. Branch-scoped clinic login updates its own preferences via /profile
+        b_client = TestClient(app)
+        bres = b_client.post(
+            "/api/clinic-portal/auth/login",
+            json={"identifier": branch_login_id, "password": branch_pw, "rememberMe": False},
+        )
+        assert bres.status_code == 200, bres.text
+        b_client.headers.update({"X-CSRF-Token": bres.json()["csrfToken"]})
+
+        bself = b_client.patch(
+            "/api/clinic-portal/profile",
+            json={"dailySummaryEnabled": True, "dailySummaryHourIst": 19},
+        )
+        assert bself.status_code == 200, bself.text
+        assert bself.json()["branch"]["dailySummaryEnabled"] is True
+        assert bself.json()["branch"]["dailySummaryHourIst"] == 19
+
+        # 4. Doctor Portal preferences endpoints
+        d_client = TestClient(app)
+        dres = d_client.post(
+            "/api/doctor-auth/login",
+            json={"phone": doctor_phone, "password": doctor_pw, "rememberMe": False},
+        )
+        assert dres.status_code == 200, dres.text
+        d_client.headers.update({"X-CSRF-Token": dres.json()["csrfToken"]})
+
+        dpref1 = d_client.get("/api/doctor-portal/preferences")
+        assert dpref1.status_code == 200
+        assert dpref1.json()["doctor"]["dailySummaryEnabled"] is True
+        assert dpref1.json()["doctor"]["dailySummaryHourIst"] is None
+
+        dupd = d_client.patch(
+            "/api/doctor-portal/preferences",
+            json={"dailySummaryEnabled": False, "dailySummaryHourIst": 21},
+        )
+        assert dupd.status_code == 200, dupd.text
+        assert dupd.json()["doctor"]["dailySummaryEnabled"] is False
+        assert dupd.json()["doctor"]["dailySummaryHourIst"] == 21
+
+        # Verify persisted in /overview and /doctor-auth/me
+        dov = d_client.get("/api/doctor-portal/overview")
+        assert dov.status_code == 200
+        assert dov.json()["doctor"]["dailySummaryEnabled"] is False
+        assert dov.json()["doctor"]["dailySummaryHourIst"] == 21
+
+        dme = d_client.get("/api/doctor-auth/me")
+        assert dme.status_code == 200
+        assert dme.json()["doctor"]["dailySummaryEnabled"] is False
+        assert dme.json()["doctor"]["dailySummaryHourIst"] == 21
+
+        # Invalid hour rejected
+        dbad = d_client.patch("/api/doctor-portal/preferences", json={"dailySummaryHourIst": -1})
+        assert dbad.status_code == 400
+    finally:
+        with SessionLocal() as db:
+            for cid in created_clinic_ids:
+                db.execute(delete(ClinicBranch).where(ClinicBranch.clinic_id == cid))
+                db.execute(delete(ClinicRegistration).where(ClinicRegistration.id == cid))
+            for aid in created_account_ids:
+                db.execute(delete(DoctorAccount).where(DoctorAccount.id == aid))
+            db.commit()
+
+
 def test_manual_daily_summary_dispatch_and_retry_without_duplicates(superadmin_client, monkeypatch):
     tag = secrets.token_hex(4)
     summary_day = date(2026, 11, 20)
@@ -921,3 +1344,4 @@ def test_manual_daily_summary_dispatch_validation_guards(superadmin_client):
             assert no_tpl_res.json()["code"] == "NO_ACTIVE_SUMMARY_TEMPLATES"
         finally:
             _restore_summary_state(db, prev)
+

@@ -204,10 +204,19 @@ class BranchInput(BaseModel):
     addressLine2: str | None = Field(default=None, max_length=255)
     isPrimary: bool = False
     status: Literal["active", "inactive"] = "active"
+    dailySummaryEnabled: bool | None = None
+    dailySummaryHourIst: int | None = Field(default=None, ge=0, le=23)
 
 
 class ClinicProfileUpdateInput(BaseModel):
     tokenPrefix: str | None = Field(default=None, max_length=12)
+    dailySummaryEnabled: bool | None = None
+    dailySummaryHourIst: int | None = Field(default=None, ge=0, le=23)
+
+
+class BranchDailySummaryPreferencesInput(BaseModel):
+    dailySummaryEnabled: bool | None = None
+    dailySummaryHourIst: int | None = Field(default=None, ge=0, le=23)
 
 
 class OpdRoomInput(BaseModel):
@@ -996,6 +1005,14 @@ def _serialize_clinic(clinic: ClinicRegistration) -> dict:
         "addressLine1": clinic.address_line_1,
         "addressLine2": clinic.address_line_2,
         "status": clinic.status,
+        "dailySummaryEnabled": bool(clinic.daily_summary_enabled),
+        "dailySummaryHourIst": clinic.daily_summary_hour_ist,
+        "effectiveDailySummaryHourIst": (
+            clinic.daily_summary_hour_ist
+            if clinic.daily_summary_hour_ist is not None
+            else settings.daily_summary_hour_ist
+        ),
+        "defaultDailySummaryHourIst": settings.daily_summary_hour_ist,
         "createdAt": _iso(clinic.created_at),
     }
 
@@ -1034,6 +1051,14 @@ def _serialize_branch(
         "addressLine2": branch.address_line_2,
         "isPrimary": branch.is_primary,
         "status": branch.status,
+        "dailySummaryEnabled": bool(branch.daily_summary_enabled),
+        "dailySummaryHourIst": branch.daily_summary_hour_ist,
+        "effectiveDailySummaryHourIst": (
+            branch.daily_summary_hour_ist
+            if branch.daily_summary_hour_ist is not None
+            else settings.daily_summary_hour_ist
+        ),
+        "defaultDailySummaryHourIst": settings.daily_summary_hour_ist,
         "doctorCount": doctor_count,
         "createdAt": _iso(branch.created_at),
         "updatedAt": _iso(branch.updated_at),
@@ -1600,36 +1625,72 @@ def update_clinic_profile(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
-    try:
-        clean_prefix = normalize_token_prefix(
-            payload.tokenPrefix,
-            field_label="Branch token prefix" if ctx.branch is not None else "Clinic token prefix",
-        )
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail={"error": str(exc), "code": "INVALID_TOKEN_PREFIX"},
-        )
+    fields_set = payload.model_fields_set
+    updated_prefix = False
+    updated_summary = False
+
+    clean_prefix: str | None = None
+    if "tokenPrefix" in fields_set:
+        try:
+            clean_prefix = normalize_token_prefix(
+                payload.tokenPrefix,
+                field_label="Branch token prefix" if ctx.branch is not None else "Clinic token prefix",
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": str(exc), "code": "INVALID_TOKEN_PREFIX"},
+            )
+        updated_prefix = True
+
+    if "dailySummaryEnabled" in fields_set and payload.dailySummaryEnabled is not None:
+        updated_summary = True
+    if "dailySummaryHourIst" in fields_set:
+        updated_summary = True
 
     if ctx.branch is not None:
-        ctx.branch.token_prefix = clean_prefix
+        if updated_prefix:
+            ctx.branch.token_prefix = clean_prefix
+        if "dailySummaryEnabled" in fields_set and payload.dailySummaryEnabled is not None:
+            ctx.branch.daily_summary_enabled = bool(payload.dailySummaryEnabled)
+        if "dailySummaryHourIst" in fields_set:
+            ctx.branch.daily_summary_hour_ist = payload.dailySummaryHourIst
         ctx.branch.updated_at = utcnow()
         db.commit()
         db.refresh(ctx.branch)
+        msg = (
+            "Daily summary preferences updated."
+            if updated_summary and not updated_prefix
+            else "Branch token prefix updated."
+            if updated_prefix and not updated_summary
+            else "Branch settings updated."
+        )
         return {
             "clinic": _serialize_clinic(ctx.clinic),
             "branch": _serialize_branch(ctx.branch, clinic=ctx.clinic),
-            "message": "Branch token prefix updated.",
+            "message": msg,
         }
 
-    ctx.clinic.token_prefix = clean_prefix
+    if updated_prefix:
+        ctx.clinic.token_prefix = clean_prefix
+    if "dailySummaryEnabled" in fields_set and payload.dailySummaryEnabled is not None:
+        ctx.clinic.daily_summary_enabled = bool(payload.dailySummaryEnabled)
+    if "dailySummaryHourIst" in fields_set:
+        ctx.clinic.daily_summary_hour_ist = payload.dailySummaryHourIst
     ctx.clinic.updated_at = utcnow()
     db.commit()
     db.refresh(ctx.clinic)
+    msg = (
+        "Daily summary preferences updated."
+        if updated_summary and not updated_prefix
+        else "Clinic token prefix updated."
+        if updated_prefix and not updated_summary
+        else "Clinic settings updated."
+    )
     return {
         "clinic": _serialize_clinic(ctx.clinic),
         "branch": None,
-        "message": "Clinic token prefix updated.",
+        "message": msg,
     }
 
 
@@ -3572,6 +3633,8 @@ def create_clinic_branch(
         address_line_2=_clean_optional_str(payload.addressLine2),
         is_primary=should_be_primary,
         status=payload.status,
+        daily_summary_enabled=True if payload.dailySummaryEnabled is None else bool(payload.dailySummaryEnabled),
+        daily_summary_hour_ist=payload.dailySummaryHourIst,
     )
     db.add(branch)
     db.flush()
@@ -3678,6 +3741,10 @@ def update_clinic_branch(
     branch.address_line_2 = _clean_optional_str(payload.addressLine2)
     branch.is_primary = payload.isPrimary
     branch.status = payload.status
+    if "dailySummaryEnabled" in payload.model_fields_set and payload.dailySummaryEnabled is not None:
+        branch.daily_summary_enabled = bool(payload.dailySummaryEnabled)
+    if "dailySummaryHourIst" in payload.model_fields_set:
+        branch.daily_summary_hour_ist = payload.dailySummaryHourIst
     branch.updated_at = utcnow()
     db.commit()
     db.refresh(branch)
@@ -3688,6 +3755,44 @@ def update_clinic_branch(
         )
     ) or 0
     return {"branch": _serialize_branch(branch, doctor_count=int(doc_count), clinic=ctx.clinic)}
+
+
+@router.patch("/branches/{branch_id}/preferences")
+@router.put("/branches/{branch_id}/preferences")
+def update_clinic_branch_preferences(
+    branch_id: str,
+    payload: BranchDailySummaryPreferencesInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    _require_group_admin(ctx)
+    b_uuid = _parse_uuid(branch_id, "branch")
+    branch = db.scalar(
+        select(ClinicBranch).where(ClinicBranch.id == b_uuid, ClinicBranch.clinic_id == ctx.clinic.id)
+    )
+    if branch is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Branch not found.", "code": "BRANCH_NOT_FOUND"},
+        )
+    fields_set = payload.model_fields_set
+    if "dailySummaryEnabled" in fields_set and payload.dailySummaryEnabled is not None:
+        branch.daily_summary_enabled = bool(payload.dailySummaryEnabled)
+    if "dailySummaryHourIst" in fields_set:
+        branch.daily_summary_hour_ist = payload.dailySummaryHourIst
+    branch.updated_at = utcnow()
+    db.commit()
+    db.refresh(branch)
+
+    doc_count = db.scalar(
+        select(func.count(func.distinct(ClinicDoctorBranchMapping.doctor_id))).where(
+            ClinicDoctorBranchMapping.branch_id == branch.id,
+        )
+    ) or 0
+    return {
+        "branch": _serialize_branch(branch, doctor_count=int(doc_count), clinic=ctx.clinic),
+        "message": f"Daily summary preferences updated for {branch.branch_name}.",
+    }
 
 
 @router.delete("/branches/{branch_id}")
