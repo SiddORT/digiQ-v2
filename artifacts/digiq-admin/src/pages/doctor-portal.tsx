@@ -13,6 +13,8 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
+  ExternalLink,
   KeyRound,
   LayoutDashboard,
   ListOrdered,
@@ -30,6 +32,7 @@ import {
   Stethoscope,
   StopCircle,
   Trash2,
+  Tv,
   User,
   UserCheck,
   Users,
@@ -68,11 +71,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import type {
-  ClinicQueueToken,
-  ClinicSlotQueueResponse,
-  DayOfWeek,
-  DoctorSlot,
+import {
+  buildWaitingRoomDisplayUrls,
+  type ClinicQueueToken,
+  type ClinicSlotQueueResponse,
+  type DayOfWeek,
+  type DoctorSlot,
 } from '@/lib/clinic-api';
 import {
   DoctorApiError,
@@ -86,10 +90,11 @@ import { doctorFeedbackApi } from '@/lib/feedback-api';
 
 import { DailySummaryPreferencesCard } from '@/components/daily-summary-preferences-card';
 import { DoctorSalutationSelect } from '@/components/doctor-salutation-select';
+import { useToast } from '@/hooks/use-toast';
 import { formatDoctorName } from '@/lib/doctor-name';
 
 import { Checkbox } from '@/components/ui/checkbox';
-import { getTodayIsoIst } from '@/lib/schedule-utils';
+import { formatSlotRange, getTodayIsoIst } from '@/lib/schedule-utils';
 
 type SectionKey =
   | 'overview'
@@ -170,6 +175,7 @@ function tokenStatusLabel(status: string): string {
 export default function DoctorPortalPage() {
   const [, setLocation] = useLocation();
   const [matchSection, paramsSection] = useRoute('/doctor-portal/:section');
+  const { toast } = useToast();
 
   const activeSection: SectionKey = useMemo(() => {
     const raw = matchSection ? paramsSection?.section : 'overview';
@@ -402,6 +408,69 @@ export default function DoctorPortalPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSection, selectedClinic?.clinicDoctorId, selectedBranchId, opdDate]);
+
+  const tvBranchScope = useMemo(() => {
+    if (!selectedClinic || selectedClinic.clinicType !== 'group') return null;
+    const validBranches = selectedClinic.branches.filter((b) => b.branchId);
+    if (validBranches.length === 0) return null;
+    if (selectedBranchId && validBranches.some((b) => b.branchId === selectedBranchId)) {
+      return selectedBranchId;
+    }
+    return validBranches[0].branchId || null;
+  }, [selectedClinic, selectedBranchId]);
+  const queueMatchesSelection = Boolean(
+    selectedClinic &&
+      queueData &&
+      queueData.doctor.id === selectedClinic.clinicDoctorId &&
+      queueData.date === opdDate &&
+      (!tvBranchScope || queueData.branch?.id === tvBranchScope),
+  );
+  const activeTvSlot = queueMatchesSelection ? (queueData?.selectedSlot ?? null) : null;
+  const tvSlotScope = activeTvSlot?.id || selectedSlotId || null;
+  const tvSlotScopeSummary = useMemo(() => {
+    if (!activeTvSlot) return null;
+    const doctorLabel =
+      queueData?.doctor.displayName ||
+      queueData?.doctor.fullName ||
+      selectedClinic?.doctorName ||
+      null;
+    return [
+      doctorLabel,
+      formatSlotRange(activeTvSlot.startTime, activeTvSlot.endTime),
+      activeTvSlot.label,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }, [
+    activeTvSlot,
+    queueData?.doctor.displayName,
+    queueData?.doctor.fullName,
+    selectedClinic?.doctorName,
+  ]);
+  const tvDisplayUrls = useMemo(() => {
+    if (!selectedClinic?.clinicSlug) return null;
+    return buildWaitingRoomDisplayUrls(selectedClinic.clinicSlug, tvBranchScope, tvSlotScope);
+  }, [selectedClinic?.clinicSlug, tvBranchScope, tvSlotScope]);
+
+  async function handleCopyTvLink() {
+    if (!tvDisplayUrls) return;
+    try {
+      await navigator.clipboard.writeText(tvDisplayUrls.fullUrl);
+      toast({
+        title: tvSlotScopeSummary
+          ? 'Session Waiting Room TV link copied'
+          : 'Waiting Room Display link copied',
+        description: tvSlotScopeSummary
+          ? `Scoped to ${tvSlotScopeSummary}. Open this link on any waiting-room TV or monitor.`
+          : 'Open this link on any waiting-room TV or monitor.',
+      });
+    } catch {
+      toast({
+        title: 'Display link ready',
+        description: tvDisplayUrls.fullUrl,
+      });
+    }
+  }
 
   // Load Patients
   const loadPatients = useCallback(async () => {
@@ -1101,6 +1170,34 @@ export default function DoctorPortalPage() {
                   title="OPD Session Switcher"
                   subtitle="Select clinic, date, and slot to manage your live token queue"
                   bodyClass="p-4 sm:p-5"
+                  actions={
+                    tvDisplayUrls && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={handleCopyTvLink}
+                          className="h-9 rounded-xl border-[#DCE6F7] bg-white/85 text-xs font-semibold text-[#172C83] hover:bg-white"
+                          data-testid="button-doctor-copy-tv-link"
+                        >
+                          <Copy className="mr-1.5 h-3.5 w-3.5" />
+                          Copy TV Link
+                        </Button>
+                        <a
+                          href={tvDisplayUrls.relativeHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#BFEAEF] bg-[#E8FAFC] px-3 text-xs font-bold text-[#0A7D8C] transition-colors hover:bg-[#D8F5F8]"
+                          data-testid="link-doctor-waiting-room-display"
+                        >
+                          <Tv className="h-3.5 w-3.5" />
+                          Waiting Room Display
+                          <ExternalLink className="h-3 w-3 opacity-80" />
+                        </a>
+                      </div>
+                    )
+                  }
                 >
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <div className="min-w-0 space-y-1">
