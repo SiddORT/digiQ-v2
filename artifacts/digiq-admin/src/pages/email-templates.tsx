@@ -4,6 +4,7 @@ import { useLocation, useRoute } from 'wouter';
 import {
   Mail, Save, Monitor, Smartphone, ShieldCheck, Code2, Sparkles, Type, Send, CheckCircle2,
   ArrowLeft, Search, Building2, Stethoscope, User, Pencil, LayoutGrid, List,
+  CalendarClock, RefreshCw, AlertTriangle,
 } from 'lucide-react';
 import { PageHeader, Panel, StatusPill, ErrorState, EmptyState } from '@/components/kit';
 import { Input } from '@/components/ui/input';
@@ -40,6 +41,89 @@ export type EmailTemplateItem = CommunicationTemplateItem;
 
 const API_BASE = COMMUNICATION_TEMPLATES_API;
 const QUERY_KEY = ['communication-templates', 'email'] as const;
+const DAILY_SUMMARY_TEMPLATE_KEYS = new Set([
+  'clinic_daily_summary',
+  'clinic_group_daily_summary',
+  'doctor_daily_summary',
+]);
+
+type DailySummaryDispatchMode = 'send_and_retry' | 'retry_failed_only';
+
+interface DailySummaryFailedItem {
+  id: string;
+  recipientType: string;
+  recipientEmail: string;
+  templateKey: string;
+  errorMessage: string;
+  dispatchedAt: string | null;
+}
+
+interface DailySummaryStatusResponse {
+  summaryDate: string;
+  smtpEnabled: boolean;
+  templatesActive: Record<string, boolean>;
+  anyTemplateActive: boolean;
+  ready: boolean;
+  counts: {
+    total: number;
+    sent: number;
+    failed: number;
+    claimed: number;
+  };
+  failedDispatches: DailySummaryFailedItem[];
+}
+
+interface DailySummaryDispatchResponse {
+  message: string;
+  summaryDate: string;
+  mode: DailySummaryDispatchMode;
+  stats: {
+    clinicsSent: number;
+    branchesSent: number;
+    groupsSent: number;
+    doctorsSent: number;
+    totalSent: number;
+    skippedDuplicate: number;
+    failed: number;
+  };
+  status: DailySummaryStatusResponse;
+}
+
+function getTodayIstDateString(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+async function fetchDailySummaryStatus(summaryDate: string): Promise<DailySummaryStatusResponse> {
+  const qs = summaryDate ? `?summaryDate=${encodeURIComponent(summaryDate)}` : '';
+  return adminFetchJson<DailySummaryStatusResponse>(
+    `${API_BASE}/daily-summaries/status${qs}`,
+    {},
+    'Failed to load daily summary dispatch status.',
+  );
+}
+
+async function dispatchDailySummariesRequest(payload: {
+  summaryDate: string;
+  mode: DailySummaryDispatchMode;
+}): Promise<DailySummaryDispatchResponse> {
+  return adminFetchJson<DailySummaryDispatchResponse>(
+    `${API_BASE}/daily-summaries/dispatch`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    'Failed to dispatch daily summary emails.',
+  );
+}
 
 function AudienceIcon({ role, className = 'h-3 w-3' }: { role: AudienceRole; className?: string }) {
   if (role === 'clinic') return <Building2 className={className} />;
@@ -181,14 +265,300 @@ async function sendTestEmailRequest(
   );
 }
 
+function DailySummaryDispatchDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const todayIst = useMemo(() => getTodayIstDateString(), []);
+  const [summaryDate, setSummaryDate] = useState<string>(todayIst);
+  const [mode, setMode] = useState<DailySummaryDispatchMode>('send_and_retry');
+  const [lastResult, setLastResult] = useState<DailySummaryDispatchResponse | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setLastResult(null);
+    }
+  }, [open, summaryDate]);
+
+  const statusQuery = useQuery({
+    queryKey: ['daily-summary-dispatch-status', summaryDate],
+    queryFn: () => fetchDailySummaryStatus(summaryDate),
+    enabled: open && Boolean(summaryDate),
+  });
+
+  const dispatchMutation = useMutation({
+    mutationFn: () => dispatchDailySummariesRequest({ summaryDate, mode }),
+    onSuccess: (res) => {
+      setLastResult(res);
+      qc.setQueryData(['daily-summary-dispatch-status', summaryDate], res.status);
+      toast({
+        title: res.stats.failed > 0 ? 'Daily summary sweep finished with failures' : 'Daily summary sweep completed',
+        description: res.message,
+        variant: res.stats.failed > 0 && res.stats.totalSent === 0 ? 'destructive' : 'default',
+      });
+    },
+    onError: (e: unknown) => {
+      if (isUnauthorized(e)) {
+        triggerUnauthorized();
+        return;
+      }
+      toast({
+        title: 'Daily summary dispatch failed',
+        description: errorMessage(e, 'Failed to dispatch daily summary emails.'),
+        variant: 'destructive',
+      });
+    },
+  });
+
+  const status = statusQuery.data;
+  const failedCount = status?.counts.failed ?? 0;
+  const sentCount = status?.counts.sent ?? 0;
+  const claimedCount = status?.counts.claimed ?? 0;
+  const cannotRun =
+    dispatchMutation.isPending ||
+    statusQuery.isLoading ||
+    !summaryDate ||
+    (status ? !status.ready : false) ||
+    (mode === 'retry_failed_only' && status !== undefined && failedCount === 0);
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (cannotRun) return;
+    dispatchMutation.mutate();
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-lg">
+        <DialogHeader>
+          <div className="mb-2 grid h-11 w-11 place-items-center rounded-2xl bg-[#EAF3FF] text-[#315CEB]">
+            <CalendarClock className="h-5 w-5" />
+          </div>
+          <DialogTitle className="text-[#172B4D]">Send / Retry Daily Summaries</DialogTitle>
+          <DialogDescription>
+            Run the end-of-day OPD &amp; token summary sweep for a chosen date, or retry only failed deliveries. Already-sent recipients are never duplicated.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="daily-summary-date">Summary Date (IST)</Label>
+            <Input
+              id="daily-summary-date"
+              type="date"
+              required
+              max={todayIst}
+              value={summaryDate}
+              onChange={(e) => setSummaryDate(e.target.value)}
+              className="h-10 rounded-xl"
+              data-testid="input-daily-summary-date"
+            />
+          </div>
+
+          {/* Dispatch Status for Selected Date */}
+          <div className="rounded-xl border border-[#E2EAF6] bg-[#F8FAFE] p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-[#455E87]">
+                Dispatch Status · {summaryDate}
+              </span>
+              <button
+                type="button"
+                onClick={() => statusQuery.refetch()}
+                disabled={statusQuery.isFetching}
+                className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#315CEB] hover:text-[#172C83] disabled:opacity-50"
+                data-testid="button-refresh-daily-summary-status"
+              >
+                <RefreshCw className={cn('h-3 w-3', statusQuery.isFetching && 'animate-spin')} />
+                Refresh
+              </button>
+            </div>
+
+            {statusQuery.isLoading ? (
+              <div className="grid grid-cols-3 gap-2">
+                <Skeleton className="h-14 rounded-xl" />
+                <Skeleton className="h-14 rounded-xl" />
+                <Skeleton className="h-14 rounded-xl" />
+              </div>
+            ) : statusQuery.isError ? (
+              <p className="text-xs text-rose-700">
+                {errorMessage(statusQuery.error, 'Could not load dispatch status for this date.')}
+              </p>
+            ) : status ? (
+              <>
+                {!status.smtpEnabled && (
+                  <div
+                    className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                    data-testid="alert-daily-summary-smtp-disabled"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <span>SMTP is disabled or not configured. Enable SMTP in Communication Settings before dispatching.</span>
+                  </div>
+                )}
+                {status.smtpEnabled && !status.anyTemplateActive && (
+                  <div
+                    className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                    data-testid="alert-daily-summary-no-templates"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <span>All three daily summary email templates are currently paused. Activate at least one template first.</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-2" data-testid="daily-summary-status-counts">
+                  <div className="rounded-xl border border-emerald-200/80 bg-white px-3 py-2">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">Sent</div>
+                    <div className="mt-0.5 text-lg font-bold text-emerald-700" data-testid="text-daily-summary-sent-count">
+                      {sentCount}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-rose-200/80 bg-white px-3 py-2">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">Failed</div>
+                    <div className="mt-0.5 text-lg font-bold text-rose-700" data-testid="text-daily-summary-failed-count">
+                      {failedCount}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#DCE6F7] bg-white px-3 py-2">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">In Progress</div>
+                    <div className="mt-0.5 text-lg font-bold text-[#172C83]" data-testid="text-daily-summary-claimed-count">
+                      {claimedCount}
+                    </div>
+                  </div>
+                </div>
+
+                {status.failedDispatches.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-rose-800">
+                      Failed deliveries ({failedCount})
+                    </div>
+                    <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-xl border border-rose-200/80 bg-white p-2">
+                      {status.failedDispatches.map((item) => (
+                        <div
+                          key={item.id}
+                          className="rounded-lg bg-rose-50/60 px-2.5 py-1.5 text-[11.5px]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-semibold text-[#172B4D]">{item.recipientEmail}</span>
+                            <span className="shrink-0 rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#5A6B89]">
+                              {item.recipientType}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-rose-700" title={item.errorMessage}>
+                            {item.errorMessage}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : null}
+          </div>
+
+          {/* Mode Selection */}
+          <div className="space-y-2">
+            <Label>Dispatch Action</Label>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setMode('send_and_retry')}
+                data-testid="button-mode-send-and-retry"
+                className={cn(
+                  'rounded-xl border p-3 text-left transition-all',
+                  mode === 'send_and_retry'
+                    ? 'border-[#315CEB] bg-[#F0F6FF] ring-1 ring-[#315CEB]/30'
+                    : 'border-[#DCE6F7] bg-white hover:border-[#B6CCF4]',
+                )}
+              >
+                <div className="text-[12.5px] font-bold text-[#172B4D]">Send unsent &amp; retry failed</div>
+                <p className="mt-0.5 text-[11.5px] leading-snug text-[#5A6B89]">
+                  Dispatches to any unsent recipient and retries failed rows. Already-sent emails are skipped.
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('retry_failed_only')}
+                data-testid="button-mode-retry-failed-only"
+                className={cn(
+                  'rounded-xl border p-3 text-left transition-all',
+                  mode === 'retry_failed_only'
+                    ? 'border-[#315CEB] bg-[#F0F6FF] ring-1 ring-[#315CEB]/30'
+                    : 'border-[#DCE6F7] bg-white hover:border-[#B6CCF4]',
+                )}
+              >
+                <div className="text-[12.5px] font-bold text-[#172B4D]">Retry failed only</div>
+                <p className="mt-0.5 text-[11.5px] leading-snug text-[#5A6B89]">
+                  Re-attempts only the failed dispatches recorded for this date. Leaves unsent recipients alone.
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {lastResult && (
+            <div
+              className={cn(
+                'rounded-xl border px-3.5 py-2.5 text-xs space-y-1',
+                lastResult.stats.failed > 0
+                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-900',
+              )}
+              data-testid="panel-daily-summary-dispatch-result"
+            >
+              <div className="font-semibold">{lastResult.message}</div>
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] opacity-90">
+                <span>Clinics: {lastResult.stats.clinicsSent}</span>
+                <span>Branches: {lastResult.stats.branchesSent}</span>
+                <span>Groups: {lastResult.stats.groupsSent}</span>
+                <span>Doctors: {lastResult.stats.doctorsSent}</span>
+                <span>Already sent: {lastResult.stats.skippedDuplicate}</span>
+                <span>Failed: {lastResult.stats.failed}</span>
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              className="rounded-xl"
+            >
+              Close
+            </Button>
+            <Button
+              type="submit"
+              disabled={cannotRun}
+              className="rounded-xl bg-[#172C83] hover:bg-[#10235D]"
+              data-testid="button-submit-daily-summary-dispatch"
+            >
+              <RefreshCw className={cn('mr-1.5 h-4 w-4', dispatchMutation.isPending && 'animate-spin')} />
+              {dispatchMutation.isPending
+                ? 'Dispatching…'
+                : mode === 'retry_failed_only'
+                  ? 'Retry Failed Summaries'
+                  : 'Send / Retry Summaries'}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function EmailTemplateEditorView({
   template,
   onBack,
   onOpenTest,
+  onOpenDailySummaryDispatch,
 }: {
   template: EmailTemplateItem;
   onBack: () => void;
   onOpenTest: (draft: { id: string; name: string; subject: string; body: string }) => void;
+  onOpenDailySummaryDispatch: () => void;
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -301,6 +671,18 @@ function EmailTemplateEditorView({
               <ArrowLeft className="mr-1.5 h-4 w-4" />
               All Templates
             </Button>
+            {canEditEmailTpl && DAILY_SUMMARY_TEMPLATE_KEYS.has(template.templateKey) && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onOpenDailySummaryDispatch}
+                className="rounded-xl border-[#C8DDF8] bg-white text-[#172C83] hover:bg-[#EAF3FF]"
+                data-testid="button-open-daily-summary-dispatch-editor"
+              >
+                <CalendarClock className="mr-1.5 h-4 w-4" />
+                Send / Retry Daily Summaries
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -558,7 +940,8 @@ export default function EmailTemplatesPage() {
 
   const { toast } = useToast();
   const { can } = useAdminPermission();
-  const canToggleStatus = can('email_templates', 'status') || can('email_templates', 'edit');
+  const canEditEmailTpl = can('email_templates', 'edit');
+  const canToggleStatus = can('email_templates', 'status') || canEditEmailTpl;
   const [audienceFilter, setAudienceFilter] = useState<AudienceFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
@@ -566,6 +949,7 @@ export default function EmailTemplatesPage() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [testDraft, setTestDraft] = useState<{ id: string; name: string; subject: string; body: string } | null>(null);
   const [testEmail, setTestEmail] = useState('');
+  const [dailySummaryDialogOpen, setDailySummaryDialogOpen] = useState(false);
 
   const { data: templates = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: QUERY_KEY,
@@ -700,6 +1084,7 @@ export default function EmailTemplatesPage() {
             template={editingTemplate}
             onBack={() => setLocation('/email-templates')}
             onOpenTest={(draft) => setTestDraft(draft)}
+            onOpenDailySummaryDispatch={() => setDailySummaryDialogOpen(true)}
           />
         ) : (
           <Panel>
@@ -721,6 +1106,20 @@ export default function EmailTemplatesPage() {
             eyebrow="Communications"
             title="Email Templates"
             description="Browse transactional email templates by audience (Clinic, Doctor, Patient, or Admin), toggle event delivery on or off, and edit side by side."
+            actions={
+              canEditEmailTpl ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setDailySummaryDialogOpen(true)}
+                  className="rounded-xl border-[#C8DDF8] bg-white text-[#172C83] hover:bg-[#EAF3FF]"
+                  data-testid="button-open-daily-summary-dispatch"
+                >
+                  <CalendarClock className="mr-1.5 h-4 w-4" />
+                  Send / Retry Daily Summaries
+                </Button>
+              ) : undefined
+            }
           />
 
           {/* Filter & View Bar */}
@@ -1059,6 +1458,12 @@ export default function EmailTemplatesPage() {
           )}
         </div>
       )}
+
+      {/* Send / Retry Daily Summaries Dialog */}
+      <DailySummaryDispatchDialog
+        open={dailySummaryDialogOpen}
+        onOpenChange={setDailySummaryDialogOpen}
+      />
 
       {/* Send Test Email Dialog */}
       <Dialog open={Boolean(testDraft)} onOpenChange={(o) => !o && setTestDraft(null)}>

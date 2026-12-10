@@ -35,6 +35,7 @@ from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
     AdminUser,
+    AdminAuditLog,
     ClinicBranch,
     ClinicDoctor,
     ClinicRegistration,
@@ -713,4 +714,210 @@ def test_daily_summary_time_and_template_active_gating(monkeypatch):
             )
             db.execute(delete(ClinicRegistration).where(ClinicRegistration.id == clinic_id))
             db.commit()
+            _restore_summary_state(db, prev)
+
+
+def test_manual_daily_summary_dispatch_and_retry_without_duplicates(superadmin_client, monkeypatch):
+    tag = secrets.token_hex(4)
+    summary_day = date(2026, 11, 20)
+    clinic_a_email = f"retry-a-{tag}@example.com"
+    clinic_b_email = f"retry-b-{tag}@example.com"
+    clinic_c_email = f"retry-c-{tag}@example.com"
+    created_emails = [clinic_a_email, clinic_b_email, clinic_c_email]
+    created_clinic_ids: list[uuid.UUID] = []
+
+    failing_emails: set[str] = {clinic_a_email}
+    sent_log: list[dict] = []
+
+    def fake_send_template_email(db, *, template_key: str, to_email: str, variables: dict):
+        if to_email in failing_emails:
+            return DeliveryResult(attempted=True, sent=False, reason="Simulated SMTP 421 temporary failure")
+        sent_log.append(
+            {
+                "template_key": template_key,
+                "to_email": to_email,
+                "variables": dict(variables),
+            }
+        )
+        return DeliveryResult(attempted=True, sent=True)
+
+    monkeypatch.setattr(notification_service, "send_template_email", fake_send_template_email)
+
+    with SessionLocal() as db:
+        prev = _save_and_set_summary_state(
+            db,
+            smtp_enabled=True,
+            active_keys={CLINIC_DAILY_SUMMARY_KEY},
+        )
+        try:
+            clinic_a = ClinicRegistration(
+                id=uuid.uuid4(),
+                phone=f"+9175{secrets.randbelow(90000000) + 10000000}",
+                email=clinic_a_email,
+                clinic_name=f"Retry Clinic A {tag}",
+                slug=f"retry-clinic-a-{tag}",
+                clinic_type="individual",
+                password_hash=hash_password("Clinic@12345!"),
+                status="active",
+            )
+            clinic_b = ClinicRegistration(
+                id=uuid.uuid4(),
+                phone=f"+9176{secrets.randbelow(90000000) + 10000000}",
+                email=clinic_b_email,
+                clinic_name=f"Retry Clinic B {tag}",
+                slug=f"retry-clinic-b-{tag}",
+                clinic_type="individual",
+                password_hash=hash_password("Clinic@12345!"),
+                status="active",
+            )
+            db.add_all([clinic_a, clinic_b])
+            created_clinic_ids.extend([clinic_a.id, clinic_b.id])
+            db.commit()
+
+            # 1. Initial scheduled sweep: Clinic A fails, Clinic B succeeds
+            stats_initial = process_daily_summaries(db, summary_date=summary_day)
+            assert stats_initial["failed"] >= 1
+            assert stats_initial["clinics_sent"] >= 1
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_b_email) == 1
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_a_email) == 0
+
+            # Status endpoint shows Clinic A in failedDispatches with its error message
+            status_res = superadmin_client.get(
+                f"/api/communication-templates/daily-summaries/status?summaryDate={summary_day.isoformat()}"
+            )
+            assert status_res.status_code == 200, status_res.text
+            status_body = status_res.json()
+            assert status_body["smtpEnabled"] is True
+            assert status_body["ready"] is True
+            assert status_body["counts"]["failed"] >= 1
+            assert status_body["counts"]["sent"] >= 1
+            assert any(
+                item["recipientEmail"] == clinic_a_email
+                and "Simulated SMTP 421" in item["errorMessage"]
+                for item in status_body["failedDispatches"]
+            )
+
+            # 2. Automatic scheduler sweep (retry_failed=False) does NOT retry failed or duplicate sent
+            failing_emails.clear()
+            stats_auto_again = process_daily_summaries(db, summary_date=summary_day)
+            assert stats_auto_again["clinics_sent"] == 0
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_a_email) == 0
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_b_email) == 1
+
+            # Add Clinic C (unsent) before running retry_failed_only
+            clinic_c = ClinicRegistration(
+                id=uuid.uuid4(),
+                phone=f"+9177{secrets.randbelow(90000000) + 10000000}",
+                email=clinic_c_email,
+                clinic_name=f"Retry Clinic C {tag}",
+                slug=f"retry-clinic-c-{tag}",
+                clinic_type="individual",
+                password_hash=hash_password("Clinic@12345!"),
+                status="active",
+            )
+            db.add(clinic_c)
+            created_clinic_ids.append(clinic_c.id)
+            db.commit()
+
+            # 3. Manual "retry_failed_only": retries Clinic A ONLY; leaves Clinic C unsent and Clinic B unduplicated
+            retry_only_res = superadmin_client.post(
+                "/api/communication-templates/daily-summaries/dispatch",
+                json={"summaryDate": summary_day.isoformat(), "mode": "retry_failed_only"},
+            )
+            assert retry_only_res.status_code == 200, retry_only_res.text
+            retry_only_data = retry_only_res.json()
+            assert retry_only_data["stats"]["clinicsSent"] == 1
+            assert retry_only_data["stats"]["failed"] == 0
+            assert retry_only_data["status"]["counts"]["failed"] == 0
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_a_email) == 1
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_b_email) == 1
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_c_email) == 0
+
+            # 4. Manual "send_and_retry": sends to unsent Clinic C; never duplicates Clinic A or Clinic B
+            send_all_res = superadmin_client.post(
+                "/api/communication-templates/daily-summaries/dispatch",
+                json={"summaryDate": summary_day.isoformat(), "mode": "send_and_retry"},
+            )
+            assert send_all_res.status_code == 200, send_all_res.text
+            send_all_data = send_all_res.json()
+            assert send_all_data["stats"]["clinicsSent"] == 1
+            assert send_all_data["stats"]["failed"] == 0
+            assert send_all_data["stats"]["skippedDuplicate"] >= 2
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_a_email) == 1
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_b_email) == 1
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_c_email) == 1
+
+            # 5. Repeating "send_and_retry" sends 0 duplicates
+            repeat_res = superadmin_client.post(
+                "/api/communication-templates/daily-summaries/dispatch",
+                json={"summaryDate": summary_day.isoformat(), "mode": "send_and_retry"},
+            )
+            assert repeat_res.status_code == 200, repeat_res.text
+            assert repeat_res.json()["stats"]["totalSent"] == 0
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_a_email) == 1
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_b_email) == 1
+            assert sum(1 for m in sent_log if m["to_email"] == clinic_c_email) == 1
+
+            # Audit log recorded for manual dispatches
+            audit_rows = db.scalars(
+                select(AdminAuditLog).where(
+                    AdminAuditLog.action == "DAILY_SUMMARY_MANUAL_DISPATCH",
+                    AdminAuditLog.description.like(f"%{summary_day.isoformat()}%"),
+                )
+            ).all()
+            assert len(audit_rows) >= 3
+        finally:
+            db.execute(
+                delete(DailySummaryDispatch).where(DailySummaryDispatch.summary_date == summary_day)
+            )
+            db.execute(
+                delete(CommunicationLog).where(CommunicationLog.recipient.in_(created_emails))
+            )
+            db.execute(
+                delete(AdminAuditLog).where(
+                    AdminAuditLog.action == "DAILY_SUMMARY_MANUAL_DISPATCH",
+                    AdminAuditLog.description.like(f"%{summary_day.isoformat()}%"),
+                )
+            )
+            for cid in created_clinic_ids:
+                db.execute(delete(ClinicRegistration).where(ClinicRegistration.id == cid))
+            db.commit()
+            _restore_summary_state(db, prev)
+
+
+def test_manual_daily_summary_dispatch_validation_guards(superadmin_client):
+    summary_day = date(2026, 11, 21)
+
+    with SessionLocal() as db:
+        prev = _save_and_set_summary_state(db, smtp_enabled=False, active_keys=set())
+        try:
+            # 1. Future date rejected
+            future_res = superadmin_client.post(
+                "/api/communication-templates/daily-summaries/dispatch",
+                json={"summaryDate": "2099-01-01", "mode": "send_and_retry"},
+            )
+            assert future_res.status_code == 400
+            assert future_res.json()["code"] == "VALIDATION_ERROR"
+
+            # 2. SMTP disabled rejected
+            smtp_off_res = superadmin_client.post(
+                "/api/communication-templates/daily-summaries/dispatch",
+                json={"summaryDate": summary_day.isoformat(), "mode": "send_and_retry"},
+            )
+            assert smtp_off_res.status_code == 400
+            assert smtp_off_res.json()["code"] == "SMTP_DISABLED"
+
+            # 3. SMTP enabled but all daily summary templates inactive rejected
+            smtp_row = db.get(CommunicationChannelSetting, "smtp")
+            assert smtp_row is not None
+            smtp_row.enabled = True
+            db.commit()
+
+            no_tpl_res = superadmin_client.post(
+                "/api/communication-templates/daily-summaries/dispatch",
+                json={"summaryDate": summary_day.isoformat(), "mode": "send_and_retry"},
+            )
+            assert no_tpl_res.status_code == 400
+            assert no_tpl_res.json()["code"] == "NO_ACTIVE_SUMMARY_TEMPLATES"
+        finally:
             _restore_summary_state(db, prev)

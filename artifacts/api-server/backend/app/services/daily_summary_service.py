@@ -138,16 +138,8 @@ def _render_branch_rows(
     return "".join(parts)
 
 
-def _active_summary_templates(db: Session) -> dict[str, bool]:
+def _template_active_map(db: Session) -> dict[str, bool]:
     ensure_default_templates(db)
-    smtp_row = db.get(CommunicationChannelSetting, "smtp")
-    if smtp_row is None or not smtp_row.enabled:
-        return {
-            CLINIC_DAILY_SUMMARY_KEY: False,
-            CLINIC_GROUP_DAILY_SUMMARY_KEY: False,
-            DOCTOR_DAILY_SUMMARY_KEY: False,
-        }
-
     keys = (
         CLINIC_DAILY_SUMMARY_KEY,
         CLINIC_GROUP_DAILY_SUMMARY_KEY,
@@ -165,6 +157,73 @@ def _active_summary_templates(db: Session) -> dict[str, bool]:
     return active_map
 
 
+def _active_summary_templates(db: Session) -> dict[str, bool]:
+    active_map = _template_active_map(db)
+    smtp_row = db.get(CommunicationChannelSetting, "smtp")
+    if smtp_row is None or not smtp_row.enabled:
+        return {
+            CLINIC_DAILY_SUMMARY_KEY: False,
+            CLINIC_GROUP_DAILY_SUMMARY_KEY: False,
+            DOCTOR_DAILY_SUMMARY_KEY: False,
+        }
+    return active_map
+
+
+def get_daily_summary_status(db: Session, *, summary_date: date) -> dict:
+    """Return SMTP/template readiness and dispatch status counts for a given summary date."""
+    template_active = _template_active_map(db)
+    smtp_row = db.get(CommunicationChannelSetting, "smtp")
+    smtp_enabled = bool(smtp_row and smtp_row.enabled)
+
+    dispatches = db.scalars(
+        select(DailySummaryDispatch)
+        .where(DailySummaryDispatch.summary_date == summary_date)
+        .order_by(DailySummaryDispatch.dispatched_at.desc())
+    ).all()
+
+    sent_count = 0
+    failed_count = 0
+    claimed_count = 0
+    failed_items: list[dict] = []
+    for d in dispatches:
+        if d.status == "sent":
+            sent_count += 1
+        elif d.status == "failed":
+            failed_count += 1
+            if len(failed_items) < 25:
+                dt = d.dispatched_at
+                if dt is not None and dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                failed_items.append(
+                    {
+                        "id": str(d.id),
+                        "recipientType": d.recipient_type,
+                        "recipientEmail": d.recipient_email,
+                        "templateKey": d.template_key,
+                        "errorMessage": d.error_message or "Email delivery failed.",
+                        "dispatchedAt": dt.isoformat() if dt else None,
+                    }
+                )
+        elif d.status == "claimed":
+            claimed_count += 1
+
+    any_template_active = any(template_active.values())
+    return {
+        "summaryDate": summary_date.isoformat(),
+        "smtpEnabled": smtp_enabled,
+        "templatesActive": template_active,
+        "anyTemplateActive": any_template_active,
+        "ready": smtp_enabled and any_template_active,
+        "counts": {
+            "total": len(dispatches),
+            "sent": sent_count,
+            "failed": failed_count,
+            "claimed": claimed_count,
+        },
+        "failedDispatches": failed_items,
+    }
+
+
 def _claim_dispatch(
     db: Session,
     *,
@@ -174,24 +233,68 @@ def _claim_dispatch(
     recipient_email: str,
     template_key: str,
     now_utc: datetime,
+    retry_failed: bool = False,
+    retry_only: bool = False,
 ) -> uuid.UUID | None:
-    """Atomically claim a daily summary dispatch slot; returns row ID or None if already claimed."""
-    stmt = (
-        pg_insert(DailySummaryDispatch)
-        .values(
-            id=uuid.uuid4(),
-            summary_date=summary_date,
-            recipient_type=recipient_type,
-            recipient_id=recipient_id,
-            recipient_email=recipient_email,
-            template_key=template_key,
-            status="claimed",
-            dispatched_at=now_utc,
-            created_at=now_utc,
+    """
+    Atomically claim a daily summary dispatch slot; returns row ID or None if not claimable.
+
+    - Default (`retry_failed=False, retry_only=False`): inserts a new `claimed` row only if none exists.
+    - `retry_failed=True, retry_only=False`: inserts a new `claimed` row OR atomically re-claims an
+      existing `failed` row. Existing `sent` or in-flight `claimed` rows are never overwritten.
+    - `retry_only=True`: only atomically re-claims an existing `failed` row; unsent, `sent`, and
+      in-flight `claimed` recipients are left untouched.
+    """
+    if retry_only:
+        stmt = (
+            update(DailySummaryDispatch)
+            .where(
+                DailySummaryDispatch.summary_date == summary_date,
+                DailySummaryDispatch.recipient_type == recipient_type,
+                DailySummaryDispatch.recipient_id == recipient_id,
+                DailySummaryDispatch.status == "failed",
+            )
+            .values(
+                recipient_email=recipient_email,
+                template_key=template_key,
+                status="claimed",
+                error_message=None,
+                dispatched_at=now_utc,
+            )
+            .returning(DailySummaryDispatch.id)
         )
-        .on_conflict_do_nothing(constraint="uq_daily_summary_dispatches_date_type_recipient")
-        .returning(DailySummaryDispatch.id)
+        claimed_id = db.execute(stmt).scalar_one_or_none()
+        db.commit()
+        return claimed_id
+
+    insert_stmt = pg_insert(DailySummaryDispatch).values(
+        id=uuid.uuid4(),
+        summary_date=summary_date,
+        recipient_type=recipient_type,
+        recipient_id=recipient_id,
+        recipient_email=recipient_email,
+        template_key=template_key,
+        status="claimed",
+        error_message=None,
+        dispatched_at=now_utc,
+        created_at=now_utc,
     )
+    if retry_failed:
+        stmt = insert_stmt.on_conflict_do_update(
+            constraint="uq_daily_summary_dispatches_date_type_recipient",
+            set_={
+                "recipient_email": recipient_email,
+                "template_key": template_key,
+                "status": "claimed",
+                "error_message": None,
+                "dispatched_at": now_utc,
+            },
+            where=(DailySummaryDispatch.status == "failed"),
+        ).returning(DailySummaryDispatch.id)
+    else:
+        stmt = insert_stmt.on_conflict_do_nothing(
+            constraint="uq_daily_summary_dispatches_date_type_recipient"
+        ).returning(DailySummaryDispatch.id)
     claimed_id = db.execute(stmt).scalar_one_or_none()
     db.commit()
     return claimed_id
@@ -213,6 +316,38 @@ def _finalize_dispatch(
         )
     )
     db.commit()
+
+
+def _dispatch_and_finalize(
+    db: Session,
+    dispatch_id: uuid.UUID,
+    *,
+    template_key: str,
+    owner_type: str,
+    owner_name: str,
+    to_email: str,
+    variables: dict[str, str],
+) -> bool:
+    try:
+        result = dispatch_template_notifications(
+            db,
+            template_key=template_key,
+            owner_type=owner_type,
+            owner_name=owner_name,
+            to_email=to_email,
+            variables=variables,
+            send_email=True,
+            send_sms=False,
+        )
+        sent = bool(result["email"]["sent"])
+        reason = result["email"].get("reason")
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Daily summary email dispatch error for %s (%s)", to_email, template_key)
+        sent = False
+        reason = str(exc) or "Email delivery failed."
+    _finalize_dispatch(db, dispatch_id, sent=sent, error_message=reason)
+    return sent
 
 
 def _build_clinic_summary_variables(
@@ -493,12 +628,17 @@ def process_daily_summaries(
     summary_date: date | None = None,
     now: datetime | None = None,
     force: bool = False,
+    retry_failed: bool = False,
+    retry_only: bool = False,
 ) -> dict[str, int]:
     """
     Aggregate the day's OPD, token, and doctor metrics and dispatch end-of-day summary emails
     for individual clinics/branches, clinic groups, and doctors.
 
     Idempotent per `(summary_date, recipient_type, recipient_id)` via `daily_summary_dispatches`.
+    - When `retry_failed=True` (and `retry_only=False`), unsent recipients are dispatched AND
+      previously `failed` dispatches are re-attempted; already-`sent` recipients are never duplicated.
+    - When `retry_only=True`, only previously `failed` dispatches for `summary_date` are re-attempted.
     """
     now_utc = now if now is not None else utcnow()
     if now_utc.tzinfo is None:
@@ -526,6 +666,18 @@ def process_daily_summaries(
     active_templates = _active_summary_templates(db)
     if not any(active_templates.values()):
         return stats
+
+    if retry_only:
+        has_failed = db.scalar(
+            select(DailySummaryDispatch.id)
+            .where(
+                DailySummaryDispatch.summary_date == target_date,
+                DailySummaryDispatch.status == "failed",
+            )
+            .limit(1)
+        )
+        if has_failed is None:
+            return stats
 
     # Load day's bookings and sessions once
     day_bookings = db.scalars(
@@ -586,9 +738,12 @@ def process_daily_summaries(
                     recipient_email=to_email,
                     template_key=CLINIC_DAILY_SUMMARY_KEY,
                     now_utc=now_utc,
+                    retry_failed=retry_failed,
+                    retry_only=retry_only,
                 )
                 if claimed_id is None:
-                    stats["skipped_duplicate"] += 1
+                    if not retry_only:
+                        stats["skipped_duplicate"] += 1
                     continue
                 variables = _build_clinic_summary_variables(
                     clinic_label=clinic.clinic_name,
@@ -598,18 +753,15 @@ def process_daily_summaries(
                     doctor_names=doctor_names,
                     portal_url=clinic_portal_url,
                 )
-                result = dispatch_template_notifications(
+                sent = _dispatch_and_finalize(
                     db,
+                    claimed_id,
                     template_key=CLINIC_DAILY_SUMMARY_KEY,
                     owner_type="clinic",
                     owner_name=clinic.clinic_name,
                     to_email=to_email,
                     variables=variables,
-                    send_email=True,
-                    send_sms=False,
                 )
-                sent = bool(result["email"]["sent"])
-                _finalize_dispatch(db, claimed_id, sent=sent, error_message=result["email"].get("reason"))
                 if sent:
                     stats["clinics_sent"] += 1
                 else:
@@ -628,9 +780,12 @@ def process_daily_summaries(
                         recipient_email=br_email,
                         template_key=CLINIC_DAILY_SUMMARY_KEY,
                         now_utc=now_utc,
+                        retry_failed=retry_failed,
+                        retry_only=retry_only,
                     )
                     if claimed_id is None:
-                        stats["skipped_duplicate"] += 1
+                        if not retry_only:
+                            stats["skipped_duplicate"] += 1
                         continue
                     branch_label = f"{clinic.clinic_name} — {br.branch_name}"
                     variables = _build_clinic_summary_variables(
@@ -641,18 +796,15 @@ def process_daily_summaries(
                         doctor_names=doctor_names,
                         portal_url=clinic_portal_url,
                     )
-                    result = dispatch_template_notifications(
+                    sent = _dispatch_and_finalize(
                         db,
+                        claimed_id,
                         template_key=CLINIC_DAILY_SUMMARY_KEY,
                         owner_type="clinic",
                         owner_name=branch_label,
                         to_email=br_email,
                         variables=variables,
-                        send_email=True,
-                        send_sms=False,
                     )
-                    sent = bool(result["email"]["sent"])
-                    _finalize_dispatch(db, claimed_id, sent=sent, error_message=result["email"].get("reason"))
                     if sent:
                         stats["branches_sent"] += 1
                     else:
@@ -674,9 +826,12 @@ def process_daily_summaries(
                 recipient_email=to_email,
                 template_key=CLINIC_GROUP_DAILY_SUMMARY_KEY,
                 now_utc=now_utc,
+                retry_failed=retry_failed,
+                retry_only=retry_only,
             )
             if claimed_id is None:
-                stats["skipped_duplicate"] += 1
+                if not retry_only:
+                    stats["skipped_duplicate"] += 1
                 continue
             variables = _build_group_summary_variables(
                 group_name=clinic.clinic_name,
@@ -687,18 +842,15 @@ def process_daily_summaries(
                 branch_names_by_id=branch_names,
                 portal_url=clinic_portal_url,
             )
-            result = dispatch_template_notifications(
+            sent = _dispatch_and_finalize(
                 db,
+                claimed_id,
                 template_key=CLINIC_GROUP_DAILY_SUMMARY_KEY,
                 owner_type="clinic",
                 owner_name=clinic.clinic_name,
                 to_email=to_email,
                 variables=variables,
-                send_email=True,
-                send_sms=False,
             )
-            sent = bool(result["email"]["sent"])
-            _finalize_dispatch(db, claimed_id, sent=sent, error_message=result["email"].get("reason"))
             if sent:
                 stats["groups_sent"] += 1
             else:
@@ -721,9 +873,12 @@ def process_daily_summaries(
                 recipient_email=group.email,
                 template_key=DOCTOR_DAILY_SUMMARY_KEY,
                 now_utc=now_utc,
+                retry_failed=retry_failed,
+                retry_only=retry_only,
             )
             if claimed_id is None:
-                stats["skipped_duplicate"] += 1
+                if not retry_only:
+                    stats["skipped_duplicate"] += 1
                 continue
 
             doc_bookings: list[QueueBooking] = []
@@ -741,18 +896,15 @@ def process_daily_summaries(
                 branch_names=branch_names,
                 portal_url=doctor_portal_url,
             )
-            result = dispatch_template_notifications(
+            sent = _dispatch_and_finalize(
                 db,
+                claimed_id,
                 template_key=DOCTOR_DAILY_SUMMARY_KEY,
                 owner_type="doctor",
                 owner_name=f"Dr. {group.display_name}",
                 to_email=group.email,
                 variables=variables,
-                send_email=True,
-                send_sms=False,
             )
-            sent = bool(result["email"]["sent"])
-            _finalize_dispatch(db, claimed_id, sent=sent, error_message=result["email"].get("reason"))
             if sent:
                 stats["doctors_sent"] += 1
             else:
@@ -766,6 +918,8 @@ def run_daily_summary_sweep(
     summary_date: date | None = None,
     now: datetime | None = None,
     force: bool = False,
+    retry_failed: bool = False,
+    retry_only: bool = False,
 ) -> dict[str, int]:
     """Run a single daily summary sweep using an independent database session."""
     with SessionLocal() as db:
@@ -774,6 +928,8 @@ def run_daily_summary_sweep(
             summary_date=summary_date,
             now=now,
             force=force,
+            retry_failed=retry_failed,
+            retry_only=retry_only,
         )
 
 

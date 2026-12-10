@@ -3,7 +3,7 @@ import re
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -15,6 +15,11 @@ from app.dependencies import AuthContext, require_admin, require_permission
 from app.models import CommunicationChannelSetting, CommunicationTemplate
 from app.services.audit_service import record_audit_log
 from app.services.communication_log_service import record_communication_log
+from app.services.daily_summary_service import (
+    get_daily_summary_status,
+    process_daily_summaries,
+)
+from app.services.patient_booking_service import IST
 from app.services.messaging_service import (
     DEFAULT_CLINIC_LOGIN_SMS_BODY,
     DEFAULT_CLINIC_PASSWORD_RESET_EMAIL_HTML,
@@ -57,6 +62,11 @@ class UpdateTemplatePayload(BaseModel):
 
 class UpdateTemplateStatusPayload(BaseModel):
     isActive: bool
+
+
+class DailySummaryDispatchPayload(BaseModel):
+    summaryDate: date | None = None
+    mode: Literal["send_and_retry", "retry_failed_only"] = "send_and_retry"
 
 
 def _require_available_event(template: CommunicationTemplate) -> None:
@@ -144,6 +154,117 @@ def list_templates(
         query = query.filter(CommunicationTemplate.channel.in_(allowed_channels))
     items = query.order_by(CommunicationTemplate.created_at.asc()).all()
     return {"items": [_serialize(item) for item in items]}
+
+
+@router.get("/daily-summaries/status")
+def daily_summary_dispatch_status(
+    summaryDate: date | None = Query(default=None),
+    _ctx: AuthContext = Depends(require_permission("email_templates", "view")),
+    db: Session = Depends(get_db),
+) -> dict:
+    target_date = summaryDate or datetime.now(IST).date()
+    return get_daily_summary_status(db, summary_date=target_date)
+
+
+@router.post("/daily-summaries/dispatch")
+def trigger_daily_summary_dispatch(
+    payload: DailySummaryDispatchPayload,
+    ctx: AuthContext = Depends(require_permission("email_templates", "edit")),
+    db: Session = Depends(get_db),
+) -> dict:
+    today_ist = datetime.now(IST).date()
+    target_date = payload.summaryDate or today_ist
+
+    if target_date > today_ist:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Cannot dispatch daily summaries for a future date.",
+                "code": "VALIDATION_ERROR",
+            },
+        )
+
+    pre_status = get_daily_summary_status(db, summary_date=target_date)
+    if not pre_status["smtpEnabled"]:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "SMTP is disabled or not configured. Enable SMTP in Communication Settings first.",
+                "code": "SMTP_DISABLED",
+            },
+        )
+    if not pre_status["anyTemplateActive"]:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "All daily summary email templates are currently inactive. Activate at least one template first.",
+                "code": "NO_ACTIVE_SUMMARY_TEMPLATES",
+            },
+        )
+
+    retry_only = payload.mode == "retry_failed_only"
+    raw_stats = process_daily_summaries(
+        db,
+        summary_date=target_date,
+        force=True,
+        retry_failed=True,
+        retry_only=retry_only,
+    )
+    total_sent = (
+        raw_stats["clinics_sent"]
+        + raw_stats["branches_sent"]
+        + raw_stats["groups_sent"]
+        + raw_stats["doctors_sent"]
+    )
+    failed_count = raw_stats["failed"]
+    skipped_count = raw_stats["skipped_duplicate"]
+
+    mode_label = "retry failed only" if retry_only else "send unsent & retry failed"
+    audit_status = "success" if failed_count == 0 else ("warning" if total_sent > 0 else "failure")
+    record_audit_log(
+        db,
+        action="DAILY_SUMMARY_MANUAL_DISPATCH",
+        status=audit_status,
+        description=(
+            f"Manual daily summary dispatch ({mode_label}) for {target_date.isoformat()}: "
+            f"{total_sent} sent, {failed_count} failed, {skipped_count} already sent."
+        ),
+        admin_user_id=ctx.user.id,
+        ip_address=ctx.metadata.ip_address,
+        user_agent=ctx.metadata.user_agent,
+    )
+    db.commit()
+
+    post_status = get_daily_summary_status(db, summary_date=target_date)
+
+    if total_sent == 0 and failed_count == 0:
+        if retry_only:
+            message = f"No failed daily summary dispatches found for {target_date.isoformat()}."
+        else:
+            message = f"All eligible recipients for {target_date.isoformat()} have already been sent."
+    elif failed_count == 0:
+        message = f"Sent {total_sent} daily summary email{'s' if total_sent != 1 else ''} for {target_date.isoformat()}."
+    else:
+        message = (
+            f"Sent {total_sent} daily summary email{'s' if total_sent != 1 else ''} for {target_date.isoformat()}, "
+            f"with {failed_count} failure{'s' if failed_count != 1 else ''}."
+        )
+
+    return {
+        "message": message,
+        "summaryDate": target_date.isoformat(),
+        "mode": payload.mode,
+        "stats": {
+            "clinicsSent": raw_stats["clinics_sent"],
+            "branchesSent": raw_stats["branches_sent"],
+            "groupsSent": raw_stats["groups_sent"],
+            "doctorsSent": raw_stats["doctors_sent"],
+            "totalSent": total_sent,
+            "skippedDuplicate": skipped_count,
+            "failed": failed_count,
+        },
+        "status": post_status,
+    }
 
 
 @router.put("/{template_id}")
