@@ -2,6 +2,7 @@ import {
   ClinicApiError,
   type ClinicBranch,
   type ClinicDoctor,
+  type ClinicPatientLookupResponse,
   type ClinicProfile,
   type ClinicQueueSession,
   type ClinicQueueToken,
@@ -390,6 +391,16 @@ export function createAdminClinicQueueApi(clinicId: string): ClinicQueueApiAdapt
       if (params.slotId) qs.set('slotId', params.slotId);
       if (params.branchId) qs.set('branchId', params.branchId);
       return adminRequest<ClinicSlotQueueResponse>(`${base}/slot?${qs.toString()}`);
+    },
+    lookupQueuePatient(
+      phone: string,
+      options?: { signal?: AbortSignal },
+    ): Promise<ClinicPatientLookupResponse> {
+      const qs = new URLSearchParams({ phone });
+      return adminRequest<ClinicPatientLookupResponse>(
+        `${base}/patient-lookup?${qs.toString()}`,
+        { signal: options?.signal },
+      );
     },
     createManualToken(
       payload: ManualTokenPayload,

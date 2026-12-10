@@ -760,6 +760,22 @@ export interface ClinicSlotQueueResponse {
   tokens: ClinicQueueToken[];
 }
 
+export interface ClinicPatientLookupMatch {
+  fullName: string;
+  phone: string;
+  email: string | null;
+  age: number | null;
+  gender: string | null;
+  visitCount: number;
+  lastVisitDate: string | null;
+}
+
+export interface ClinicPatientLookupResponse {
+  found: boolean;
+  phone: string;
+  patient: ClinicPatientLookupMatch | null;
+}
+
 export interface ManualTokenPayload {
   doctorId: string;
   branchId?: string | null;
@@ -1286,6 +1302,13 @@ export const clinicApi = {
     if (params.slotId) qs.set('slotId', params.slotId);
     if (params.branchId) qs.set('branchId', params.branchId);
     return clinicFetch<ClinicSlotQueueResponse>(`/queue/slot?${qs.toString()}`);
+  },
+
+  lookupQueuePatient: (phone: string, options?: { signal?: AbortSignal }) => {
+    const qs = new URLSearchParams({ phone });
+    return clinicFetch<ClinicPatientLookupResponse>(`/queue/patient-lookup?${qs.toString()}`, {
+      signal: options?.signal,
+    });
   },
 
   createManualToken: (payload: ManualTokenPayload) =>

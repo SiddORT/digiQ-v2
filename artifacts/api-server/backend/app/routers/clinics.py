@@ -59,6 +59,7 @@ from app.services.clinic_queue_service import (
     ClinicQueueError,
     create_manual_queue_token,
     get_clinic_slot_queue,
+    lookup_clinic_patient_by_phone,
     update_queue_session_status,
     update_queue_token_action,
 )
@@ -799,6 +800,25 @@ def admin_get_clinic_slot_queue(
             date_raw=date,
             slot_id_raw=slotId,
             branch_id_raw=branchId,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.get("/{clinic_id}/queue/patient-lookup")
+def admin_lookup_clinic_patient_by_phone(
+    clinic_id: str,
+    phone: str = Query(..., min_length=1, max_length=24),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
+    db: Session = Depends(get_db),
+):
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
+    try:
+        return lookup_clinic_patient_by_phone(
+            db,
+            clinic=clinic,
+            scoped_branch=None,
+            phone_raw=phone,
         )
     except ClinicQueueError as exc:
         return _error_response(exc)

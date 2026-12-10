@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { formatDoctorName } from '@/lib/doctor-name';
 import {
   AlertCircle,
@@ -63,6 +63,7 @@ import {
   type ClinicBranch,
   type ClinicDoctor,
   type ClinicMeResponse,
+  type ClinicPatientLookupMatch,
   type ClinicQueueSlotSummary,
   type ClinicQueueToken,
   type ClinicSlotQueueResponse,
@@ -88,11 +89,43 @@ export interface QueueWorkspaceInitialSelection {
 
 export interface ClinicQueueApiAdapter {
   getSlotQueue: typeof clinicApi.getSlotQueue;
+  lookupQueuePatient: typeof clinicApi.lookupQueuePatient;
   createManualToken: typeof clinicApi.createManualToken;
   performTokenAction: typeof clinicApi.performTokenAction;
   rescheduleToken?: typeof clinicApi.rescheduleToken;
   updateQueueSessionStatus: typeof clinicApi.updateQueueSessionStatus;
   updateQueueSessionRoom?: typeof clinicApi.updateQueueSessionRoom;
+}
+
+type PatientLookupStatus = 'idle' | 'loading' | 'found' | 'not_found';
+
+function normalizeLookupPhoneCandidate(raw: string): string | null {
+  const cleaned = raw.trim().replace(/[\s\-()]+/g, '');
+  if (!cleaned) return null;
+  if (cleaned.startsWith('+')) {
+    const digits = cleaned.slice(1);
+    return /^\d{10,15}$/.test(digits) ? `+${digits}` : null;
+  }
+  let candidate = cleaned;
+  if (candidate.startsWith('0') && candidate.length === 11 && /^\d{11}$/.test(candidate)) {
+    candidate = candidate.slice(1);
+  }
+  if (candidate.length === 10 && /^[6-9]\d{9}$/.test(candidate)) {
+    return `+91${candidate}`;
+  }
+  if (candidate.length === 12 && candidate.startsWith('91') && /^\d{12}$/.test(candidate)) {
+    return `+${candidate}`;
+  }
+  return null;
+}
+
+function normalizeGenderOption(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const lower = raw.trim().toLowerCase();
+  if (lower === 'male' || lower === 'm') return 'Male';
+  if (lower === 'female' || lower === 'f') return 'Female';
+  if (lower === 'other' || lower === 'o') return 'Other';
+  return '';
 }
 
 interface ClinicQueueWorkspaceProps {
@@ -332,6 +365,10 @@ export function ClinicQueueWorkspace({
   const [manualOverbookReason, setManualOverbookReason] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
   const [savingManual, setSavingManual] = useState(false);
+  const [patientLookupStatus, setPatientLookupStatus] = useState<PatientLookupStatus>('idle');
+  const [matchedPatient, setMatchedPatient] = useState<ClinicPatientLookupMatch | null>(null);
+  const patientLookupReqIdRef = useRef(0);
+  const lastAutofilledPhoneRef = useRef<string | null>(null);
 
   // Session control modal state
   const [sessionAction, setSessionAction] = useState<'pause' | 'stop' | 'end' | null>(null);
@@ -530,6 +567,74 @@ export function ClinicQueueWorkspace({
     queueApi,
   ]);
 
+  // Debounced returning-patient lookup by exact normalized mobile number
+  useEffect(() => {
+    if (!manualModalOpen) {
+      patientLookupReqIdRef.current += 1;
+      lastAutofilledPhoneRef.current = null;
+      setPatientLookupStatus('idle');
+      setMatchedPatient(null);
+      return;
+    }
+
+    const normalizedPhone = normalizeLookupPhoneCandidate(manualPhone);
+
+    if (lastAutofilledPhoneRef.current && lastAutofilledPhoneRef.current !== normalizedPhone) {
+      lastAutofilledPhoneRef.current = null;
+      setManualName('');
+      setManualEmail('');
+      setManualAge('');
+      setManualGender('');
+    }
+
+    if (!normalizedPhone) {
+      patientLookupReqIdRef.current += 1;
+      setPatientLookupStatus('idle');
+      setMatchedPatient(null);
+      return;
+    }
+
+    if (normalizedPhone === lastAutofilledPhoneRef.current) {
+      return;
+    }
+
+    const requestId = ++patientLookupReqIdRef.current;
+    const controller = new AbortController();
+    setPatientLookupStatus('loading');
+    setMatchedPatient(null);
+
+    const timer = window.setTimeout(() => {
+      queueApi
+        .lookupQueuePatient(normalizedPhone, { signal: controller.signal })
+        .then((res) => {
+          if (patientLookupReqIdRef.current !== requestId) return;
+          if (res.found && res.patient) {
+            lastAutofilledPhoneRef.current = res.phone || normalizedPhone;
+            setMatchedPatient(res.patient);
+            setPatientLookupStatus('found');
+            setManualName(res.patient.fullName || '');
+            setManualEmail(res.patient.email || '');
+            setManualAge(res.patient.age != null ? String(res.patient.age) : '');
+            setManualGender(normalizeGenderOption(res.patient.gender));
+          } else {
+            setMatchedPatient(null);
+            setPatientLookupStatus('not_found');
+          }
+        })
+        .catch((err) => {
+          if (controller.signal.aborted || patientLookupReqIdRef.current !== requestId) return;
+          console.warn('Patient lookup failed:', err);
+          setMatchedPatient(null);
+          setPatientLookupStatus('idle');
+        });
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [manualModalOpen, manualPhone, queueApi]);
+
   function openManualTokenModal(defaultSource: 'walk_in' | 'phone' = 'walk_in') {
     if (!canEdit) return;
     const initialBranch =
@@ -589,6 +694,10 @@ export function ClinicQueueWorkspace({
     setManualConfirmOverbook(false);
     setManualOverbookReason('');
     setManualError(null);
+    patientLookupReqIdRef.current += 1;
+    lastAutofilledPhoneRef.current = null;
+    setPatientLookupStatus('idle');
+    setMatchedPatient(null);
     setManualModalOpen(true);
   }
 
@@ -2618,29 +2727,83 @@ export function ClinicQueueWorkspace({
               </button>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <Label className="text-xs font-bold text-[#172B4D]">Patient Full Name *</Label>
-                <Input
-                  value={manualName}
-                  onChange={(e) => setManualName(e.target.value)}
-                  placeholder="e.g. Ramesh Kulkarni"
-                  className="mt-1 h-10 rounded-xl"
-                  required
-                  data-testid="input-manual-patient-name"
-                />
+            <div className="space-y-2">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label className="text-xs font-bold text-[#172B4D]">Mobile Number *</Label>
+                  <div className="relative mt-1">
+                    <Input
+                      value={manualPhone}
+                      onChange={(e) => setManualPhone(e.target.value)}
+                      placeholder="10-digit mobile number"
+                      className="h-10 rounded-xl pr-8"
+                      required
+                      data-testid="input-manual-patient-phone"
+                    />
+                    {patientLookupStatus === 'loading' && (
+                      <Loader2
+                        className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-[#315CEB]"
+                        aria-label="Looking up patient"
+                      />
+                    )}
+                    {patientLookupStatus === 'found' && (
+                      <UserCheck
+                        className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-600"
+                        aria-label="Returning patient matched"
+                      />
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <Label className="text-xs font-bold text-[#172B4D]">Patient Full Name *</Label>
+                  <Input
+                    value={manualName}
+                    onChange={(e) => setManualName(e.target.value)}
+                    placeholder="e.g. Ramesh Kulkarni"
+                    className="mt-1 h-10 rounded-xl"
+                    required
+                    data-testid="input-manual-patient-name"
+                  />
+                </div>
               </div>
-              <div>
-                <Label className="text-xs font-bold text-[#172B4D]">Mobile Number *</Label>
-                <Input
-                  value={manualPhone}
-                  onChange={(e) => setManualPhone(e.target.value)}
-                  placeholder="10-digit mobile number"
-                  className="mt-1 h-10 rounded-xl"
-                  required
-                  data-testid="input-manual-patient-phone"
-                />
-              </div>
+
+              {patientLookupStatus === 'loading' && (
+                <div
+                  className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#5F6F86]"
+                  data-testid="manual-patient-lookup-loading"
+                >
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#315CEB]" />
+                  <span>Checking returning patient record...</span>
+                </div>
+              )}
+
+              {patientLookupStatus === 'found' && matchedPatient && (
+                <div
+                  className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-[11.5px] text-emerald-900"
+                  data-testid="manual-patient-lookup-matched"
+                >
+                  <UserCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                  <span>
+                    <strong>Returning patient matched</strong>
+                    {' · '}
+                    {matchedPatient.visitCount}{' '}
+                    {matchedPatient.visitCount === 1 ? 'prior visit' : 'prior visits'}
+                    {matchedPatient.lastVisitDate
+                      ? ` · Last visit ${formatIsoDateShort(matchedPatient.lastVisitDate)}`
+                      : ''}
+                    . Details prefilled — you can edit any field before issuing.
+                  </span>
+                </div>
+              )}
+
+              {patientLookupStatus === 'not_found' && (
+                <div
+                  className="text-[11.5px] font-medium text-[#5F6F86]"
+                  data-testid="manual-patient-lookup-new"
+                >
+                  No prior visit found for this number — enter patient details manually.
+                </div>
+              )}
             </div>
 
             <div>
