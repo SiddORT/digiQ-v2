@@ -1,6 +1,24 @@
-import { useEffect, useState } from 'react';
-import { AlertTriangle, Calendar, Clock, DoorOpen, Plus, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  ChevronDown,
+  Clock,
+  Copy,
+  DoorOpen,
+  Plus,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -23,12 +41,16 @@ interface DoctorScheduleEditorProps {
 }
 
 type ScheduleMode = 'mon-sat-split' | 'mon-fri' | 'custom';
+type CopyTarget = 'selected' | 'all-week';
 
 const MON_SAT_DAYS: DayOfWeek[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON_FRI_DAYS: DayOfWeek[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 
+let slotKeyCounter = 0;
+
 function makeKey(): string {
-  return `slot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  slotKeyCounter += 1;
+  return `slot-${Date.now()}-${slotKeyCounter}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function matchesPreset(
@@ -78,8 +100,21 @@ export function DoctorScheduleEditor({
   roomConflictError = null,
 }: DoctorScheduleEditorProps) {
   const [mode, setMode] = useState<ScheduleMode>(() => detectScheduleMode(slots));
+  const [copiedFeedback, setCopiedFeedback] = useState<{
+    day: DayOfWeek;
+    summary: string;
+  } | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const activeDays = new Set<DayOfWeek>(slots.map((s) => s.dayOfWeek));
   const activeRooms = rooms.filter((r) => r.status === 'active');
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const detected = detectScheduleMode(slots);
@@ -147,6 +182,53 @@ export function DoctorScheduleEditor({
   function removeSlot(clientKey: string) {
     setMode('custom');
     onChange(slots.filter((s) => s.clientKey !== clientKey));
+  }
+
+  function copySlotsFromDay(sourceDay: DayOfWeek, target: CopyTarget) {
+    const sourceSlots = slots.filter((s) => s.dayOfWeek === sourceDay);
+    if (sourceSlots.length === 0) return;
+
+    const targetDays =
+      target === 'all-week'
+        ? DAYS_OF_WEEK.filter((d) => d !== sourceDay)
+        : DAYS_OF_WEEK.filter((d) => activeDays.has(d) && d !== sourceDay);
+
+    if (targetDays.length === 0) return;
+
+    const targetDaySet = new Set<DayOfWeek>(targetDays);
+    const preserved = slots.filter((s) => !targetDaySet.has(s.dayOfWeek));
+    const cloned: EditableSlot[] = [];
+
+    for (const day of targetDays) {
+      for (const src of sourceSlots) {
+        cloned.push({
+          clientKey: makeKey(),
+          id: null,
+          dayOfWeek: day,
+          startTime: src.startTime,
+          endTime: src.endTime,
+          label: null,
+          roomId: src.roomId ?? null,
+        });
+      }
+    }
+
+    const nextSlots = [...preserved, ...cloned];
+    setMode(detectScheduleMode(nextSlots));
+    onChange(nextSlots);
+
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    const summary =
+      target === 'all-week'
+        ? `Copied ${sourceDay}'s slots to all 7 days (Mon–Sun)`
+        : `Copied ${sourceDay}'s slots to ${targetDays.length} other working day${targetDays.length === 1 ? '' : 's'}`;
+    setCopiedFeedback({ day: sourceDay, summary });
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedFeedback(null);
+      copyTimerRef.current = null;
+    }, 2200);
   }
 
   function applyPreset(
@@ -325,6 +407,9 @@ export function DoctorScheduleEditor({
       )}
 
       {/* Per-day Slot Rows */}
+      <div className="sr-only" role="status" aria-live="polite">
+        {copiedFeedback?.summary ?? ''}
+      </div>
       {activeDays.size === 0 ? (
         <div className="rounded-xl border border-dashed border-[#CBD8EE] bg-white/70 px-4 py-4 text-center text-xs text-[#718096]">
           Select one or more days above (or pick a quick preset) to configure predefined time slots.
@@ -333,13 +418,15 @@ export function DoctorScheduleEditor({
         <div className="space-y-2.5">
           {DAYS_OF_WEEK.filter((day) => activeDays.has(day)).map((day) => {
             const daySlots = slots.filter((s) => s.dayOfWeek === day);
+            const otherActiveDaysCount = activeDays.size - 1;
+            const isCopied = copiedFeedback?.day === day;
             return (
               <div
                 key={day}
                 className="rounded-xl border border-[#E6ECF7] bg-white p-3"
                 data-testid={`schedule-day-${day}`}
               >
-                <div className="mb-2.5 flex items-center justify-between gap-2">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-extrabold text-[#172C83]">
                     <Clock className="h-3.5 w-3.5 shrink-0 text-[#315CEB]" />
                     {day}
@@ -347,17 +434,85 @@ export function DoctorScheduleEditor({
                       ({daySlots.length} slot{daySlots.length === 1 ? '' : 's'})
                     </span>
                   </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => addSlotForDay(day)}
-                    className="h-7 shrink-0 rounded-lg px-2 text-[11px] font-semibold text-[#315CEB] hover:bg-[#EAF3FF] hover:text-[#172C83]"
-                    data-testid={`button-add-slot-${day}`}
-                  >
-                    <Plus className="mr-1 h-3 w-3" />
-                    Add Slot
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          title={isCopied ? copiedFeedback.summary : `Copy ${day} slots to other days`}
+                          aria-label={`Copy ${day} slots to other days`}
+                          className={cn(
+                            'h-7 shrink-0 rounded-lg px-2 text-[11px] font-semibold transition-colors',
+                            isCopied
+                              ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-700'
+                              : 'text-[#4A5975] hover:bg-[#EAF3FF] hover:text-[#172C83]',
+                          )}
+                          data-testid={`button-copy-slots-${day}`}
+                        >
+                          {isCopied ? (
+                            <>
+                              <Check className="mr-1 h-3 w-3 text-emerald-600" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="mr-1 h-3 w-3" />
+                              Copy to...
+                              <ChevronDown className="ml-0.5 h-3 w-3 opacity-70" />
+                            </>
+                          )}
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        className="w-64 rounded-xl border border-[#DCE6F7] bg-white p-1.5 shadow-lg"
+                        data-testid={`menu-copy-slots-${day}`}
+                      >
+                        <DropdownMenuItem
+                          disabled={otherActiveDaysCount === 0}
+                          onSelect={() => copySlotsFromDay(day, 'selected')}
+                          className="flex cursor-pointer flex-col items-start gap-0.5 rounded-lg px-2.5 py-2 focus:bg-[#EAF3FF]"
+                          data-testid={`button-copy-selected-${day}`}
+                        >
+                          <span className="text-xs font-bold text-[#172C83]">
+                            Selected working days
+                            {otherActiveDaysCount > 0 ? ` (${otherActiveDaysCount} other)` : ''}
+                          </span>
+                          <span className="text-[11px] text-[#718096]">
+                            {otherActiveDaysCount > 0
+                              ? `Apply ${day}'s slots to active days & keep off-days`
+                              : 'Select another working day above first'}
+                          </span>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onSelect={() => copySlotsFromDay(day, 'all-week')}
+                          className="flex cursor-pointer flex-col items-start gap-0.5 rounded-lg px-2.5 py-2 focus:bg-[#EAF3FF]"
+                          data-testid={`button-copy-all-week-${day}`}
+                        >
+                          <span className="text-xs font-bold text-[#172C83]">
+                            All 7 days (Mon–Sun)
+                          </span>
+                          <span className="text-[11px] text-[#718096]">
+                            Enable every day &amp; replace all other days&apos; slots
+                          </span>
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => addSlotForDay(day)}
+                      className="h-7 shrink-0 rounded-lg px-2 text-[11px] font-semibold text-[#315CEB] hover:bg-[#EAF3FF] hover:text-[#172C83]"
+                      data-testid={`button-add-slot-${day}`}
+                    >
+                      <Plus className="mr-1 h-3 w-3" />
+                      Add Slot
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="space-y-2">
