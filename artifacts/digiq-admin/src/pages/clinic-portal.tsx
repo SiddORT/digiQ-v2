@@ -49,7 +49,15 @@ import { ClinicQrCard } from '@/components/clinic-qr-card';
 import { ClinicReportsView } from '@/components/clinic-reports-view';
 import { ClinicSupportView } from '@/components/clinic-support-view';
 import { GlassPortalShell, type GlassPortalNavGroup } from '@/components/glass-portal-shell';
+import { IndiaLocationFields } from '@/components/india-location-fields';
 import { NotificationsBell } from '@/components/notifications-bell';
+import {
+  DEFAULT_INDIA_CITY,
+  DEFAULT_INDIA_STATE,
+  getDefaultCityForIndiaState,
+  resolveIndiaCity,
+  resolveIndiaState,
+} from '@/lib/india-locations';
 import { fetchUnreadCount } from '@/lib/notifications-api';
 import {
   DoctorScheduleEditor,
@@ -248,9 +256,9 @@ const EMPTY_BRANCH_FORM: BranchFormState = {
   phone: '',
   email: '',
   pincode: '',
-  country: '',
-  state: '',
-  city: '',
+  country: 'India',
+  state: DEFAULT_INDIA_STATE,
+  city: DEFAULT_INDIA_CITY,
   addressLine1: '',
   addressLine2: '',
   isPrimary: false,
@@ -354,9 +362,7 @@ export default function ClinicPortalPage() {
   // Branch pincode lookup state
   const [pincodeLoading, setPincodeLoading] = useState(false);
   const [pincodeError, setPincodeError] = useState<string | null>(null);
-  const [countryOptions, setCountryOptions] = useState<string[]>([]);
-  const [stateOptions, setStateOptions] = useState<string[]>([]);
-  const [cityOptions, setCityOptions] = useState<string[]>([]);
+  const [countryOptions, setCountryOptions] = useState<string[]>(['India']);
   const lastLookedUpPincodeRef = useRef<string>('');
 
   const [signingOut, setSigningOut] = useState(false);
@@ -447,9 +453,7 @@ export default function ClinicPortalPage() {
       setPincodeError(null);
       if (lastLookedUpPincodeRef.current && !editingBranch) {
         lastLookedUpPincodeRef.current = '';
-        setCountryOptions([]);
-        setStateOptions([]);
-        setCityOptions([]);
+        setCountryOptions(['India']);
       }
       return;
     }
@@ -470,15 +474,21 @@ export default function ClinicPortalPage() {
       .then((data) => {
         if (cancelled) return;
         lastLookedUpPincodeRef.current = cleanPin;
-        setCountryOptions(data.countries || (data.country ? [data.country] : []));
-        setStateOptions(data.states || (data.state ? [data.state] : []));
-        setCityOptions(data.cities || (data.city ? [data.city] : []));
-        setBranchForm((prev) => ({
-          ...prev,
-          country: data.country || prev.country,
-          state: data.state || prev.state,
-          city: data.city || prev.city,
-        }));
+        const nextCountry = data.country?.trim() || 'India';
+        setCountryOptions(data.countries?.length ? data.countries : [nextCountry]);
+        setBranchForm((prev) => {
+          const matchedState = resolveIndiaState(data.state) ?? data.state?.trim() ?? prev.state;
+          const matchedCity =
+            resolveIndiaCity(matchedState, data.city, data.cities) ??
+            data.city?.trim() ??
+            (matchedState !== prev.state ? getDefaultCityForIndiaState(matchedState) : prev.city);
+          return {
+            ...prev,
+            country: nextCountry,
+            state: matchedState,
+            city: matchedCity,
+          };
+        });
       })
       .catch((err) => {
         if (cancelled) return;
@@ -997,9 +1007,7 @@ export default function ClinicPortalPage() {
   function openAddBranch() {
     setEditingBranch(null);
     lastLookedUpPincodeRef.current = '';
-    setCountryOptions([]);
-    setStateOptions([]);
-    setCityOptions([]);
+    setCountryOptions(['India']);
     setPincodeError(null);
     setBranchForm({
       ...EMPTY_BRANCH_FORM,
@@ -1012,9 +1020,7 @@ export default function ClinicPortalPage() {
   function openEditBranch(branch: ClinicBranch) {
     setEditingBranch(branch);
     lastLookedUpPincodeRef.current = branch.pincode;
-    setCountryOptions([branch.country]);
-    setStateOptions([branch.state]);
-    setCityOptions([branch.city]);
+    setCountryOptions([branch.country || 'India']);
     setPincodeError(null);
     setBranchForm({
       branchName: branch.branchName,
@@ -1023,7 +1029,7 @@ export default function ClinicPortalPage() {
       phone: branch.phone || '',
       email: branch.email || '',
       pincode: branch.pincode,
-      country: branch.country,
+      country: branch.country || 'India',
       state: branch.state,
       city: branch.city,
       addressLine1: branch.addressLine1,
@@ -3390,73 +3396,24 @@ export default function ClinicPortalPage() {
               </div>
             </div>
 
-            <div className="grid gap-3.5 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="branch-state" className="text-xs font-semibold text-[#172B4D]">
-                  State <span className="text-red-500">*</span>
-                </Label>
-                {stateOptions.length > 0 ? (
-                  <Select
-                    value={branchForm.state}
-                    onValueChange={(v) => setBranchForm((f) => ({ ...f, state: v }))}
-                  >
-                    <SelectTrigger className="h-10 rounded-xl" data-testid="select-branch-state">
-                      <SelectValue placeholder="State" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {stateOptions.map((s) => (
-                        <SelectItem key={s} value={s}>
-                          {s}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <Input
-                    id="branch-state"
-                    required
-                    value={branchForm.state}
-                    onChange={(e) => setBranchForm((f) => ({ ...f, state: e.target.value }))}
-                    placeholder="Karnataka"
-                    className="h-10 rounded-xl"
-                    data-testid="input-branch-state"
-                  />
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="branch-city" className="text-xs font-semibold text-[#172B4D]">
-                  City <span className="text-red-500">*</span>
-                </Label>
-                {cityOptions.length > 0 ? (
-                  <Select
-                    value={branchForm.city}
-                    onValueChange={(v) => setBranchForm((f) => ({ ...f, city: v }))}
-                  >
-                    <SelectTrigger className="h-10 rounded-xl" data-testid="select-branch-city">
-                      <SelectValue placeholder="City" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {cityOptions.map((c) => (
-                        <SelectItem key={c} value={c}>
-                          {c}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <Input
-                    id="branch-city"
-                    required
-                    value={branchForm.city}
-                    onChange={(e) => setBranchForm((f) => ({ ...f, city: e.target.value }))}
-                    placeholder="Bengaluru"
-                    className="h-10 rounded-xl"
-                    data-testid="input-branch-city"
-                  />
-                )}
-              </div>
-            </div>
+            <IndiaLocationFields
+              state={branchForm.state}
+              city={branchForm.city}
+              onChange={({ state: nextState, city: nextCity }) =>
+                setBranchForm((f) => ({ ...f, state: nextState, city: nextCity }))
+              }
+              stateId="branch-state"
+              cityId="branch-city"
+              stateTestId="select-branch-state"
+              cityTestId="select-branch-city"
+              stateLabel="State"
+              cityLabel="City"
+              required
+              modal
+              gridClassName="grid gap-3.5 sm:grid-cols-2"
+              labelClassName="text-xs font-semibold text-[#172B4D]"
+              triggerClassName="h-10 rounded-xl bg-white"
+            />
 
             <div className="space-y-1.5">
               <Label htmlFor="branch-addr1" className="text-xs font-semibold text-[#172B4D]">

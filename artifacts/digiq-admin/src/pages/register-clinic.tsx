@@ -22,6 +22,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { PortalSplitLayout } from '@/components/portal-split-layout';
+import { IndiaLocationFields } from '@/components/india-location-fields';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -32,6 +33,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {
+  DEFAULT_INDIA_CITY,
+  DEFAULT_INDIA_STATE,
+  getDefaultCityForIndiaState,
+  resolveIndiaCity,
+  resolveIndiaState,
+} from '@/lib/india-locations';
 import { cn } from '@/lib/utils';
 
 const REGISTER_BG_SRC = `${import.meta.env.BASE_URL}register-clinic-bg.jpg`;
@@ -154,12 +162,10 @@ export function RegisterClinicPage() {
   const [pincode, setPincode] = useState('');
   const [pincodeLoading, setPincodeLoading] = useState(false);
   const [pincodeError, setPincodeError] = useState<string | null>(null);
-  const [countryOptions, setCountryOptions] = useState<string[]>([]);
-  const [stateOptions, setStateOptions] = useState<string[]>([]);
-  const [cityOptions, setCityOptions] = useState<string[]>([]);
-  const [country, setCountry] = useState('');
-  const [stateVal, setStateVal] = useState('');
-  const [city, setCity] = useState('');
+  const [countryOptions, setCountryOptions] = useState<string[]>(['India']);
+  const [country, setCountry] = useState('India');
+  const [stateVal, setStateVal] = useState(DEFAULT_INDIA_STATE);
+  const [city, setCity] = useState(DEFAULT_INDIA_CITY);
   const [addressLine1, setAddressLine1] = useState('');
   const [addressLine2, setAddressLine2] = useState('');
 
@@ -234,24 +240,12 @@ export function RegisterClinicPage() {
       setPincodeError(null);
       if (lastLookedUpPincodeRef.current) {
         lastLookedUpPincodeRef.current = '';
-        setCountryOptions([]);
-        setStateOptions([]);
-        setCityOptions([]);
-        setCountry('');
-        setStateVal('');
-        setCity('');
       }
       return;
     }
 
     if (!/^[1-9][0-9]{5}$/.test(cleanPin)) {
       setPincodeError('Please enter a valid 6-digit Indian pincode.');
-      setCountryOptions([]);
-      setStateOptions([]);
-      setCityOptions([]);
-      setCountry('');
-      setStateVal('');
-      setCity('');
       return;
     }
 
@@ -269,23 +263,25 @@ export function RegisterClinicPage() {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) {
           setPincodeError(body.error || 'Could not find address details for this pincode.');
-          setCountryOptions([]);
-          setStateOptions([]);
-          setCityOptions([]);
-          setCountry('');
-          setStateVal('');
-          setCity('');
           lastLookedUpPincodeRef.current = '';
           return;
         }
         const data = body as PincodeLookupResponse;
         lastLookedUpPincodeRef.current = cleanPin;
-        setCountryOptions(data.countries || (data.country ? [data.country] : []));
-        setStateOptions(data.states || (data.state ? [data.state] : []));
-        setCityOptions(data.cities || (data.city ? [data.city] : []));
-        setCountry(data.country || '');
-        setStateVal(data.state || '');
-        setCity(data.city || '');
+        const nextCountry = data.country?.trim() || 'India';
+        setCountryOptions(data.countries?.length ? data.countries : [nextCountry]);
+        setCountry(nextCountry);
+        const matchedState = resolveIndiaState(data.state) ?? data.state?.trim() ?? '';
+        if (matchedState) {
+          setStateVal(matchedState);
+          const matchedCity =
+            resolveIndiaCity(matchedState, data.city, data.cities) ??
+            data.city?.trim() ??
+            getDefaultCityForIndiaState(matchedState);
+          if (matchedCity) {
+            setCity(matchedCity);
+          }
+        }
         setPincodeError(null);
       } catch (err) {
         if ((err as Error).name !== 'AbortError') {
@@ -410,7 +406,7 @@ export function RegisterClinicPage() {
         return;
       }
       if (!country || !stateVal || !city) {
-        setStep2Error('Please wait for pincode lookup to populate Country, State, and City.');
+        setStep2Error('Please select Country, State, and City.');
         return;
       }
       if (!addressLine1.trim()) {
@@ -1122,57 +1118,24 @@ export function RegisterClinicPage() {
                 </p>
               )}
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label className="text-[12px] font-semibold text-[#172B4D]">
-                    State <span className="text-red-500">*</span>
-                  </Label>
-                  <Select
-                    value={stateVal}
-                    onValueChange={setStateVal}
-                    disabled={stateOptions.length === 0}
-                  >
-                    <SelectTrigger
-                      className="h-10 rounded-xl border-[#D5E1F3] bg-white"
-                      data-testid="select-reg-state"
-                    >
-                      <SelectValue placeholder="Auto-filled from pincode" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {stateOptions.map((s) => (
-                        <SelectItem key={s} value={s}>
-                          {s}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-[12px] font-semibold text-[#172B4D]">
-                    City <span className="text-red-500">*</span>
-                  </Label>
-                  <Select
-                    value={city}
-                    onValueChange={setCity}
-                    disabled={cityOptions.length === 0}
-                  >
-                    <SelectTrigger
-                      className="h-10 rounded-xl border-[#D5E1F3] bg-white"
-                      data-testid="select-reg-city"
-                    >
-                      <SelectValue placeholder="Auto-filled from pincode" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {cityOptions.map((ct) => (
-                        <SelectItem key={ct} value={ct}>
-                          {ct}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
+              <IndiaLocationFields
+                state={stateVal}
+                city={city}
+                onChange={({ state: nextState, city: nextCity }) => {
+                  setStateVal(nextState);
+                  setCity(nextCity);
+                }}
+                stateId="reg-state"
+                cityId="reg-city"
+                stateTestId="select-reg-state"
+                cityTestId="select-reg-city"
+                stateLabel="State"
+                cityLabel="City"
+                required
+                gridClassName="grid gap-3 sm:grid-cols-2"
+                labelClassName="text-[12px] font-semibold text-[#172B4D]"
+                triggerClassName="h-10 rounded-xl border-[#D5E1F3] bg-white"
+              />
 
               <div className="space-y-1.5">
                 <Label htmlFor="reg-addr-1" className="text-[12px] font-semibold text-[#172B4D]">
