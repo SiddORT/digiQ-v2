@@ -767,12 +767,33 @@ export interface QueueSessionRoomPayload {
   notifyWaitingPatients?: boolean;
 }
 
+export type ClinicDashboardCapacityPeriod = 'week' | 'month' | 'custom';
+
+export interface ClinicDashboardCapacityPeriodMeta {
+  period: ClinicDashboardCapacityPeriod;
+  startDate: string;
+  endDate: string;
+  days: number;
+  label: string;
+  unitLabel: string;
+}
+
+export interface ClinicDashboardQueryParams {
+  branchId?: string | null;
+  capacityPeriod?: ClinicDashboardCapacityPeriod;
+  capacityStartDate?: string | null;
+  capacityEndDate?: string | null;
+}
+
 export interface ClinicDashboardKpis {
   totalDoctors: number;
   activeDoctors: number;
   totalWeeklySlots: number;
   todaySlots: number;
   totalPatientsCapacity: number;
+  weeklyPatientsCapacity?: number;
+  periodPatientsCapacity?: number;
+  periodSlots?: number;
   todayPatientsCapacity: number;
   totalTokensGenerated: number;
   todayTokensGenerated: number;
@@ -835,6 +856,9 @@ export interface ClinicDashboardWeeklyCapacityPoint {
   day: DayOfWeek;
   slots: number;
   capacity: number;
+  weeklySlots?: number;
+  weeklyCapacity?: number;
+  occurrences?: number;
   isToday: boolean;
 }
 
@@ -849,6 +873,8 @@ export interface ClinicDashboardGroupClinicRow {
   activeDoctorCount: number;
   weeklySlots: number;
   weeklyCapacity: number;
+  periodSlots?: number;
+  periodCapacity?: number;
   todaySlots: number;
   todayCapacity: number;
   totalTokens: number;
@@ -870,6 +896,7 @@ export interface ClinicDashboardResponse {
     todayDayOfWeek: DayOfWeek;
     currentTimeIst: string;
     currentTimeDisplay: string;
+    capacityPeriod: ClinicDashboardCapacityPeriodMeta;
   };
   kpis: ClinicDashboardKpis;
   liveQueues: ClinicDashboardLiveQueue[];
@@ -998,9 +1025,24 @@ export const clinicApi = {
     return clinicFetch<ActiveOpdsResponse>(`/queue/active-opds${suffix}`);
   },
 
-  getDashboard: (branchId?: string | null) => {
-    const qs = branchId && branchId !== 'all' ? `?branchId=${encodeURIComponent(branchId)}` : '';
-    return clinicFetch<ClinicDashboardResponse>(`/dashboard${qs}`);
+  getDashboard: (params?: ClinicDashboardQueryParams | string | null) => {
+    const query = new URLSearchParams();
+    if (typeof params === 'string') {
+      if (params && params !== 'all') query.set('branchId', params);
+    } else if (params) {
+      if (params.branchId && params.branchId !== 'all') {
+        query.set('branchId', params.branchId);
+      }
+      if (params.capacityPeriod) {
+        query.set('capacityPeriod', params.capacityPeriod);
+      }
+      if (params.capacityPeriod === 'custom') {
+        if (params.capacityStartDate) query.set('capacityStartDate', params.capacityStartDate);
+        if (params.capacityEndDate) query.set('capacityEndDate', params.capacityEndDate);
+      }
+    }
+    const qs = query.toString();
+    return clinicFetch<ClinicDashboardResponse>(`/dashboard${qs ? `?${qs}` : ''}`);
   },
 
   logout: () => clinicFetch<{ message: string }>('/auth/logout', { method: 'POST' }),

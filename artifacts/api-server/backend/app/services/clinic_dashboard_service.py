@@ -1,3 +1,4 @@
+import calendar
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
@@ -33,6 +34,100 @@ from app.services.patient_booking_service import (
 
 QR_ONLINE_SOURCES = {"qr_guest", "qr_patient", "portal_guest"}
 PHONE_WALKIN_SOURCES = {"phone", "walk_in"}
+VALID_CAPACITY_PERIODS = {"week", "month", "custom"}
+MAX_CUSTOM_CAPACITY_DAYS = 366
+
+
+def _resolve_capacity_period(
+    *,
+    today: date,
+    period_raw: str | None,
+    start_date_raw: str | None,
+    end_date_raw: str | None,
+) -> tuple[dict, dict[str, int]]:
+    period = (period_raw or "week").strip().lower()
+    if period not in VALID_CAPACITY_PERIODS:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Invalid capacityPeriod parameter. Expected 'week', 'month', or 'custom'.",
+                "code": "INVALID_CAPACITY_PERIOD",
+            },
+        )
+
+    if period == "week":
+        start_date = today - timedelta(days=today.weekday())
+        end_date = start_date + timedelta(days=6)
+        label = "This Week"
+        unit_label = "week"
+    elif period == "month":
+        start_date = date(today.year, today.month, 1)
+        last_day = calendar.monthrange(today.year, today.month)[1]
+        end_date = date(today.year, today.month, last_day)
+        label = today.strftime("%B %Y")
+        unit_label = "month"
+    else:
+        if not start_date_raw or not start_date_raw.strip() or not end_date_raw or not end_date_raw.strip():
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "Both start date and end date are required for a custom date range.",
+                    "code": "CAPACITY_DATE_RANGE_REQUIRED",
+                },
+            )
+        try:
+            start_date = date.fromisoformat(start_date_raw.strip())
+            end_date = date.fromisoformat(end_date_raw.strip())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "Invalid date format. Use YYYY-MM-DD.",
+                    "code": "INVALID_CAPACITY_DATE",
+                },
+            ) from exc
+
+        if end_date < start_date:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "End date must be on or after start date.",
+                    "code": "INVALID_CAPACITY_DATE_RANGE",
+                },
+            )
+
+        day_count = (end_date - start_date).days + 1
+        if day_count > MAX_CUSTOM_CAPACITY_DAYS:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": f"Custom date range cannot exceed {MAX_CUSTOM_CAPACITY_DAYS} days.",
+                    "code": "CAPACITY_DATE_RANGE_TOO_LARGE",
+                },
+            )
+
+        if start_date == end_date:
+            label = start_date.strftime("%d %b %Y")
+        else:
+            label = f"{start_date.strftime('%d %b %Y')} – {end_date.strftime('%d %b %Y')}"
+        unit_label = "1 day" if day_count == 1 else f"{day_count} days"
+
+    total_days = (end_date - start_date).days + 1
+    full_weeks, remainder = divmod(total_days, 7)
+    weekday_counts: dict[str, int] = {day: full_weeks for day in VALID_DAYS}
+    start_wd = start_date.weekday()
+    for offset in range(remainder):
+        weekday_counts[VALID_DAYS[(start_wd + offset) % 7]] += 1
+
+    meta = {
+        "period": period,
+        "startDate": start_date.isoformat(),
+        "endDate": end_date.isoformat(),
+        "days": total_days,
+        "label": label,
+        "unitLabel": unit_label,
+    }
+    return meta, weekday_counts
 
 
 def _parse_optional_uuid(raw: str | None) -> uuid.UUID | None:
@@ -113,12 +208,22 @@ def get_clinic_dashboard(
     clinic: ClinicRegistration,
     scoped_branch: ClinicBranch | None,
     branch_id_raw: str | None = None,
+    capacity_period_raw: str | None = "week",
+    capacity_start_date_raw: str | None = None,
+    capacity_end_date_raw: str | None = None,
 ) -> dict:
     is_group = clinic.clinic_type == "group"
     is_branch_session = scoped_branch is not None
     today = today_ist()
     today_dow = VALID_DAYS[today.weekday()]
     current_hhmm = now_ist_hhmm()
+
+    capacity_period_meta, weekday_counts = _resolve_capacity_period(
+        today=today,
+        period_raw=capacity_period_raw,
+        start_date_raw=capacity_start_date_raw,
+        end_date_raw=capacity_end_date_raw,
+    )
 
     # Load all branches for the clinic
     all_branches = list(
@@ -177,7 +282,7 @@ def get_clinic_dashboard(
     weekly_capacity_by_day: dict[str, int] = {day: 0 for day in VALID_DAYS}
 
     total_weekly_slots = 0
-    total_patients_capacity = 0
+    weekly_patients_capacity = 0
     today_slots_count = 0
     today_patients_capacity = 0
 
@@ -191,7 +296,7 @@ def get_clinic_dashboard(
         for slot in doc_slots:
             cap = compute_slot_capacity(slot.start_time, slot.end_time, doc.avg_consultation_minutes)
             total_weekly_slots += 1
-            total_patients_capacity += cap
+            weekly_patients_capacity += cap
             if slot.day_of_week in weekly_slots_by_day:
                 weekly_slots_by_day[slot.day_of_week] += 1
                 weekly_capacity_by_day[slot.day_of_week] += cap
@@ -199,11 +304,24 @@ def get_clinic_dashboard(
                 today_slots_count += 1
                 today_patients_capacity += cap
 
+    period_slots_by_day = {
+        day: weekly_slots_by_day[day] * weekday_counts[day] for day in VALID_DAYS
+    }
+    period_capacity_by_day = {
+        day: weekly_capacity_by_day[day] * weekday_counts[day] for day in VALID_DAYS
+    }
+    period_slots_total = sum(period_slots_by_day.values())
+    period_patients_capacity = sum(period_capacity_by_day.values())
+    total_patients_capacity = period_patients_capacity
+
     weekly_capacity_series = [
         {
             "day": day,
-            "slots": weekly_slots_by_day[day],
-            "capacity": weekly_capacity_by_day[day],
+            "slots": period_slots_by_day[day],
+            "capacity": period_capacity_by_day[day],
+            "weeklySlots": weekly_slots_by_day[day],
+            "weeklyCapacity": weekly_capacity_by_day[day],
+            "occurrences": weekday_counts[day],
             "isToday": day == today_dow,
         }
         for day in VALID_DAYS
@@ -438,6 +556,8 @@ def get_clinic_dashboard(
 
             br_weekly_slots = 0
             br_weekly_capacity = 0
+            br_period_slots = 0
+            br_period_capacity = 0
             br_today_slots = 0
             br_today_capacity = 0
             for doc in br_doctors:
@@ -449,6 +569,9 @@ def get_clinic_dashboard(
                     )
                     br_weekly_slots += 1
                     br_weekly_capacity += cap
+                    occ = weekday_counts.get(slot.day_of_week, 0)
+                    br_period_slots += occ
+                    br_period_capacity += cap * occ
                     if slot.day_of_week == today_dow:
                         br_today_slots += 1
                         br_today_capacity += cap
@@ -488,6 +611,8 @@ def get_clinic_dashboard(
                     "activeDoctorCount": br_active_doctors,
                     "weeklySlots": br_weekly_slots,
                     "weeklyCapacity": br_weekly_capacity,
+                    "periodSlots": br_period_slots,
+                    "periodCapacity": br_period_capacity,
                     "todaySlots": br_today_slots,
                     "todayCapacity": br_today_capacity,
                     "totalTokens": len(br_bookings),
@@ -517,6 +642,7 @@ def get_clinic_dashboard(
             "todayDayOfWeek": today_dow,
             "currentTimeIst": current_hhmm,
             "currentTimeDisplay": format_hhmm_12h(current_hhmm),
+            "capacityPeriod": capacity_period_meta,
         },
         "kpis": {
             "totalDoctors": total_doctors,
@@ -524,6 +650,9 @@ def get_clinic_dashboard(
             "totalWeeklySlots": total_weekly_slots,
             "todaySlots": today_slots_count,
             "totalPatientsCapacity": total_patients_capacity,
+            "weeklyPatientsCapacity": weekly_patients_capacity,
+            "periodPatientsCapacity": period_patients_capacity,
+            "periodSlots": period_slots_total,
             "todayPatientsCapacity": today_patients_capacity,
             "totalTokensGenerated": total_tokens_generated,
             "todayTokensGenerated": today_tokens_generated,

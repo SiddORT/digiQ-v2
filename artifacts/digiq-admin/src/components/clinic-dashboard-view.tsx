@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
   ArrowRight,
   BarChart3,
   Building2,
+  Calendar,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -44,6 +46,7 @@ import {
   type Tone,
 } from '@/components/kit';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   ChartContainer,
   ChartLegend,
@@ -66,6 +69,7 @@ import {
   clinicApi,
   ClinicApiError,
   type ClinicBranch,
+  type ClinicDashboardCapacityPeriod,
   type ClinicDashboardLiveQueue,
   type ClinicDashboardResponse,
   type ClinicMeResponse,
@@ -89,6 +93,44 @@ interface ClinicDashboardViewProps {
   onJumpToDoctors: () => void;
 }
 
+const MAX_CUSTOM_CAPACITY_DAYS = 366;
+
+const CAPACITY_PERIOD_OPTIONS: {
+  value: ClinicDashboardCapacityPeriod;
+  label: string;
+}[] = [
+  { value: 'week', label: 'Week' },
+  { value: 'month', label: 'Month' },
+  { value: 'custom', label: 'Date Range' },
+];
+
+function validateCustomCapacityRange(startDate: string, endDate: string): string | null {
+  if (!startDate || !endDate) {
+    return 'Select both a start date and an end date.';
+  }
+  const start = new Date(`${startDate}T00:00:00Z`);
+  const end = new Date(`${endDate}T00:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return 'Enter valid start and end dates.';
+  }
+  if (end < start) {
+    return 'End date must be on or after start date.';
+  }
+  const dayCount = Math.floor((end.getTime() - start.getTime()) / 86_400_000) + 1;
+  if (dayCount > MAX_CUSTOM_CAPACITY_DAYS) {
+    return `Custom date range cannot exceed ${MAX_CUSTOM_CAPACITY_DAYS} days.`;
+  }
+  return null;
+}
+
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 const TOKEN_TREND_CONFIG = {
   qrOnline: {
     label: 'QR / Online',
@@ -96,28 +138,6 @@ const TOKEN_TREND_CONFIG = {
   },
   phoneWalkIn: {
     label: 'Phone / Walk-in',
-    color: '#12BFD0',
-  },
-} satisfies ChartConfig;
-
-const WEEKLY_CAPACITY_CONFIG = {
-  capacity: {
-    label: 'Patient Capacity',
-    color: '#315CEB',
-  },
-  slots: {
-    label: 'Weekly Slots',
-    color: '#0B8E9B',
-  },
-} satisfies ChartConfig;
-
-const GROUP_COMPARISON_CONFIG = {
-  weeklyCapacity: {
-    label: 'Weekly Capacity',
-    color: '#315CEB',
-  },
-  totalTokens: {
-    label: 'Tokens Generated',
     color: '#12BFD0',
   },
 } satisfies ChartConfig;
@@ -153,7 +173,17 @@ export function ClinicDashboardView({
   const showGroupFeatures = isGroup && !isBranchSession;
 
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
+  const [capacityPeriod, setCapacityPeriod] = useState<ClinicDashboardCapacityPeriod>('week');
+  const [customStartDate, setCustomStartDate] = useState<string>('');
+  const [customEndDate, setCustomEndDate] = useState<string>('');
+  const [appliedCustomRange, setAppliedCustomRange] = useState<{
+    startDate: string;
+    endDate: string;
+  } | null>(null);
+  const [capacityRangeError, setCapacityRangeError] = useState<string | null>(null);
+
   const [dashboard, setDashboard] = useState<ClinicDashboardResponse | null>(null);
+  const hasLoadedOnceRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,36 +192,106 @@ export function ClinicDashboardView({
   const [actioningTokenId, setActioningTokenId] = useState<string | null>(null);
 
   const loadDashboard = useCallback(
-    async (opts?: { silent?: boolean; branchOverride?: string }) => {
+    async (opts?: {
+      silent?: boolean;
+      branchOverride?: string;
+      periodOverride?: ClinicDashboardCapacityPeriod;
+      customRangeOverride?: { startDate: string; endDate: string } | null;
+    }) => {
       const targetBranch = opts?.branchOverride ?? selectedBranchId;
-      if (opts?.silent) {
+      const targetPeriod = opts?.periodOverride ?? capacityPeriod;
+      const targetCustomRange =
+        opts?.customRangeOverride !== undefined ? opts.customRangeOverride : appliedCustomRange;
+
+      if (targetPeriod === 'custom' && !targetCustomRange) {
+        return;
+      }
+
+      const useSilent = opts?.silent ?? hasLoadedOnceRef.current;
+      if (useSilent) {
         setRefreshing(true);
       } else {
         setLoading(true);
       }
       setError(null);
       try {
-        const res = await clinicApi.getDashboard(
-          showGroupFeatures && targetBranch !== 'all' ? targetBranch : null,
-        );
+        const res = await clinicApi.getDashboard({
+          branchId: showGroupFeatures && targetBranch !== 'all' ? targetBranch : null,
+          capacityPeriod: targetPeriod,
+          capacityStartDate: targetPeriod === 'custom' ? targetCustomRange?.startDate : undefined,
+          capacityEndDate: targetPeriod === 'custom' ? targetCustomRange?.endDate : undefined,
+        });
         setDashboard(res);
+        hasLoadedOnceRef.current = true;
+        setCapacityRangeError(null);
       } catch (err) {
-        setError(
-          err instanceof ClinicApiError
-            ? err.message
-            : 'Unable to load clinic dashboard metrics.',
-        );
+        const isCapacityValidationError =
+          err instanceof ClinicApiError &&
+          err.status === 400 &&
+          typeof err.code === 'string' &&
+          err.code.includes('CAPACITY');
+        if (isCapacityValidationError && hasLoadedOnceRef.current) {
+          setCapacityRangeError(err.message);
+        } else {
+          setError(
+            err instanceof ClinicApiError
+              ? err.message
+              : 'Unable to load clinic dashboard metrics.',
+          );
+        }
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [selectedBranchId, showGroupFeatures],
+    [selectedBranchId, capacityPeriod, appliedCustomRange, showGroupFeatures],
   );
 
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+  function handleSelectCapacityPeriod(nextPeriod: ClinicDashboardCapacityPeriod) {
+    setCapacityRangeError(null);
+    if (nextPeriod === 'custom') {
+      const defaultStart =
+        customStartDate || dashboard?.scope.capacityPeriod?.startDate || getLocalTodayIso();
+      const defaultEnd =
+        customEndDate || dashboard?.scope.capacityPeriod?.endDate || defaultStart;
+      setCustomStartDate(defaultStart);
+      setCustomEndDate(defaultEnd);
+      const validationErr = validateCustomCapacityRange(defaultStart, defaultEnd);
+      if (validationErr) {
+        setCapacityPeriod('custom');
+        setCapacityRangeError(validationErr);
+        return;
+      }
+      setAppliedCustomRange({ startDate: defaultStart, endDate: defaultEnd });
+      setCapacityPeriod('custom');
+      return;
+    }
+    setCapacityPeriod(nextPeriod);
+  }
+
+  function handleApplyCustomCapacityRange() {
+    const validationErr = validateCustomCapacityRange(customStartDate, customEndDate);
+    if (validationErr) {
+      setCapacityRangeError(validationErr);
+      return;
+    }
+    setCapacityRangeError(null);
+    const nextRange = { startDate: customStartDate, endDate: customEndDate };
+    if (
+      capacityPeriod === 'custom' &&
+      appliedCustomRange?.startDate === nextRange.startDate &&
+      appliedCustomRange?.endDate === nextRange.endDate
+    ) {
+      void loadDashboard({ silent: true, periodOverride: 'custom', customRangeOverride: nextRange });
+      return;
+    }
+    setAppliedCustomRange(nextRange);
+    setCapacityPeriod('custom');
+  }
 
   // Keep selected live queue card valid when data refreshes
   const liveQueues = dashboard?.liveQueues ?? [];
@@ -235,9 +335,44 @@ export function ClinicDashboardView({
 
   const kpis = dashboard?.kpis;
   const scope = dashboard?.scope;
+  const activeCapacityMeta = scope?.capacityPeriod;
+  const activePeriodKind = activeCapacityMeta?.period ?? capacityPeriod;
   const tokenTrends = dashboard?.tokenTrends ?? [];
   const weeklyCapacity = dashboard?.weeklyCapacity ?? [];
   const groupClinics = dashboard?.groupClinics ?? [];
+
+  const capacityChartConfig = useMemo<ChartConfig>(
+    () => ({
+      capacity: {
+        label: 'Patient Capacity',
+        color: '#315CEB',
+      },
+      slots: {
+        label: activePeriodKind === 'week' ? 'Weekly Slots' : 'Scheduled Slots',
+        color: '#0B8E9B',
+      },
+    }),
+    [activePeriodKind],
+  );
+
+  const groupComparisonConfig = useMemo<ChartConfig>(
+    () => ({
+      periodCapacity: {
+        label:
+          activePeriodKind === 'week'
+            ? 'Weekly Capacity'
+            : activePeriodKind === 'month'
+              ? 'Monthly Capacity'
+              : 'Range Capacity',
+        color: '#315CEB',
+      },
+      totalTokens: {
+        label: 'Tokens Generated',
+        color: '#12BFD0',
+      },
+    }),
+    [activePeriodKind],
+  );
 
   const hasAnyTrendTokens = useMemo(
     () => tokenTrends.some((p) => p.total > 0),
@@ -257,7 +392,7 @@ export function ClinicDashboardView({
   );
 
   const hasAnyWeeklySlots = useMemo(
-    () => weeklyCapacity.some((p) => p.slots > 0),
+    () => weeklyCapacity.some((p) => p.slots > 0 || p.capacity > 0),
     [weeklyCapacity],
   );
 
@@ -270,7 +405,7 @@ export function ClinicDashboardView({
             ? `${c.branchName.slice(0, 16).trim()}…`
             : c.branchName,
         fullName: c.branchName,
-        weeklyCapacity: c.weeklyCapacity,
+        periodCapacity: c.periodCapacity ?? c.weeklyCapacity,
         totalTokens: c.totalTokens,
         todayTokens: c.todayTokens,
       })),
@@ -401,6 +536,126 @@ export function ClinicDashboardView({
         </div>
       </div>
 
+      {/* Patient Capacity Period Filter Bar */}
+      <div
+        className="portal-glass-panel flex flex-col gap-3 rounded-2xl px-4 py-3"
+        data-testid="capacity-period-bar"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#172B4D]">
+              <Calendar className="h-3.5 w-3.5 text-[#315CEB]" />
+              Patient Capacity Period
+            </span>
+            <div
+              className="flex flex-wrap items-center gap-1"
+              role="group"
+              aria-label="Patient capacity period"
+            >
+              {CAPACITY_PERIOD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => handleSelectCapacityPeriod(opt.value)}
+                  data-testid={`capacity-period-${opt.value}`}
+                  className={cn(
+                    'rounded-xl px-3 py-1.5 text-xs font-semibold transition-all',
+                    capacityPeriod === opt.value
+                      ? 'bg-gradient-to-r from-[#172C83] to-[#087DE5] text-white shadow-xs'
+                      : 'border border-[#DCE6F7] bg-white/80 text-[#4A5975] hover:bg-[#EAF3FF] hover:text-[#172C83]',
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {activeCapacityMeta && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-2.5 py-1 text-[11px] font-semibold text-[#4A5975]"
+              data-testid="capacity-active-range"
+            >
+              <span>{activeCapacityMeta.label}</span>
+              <span className="text-[#94A3B8]">·</span>
+              <span>
+                {formatIsoDateShort(activeCapacityMeta.startDate)} –{' '}
+                {formatIsoDateShort(activeCapacityMeta.endDate)} ({activeCapacityMeta.days}{' '}
+                {activeCapacityMeta.days === 1 ? 'day' : 'days'})
+              </span>
+            </span>
+          )}
+        </div>
+
+        {capacityPeriod === 'custom' && (
+          <div
+            className="flex flex-wrap items-end gap-2.5 border-t border-[#E6ECF7]/80 pt-2.5"
+            data-testid="capacity-custom-range-controls"
+          >
+            <div>
+              <label
+                htmlFor="capacity-start-date"
+                className="mb-1 block text-[11px] font-semibold text-[#5A6C86]"
+              >
+                Start Date
+              </label>
+              <Input
+                id="capacity-start-date"
+                type="date"
+                value={customStartDate}
+                onChange={(e) => {
+                  setCustomStartDate(e.target.value);
+                  if (capacityRangeError) setCapacityRangeError(null);
+                }}
+                className="h-8 w-[148px] rounded-xl border-[#DCE6F7] bg-white text-xs"
+                data-testid="input-capacity-start-date"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="capacity-end-date"
+                className="mb-1 block text-[11px] font-semibold text-[#5A6C86]"
+              >
+                End Date
+              </label>
+              <Input
+                id="capacity-end-date"
+                type="date"
+                value={customEndDate}
+                onChange={(e) => {
+                  setCustomEndDate(e.target.value);
+                  if (capacityRangeError) setCapacityRangeError(null);
+                }}
+                className="h-8 w-[148px] rounded-xl border-[#DCE6F7] bg-white text-xs"
+                data-testid="input-capacity-end-date"
+              />
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={refreshing}
+              onClick={handleApplyCustomCapacityRange}
+              className="h-8 rounded-xl border-[#315CEB] bg-[#EAF3FF] text-xs font-semibold text-[#172C83] hover:bg-[#DCE9FF]"
+              data-testid="button-apply-capacity-range"
+            >
+              {refreshing ? 'Updating…' : 'Apply Range'}
+            </Button>
+
+            {capacityRangeError && (
+              <div
+                role="alert"
+                className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700"
+                data-testid="capacity-range-error"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>{capacityRangeError}</span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {error ? (
         <Panel>
           <ErrorState message={error} onRetry={() => loadDashboard()} />
@@ -447,7 +702,11 @@ export function ClinicDashboardView({
             <StatCard
               label="Patients Capacity"
               value={kpis?.totalPatientsCapacity ?? 0}
-              hint={`${kpis?.todayPatientsCapacity ?? 0} spots today · weekly max`}
+              hint={
+                activePeriodKind === 'week'
+                  ? `${kpis?.todayPatientsCapacity ?? 0} spots today · this week`
+                  : `${kpis?.todayPatientsCapacity ?? 0} spots today · ${activeCapacityMeta?.label ?? 'selected period'}`
+              }
               accent="linear-gradient(135deg, #087DE5, #12BFD0)"
               icon={<Users className="h-4.5 w-4.5" />}
               loading={loading}
@@ -998,14 +1257,29 @@ export function ClinicDashboardView({
               </div>
             </Panel>
 
-            {/* Graph 2: Weekly Slots & Patient Capacity (Mon-Sun) */}
+            {/* Graph 2: Patient Capacity by Day (Mon-Sun) */}
             <Panel
-              title="Weekly Slots & Patient Capacity (Mon–Sun)"
-              subtitle="Scheduled consultation spots and active slots per day of the week."
+              title={
+                activePeriodKind === 'week'
+                  ? 'Weekly Slots & Patient Capacity (Mon–Sun)'
+                  : activePeriodKind === 'month'
+                    ? `Monthly Patient Capacity (Mon–Sun)`
+                    : 'Date Range Patient Capacity (Mon–Sun)'
+              }
+              subtitle={
+                activePeriodKind === 'week'
+                  ? 'Scheduled consultation spots and active slots per day of the week.'
+                  : activeCapacityMeta
+                    ? `Scheduled consultation spots and slot occurrences across ${activeCapacityMeta.label} (${activeCapacityMeta.unitLabel}).`
+                    : 'Scheduled consultation spots and slot occurrences across the selected period.'
+              }
               actions={
                 !loading && kpis && (
-                  <span className="rounded-lg bg-[#E3F8FA] px-2.5 py-1 text-[11px] font-semibold text-[#0B8E9B]">
-                    {kpis.totalPatientsCapacity} spots / week
+                  <span
+                    className="rounded-lg bg-[#E3F8FA] px-2.5 py-1 text-[11px] font-semibold text-[#0B8E9B]"
+                    data-testid="badge-capacity-period-total"
+                  >
+                    {kpis.totalPatientsCapacity} spots / {activeCapacityMeta?.unitLabel ?? 'week'}
                   </span>
                 )
               }
@@ -1016,11 +1290,19 @@ export function ClinicDashboardView({
                 ) : !hasAnyWeeklySlots ? (
                   <EmptyState
                     icon={<BarChart3 className="h-5 w-5" />}
-                    title="No weekly slots configured yet"
-                    description="Add doctor schedules to see patient capacity and slot coverage across Monday through Sunday."
+                    title={
+                      activePeriodKind === 'week'
+                        ? 'No weekly slots configured yet'
+                        : 'No scheduled capacity in this period'
+                    }
+                    description={
+                      activePeriodKind === 'week'
+                        ? 'Add doctor schedules to see patient capacity and slot coverage across Monday through Sunday.'
+                        : 'No configured doctor slots fall within the selected date range.'
+                    }
                   />
                 ) : (
-                  <ChartContainer config={WEEKLY_CAPACITY_CONFIG} className="h-[260px] w-full">
+                  <ChartContainer config={capacityChartConfig} className="h-[260px] w-full">
                     <ComposedChart
                       data={weeklyCapacity}
                       margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
@@ -1086,7 +1368,13 @@ export function ClinicDashboardView({
             <div className="space-y-6" data-testid="dashboard-group-section">
               <Panel
                 title="Per-Clinic Capacity vs. Tokens Generated"
-                subtitle="Compare weekly patient capacity against total tokens generated across every clinic in your group."
+                subtitle={
+                  activePeriodKind === 'week'
+                    ? 'Compare weekly patient capacity against total tokens generated across every clinic in your group.'
+                    : activeCapacityMeta
+                      ? `Compare patient capacity (${activeCapacityMeta.label}) against total tokens generated across every clinic in your group.`
+                      : 'Compare patient capacity against total tokens generated across every clinic in your group.'
+                }
               >
                 <div className="p-5" data-testid="chart-group-comparison">
                   {loading ? (
@@ -1099,7 +1387,7 @@ export function ClinicDashboardView({
                     />
                   ) : (
                     <ChartContainer
-                      config={GROUP_COMPARISON_CONFIG}
+                      config={groupComparisonConfig}
                       className="h-[260px] w-full"
                     >
                       <BarChart
@@ -1123,8 +1411,8 @@ export function ClinicDashboardView({
                         <ChartTooltip content={<ChartTooltipContent />} />
                         <ChartLegend content={<ChartLegendContent />} />
                         <Bar
-                          dataKey="weeklyCapacity"
-                          fill="var(--color-weeklyCapacity)"
+                          dataKey="periodCapacity"
+                          fill="var(--color-periodCapacity)"
                           radius={[6, 6, 0, 0]}
                           maxBarSize={32}
                         />
@@ -1175,7 +1463,18 @@ export function ClinicDashboardView({
                           <th className={th}>Clinic / Branch</th>
                           <th className={th}>Doctors</th>
                           <th className={th}>Weekly Slots</th>
-                          <th className={th}>Patient Capacity</th>
+                          <th className={th}>
+                            Patient Capacity{' '}
+                            <span className="font-normal text-[#718096]">
+                              (
+                              {activePeriodKind === 'week'
+                                ? 'Week'
+                                : activePeriodKind === 'month'
+                                  ? 'Month'
+                                  : activeCapacityMeta?.unitLabel ?? 'Range'}
+                              )
+                            </span>
+                          </th>
                           <th className={th}>Tokens Generated</th>
                           <th className={th}>Live Queue Status</th>
                           <th className={cn(th, 'text-right')}>Action</th>
@@ -1227,9 +1526,9 @@ export function ClinicDashboardView({
                                   ({row.todaySlots} today)
                                 </span>
                               </td>
-                              <td className={td}>
+                              <td className={td} data-testid={`group-clinic-capacity-${row.branchId}`}>
                                 <span className="font-mono font-bold text-[#172B4D]">
-                                  {row.weeklyCapacity}
+                                  {row.periodCapacity ?? row.weeklyCapacity}
                                 </span>
                                 <span className="ml-1 text-[11px] text-[#718096]">
                                   ({row.todayCapacity} today)

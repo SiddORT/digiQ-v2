@@ -1607,6 +1607,9 @@ def clinic_logout(
 @router.get("/dashboard")
 def get_clinic_portal_dashboard(
     branchId: str | None = Query(default=None, max_length=64),
+    capacityPeriod: str = Query(default="week", max_length=16),
+    capacityStartDate: str | None = Query(default=None, max_length=16),
+    capacityEndDate: str | None = Query(default=None, max_length=16),
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -1615,6 +1618,9 @@ def get_clinic_portal_dashboard(
         clinic=ctx.clinic,
         scoped_branch=ctx.branch,
         branch_id_raw=branchId,
+        capacity_period_raw=capacityPeriod,
+        capacity_start_date_raw=capacityStartDate,
+        capacity_end_date_raw=capacityEndDate,
     )
 
 
