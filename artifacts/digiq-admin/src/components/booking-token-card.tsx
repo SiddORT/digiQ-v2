@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   MapPin,
+  MessageSquareHeart,
   Phone,
   ShieldCheck,
   Stethoscope,
@@ -21,6 +22,8 @@ interface BookingTokenCardProps {
   isSignedIn?: boolean;
   accountCreated?: boolean;
   onBookAnother?: () => void;
+  onOpenFeedback?: () => void;
+  feedbackSubmitted?: boolean;
 }
 
 export function BookingTokenCard({
@@ -28,6 +31,8 @@ export function BookingTokenCard({
   isSignedIn = false,
   accountCreated = false,
   onBookAnother,
+  onOpenFeedback,
+  feedbackSubmitted = false,
 }: BookingTokenCardProps) {
   return (
     <div
@@ -254,17 +259,40 @@ export function BookingTokenCard({
             </Link>
           )}
 
-          {onBookAnother && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onBookAnother}
-              className="rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
-              data-testid="button-book-another-slot"
-            >
-              Book Another Slot
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {feedbackSubmitted ? (
+              <span
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700"
+                data-testid="badge-booking-feedback-submitted"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Feedback Submitted
+              </span>
+            ) : onOpenFeedback ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onOpenFeedback}
+                className="rounded-xl border-[#CBE0FA] bg-[#EFF6FF] text-xs font-semibold text-[#172C83] hover:bg-[#E2EFFF]"
+                data-testid="button-rate-booking-experience"
+              >
+                <MessageSquareHeart className="mr-1.5 h-3.5 w-3.5 text-[#087DE5]" />
+                Rate DigiQ
+              </Button>
+            ) : null}
+
+            {onBookAnother && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onBookAnother}
+                className="rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
+                data-testid="button-book-another-slot"
+              >
+                Book Another Slot
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </div>

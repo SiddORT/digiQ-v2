@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useRoute } from 'wouter';
 import {
   Activity,
@@ -18,6 +18,7 @@ import {
   LogOut,
   MailCheck,
   MapPin,
+  MessageSquareHeart,
   PauseCircle,
   Phone,
   PlayCircle,
@@ -33,12 +34,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
+import { DigiQFeedbackModal } from '@/components/digiq-feedback-modal';
 import { DoctorOpdAnalytics } from '@/components/doctor-opd-analytics';
 import {
   DoctorScheduleEditor,
   type EditableSlot,
 } from '@/components/doctor-schedule-editor';
 import { EmptyState, Panel, StatCard, StatusPill, type Tone } from '@/components/kit';
+import { PortalFeedbackSection } from '@/components/portal-feedback-section';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -71,8 +74,9 @@ import {
   type DoctorPatientRecord,
   type DoctorPortalOverviewResponse,
 } from '@/lib/doctor-api';
+import { doctorFeedbackApi } from '@/lib/feedback-api';
 
-type SectionKey = 'overview' | 'opd' | 'schedule' | 'patients' | 'analytics';
+type SectionKey = 'overview' | 'opd' | 'schedule' | 'patients' | 'analytics' | 'feedback';
 
 const VALID_DAYS_JS: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -142,6 +146,7 @@ export default function DoctorPortalPage() {
       raw === 'schedule' ||
       raw === 'patients' ||
       raw === 'analytics' ||
+      raw === 'feedback' ||
       raw === 'overview'
     ) {
       return raw;
@@ -196,6 +201,9 @@ export default function DoctorPortalPage() {
   const [patientActiveOnly, setPatientActiveOnly] = useState(false);
   const [expandedPatientKey, setExpandedPatientKey] = useState<string | null>(null);
   const [analyticsRefreshSignal, setAnalyticsRefreshSignal] = useState(0);
+  const [dailyFeedbackOpen, setDailyFeedbackOpen] = useState(false);
+  const [feedbackRefreshSignal, setFeedbackRefreshSignal] = useState(0);
+  const checkedDailyPromptRef = useRef(false);
 
   const loadOverview = useCallback(
     async (silent = false) => {
@@ -230,6 +238,30 @@ export default function DoctorPortalPage() {
   useEffect(() => {
     loadOverview(false);
   }, [loadOverview]);
+
+  // Check once-per-day doctor feedback prompt eligibility after portal loads
+  useEffect(() => {
+    if (!overview || checkedDailyPromptRef.current) return;
+    checkedDailyPromptRef.current = true;
+    let active = true;
+    let timerId: number | null = null;
+    doctorFeedbackApi
+      .getPromptStatus()
+      .then((res) => {
+        if (active && res.shouldPrompt) {
+          timerId = window.setTimeout(() => {
+            if (active) setDailyFeedbackOpen(true);
+          }, 800);
+        }
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [overview]);
 
   const selectedClinic: DoctorClinicOverview | null = useMemo(() => {
     if (!overview || overview.clinics.length === 0) return null;
@@ -559,6 +591,12 @@ export default function DoctorPortalPage() {
       href: '/doctor-portal/analytics',
       icon: BarChart3,
     },
+    {
+      key: 'feedback',
+      label: 'Feedback',
+      href: '/doctor-portal/feedback',
+      icon: MessageSquareHeart,
+    },
   ];
 
   const realBranches = selectedClinic ? selectedClinic.branches.filter((b) => b.branchId) : [];
@@ -593,6 +631,7 @@ export default function DoctorPortalPage() {
                 if (activeSection === 'opd') loadQueue(selectedSlotId || null);
                 if (activeSection === 'patients') loadPatients();
                 if (activeSection === 'analytics') setAnalyticsRefreshSignal((n) => n + 1);
+                if (activeSection === 'feedback') setFeedbackRefreshSignal((n) => n + 1);
               }}
               className="h-9 rounded-xl border-[#DCE6F7] px-2.5 text-xs font-semibold text-[#172B4D] sm:px-3"
               data-testid="button-doctor-refresh"
@@ -1781,6 +1820,21 @@ export default function DoctorPortalPage() {
             onUnauthorized={() => setLocation('/doctor-login')}
           />
         )}
+
+        {/* ==================== FEEDBACK SECTION ==================== */}
+        {activeSection === 'feedback' && (
+          <PortalFeedbackSection
+            role="doctor"
+            theme="doctor"
+            contextLabel={
+              selectedClinic
+                ? `${overview.doctor.fullName} · ${selectedClinic.clinicName}`
+                : overview.doctor.fullName
+            }
+            refreshSignal={feedbackRefreshSignal}
+            onUnauthorized={() => setLocation('/doctor-login')}
+          />
+        )}
       </main>
 
       {/* OPD Session Pause / Stop / End Reason Dialog */}
@@ -1839,6 +1893,32 @@ export default function DoctorPortalPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DigiQFeedbackModal
+        open={dailyFeedbackOpen}
+        onOpenChange={setDailyFeedbackOpen}
+        role="doctor"
+        title="How is DigiQ helping your OPD today?"
+        subtitle="Quick daily check-in — your feedback helps us improve your Doctor Portal."
+        contextLabel={
+          selectedClinic
+            ? `${overview.doctor.fullName} · ${selectedClinic.clinicName}`
+            : overview.doctor.fullName
+        }
+        dismissLabel="Not Today"
+        onDismiss={() => {
+          doctorFeedbackApi.dismissPrompt().catch(() => {});
+        }}
+        onSubmit={async ({ rating, comment }) => {
+          await doctorFeedbackApi.create({
+            rating,
+            comment,
+            clinicId: selectedClinic?.clinicId ?? null,
+            source: 'daily_prompt',
+          });
+          setFeedbackRefreshSignal((n) => n + 1);
+        }}
+      />
     </div>
   );
 }

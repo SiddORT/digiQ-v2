@@ -18,10 +18,12 @@ import {
   Users,
 } from 'lucide-react';
 import { BookingTokenCard } from '@/components/booking-token-card';
+import { DigiQFeedbackModal } from '@/components/digiq-feedback-modal';
 import { PublicBookingHero, PublicBookingShell } from '@/components/public-booking-shell';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { patientFeedbackApi } from '@/lib/feedback-api';
 import {
   patientApi,
   type BookingAvailabilityDay,
@@ -82,6 +84,21 @@ export default function PublicDoctorPage() {
   const [returningPatientNotice, setReturningPatientNotice] = useState<string | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<QueueBookingItem | null>(null);
   const [justCreatedAccount, setJustCreatedAccount] = useState(false);
+  const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
+  const [feedbackSubmittedBookingId, setFeedbackSubmittedBookingId] = useState<string | null>(null);
+
+  // Show the animated feedback prompt shortly after booking confirmation
+  useEffect(() => {
+    if (!confirmedBooking) {
+      setFeedbackModalOpen(false);
+      return;
+    }
+    if (feedbackSubmittedBookingId === confirmedBooking.id) return;
+    const timer = window.setTimeout(() => {
+      setFeedbackModalOpen(true);
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [confirmedBooking, feedbackSubmittedBookingId]);
 
   // Load signed-in patient session silently
   useEffect(() => {
@@ -506,15 +523,44 @@ export default function PublicDoctorPage() {
 
             {/* Confirmed Token Card */}
             {confirmedBooking ? (
-              <BookingTokenCard
-                booking={confirmedBooking}
-                isSignedIn={Boolean(patient)}
-                accountCreated={justCreatedAccount}
-                onBookAnother={() => {
-                  setConfirmedBooking(null);
-                  setJustCreatedAccount(false);
-                }}
-              />
+              <>
+                <BookingTokenCard
+                  booking={confirmedBooking}
+                  isSignedIn={Boolean(patient)}
+                  accountCreated={justCreatedAccount}
+                  feedbackSubmitted={feedbackSubmittedBookingId === confirmedBooking.id}
+                  onOpenFeedback={() => setFeedbackModalOpen(true)}
+                  onBookAnother={() => {
+                    setConfirmedBooking(null);
+                    setJustCreatedAccount(false);
+                    setFeedbackModalOpen(false);
+                  }}
+                />
+                <DigiQFeedbackModal
+                  open={feedbackModalOpen}
+                  onOpenChange={setFeedbackModalOpen}
+                  role="patient"
+                  title="How was your DigiQ booking?"
+                  subtitle="Your token is confirmed! Take a quick moment to rate your booking experience."
+                  contextLabel={
+                    confirmedBooking.clinic?.clinicName
+                      ? `Token ${confirmedBooking.tokenCode} · ${confirmedBooking.clinic.clinicName}`
+                      : `Token ${confirmedBooking.tokenCode}`
+                  }
+                  dismissLabel="Skip for Now"
+                  onSubmit={async ({ rating, comment }) => {
+                    await patientFeedbackApi.submitPostBooking({
+                      bookingId: confirmedBooking.id,
+                      rating,
+                      comment,
+                      tokenCode: confirmedBooking.tokenCode,
+                      patientPhone: confirmedBooking.patientPhone,
+                      authorName: confirmedBooking.patientName,
+                    });
+                    setFeedbackSubmittedBookingId(confirmedBooking.id);
+                  }}
+                />
+              </>
             ) : (
               <>
                 {/* Signed-in Banner */}

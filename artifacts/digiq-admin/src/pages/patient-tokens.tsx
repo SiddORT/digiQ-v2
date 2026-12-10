@@ -17,6 +17,7 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  MessageSquareHeart,
   Phone,
   RefreshCw,
   RotateCcw,
@@ -28,6 +29,7 @@ import {
 import { GlassPortalShell, type GlassPortalNavGroup } from '@/components/glass-portal-shell';
 import { NotificationsBell } from '@/components/notifications-bell';
 import { PatientSupportView } from '@/components/patient-support-view';
+import { PortalFeedbackSection } from '@/components/portal-feedback-section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -45,7 +47,7 @@ import { patientSupportApi, type TicketSummaryCounts } from '@/lib/support-api';
 import { cn } from '@/lib/utils';
 
 type HubTab = 'all' | 'upcoming' | 'visited' | 'cancelled';
-type PortalSection = 'overview' | 'appointments' | 'doctors' | 'support' | 'profile';
+type PortalSection = 'overview' | 'appointments' | 'doctors' | 'feedback' | 'support' | 'profile';
 
 const ACTIVE_STATUSES: BookingStatus[] = ['booked', 'checked_in', 'in_consultation'];
 const LIVE_POLL_INTERVAL_MS = 20_000;
@@ -209,6 +211,7 @@ export default function PatientTokensPage() {
         sec === 'overview' ||
         sec === 'appointments' ||
         sec === 'doctors' ||
+        sec === 'feedback' ||
         sec === 'support' ||
         sec === 'profile'
       ) {
@@ -499,6 +502,12 @@ export default function PatientTokensPage() {
       testId: 'nav-patient-doctors',
     },
     {
+      key: 'feedback',
+      label: 'Feedback',
+      icon: MessageSquareHeart,
+      testId: 'nav-patient-feedback',
+    },
+    {
       key: 'support',
       label: 'Support',
       icon: LifeBuoy,
@@ -591,7 +600,7 @@ export default function PatientTokensPage() {
     {
       label: 'Account & Help',
       items: navItems
-        .filter((item) => item.key === 'support' || item.key === 'profile')
+        .filter((item) => item.key === 'feedback' || item.key === 'support' || item.key === 'profile')
         .map((item) => ({
           key: item.key,
           label: item.label,
@@ -617,6 +626,10 @@ export default function PatientTokensPage() {
     doctors: {
       title: 'My Doctors',
       subtitle: 'Previously visited and booked doctors for one-click re-booking.',
+    },
+    feedback: {
+      title: 'Feedback & Reviews',
+      subtitle: 'Share your DigiQ rating, check approval status, and manage your submitted reviews.',
     },
     support: {
       title: 'Support & Queries',
@@ -1804,6 +1817,16 @@ export default function PatientTokensPage() {
             </div>
           </section>
         )}
+        {/* SECTION: FEEDBACK */}
+        {activeSection === 'feedback' && (
+          <PortalFeedbackSection
+            role="patient"
+            theme="teal"
+            contextLabel={patient ? `${patient.fullName} · ${patient.phone}` : null}
+            onUnauthorized={() => setLocation('/patient-login')}
+          />
+        )}
+
     </GlassPortalShell>
   );
 }

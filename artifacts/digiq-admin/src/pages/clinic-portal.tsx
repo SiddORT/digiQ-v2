@@ -40,6 +40,7 @@ import {
   UserCheck,
   UserX,
   X,
+  MessageSquareHeart,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { useQuery } from '@tanstack/react-query';
@@ -132,6 +133,10 @@ import {
   DoctorPortalStatusBadge,
   type DoctorInviteDialogData,
 } from '@/components/doctor-invite-dialog';
+
+import { DigiQFeedbackModal } from '@/components/digiq-feedback-modal';
+import { PortalFeedbackSection } from '@/components/portal-feedback-section';
+import { clinicFeedbackApi } from '@/lib/feedback-api';
 
 const SPECIALIZATIONS = [
   'General Medicine',
@@ -273,6 +278,7 @@ export default function ClinicPortalPage() {
   const [isReportsRoute] = useRoute('/clinic-portal/reports');
   const [isNotificationsRoute] = useRoute('/clinic-portal/notifications');
   const [isSupportRoute] = useRoute('/clinic-portal/support');
+  const [isFeedbackRoute] = useRoute('/clinic-portal/feedback');
   const editDoctorId = isEditDoctorRoute ? (editDoctorParams?.doctorId ?? null) : null;
   const isDoctorFormRoute = isAddDoctorRoute || isEditDoctorRoute;
   const isDoctorsSection = isDoctorsListRoute || isDoctorFormRoute;
@@ -366,6 +372,9 @@ export default function ClinicPortalPage() {
   const lastLookedUpPincodeRef = useRef<string>('');
 
   const [signingOut, setSigningOut] = useState(false);
+  const [dailyFeedbackOpen, setDailyFeedbackOpen] = useState(false);
+  const [feedbackRefreshSignal, setFeedbackRefreshSignal] = useState(0);
+  const checkedDailyPromptRef = useRef(false);
 
   const clinicUnreadQuery = useQuery({
     queryKey: ['notifications', 'clinic', 'unread-count'],
@@ -444,6 +453,30 @@ export default function ClinicPortalPage() {
       }
     });
   }, [loadSession, loadDoctors, loadBranches, loadRooms]);
+
+  // Check once-per-day clinic feedback prompt eligibility after session loads
+  useEffect(() => {
+    if (!me || checkedDailyPromptRef.current) return;
+    checkedDailyPromptRef.current = true;
+    let active = true;
+    let timerId: number | null = null;
+    clinicFeedbackApi
+      .getPromptStatus()
+      .then((res) => {
+        if (active && res.shouldPrompt) {
+          timerId = window.setTimeout(() => {
+            if (active) setDailyFeedbackOpen(true);
+          }, 800);
+        }
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [me]);
 
   // Automatic Indian pincode lookup in branch dialog
   useEffect(() => {
@@ -1383,7 +1416,11 @@ export default function ClinicPortalPage() {
   const completedStepCount = onboardingSteps.filter((s) => s.done).length;
 
   const isMainWorkspace =
-    !isDoctorsSection && !isReportsRoute && !isNotificationsRoute && !isSupportRoute;
+    !isDoctorsSection &&
+    !isReportsRoute &&
+    !isNotificationsRoute &&
+    !isSupportRoute &&
+    !isFeedbackRoute;
 
   const selectWorkspaceTab = (tab: 'dashboard' | 'queue' | 'rooms' | 'qr' | 'branches', path: string) => {
     setActiveTab(tab);
@@ -1496,6 +1533,15 @@ export default function ClinicPortalPage() {
           testId: 'button-header-support',
           mobileTestId: 'mobile-button-header-support',
         },
+        {
+          key: 'feedback',
+          label: 'Feedback',
+          icon: MessageSquareHeart,
+          active: isFeedbackRoute,
+          onClick: () => setLocation('/clinic-portal/feedback'),
+          testId: 'button-header-feedback',
+          mobileTestId: 'mobile-button-header-feedback',
+        },
       ],
     },
   ];
@@ -1526,7 +1572,12 @@ export default function ClinicPortalPage() {
               title: 'Support Tickets',
               subtitle: 'Respond to patient queries or raise tickets to DigiQ Support.',
             }
-          : activeTab === 'queue'
+          : isFeedbackRoute
+            ? {
+                title: 'Feedback & Reviews',
+                subtitle: 'Share your DigiQ experience, check approval status, and manage clinic reviews.',
+              }
+            : activeTab === 'queue'
             ? {
                 title: 'Live Queue Management',
                 subtitle: 'Call tokens, record walk-ins, and control active OPD sessions.',
@@ -2611,6 +2662,18 @@ export default function ClinicPortalPage() {
           clinicName={clinic.clinicName}
           branchName={scopedBranch?.branchName ?? null}
         />
+      ) : isFeedbackRoute ? (
+        <PortalFeedbackSection
+          role="clinic"
+          theme="royal"
+          contextLabel={
+            isBranchSession && scopedBranch
+              ? `${clinic.clinicName} · ${scopedBranch.branchName}`
+              : clinic.clinicName
+          }
+          refreshSignal={feedbackRefreshSignal}
+          onUnauthorized={() => setLocation('/clinic-login')}
+        />
       ) : (
       <div className="space-y-5">
         {/* Welcome / Onboarding Banner */}
@@ -3594,6 +3657,35 @@ export default function ClinicPortalPage() {
       <DoctorInviteResultDialog
         data={inviteResultDialog}
         onClose={() => setInviteResultDialog(null)}
+      />
+
+      <DigiQFeedbackModal
+        open={dailyFeedbackOpen}
+        onOpenChange={setDailyFeedbackOpen}
+        role="clinic"
+        title="How is DigiQ working for your clinic today?"
+        subtitle="Quick daily check-in — your rating helps us improve clinic workflows."
+        contextLabel={
+          isBranchSession && scopedBranch
+            ? `${clinic.clinicName} · ${scopedBranch.branchName}`
+            : clinic.clinicName
+        }
+        dismissLabel="Not Today"
+        onDismiss={() => {
+          clinicFeedbackApi.dismissPrompt().catch(() => {});
+        }}
+        onSubmit={async ({ rating, comment }) => {
+          const res = await clinicFeedbackApi.create({
+            rating,
+            comment,
+            source: 'daily_prompt',
+          });
+          toast({
+            title: 'Feedback submitted',
+            description: res.message || 'Thank you for sharing your clinic feedback.',
+          });
+          setFeedbackRefreshSignal((n) => n + 1);
+        }}
       />
     </GlassPortalShell>
   );
