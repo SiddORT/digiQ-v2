@@ -15,6 +15,7 @@ from app.models import ClinicBranch, ClinicDoctor, ClinicOpdRoom, ClinicRegistra
 from app.security import hash_password
 from app.services import notification_service
 from app.services.patient_booking_service import VALID_DAYS, today_ist
+from app.services.token_code_service import backfill_missing_opd_room_codes
 
 TEST_SLUG_PREFIX = "test-opd-rooms-"
 
@@ -633,4 +634,195 @@ def test_opd_room_short_code_branch_scope_independence():
     )
     assert r_b1_dup.status_code == 201, r_b1_dup.text
     assert r_b1_dup.json()["room"]["roomCode"] == "R12"
+
+
+def test_backfill_missing_opd_room_codes_is_scoped_and_idempotent():
+    _, indiv_meta = _create_logged_in_clinic(clinic_type="individual", token_prefix="IND")
+    _, group_meta = _create_logged_in_clinic(clinic_type="group", token_prefix="GRP")
+    indiv_id = uuid.UUID(indiv_meta["id"])
+    group_id = uuid.UUID(group_meta["id"])
+
+    from datetime import datetime, timezone
+
+    t0 = datetime(2026, 1, 1, 9, 0, 0, tzinfo=timezone.utc)
+
+    with SessionLocal() as db:
+        b1 = ClinicBranch(
+            clinic_id=group_id,
+            branch_name="North Branch",
+            branch_code="NTH",
+            city="Bengaluru",
+            state="Karnataka",
+            country="India",
+            pincode="560001",
+            address_line_1="MG Road",
+            is_primary=True,
+            status="active",
+        )
+        b2 = ClinicBranch(
+            clinic_id=group_id,
+            branch_name="South Branch",
+            branch_code="STH",
+            city="Bengaluru",
+            state="Karnataka",
+            country="India",
+            pincode="560002",
+            address_line_1="Jayanagar",
+            is_primary=False,
+            status="active",
+        )
+        db.add_all([b1, b2])
+        db.flush()
+
+        # Individual clinic rooms: mix of existing non-blank, NULL, empty, whitespace, colliding, and edge names
+        indiv_existing_custom = ClinicOpdRoom(
+            clinic_id=indiv_id,
+            branch_id=None,
+            room_name="VIP Consultation",
+            room_code="vip-1",
+            created_at=t0,
+        )
+        indiv_existing_cb = ClinicOpdRoom(
+            clinic_id=indiv_id,
+            branch_id=None,
+            room_name="Legacy Bay",
+            room_code="cb",
+            created_at=t0 + timedelta(seconds=1),
+        )
+        indiv_null_r1 = ClinicOpdRoom(
+            clinic_id=indiv_id,
+            branch_id=None,
+            room_name="Room 1",
+            room_code=None,
+            created_at=t0 + timedelta(seconds=2),
+        )
+        indiv_empty_r1_dup = ClinicOpdRoom(
+            clinic_id=indiv_id,
+            branch_id=None,
+            room_name="Reception 1",
+            room_code="",
+            created_at=t0 + timedelta(seconds=3),
+        )
+        indiv_spaces_cb_dup = ClinicOpdRoom(
+            clinic_id=indiv_id,
+            branch_id=None,
+            room_name="Cabin B",
+            room_code="   ",
+            created_at=t0 + timedelta(seconds=4),
+        )
+        indiv_symbols = ClinicOpdRoom(
+            clinic_id=indiv_id,
+            branch_id=None,
+            room_name="---",
+            room_code=None,
+            created_at=t0 + timedelta(seconds=5),
+        )
+        indiv_long = ClinicOpdRoom(
+            clinic_id=indiv_id,
+            branch_id=None,
+            room_name="Super Specialty Cardiology Consultation Room 987654321",
+            room_code=None,
+            created_at=t0 + timedelta(seconds=6),
+        )
+
+        # Group clinic rooms across two branches (independent branch scopes)
+        grp_b1_r1 = ClinicOpdRoom(
+            clinic_id=group_id,
+            branch_id=b1.id,
+            room_name="Room 1",
+            room_code=None,
+            created_at=t0 + timedelta(seconds=7),
+        )
+        grp_b1_r1_dup = ClinicOpdRoom(
+            clinic_id=group_id,
+            branch_id=b1.id,
+            room_name="Reception 1",
+            room_code="",
+            created_at=t0 + timedelta(seconds=8),
+        )
+        grp_b2_r1 = ClinicOpdRoom(
+            clinic_id=group_id,
+            branch_id=b2.id,
+            room_name="Room 1",
+            room_code="  ",
+            created_at=t0 + timedelta(seconds=9),
+        )
+        grp_b2_existing = ClinicOpdRoom(
+            clinic_id=group_id,
+            branch_id=b2.id,
+            room_name="Pediatrics",
+            room_code="KEEP-PED",
+            created_at=t0 + timedelta(seconds=10),
+        )
+
+        all_rooms = [
+            indiv_existing_custom,
+            indiv_existing_cb,
+            indiv_null_r1,
+            indiv_empty_r1_dup,
+            indiv_spaces_cb_dup,
+            indiv_symbols,
+            indiv_long,
+            grp_b1_r1,
+            grp_b1_r1_dup,
+            grp_b2_r1,
+            grp_b2_existing,
+        ]
+        db.add_all(all_rooms)
+        db.commit()
+
+        room_ids = {
+            "indiv_existing_custom": indiv_existing_custom.id,
+            "indiv_existing_cb": indiv_existing_cb.id,
+            "indiv_null_r1": indiv_null_r1.id,
+            "indiv_empty_r1_dup": indiv_empty_r1_dup.id,
+            "indiv_spaces_cb_dup": indiv_spaces_cb_dup.id,
+            "indiv_symbols": indiv_symbols.id,
+            "indiv_long": indiv_long.id,
+            "grp_b1_r1": grp_b1_r1.id,
+            "grp_b1_r1_dup": grp_b1_r1_dup.id,
+            "grp_b2_r1": grp_b2_r1.id,
+            "grp_b2_existing": grp_b2_existing.id,
+        }
+
+        # First backfill run populates all 8 missing/blank rooms
+        updated_first = backfill_missing_opd_room_codes(db)
+        db.commit()
+        assert updated_first >= 8
+
+    with SessionLocal() as db:
+        by_key = {
+            k: db.get(ClinicOpdRoom, rid).room_code for k, rid in room_ids.items()
+        }
+
+        # Existing non-blank codes are completely untouched
+        assert by_key["indiv_existing_custom"] == "vip-1"
+        assert by_key["indiv_existing_cb"] == "cb"
+        assert by_key["grp_b2_existing"] == "KEEP-PED"
+
+        # Missing / blank codes are filled deterministically within (clinic_id, branch_id) scope
+        assert by_key["indiv_null_r1"] == "R1"
+        assert by_key["indiv_empty_r1_dup"] == "R12"
+        assert by_key["indiv_spaces_cb_dup"] == "CB2"  # avoids colliding with existing "cb"
+        assert by_key["indiv_symbols"] == "RM"
+
+        long_code = by_key["indiv_long"]
+        assert long_code and len(long_code) <= 12
+        assert long_code.isalnum() and long_code == long_code.upper()
+
+        # Group branches get independent scopes
+        assert by_key["grp_b1_r1"] == "R1"
+        assert by_key["grp_b1_r1_dup"] == "R12"
+        assert by_key["grp_b2_r1"] == "R1"
+
+        # Second backfill run is idempotent: 0 rows updated and all codes unchanged
+        updated_second = backfill_missing_opd_room_codes(db)
+        db.commit()
+        assert updated_second == 0
+
+        after_second = {
+            k: db.get(ClinicOpdRoom, rid).room_code for k, rid in room_ids.items()
+        }
+        assert after_second == by_key
+
 

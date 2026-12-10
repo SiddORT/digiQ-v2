@@ -1,12 +1,15 @@
 import re
 import uuid
 
+import sqlalchemy as sa
 from sqlalchemy import select
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from app.models import ClinicBranch, ClinicDoctor, ClinicRegistration
 
 TOKEN_PREFIX_RE = re.compile(r"^[A-Z0-9]{2,6}$")
+MAX_AUTO_ROOM_CODE_LEN = 12
 GENERIC_CLINIC_WORDS = {
     "CLINIC",
     "CLINICS",
@@ -299,3 +302,87 @@ def generate_token_code(
     clinic_prefix = derive_clinic_token_prefix(clinic, branch)
     doctor_prefix = derive_doctor_token_prefix(db, clinic_id=clinic.id, doctor=doctor)
     return f"{clinic_prefix}-{doctor_prefix}-{token_number:02d}"
+
+
+def derive_base_room_code(room_name: str) -> str:
+    """Derive an uppercase alphanumeric base short code (<= 12 chars) from an OPD room name."""
+    words = [w for w in re.findall(r"[A-Za-z0-9]+", (room_name or "").upper()) if w]
+    if not words:
+        return "RM"
+    if len(words) == 1:
+        word = words[0]
+        if word.isdigit():
+            return f"R{word}"[:MAX_AUTO_ROOM_CODE_LEN]
+        if any(ch.isdigit() for ch in word):
+            return word[:MAX_AUTO_ROOM_CODE_LEN]
+        return (word if len(word) <= 4 else word[:3])[:MAX_AUTO_ROOM_CODE_LEN]
+    parts = [w if any(ch.isdigit() for ch in w) else w[0] for w in words]
+    code = "".join(parts)[:MAX_AUTO_ROOM_CODE_LEN]
+    return code or "RM"
+
+
+def pick_unique_room_code(room_name: str, existing_codes: set[str]) -> str:
+    """Pick a unique uppercase alphanumeric short code avoiding case-insensitive collisions."""
+    normalized_existing = {
+        code.strip().upper()
+        for code in existing_codes
+        if code and code.strip()
+    }
+    base = derive_base_room_code(room_name)
+    if base not in normalized_existing:
+        return base
+
+    counter = 2
+    while True:
+        suffix = str(counter)
+        candidate = f"{base[: MAX_AUTO_ROOM_CODE_LEN - len(suffix)]}{suffix}"
+        if candidate not in normalized_existing:
+            return candidate
+        counter += 1
+
+
+def backfill_missing_opd_room_codes(conn: Connection | Session) -> int:
+    """Idempotently populate NULL or blank room_code values on clinic_opd_rooms.
+
+    Existing rooms with a non-blank room_code are left untouched. Generated codes
+    are uppercase alphanumeric and unique (case-insensitively) within each
+    (clinic_id, branch_id) scope. Returns the number of rooms updated.
+    """
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, clinic_id, branch_id, room_name, room_code "
+            "FROM clinic_opd_rooms "
+            "ORDER BY created_at ASC, id ASC"
+        )
+    ).fetchall()
+
+    used_by_scope: dict[tuple[str, str | None], set[str]] = {}
+    missing_rows = []
+
+    for row in rows:
+        scope = (
+            str(row.clinic_id),
+            str(row.branch_id) if row.branch_id is not None else None,
+        )
+        used = used_by_scope.setdefault(scope, set())
+        raw_code = row.room_code
+        if raw_code is not None and raw_code.strip():
+            used.add(raw_code.strip().upper())
+        else:
+            missing_rows.append((row, scope))
+
+    updated_count = 0
+    for row, scope in missing_rows:
+        used = used_by_scope[scope]
+        new_code = pick_unique_room_code(row.room_name, used)
+        used.add(new_code)
+        conn.execute(
+            sa.text(
+                "UPDATE clinic_opd_rooms SET room_code = :room_code WHERE id = :id"
+            ),
+            {"room_code": new_code, "id": row.id},
+        )
+        updated_count += 1
+
+    return updated_count
+

@@ -73,11 +73,14 @@ from app.services.notification_service import (
     notify_super_admin_doctor_added,
 )
 from app.services.token_code_service import (
+    MAX_AUTO_ROOM_CODE_LEN,
+    derive_base_room_code,
     derive_clinic_token_prefix,
     generate_unique_branch_code,
     generate_unique_branch_token_prefix,
     generate_unique_doctor_token_prefix,
     normalize_token_prefix,
+    pick_unique_room_code,
     resolve_clinic_doctor_prefixes,
 )
 
@@ -1675,23 +1678,8 @@ def _resolve_room_branch_id(
     return None
 
 
-MAX_AUTO_ROOM_CODE_LEN = 12
-
-
 def _derive_base_room_code(room_name: str) -> str:
-    words = [w for w in re.findall(r"[A-Za-z0-9]+", room_name.upper()) if w]
-    if not words:
-        return "RM"
-    if len(words) == 1:
-        word = words[0]
-        if word.isdigit():
-            return f"R{word}"[:MAX_AUTO_ROOM_CODE_LEN]
-        if any(ch.isdigit() for ch in word):
-            return word[:MAX_AUTO_ROOM_CODE_LEN]
-        return (word if len(word) <= 4 else word[:3])[:MAX_AUTO_ROOM_CODE_LEN]
-    parts = [w if any(ch.isdigit() for ch in w) else w[0] for w in words]
-    code = "".join(parts)[:MAX_AUTO_ROOM_CODE_LEN]
-    return code or "RM"
+    return derive_base_room_code(room_name)
 
 
 def _generate_unique_room_code(
@@ -1718,17 +1706,7 @@ def _generate_unique_room_code(
         for code in db.scalars(stmt).all()
         if code and code.strip()
     }
-    base = _derive_base_room_code(room_name)
-    if base not in existing_codes:
-        return base
-
-    counter = 2
-    while True:
-        suffix = str(counter)
-        candidate = f"{base[: MAX_AUTO_ROOM_CODE_LEN - len(suffix)]}{suffix}"
-        if candidate not in existing_codes:
-            return candidate
-        counter += 1
+    return pick_unique_room_code(room_name, existing_codes)
 
 
 def _check_duplicate_room_name(
