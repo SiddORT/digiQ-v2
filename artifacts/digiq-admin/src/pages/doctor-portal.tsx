@@ -3,6 +3,7 @@ import { Link, useLocation, useRoute } from 'wouter';
 import {
   Activity,
   AlertCircle,
+  ArrowRight,
   BarChart3,
   Building2,
   Calendar,
@@ -32,6 +33,7 @@ import {
   User,
   UserCheck,
   Users,
+  UserX,
   X,
   XCircle,
   DoorOpen,
@@ -154,7 +156,7 @@ function tokenStatusLabel(status: string): string {
     case 'completed':
       return 'Completed';
     case 'missed':
-      return 'Missed';
+      return 'Missed (Requeued)';
     case 'cancelled':
       return 'Cancelled';
     case 'no_show':
@@ -1474,7 +1476,7 @@ export default function DoctorPortalPage() {
                               data-testid="button-complete-current"
                             >
                               <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
-                              Complete
+                              Out
                             </Button>
                           </div>
                         ) : (
@@ -1515,7 +1517,7 @@ export default function DoctorPortalPage() {
                               data-testid="button-start-next"
                             >
                               <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
-                              Start Consult
+                              Call In
                             </Button>
                           </div>
                         ) : (
@@ -1585,7 +1587,7 @@ export default function DoctorPortalPage() {
                                       data-testid={`button-token-arrived-${t.id}`}
                                     >
                                       <UserCheck className="mr-1 h-3.5 w-3.5" />
-                                      Check In
+                                      Arrived
                                     </Button>
                                   )}
                                   {isWaiting && (
@@ -1594,11 +1596,16 @@ export default function DoctorPortalPage() {
                                       size="sm"
                                       disabled={busy || Boolean(queueData.currentlyServing)}
                                       onClick={() => handleTokenAction(t, 'start_consultation')}
+                                      title={
+                                        queueData.currentlyServing
+                                          ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
+                                          : 'Start consultation (In)'
+                                      }
                                       className="h-8 rounded-lg bg-[#172C83] px-2.5 text-xs font-semibold text-white hover:bg-[#10235D]"
                                       data-testid={`button-token-start-${t.id}`}
                                     >
-                                      <PlayCircle className="mr-1 h-3.5 w-3.5" />
-                                      Start
+                                      <ArrowRight className="mr-1 h-3.5 w-3.5" />
+                                      In
                                     </Button>
                                   )}
                                   {(t.status === 'in_consultation' || t.status === 'checked_in') && (
@@ -1611,7 +1618,7 @@ export default function DoctorPortalPage() {
                                       data-testid={`button-token-complete-${t.id}`}
                                     >
                                       <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
-                                      Complete
+                                      Complete (Out)
                                     </Button>
                                   )}
                                   {isWaiting && (
@@ -1621,10 +1628,16 @@ export default function DoctorPortalPage() {
                                       variant="outline"
                                       disabled={busy}
                                       onClick={() => handleTokenAction(t, 'missed')}
+                                      title={
+                                        t.missCount >= 1
+                                          ? '2nd miss will automatically cancel this appointment'
+                                          : '1st miss moves token back after 3 waiting tokens'
+                                      }
                                       className="h-8 rounded-lg border-amber-200 px-2.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
                                       data-testid={`button-token-missed-${t.id}`}
                                     >
-                                      Missed
+                                      <UserX className="mr-1 h-3.5 w-3.5" />
+                                      {t.missCount >= 1 ? 'Missed (Cancel)' : 'Missed'}
                                     </Button>
                                   )}
                                   {!['completed', 'cancelled', 'no_show'].includes(t.status) && (
@@ -1634,10 +1647,12 @@ export default function DoctorPortalPage() {
                                       variant="ghost"
                                       disabled={busy}
                                       onClick={() => handleTokenAction(t, 'cancel')}
-                                      className="h-8 rounded-lg px-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                                      aria-label="Cancel token"
+                                      title="Cancel token"
+                                      className="h-8 rounded-lg px-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 hover:text-rose-700"
                                       data-testid={`button-token-cancel-${t.id}`}
                                     >
-                                      Cancel
+                                      <XCircle className="h-3.5 w-3.5" />
                                     </Button>
                                   )}
                                 </div>
