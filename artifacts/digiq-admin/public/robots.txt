@@ -3,6 +3,7 @@ Allow: /$
 Allow: /assets/
 Allow: /favicon.svg
 Allow: /digiq-logo.png
+Allow: /og-image.jpg
 Allow: /hero-clinic-after.jpg
 Allow: /hero-clinic-before.jpg
 Allow: /journey-know.jpg

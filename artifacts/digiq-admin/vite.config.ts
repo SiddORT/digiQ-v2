@@ -53,11 +53,11 @@ function digiqSeoPlugin(): Plugin {
       if (!configuredSiteUrl) return html;
 
       const homepageUrl = `${configuredSiteUrl}/`;
-      const ogImageUrl = `${configuredSiteUrl}/hero-clinic-after.jpg`;
+      const ogImageUrl = `${configuredSiteUrl}/og-image.jpg`;
       const logoUrl = `${configuredSiteUrl}/digiq-logo.png`;
 
       let updated = html
-        .replaceAll('content="/hero-clinic-after.jpg"', `content="${ogImageUrl}"`)
+        .replaceAll('content="/og-image.jpg"', `content="${ogImageUrl}"`)
         .replace(
           /(<script type="application\/ld\+json">)([\s\S]*?)(<\/script>)/,
           (_match, open: string, jsonText: string, close: string) => {
@@ -68,7 +68,7 @@ function digiqSeoPlugin(): Plugin {
                   if (node && typeof node === 'object') {
                     node.url = homepageUrl;
                     if (node.logo === '/digiq-logo.png') node.logo = logoUrl;
-                    if (node.image === '/hero-clinic-after.jpg') node.image = ogImageUrl;
+                    if (node.image === '/og-image.jpg') node.image = ogImageUrl;
                   }
                 }
               }

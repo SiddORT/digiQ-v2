@@ -4,7 +4,9 @@ import { useLocation } from 'wouter';
 export const HOME_TITLE = 'DigiQ — Smart OPD Queue & Clinic Management Platform';
 export const HOME_DESCRIPTION =
   'Replace crowded clinic waiting rooms with QR booking, live digital tokens, and automated WhatsApp & SMS turn alerts. Built for clinics, doctors, and patients.';
-const OG_IMAGE_PATH = '/hero-clinic-after.jpg';
+const OG_IMAGE_PATH = '/og-image.jpg';
+const OG_IMAGE_WIDTH = '1200';
+const OG_IMAGE_HEIGHT = '630';
 
 interface RouteMeta {
   title: string;
@@ -231,6 +233,8 @@ export function RouteSeoManager() {
       upsertMeta('property', 'og:title', meta.title);
       upsertMeta('property', 'og:description', meta.description);
       upsertMeta('property', 'og:image', ogImageUrl);
+      upsertMeta('property', 'og:image:width', OG_IMAGE_WIDTH);
+      upsertMeta('property', 'og:image:height', OG_IMAGE_HEIGHT);
       upsertMeta('name', 'twitter:title', meta.title);
       upsertMeta('name', 'twitter:description', meta.description);
       upsertMeta('name', 'twitter:image', ogImageUrl);
