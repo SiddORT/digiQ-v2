@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useRoute, useSearch } from 'wouter';
 import {
   AlertCircle,
@@ -50,7 +50,7 @@ type HubTab = 'all' | 'upcoming' | 'visited' | 'cancelled';
 type PortalSection = 'overview' | 'appointments' | 'doctors' | 'feedback' | 'support' | 'profile';
 
 const ACTIVE_STATUSES: BookingStatus[] = ['booked', 'checked_in', 'in_consultation'];
-const LIVE_POLL_INTERVAL_MS = 20_000;
+const LIVE_POLL_INTERVAL_SECONDS = 60;
 
 function getScheduleStatusBadge(b: QueueBookingItem): {
   label: string;
@@ -197,7 +197,9 @@ export default function PatientTokensPage() {
   const [scope, setScope] = useState<HubTab>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [secondsUntilRefresh, setSecondsUntilRefresh] = useState(LIVE_POLL_INTERVAL_SECONDS);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
+  const isFetchingRef = useRef(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [supportSummary, setSupportSummary] = useState<TicketSummaryCounts | null>(null);
@@ -314,6 +316,7 @@ export default function PatientTokensPage() {
 
   const loadBookings = useCallback(
     async (targetScope: HubTab, silent = false) => {
+      isFetchingRef.current = true;
       if (silent) setRefreshing(true);
       else setLoading(true);
       setError(null);
@@ -343,8 +346,10 @@ export default function PatientTokensPage() {
         }
         setError(err?.message || 'Unable to load your appointments.');
       } finally {
+        isFetchingRef.current = false;
         setLoading(false);
         setRefreshing(false);
+        setSecondsUntilRefresh(LIVE_POLL_INTERVAL_SECONDS);
       }
     },
     [setLocation],
@@ -354,33 +359,46 @@ export default function PatientTokensPage() {
     loadBookings(scope);
   }, [scope, loadBookings]);
 
-  const hasActiveTodayBooking = useMemo(
-    () => allBookings.some((b) => b.isToday && ACTIVE_STATUSES.includes(b.status)),
-    [allBookings],
-  );
+  const isLiveRefreshSection = activeSection === 'overview' || activeSection === 'appointments';
+  const isFetchingQueue = loading || refreshing;
 
-  // Automatically refresh live queue progress & delay status while today's appointments are active
+  // Tick down the 1-minute auto-refresh countdown while on Overview or Appointments with a visible tab
   useEffect(() => {
-    if (!hasActiveTodayBooking) return;
-    if (activeSection !== 'overview' && activeSection !== 'appointments') return;
+    if (!isLiveRefreshSection || isFetchingQueue) return;
 
-    const triggerSilentRefresh = () => {
+    const intervalId = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      loadBookings(scope, true);
-    };
+      setSecondsUntilRefresh((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
 
-    const intervalId = window.setInterval(triggerSilentRefresh, LIVE_POLL_INTERVAL_MS);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isLiveRefreshSection, isFetchingQueue]);
+
+  // Trigger a silent queue refresh when the countdown reaches zero
+  useEffect(() => {
+    if (!isLiveRefreshSection || isFetchingQueue) return;
+    if (secondsUntilRefresh > 0) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
+    loadBookings(scope, true);
+  }, [isLiveRefreshSection, isFetchingQueue, secondsUntilRefresh, scope, loadBookings]);
+
+  // Refresh immediately and reset countdown when returning to the tab from the background
+  useEffect(() => {
+    if (!isLiveRefreshSection) return;
+
     const onVisibilityChange = () => {
-      if (!document.hidden) {
+      if (!document.hidden && !isFetchingRef.current) {
         loadBookings(scope, true);
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [hasActiveTodayBooking, activeSection, scope, loadBookings]);
+  }, [isLiveRefreshSection, scope, loadBookings]);
 
   // Preload support ticket counts once patient session is confirmed so the Support nav badge reflects open/replied queries
   useEffect(() => {
@@ -751,19 +769,28 @@ export default function PatientTokensPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={refreshing}
-                onClick={() => loadBookings(scope, true)}
-                className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#172C83] hover:bg-white"
-                data-testid="button-refresh-tokens"
-              >
-                <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
-                Refresh Live Queue
-              </Button>
+            <div className="flex flex-wrap items-start gap-2">
+              <div className="flex flex-col items-center">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isFetchingQueue}
+                  onClick={() => loadBookings(scope, true)}
+                  className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#172C83] hover:bg-white"
+                  data-testid="button-refresh-tokens"
+                >
+                  <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', isFetchingQueue && 'animate-spin')} />
+                  Refresh Live Queue
+                </Button>
+                <span
+                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#5F6F86] tabular-nums"
+                  data-testid="text-auto-refresh-countdown"
+                >
+                  <Clock className="h-3 w-3 text-[#087DE5]" />
+                  {isFetchingQueue ? 'Refreshing...' : `Auto-refresh in ${secondsUntilRefresh}s`}
+                </span>
+              </div>
               <Link href="/guest-booking">
                 <Button
                   size="sm"
@@ -1129,19 +1156,28 @@ export default function PatientTokensPage() {
                   Track active queue tokens, filter past visits, or cancel upcoming bookings.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={refreshing}
-                  onClick={() => loadBookings(scope, true)}
-                  className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#172C83] hover:bg-white"
-                  data-testid="button-refresh-tokens"
-                >
-                  <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
-                  Refresh Live Queue
-                </Button>
+              <div className="flex flex-wrap items-start gap-2">
+                <div className="flex flex-col items-center">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={refreshing}
+                    onClick={() => loadBookings(scope, true)}
+                    className="h-9 rounded-xl border-white/85 bg-white/75 text-xs font-semibold text-[#172C83] hover:bg-white"
+                    data-testid="button-refresh-tokens"
+                  >
+                    <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', refreshing && 'animate-spin')} />
+                    Refresh Live Queue
+                  </Button>
+                  <span
+                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#5F6F86] tabular-nums"
+                    data-testid="text-auto-refresh-countdown"
+                  >
+                    <Clock className="h-3 w-3 text-[#087DE5]" />
+                    {isFetchingQueue ? 'Refreshing...' : `Auto-refresh in ${secondsUntilRefresh}s`}
+                  </span>
+                </div>
               </div>
             </div>
 
