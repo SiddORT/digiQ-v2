@@ -314,9 +314,9 @@ export default function WebsiteHomePage() {
     <div className="relative min-h-[100dvh] w-full overflow-x-clip bg-[#EEF5FF] text-[#172B4D]">
       {/* Sticky Glass Navbar */}
       <header className="sticky top-0 z-40 border-b border-white/75 bg-white/72 backdrop-blur-xl supports-[backdrop-filter]:bg-white/65">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-10 xl:px-14">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-2 sm:px-6 lg:px-10 xl:px-14">
           <a href="#top" className="flex shrink-0 items-center gap-2.5" data-testid="link-website-logo">
-            <DigiQLogo imgClassName="h-10 sm:h-11" />
+            <DigiQLogo imgClassName="h-14 sm:h-16" />
           </a>
 
           <nav
@@ -1297,7 +1297,7 @@ export default function WebsiteHomePage() {
         <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-10 xl:px-14">
           <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
             <div className="flex flex-col items-center gap-2 md:items-start">
-              <DigiQLogo imgClassName="h-9" />
+              <DigiQLogo imgClassName="h-14 sm:h-16" />
               <p className="text-xs font-medium text-[#64748B]">
                 DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
               </p>
