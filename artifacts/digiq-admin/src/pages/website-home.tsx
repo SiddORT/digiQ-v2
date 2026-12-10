@@ -1254,21 +1254,40 @@ export default function WebsiteHomePage() {
 
       {/* Footer */}
       <footer className="border-t border-white/80 bg-white/75 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-[1440px] flex-col items-center justify-between gap-6 px-4 py-8 sm:px-6 md:flex-row lg:px-10 xl:px-14">
-          <div className="flex flex-col items-center gap-2 md:items-start">
-            <DigiQLogo imgClassName="h-9" />
-            <p className="text-xs font-medium text-[#64748B]">
-              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+        <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-10 xl:px-14">
+          <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
+            <div className="flex flex-col items-center gap-2 md:items-start">
+              <DigiQLogo imgClassName="h-9" />
+              <p className="text-xs font-medium text-[#64748B]">
+                DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+              </p>
+            </div>
+            <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-5 text-xs font-semibold text-[#4A5975]">
+              <a href="#features" className="hover:text-[#172C83]">Features</a>
+              <a href="#roadmap" data-testid="footer-link-roadmap" className="hover:text-[#172C83]">Roadmap</a>
+              <a href="#pricing" className="hover:text-[#172C83]">Pricing</a>
+              <a href="#enquire" className="hover:text-[#172C83]">Enquire</a>
+              <Link href="/register-clinic" className="hover:text-[#172C83]">Register Clinic</Link>
+              <Link href="/guest-booking" className="hover:text-[#172C83]">Guest Booking</Link>
+            </nav>
+          </div>
+          <div className="mt-6 flex flex-col items-center justify-between gap-3 border-t border-[#CBD5E1]/50 pt-5 text-center sm:flex-row sm:text-left">
+            <div className="flex flex-wrap items-center justify-center gap-2.5 sm:justify-start" data-testid="footer-attribution">
+              <img
+                src={`${import.meta.env.BASE_URL}onerooftech-logo.jpg`}
+                alt="One Roof Technologies"
+                width={199}
+                height={82}
+                className="h-5 w-auto shrink-0 object-contain mix-blend-multiply select-none"
+              />
+              <span className="text-xs font-medium text-[#4A5975]">
+                By One Roof Technologies Services Private Limited
+              </span>
+            </div>
+            <p className="text-xs font-medium text-[#64748B]" data-testid="footer-copyright">
+              Copyrights reserved @{Math.max(2027, new Date().getFullYear())}
             </p>
           </div>
-          <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-5 text-xs font-semibold text-[#4A5975]">
-            <a href="#features" className="hover:text-[#172C83]">Features</a>
-            <a href="#roadmap" data-testid="footer-link-roadmap" className="hover:text-[#172C83]">Roadmap</a>
-            <a href="#pricing" className="hover:text-[#172C83]">Pricing</a>
-            <a href="#enquire" className="hover:text-[#172C83]">Enquire</a>
-            <Link href="/register-clinic" className="hover:text-[#172C83]">Register Clinic</Link>
-            <Link href="/guest-booking" className="hover:text-[#172C83]">Guest Booking</Link>
-          </nav>
         </div>
       </footer>
     </div>
