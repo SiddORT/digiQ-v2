@@ -216,6 +216,8 @@ function StageImageShowcase({ activeStep, reducedMotion }: { activeStep: number;
               key={item.step}
               src={`${baseUrl}${item.imageFile}`}
               alt={item.imageAlt}
+              width={1024}
+              height={1024}
               loading="eager"
               decoding="async"
               aria-hidden={!isActive}

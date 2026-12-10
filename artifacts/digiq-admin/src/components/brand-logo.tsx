@@ -42,6 +42,8 @@ export function DigiQLogo({
       <img
         src={LOGO_SRC}
         alt="DigiQ Doctors — Know. Plan. Arrive. Consult."
+        width={1529}
+        height={778}
         className={cn('h-12 w-auto max-w-full object-contain select-none', imgClassName)}
       />
     </div>

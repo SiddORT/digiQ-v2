@@ -56,6 +56,7 @@ import WebsiteHomePage from '@/pages/website-home';
 import EnquiriesPage from '@/pages/enquiries';
 import FeedbacksPage from '@/pages/feedbacks';
 import DocumentationPage from '@/pages/documentation';
+import { RouteSeoManager } from '@/components/route-seo-manager';
 
 const PUBLIC_PATHS = new Set([
   '/',
@@ -189,6 +190,7 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+          <RouteSeoManager />
           <UnauthorizedWatcher />
           <Router />
         </WouterRouter>

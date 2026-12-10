@@ -313,7 +313,10 @@ export default function WebsiteHomePage() {
             <DigiQLogo imgClassName="h-10 sm:h-11" />
           </a>
 
-          <nav className="hidden items-center gap-6 text-[13.5px] font-semibold text-[#3B4B6B] lg:flex xl:gap-7">
+          <nav
+            aria-label="Primary navigation"
+            className="hidden items-center gap-6 text-[13.5px] font-semibold text-[#3B4B6B] lg:flex xl:gap-7"
+          >
             <a href="#features" className="whitespace-nowrap transition-colors hover:text-[#172C83]">
               Features
             </a>
@@ -361,7 +364,7 @@ export default function WebsiteHomePage() {
               exit={prefersReducedMotion ? undefined : { opacity: 0, height: 0 }}
               className="overflow-hidden border-t border-[#DCE8FA] bg-white/95 px-4 pb-5 pt-3 backdrop-blur-xl lg:hidden"
             >
-              <div className="flex flex-col gap-2 text-sm font-semibold text-[#172B4D]">
+              <nav aria-label="Mobile navigation" className="flex flex-col gap-2 text-sm font-semibold text-[#172B4D]">
                 <a href="#features" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
                   Features
                 </a>
@@ -388,7 +391,7 @@ export default function WebsiteHomePage() {
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Link>
                 </div>
-              </div>
+              </nav>
             </motion.div>
           )}
         </AnimatePresence>
@@ -1258,14 +1261,14 @@ export default function WebsiteHomePage() {
               DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
             </p>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-5 text-xs font-semibold text-[#4A5975]">
+          <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-5 text-xs font-semibold text-[#4A5975]">
             <a href="#features" className="hover:text-[#172C83]">Features</a>
             <a href="#roadmap" data-testid="footer-link-roadmap" className="hover:text-[#172C83]">Roadmap</a>
             <a href="#pricing" className="hover:text-[#172C83]">Pricing</a>
             <a href="#enquire" className="hover:text-[#172C83]">Enquire</a>
             <Link href="/register-clinic" className="hover:text-[#172C83]">Register Clinic</Link>
             <Link href="/guest-booking" className="hover:text-[#172C83]">Guest Booking</Link>
-          </div>
+          </nav>
         </div>
       </footer>
     </div>

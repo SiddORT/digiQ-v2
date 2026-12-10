@@ -216,6 +216,8 @@ export function HeroClinicTransformation() {
           <img
             src={beforeImgSrc}
             alt="Crowded clinic waiting room before DigiQ with long lines at reception and anxious waiting patients"
+            width={1024}
+            height={1024}
             className="absolute inset-0 h-full w-full object-cover object-[50%_52%] select-none"
             loading="eager"
           />
@@ -245,6 +247,8 @@ export function HeroClinicTransformation() {
             <img
               src={afterImgSrc}
               alt="Calm, airy modern clinic after DigiQ with a tabletop QR standee, relaxed patient checking a phone token, and a doctor welcoming the next patient"
+              width={1024}
+              height={1024}
               className="h-full w-full object-cover object-[50%_62%] select-none"
               loading="eager"
             />
