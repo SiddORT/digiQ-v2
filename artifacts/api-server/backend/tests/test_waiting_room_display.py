@@ -310,6 +310,7 @@ def test_public_waiting_room_display_branch_filtering_and_404s():
             "fullName": "Dr. Sneha Gokhale",
             "specialization": "Dermatology",
             "status": "active",
+            "confirmOverlaps": True,
             "branchMappings": [
                 {
                     "branchId": b1["id"],

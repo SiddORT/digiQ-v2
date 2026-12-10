@@ -114,6 +114,21 @@ export interface DoctorBranchMapping {
   doctorShareUrl: string | null;
 }
 
+export interface CrossClinicOverlapBranchSlot {
+  branchId: string;
+  branchName: string;
+  startTime: string;
+  endTime: string;
+}
+
+export interface CrossClinicScheduleOverlap {
+  dayOfWeek: DayOfWeek;
+  overlapStartTime: string;
+  overlapEndTime: string;
+  clinicA: CrossClinicOverlapBranchSlot;
+  clinicB: CrossClinicOverlapBranchSlot;
+}
+
 export interface DoctorBranchMappingPayload {
   branchId: string;
   status?: 'active' | 'inactive';
@@ -121,6 +136,7 @@ export interface DoctorBranchMappingPayload {
   clinicStartTime?: string | null;
   clinicEndTime?: string | null;
   slots: DoctorSlotPayload[];
+  confirmOverlaps?: boolean;
 }
 
 export interface ClinicProfile {
@@ -165,6 +181,7 @@ export interface ClinicDoctor {
   branchId: string | null;
   branchName: string | null;
   branchMappings: DoctorBranchMapping[];
+  scheduleOverlaps?: CrossClinicScheduleOverlap[];
   fullName: string;
   tokenPrefix?: string | null;
   effectiveTokenPrefix?: string | null;
@@ -231,6 +248,7 @@ export interface DoctorPayload {
   clinicEndTime?: string | null;
   slots?: DoctorSlotPayload[] | null;
   branchMappings?: DoctorBranchMappingPayload[] | null;
+  confirmOverlaps?: boolean;
 }
 
 export interface ClinicBranch {

@@ -137,6 +137,7 @@ class DoctorBranchMappingInput(BaseModel):
     clinicStartTime: str | None = Field(default=None, max_length=10)
     clinicEndTime: str | None = Field(default=None, max_length=10)
     slots: list[DoctorSlotInput] = Field(default_factory=list)
+    confirmOverlaps: bool = False
 
 
 class DoctorInput(BaseModel):
@@ -158,6 +159,7 @@ class DoctorInput(BaseModel):
     clinicEndTime: str | None = Field(default=None, max_length=10)
     slots: list[DoctorSlotInput] | None = None
     branchMappings: list[DoctorBranchMappingInput] | None = None
+    confirmOverlaps: bool = False
 
 
 class DoctorStatusInput(BaseModel):
@@ -818,6 +820,162 @@ def _sync_doctor_branch_mappings(
     doctor.clinic_end_time = max(all_ends) if all_ends else None
 
 
+def _detect_cross_clinic_overlaps(
+    branch_entries: list[tuple[str, str, list[tuple[str, str, str]]]],
+) -> list[dict]:
+    """
+    Compare active branch schedules pairwise by weekday and detect strict time overlaps
+    across different branches. Adjacent slots (e.g. 09:00-13:00 and 13:00-17:00) do not overlap.
+    """
+    overlaps: list[dict] = []
+    sorted_entries = sorted(branch_entries, key=lambda e: (e[1].lower(), e[0]))
+    n = len(sorted_entries)
+    for i in range(n):
+        b1_id, b1_name, b1_slots = sorted_entries[i]
+        for j in range(i + 1, n):
+            b2_id, b2_name, b2_slots = sorted_entries[j]
+            if b1_id == b2_id:
+                continue
+            for day1, start1, end1 in b1_slots:
+                for day2, start2, end2 in b2_slots:
+                    if day1 != day2:
+                        continue
+                    if start1 < end2 and start2 < end1:
+                        overlaps.append(
+                            {
+                                "dayOfWeek": day1,
+                                "overlapStartTime": max(start1, start2),
+                                "overlapEndTime": min(end1, end2),
+                                "clinicA": {
+                                    "branchId": b1_id,
+                                    "branchName": b1_name,
+                                    "startTime": start1,
+                                    "endTime": end1,
+                                },
+                                "clinicB": {
+                                    "branchId": b2_id,
+                                    "branchName": b2_name,
+                                    "startTime": start2,
+                                    "endTime": end2,
+                                },
+                            }
+                        )
+    overlaps.sort(
+        key=lambda o: (
+            DAY_INDEX.get(o["dayOfWeek"], 99),
+            o["overlapStartTime"],
+            o["overlapEndTime"],
+            o["clinicA"]["branchName"].lower(),
+            o["clinicB"]["branchName"].lower(),
+        )
+    )
+    return overlaps
+
+
+def _compute_doctor_cross_clinic_overlaps(
+    doctor: ClinicDoctor,
+    *,
+    scope_branch_id: uuid.UUID | None = None,
+) -> list[dict]:
+    active_mappings = [m for m in (doctor.branch_mappings or []) if m.status == "active"]
+    if len(active_mappings) < 2:
+        return []
+    branch_names = {
+        m.branch_id: (m.branch.branch_name if m.branch else "Clinic")
+        for m in active_mappings
+    }
+    slots_by_branch: dict[uuid.UUID, list[tuple[str, str, str]]] = {}
+    for s in doctor.slots or []:
+        if s.branch_id in branch_names:
+            slots_by_branch.setdefault(s.branch_id, []).append(
+                (s.day_of_week, s.start_time, s.end_time)
+            )
+    branch_entries = [
+        (str(bid), bname, slots_by_branch.get(bid, []))
+        for bid, bname in branch_names.items()
+        if slots_by_branch.get(bid)
+    ]
+    if len(branch_entries) < 2:
+        return []
+    overlaps = _detect_cross_clinic_overlaps(branch_entries)
+    if scope_branch_id is not None:
+        scope_str = str(scope_branch_id)
+        overlaps = [
+            o
+            for o in overlaps
+            if o["clinicA"]["branchId"] == scope_str or o["clinicB"]["branchId"] == scope_str
+        ]
+    return overlaps
+
+
+def _check_doctor_cross_clinic_overlaps(
+    db: Session,
+    *,
+    doctor: ClinicDoctor,
+    clinic: ClinicRegistration,
+    confirm_overlaps: bool,
+    focus_branch_id: uuid.UUID | None = None,
+) -> None:
+    if confirm_overlaps or clinic.clinic_type != "group":
+        return
+    db.flush()
+    active_mappings = db.scalars(
+        select(ClinicDoctorBranchMapping)
+        .options(selectinload(ClinicDoctorBranchMapping.branch))
+        .where(
+            ClinicDoctorBranchMapping.doctor_id == doctor.id,
+            ClinicDoctorBranchMapping.status == "active",
+        )
+    ).all()
+    if len(active_mappings) < 2:
+        return
+    active_branch_names = {
+        m.branch_id: (m.branch.branch_name if m.branch else "Clinic")
+        for m in active_mappings
+    }
+    slots = db.scalars(
+        select(ClinicDoctorSlot).where(
+            ClinicDoctorSlot.doctor_id == doctor.id,
+            ClinicDoctorSlot.branch_id.in_(list(active_branch_names.keys())),
+        )
+    ).all()
+    slots_by_branch: dict[uuid.UUID, list[tuple[str, str, str]]] = {}
+    for s in slots:
+        if s.branch_id is not None:
+            slots_by_branch.setdefault(s.branch_id, []).append(
+                (s.day_of_week, s.start_time, s.end_time)
+            )
+    branch_entries = [
+        (str(bid), bname, slots_by_branch.get(bid, []))
+        for bid, bname in active_branch_names.items()
+        if slots_by_branch.get(bid)
+    ]
+    if len(branch_entries) < 2:
+        return
+    overlaps = _detect_cross_clinic_overlaps(branch_entries)
+    if focus_branch_id is not None:
+        focus_str = str(focus_branch_id)
+        overlaps = [
+            o
+            for o in overlaps
+            if o["clinicA"]["branchId"] == focus_str or o["clinicB"]["branchId"] == focus_str
+        ]
+    if overlaps:
+        db.rollback()
+        count = len(overlaps)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": (
+                    f"This doctor has {count} overlapping schedule slot{'s' if count != 1 else ''} "
+                    "across multiple clinics. Please review and confirm to save anyway."
+                ),
+                "code": "CROSS_CLINIC_SCHEDULE_OVERLAP",
+                "overlaps": overlaps,
+            },
+        )
+
+
 def _serialize_clinic(clinic: ClinicRegistration) -> dict:
     return {
         "id": str(clinic.id),
@@ -1034,6 +1192,9 @@ def _serialize_doctor(
         _serialize_doctor_mapping(doctor, m, clinic_slug=clinic_slug, request=request)
         for m in visible_mappings
     ]
+    schedule_overlaps = _compute_doctor_cross_clinic_overlaps(
+        doctor, scope_branch_id=scope_branch_id
+    )
 
     return {
         "id": str(doctor.id),
@@ -1041,6 +1202,7 @@ def _serialize_doctor(
         "branchId": resolved_branch_id,
         "branchName": resolved_branch_name,
         "branchMappings": serialized_mappings,
+        "scheduleOverlaps": schedule_overlaps,
         "fullName": doctor.full_name,
         "tokenPrefix": doctor.token_prefix,
         "effectiveTokenPrefix": effective_token_prefix or doctor.token_prefix,
@@ -2185,6 +2347,13 @@ def create_clinic_doctor(
             end_time_input=payload.clinicEndTime,
             branch_id=None,
         )
+    _check_doctor_cross_clinic_overlaps(
+        db,
+        doctor=doctor,
+        clinic=ctx.clinic,
+        confirm_overlaps=payload.confirmOverlaps,
+        focus_branch_id=scope_branch_id,
+    )
     branch_obj = db.get(ClinicBranch, branch_id) if branch_id else None
     auto_link_doctor_if_active_account(db, clinic_doctor=doctor)
     notify_super_admin_doctor_added(
@@ -2359,6 +2528,13 @@ def update_clinic_doctor(
             end_time_input=payload.clinicEndTime,
             branch_id=None,
         )
+    _check_doctor_cross_clinic_overlaps(
+        db,
+        doctor=doctor,
+        clinic=ctx.clinic,
+        confirm_overlaps=payload.confirmOverlaps,
+        focus_branch_id=scope_branch_id,
+    )
     auto_link_doctor_if_active_account(db, clinic_doctor=doctor)
     db.commit()
 
@@ -2441,6 +2617,13 @@ def upsert_doctor_branch_mapping(
         end_time_input=payload.clinicEndTime,
         branch_id=b_uuid,
         mapping=mapping,
+    )
+    _check_doctor_cross_clinic_overlaps(
+        db,
+        doctor=doctor,
+        clinic=ctx.clinic,
+        confirm_overlaps=payload.confirmOverlaps,
+        focus_branch_id=b_uuid,
     )
     if doctor.branch_id is None:
         doctor.branch_id = b_uuid

@@ -788,3 +788,200 @@ def test_branch_code_and_token_prefix_autogeneration_collisions_and_validation()
     assert dup_prefix_update.status_code == 409
     assert dup_prefix_update.json()["code"] == "DUPLICATE_TOKEN_PREFIX"
 
+
+def test_cross_clinic_schedule_overlap_alert_and_confirmation():
+    _seed_clinic(
+        phone=f"{TEST_PHONE_PREFIX}00029",
+        email="group-overlap@test-portal.digiq.in",
+        clinic_name="Group Overlap Clinic",
+        slug="group-overlap-clinic-test",
+        clinic_type="group",
+    )
+    client = TestClient(app)
+    csrf = _login(client, "group-overlap@test-portal.digiq.in")
+    headers = {"X-CSRF-Token": csrf}
+
+    b1 = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "North Clinic",
+            "pincode": "560001",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "1 North Ave",
+            "isPrimary": True,
+            "status": "active",
+        },
+    ).json()["branch"]
+    b2 = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "South Clinic",
+            "pincode": "560034",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "2 South Ave",
+            "isPrimary": False,
+            "status": "active",
+        },
+    ).json()["branch"]
+
+    # 1. Adjacent non-overlapping slots (09:00-13:00 and 13:00-17:00) do NOT alert
+    adj_res = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={
+            "fullName": "Dr. Ananya Rao",
+            "specialization": "Pediatrics",
+            "status": "active",
+            "branchMappings": [
+                {
+                    "branchId": b1["id"],
+                    "status": "active",
+                    "slots": [
+                        {"dayOfWeek": "Mon", "startTime": "09:00", "endTime": "13:00"},
+                        {"dayOfWeek": "Wed", "startTime": "10:00", "endTime": "14:00"},
+                    ],
+                },
+                {
+                    "branchId": b2["id"],
+                    "status": "active",
+                    "slots": [
+                        {"dayOfWeek": "Mon", "startTime": "13:00", "endTime": "17:00"},
+                    ],
+                },
+            ],
+        },
+    )
+    assert adj_res.status_code == 201, adj_res.text
+    doc1 = adj_res.json()["doctor"]
+    assert doc1["scheduleOverlaps"] == []
+
+    # 2. Doctor create with overlapping multi-clinic slots returns 409 unless confirmed
+    overlap_create_payload = {
+        "fullName": "Dr. Rohan Kulkarni",
+        "specialization": "Orthopedics",
+        "status": "active",
+        "branchMappings": [
+            {
+                "branchId": b1["id"],
+                "status": "active",
+                "slots": [{"dayOfWeek": "Tue", "startTime": "09:00", "endTime": "13:00"}],
+            },
+            {
+                "branchId": b2["id"],
+                "status": "active",
+                "slots": [{"dayOfWeek": "Tue", "startTime": "11:00", "endTime": "15:00"}],
+            },
+        ],
+    }
+    res_409 = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json=overlap_create_payload,
+    )
+    assert res_409.status_code == 409, res_409.text
+    body_409 = res_409.json()
+    assert body_409["code"] == "CROSS_CLINIC_SCHEDULE_OVERLAP"
+    assert len(body_409["overlaps"]) == 1
+    ov = body_409["overlaps"][0]
+    assert ov["dayOfWeek"] == "Tue"
+    assert ov["overlapStartTime"] == "11:00"
+    assert ov["overlapEndTime"] == "13:00"
+    assert {ov["clinicA"]["branchName"], ov["clinicB"]["branchName"]} == {
+        "North Clinic",
+        "South Clinic",
+    }
+
+    # Ensure unconfirmed create did not persist the doctor
+    list_after_409 = client.get("/api/clinic-portal/doctors").json()["doctors"]
+    assert len(list_after_409) == 1
+
+    # Confirming saves the doctor cleanly
+    res_confirm = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={**overlap_create_payload, "confirmOverlaps": True},
+    )
+    assert res_confirm.status_code == 201, res_confirm.text
+    doc2 = res_confirm.json()["doctor"]
+    assert len(doc2["scheduleOverlaps"]) == 1
+
+    # 3. Doctor update introducing an overlap returns 409 unless confirmed
+    update_payload = {
+        "fullName": "Dr. Ananya Rao",
+        "specialization": "Pediatrics",
+        "status": "active",
+        "branchMappings": [
+            {
+                "branchId": b1["id"],
+                "status": "active",
+                "slots": [
+                    {"dayOfWeek": "Mon", "startTime": "09:00", "endTime": "13:00"},
+                    {"dayOfWeek": "Wed", "startTime": "10:00", "endTime": "14:00"},
+                ],
+            },
+            {
+                "branchId": b2["id"],
+                "status": "active",
+                "slots": [
+                    {"dayOfWeek": "Mon", "startTime": "12:00", "endTime": "16:00"},
+                ],
+            },
+        ],
+    }
+    upd_409 = client.put(
+        f"/api/clinic-portal/doctors/{doc1['id']}",
+        headers=headers,
+        json=update_payload,
+    )
+    assert upd_409.status_code == 409, upd_409.text
+    upd_body = upd_409.json()
+    assert upd_body["code"] == "CROSS_CLINIC_SCHEDULE_OVERLAP"
+    assert upd_body["overlaps"][0]["dayOfWeek"] == "Mon"
+    assert upd_body["overlaps"][0]["overlapStartTime"] == "12:00"
+    assert upd_body["overlaps"][0]["overlapEndTime"] == "13:00"
+
+    upd_ok = client.put(
+        f"/api/clinic-portal/doctors/{doc1['id']}",
+        headers=headers,
+        json={**update_payload, "confirmOverlaps": True},
+    )
+    assert upd_ok.status_code == 200, upd_ok.text
+    assert len(upd_ok.json()["doctor"]["scheduleOverlaps"]) == 1
+
+    # 4. Branch mapping update creating an overlap with another branch returns 409 unless confirmed
+    branch_upsert_payload = {
+        "branchId": b2["id"],
+        "status": "active",
+        "slots": [
+            {"dayOfWeek": "Mon", "startTime": "13:00", "endTime": "17:00"},
+            {"dayOfWeek": "Wed", "startTime": "12:00", "endTime": "16:00"},
+        ],
+    }
+    bm_409 = client.put(
+        f"/api/clinic-portal/doctors/{doc1['id']}/branches/{b2['id']}",
+        headers=headers,
+        json=branch_upsert_payload,
+    )
+    assert bm_409.status_code == 409, bm_409.text
+    bm_body = bm_409.json()
+    assert bm_body["code"] == "CROSS_CLINIC_SCHEDULE_OVERLAP"
+    assert len(bm_body["overlaps"]) == 1
+    assert bm_body["overlaps"][0]["dayOfWeek"] == "Wed"
+    assert bm_body["overlaps"][0]["overlapStartTime"] == "12:00"
+    assert bm_body["overlaps"][0]["overlapEndTime"] == "14:00"
+
+    bm_ok = client.put(
+        f"/api/clinic-portal/doctors/{doc1['id']}/branches/{b2['id']}",
+        headers=headers,
+        json={**branch_upsert_payload, "confirmOverlaps": True},
+    )
+    assert bm_ok.status_code == 200, bm_ok.text
+    assert len(bm_ok.json()["doctor"]["scheduleOverlaps"]) == 1
+
+

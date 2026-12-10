@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Link, useLocation, useRoute } from 'wouter';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   BarChart3,
   Bell,
@@ -96,14 +97,17 @@ import {
   type ClinicDoctor,
   type ClinicOpdRoom,
   type ClinicMeResponse,
+  type CrossClinicScheduleOverlap,
   type DoctorBranchMappingPayload,
   type DoctorPayload,
   DAYS_OF_WEEK,
   type DayOfWeek,
 } from '@/lib/clinic-api';
 import {
+  detectCrossClinicOverlaps,
   formatIsoDateShort,
   formatSlotRange,
+  getDoctorCrossClinicOverlaps,
   summarizeUniqueSlotWindows,
 } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
@@ -502,6 +506,12 @@ export default function ClinicPortalPage() {
   const [activeMappingBranchId, setActiveMappingBranchId] = useState<string>('');
   const [doctorFormError, setDoctorFormError] = useState<string | null>(null);
   const [savingDoctor, setSavingDoctor] = useState(false);
+  const [overlapConfirmState, setOverlapConfirmState] = useState<{
+    overlaps: CrossClinicScheduleOverlap[];
+    mode: 'branch' | 'doctor';
+    doctorPayload?: DoctorPayload;
+    branchPayload?: DoctorBranchMappingPayload;
+  } | null>(null);
   const [updatingDoctorStatusId, setUpdatingDoctorStatusId] = useState<string | null>(null);
   const [doctorPendingDeactivate, setDoctorPendingDeactivate] = useState<ClinicDoctor | null>(null);
   const [invitingDoctorId, setInvitingDoctorId] = useState<string | null>(null);
@@ -1084,6 +1094,124 @@ export default function ClinicPortalPage() {
     });
   }
 
+  const liveFormCrossClinicOverlaps = useMemo(() => {
+    if (
+      !(
+        me?.clinic.clinicType === 'group' &&
+        me?.sessionScope !== 'branch' &&
+        branches.length > 0 &&
+        doctorForm.mappedBranchIds.length >= 2
+      )
+    ) {
+      return [];
+    }
+    return detectCrossClinicOverlaps(
+      doctorForm.mappedBranchIds.map((bid) => ({
+        branchId: bid,
+        branchName: branches.find((b) => b.id === bid)?.branchName || 'Clinic',
+        status: 'active' as const,
+        slots: doctorForm.branchSlots[bid] || [],
+      })),
+    );
+  }, [me, branches, doctorForm.mappedBranchIds, doctorForm.branchSlots]);
+
+  const overlappingBranchIdsInForm = useMemo(() => {
+    const ids = new Set<string>();
+    for (const o of liveFormCrossClinicOverlaps) {
+      ids.add(o.clinicA.branchId);
+      ids.add(o.clinicB.branchId);
+    }
+    return ids;
+  }, [liveFormCrossClinicOverlaps]);
+
+  async function submitBranchSchedule(
+    branchPayload: DoctorBranchMappingPayload,
+    confirmOverlaps: boolean,
+  ) {
+    if (!editingDoctor || !me?.branch) return;
+    setSavingDoctor(true);
+    setDoctorFormError(null);
+    try {
+      await clinicApi.upsertDoctorBranchMapping(editingDoctor.id, me.branch.id, {
+        ...branchPayload,
+        confirmOverlaps,
+      });
+      setOverlapConfirmState(null);
+      toast({
+        title: 'Clinic schedule updated',
+        description: `${editingDoctor.fullName}'s slots at ${me.branch.branchName} have been updated.`,
+      });
+      await loadDoctors();
+      setLocation('/clinic-portal/doctors');
+    } catch (err) {
+      if (
+        !confirmOverlaps &&
+        err instanceof ClinicApiError &&
+        err.code === 'CROSS_CLINIC_SCHEDULE_OVERLAP' &&
+        Array.isArray(err.data?.overlaps) &&
+        err.data.overlaps.length > 0
+      ) {
+        setOverlapConfirmState({
+          overlaps: err.data.overlaps as CrossClinicScheduleOverlap[],
+          mode: 'branch',
+          branchPayload,
+        });
+        return;
+      }
+      setOverlapConfirmState(null);
+      setDoctorFormError(
+        err instanceof Error ? err.message : 'Could not save clinic schedule.',
+      );
+    } finally {
+      setSavingDoctor(false);
+    }
+  }
+
+  async function submitDoctorPayload(payload: DoctorPayload, confirmOverlaps: boolean) {
+    setSavingDoctor(true);
+    setDoctorFormError(null);
+    try {
+      const finalPayload: DoctorPayload = { ...payload, confirmOverlaps };
+      if (editingDoctor) {
+        await clinicApi.updateDoctor(editingDoctor.id, finalPayload);
+        toast({
+          title: 'Doctor updated',
+          description: `${payload.fullName} has been updated.`,
+        });
+      } else {
+        await clinicApi.createDoctor(finalPayload);
+        toast({
+          title: 'Doctor added',
+          description: `${payload.fullName} is now listed under your clinic.`,
+        });
+      }
+      setOverlapConfirmState(null);
+      await Promise.all([loadDoctors(), loadBranches()]);
+      setLocation('/clinic-portal/doctors');
+    } catch (err) {
+      if (
+        !confirmOverlaps &&
+        err instanceof ClinicApiError &&
+        err.code === 'CROSS_CLINIC_SCHEDULE_OVERLAP' &&
+        Array.isArray(err.data?.overlaps) &&
+        err.data.overlaps.length > 0
+      ) {
+        setOverlapConfirmState({
+          overlaps: err.data.overlaps as CrossClinicScheduleOverlap[],
+          mode: 'doctor',
+          doctorPayload: payload,
+        });
+        return;
+      }
+      setOverlapConfirmState(null);
+      setDoctorFormError(
+        err instanceof Error ? err.message : 'Could not save doctor details.',
+      );
+    } finally {
+      setSavingDoctor(false);
+    }
+  }
+
   async function handleSaveDoctor(e: FormEvent) {
     e.preventDefault();
     setDoctorFormError(null);
@@ -1101,33 +1229,19 @@ export default function ClinicPortalPage() {
           return;
         }
       }
-      setSavingDoctor(true);
-      try {
-        await clinicApi.upsertDoctorBranchMapping(editingDoctor.id, me.branch.id, {
-          branchId: me.branch.id,
-          status: 'active',
-          slots: doctorForm.slots.map((s) => ({
-            id: s.id || null,
-            dayOfWeek: s.dayOfWeek,
-            startTime: s.startTime,
-            endTime: s.endTime,
-            label: null,
-            roomId: s.roomId || null,
-          })),
-        });
-        toast({
-          title: 'Clinic schedule updated',
-          description: `${editingDoctor.fullName}'s slots at ${me.branch.branchName} have been updated.`,
-        });
-        await loadDoctors();
-        setLocation('/clinic-portal/doctors');
-      } catch (err) {
-        setDoctorFormError(
-          err instanceof Error ? err.message : 'Could not save clinic schedule.',
-        );
-      } finally {
-        setSavingDoctor(false);
-      }
+      const branchPayload: DoctorBranchMappingPayload = {
+        branchId: me.branch.id,
+        status: 'active',
+        slots: doctorForm.slots.map((s) => ({
+          id: s.id || null,
+          dayOfWeek: s.dayOfWeek,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          label: null,
+          roomId: s.roomId || null,
+        })),
+      };
+      await submitBranchSchedule(branchPayload, false);
       return;
     }
 
@@ -1215,30 +1329,16 @@ export default function ClinicPortalPage() {
       branchMappings: branchMappingsPayload,
     };
 
-    setSavingDoctor(true);
-    try {
-      if (editingDoctor) {
-        await clinicApi.updateDoctor(editingDoctor.id, payload);
-        toast({
-          title: 'Doctor updated',
-          description: `${payload.fullName} has been updated.`,
-        });
-      } else {
-        await clinicApi.createDoctor(payload);
-        toast({
-          title: 'Doctor added',
-          description: `${payload.fullName} is now listed under your clinic.`,
-        });
-      }
-      await Promise.all([loadDoctors(), loadBranches()]);
-      setLocation('/clinic-portal/doctors');
-    } catch (err) {
-      setDoctorFormError(
-        err instanceof Error ? err.message : 'Could not save doctor details.',
-      );
-    } finally {
-      setSavingDoctor(false);
+    if (inGroupMappingMode && liveFormCrossClinicOverlaps.length > 0) {
+      setOverlapConfirmState({
+        overlaps: liveFormCrossClinicOverlaps,
+        mode: 'doctor',
+        doctorPayload: payload,
+      });
+      return;
     }
+
+    await submitDoctorPayload(payload, false);
   }
 
   async function handleUpdateDoctorStatus(
@@ -2351,27 +2451,77 @@ export default function ClinicPortalPage() {
 
                           {doctorForm.mappedBranchIds.length > 0 ? (
                             <div className="space-y-3 rounded-2xl border border-[#DCE6F7] bg-white p-4">
+                              {liveFormCrossClinicOverlaps.length > 0 && (
+                                <div
+                                  className="rounded-xl border border-amber-200 bg-amber-50/90 p-3.5 text-amber-950"
+                                  data-testid="banner-cross-clinic-overlap-warning"
+                                >
+                                  <div className="flex items-start gap-2.5">
+                                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                                    <div className="min-w-0 flex-1 space-y-1.5">
+                                      <p className="text-xs font-bold text-amber-900">
+                                        Schedule overlap detected across clinics ({liveFormCrossClinicOverlaps.length})
+                                      </p>
+                                      <p className="text-[11px] leading-relaxed text-amber-800">
+                                        This doctor has overlapping consultation hours at two or more clinics on the same day. You can still save after confirming.
+                                      </p>
+                                      <ul className="space-y-1 pt-0.5 text-[11px] text-amber-900">
+                                        {liveFormCrossClinicOverlaps.map((o, idx) => (
+                                          <li
+                                            key={`${o.dayOfWeek}-${o.clinicA.branchId}-${o.clinicB.branchId}-${o.overlapStartTime}-${idx}`}
+                                            className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg bg-white/75 px-2.5 py-1 border border-amber-200/80"
+                                          >
+                                            <span className="font-bold text-amber-900">
+                                              {o.dayOfWeek}
+                                            </span>
+                                            <span className="text-amber-700">·</span>
+                                            <span className="font-semibold">
+                                              Overlap {formatSlotRange(o.overlapStartTime, o.overlapEndTime)}
+                                            </span>
+                                            <span className="text-amber-700">—</span>
+                                            <span>
+                                              <span className="font-semibold">{o.clinicA.branchName}</span>{' '}
+                                              ({formatSlotRange(o.clinicA.startTime, o.clinicA.endTime)}) &amp;{' '}
+                                              <span className="font-semibold">{o.clinicB.branchName}</span>{' '}
+                                              ({formatSlotRange(o.clinicB.startTime, o.clinicB.endTime)})
+                                            </span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
                               <div className="flex flex-wrap items-center gap-1.5 border-b border-[#E6ECF7] pb-3">
                                 {doctorForm.mappedBranchIds.map((bid) => {
                                   const b = branches.find((br) => br.id === bid);
                                   const isCurrent =
                                     (activeMappingBranchId || doctorForm.mappedBranchIds[0]) === bid;
                                   const slotCount = (doctorForm.branchSlots[bid] || []).length;
+                                  const hasBranchOverlap = overlappingBranchIdsInForm.has(bid);
                                   return (
                                     <button
                                       key={bid}
                                       type="button"
                                       onClick={() => setActiveMappingBranchId(bid)}
                                       className={cn(
-                                        'rounded-lg px-3 py-1.5 text-xs font-bold transition-all',
+                                        'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all',
                                         isCurrent
                                           ? 'bg-[#EAF3FF] text-[#172C83] ring-1 ring-[#315CEB]/30'
                                           : 'bg-[#F8FAFE] text-[#4A5975] hover:bg-[#EAF3FF]/60',
                                       )}
                                       data-testid={`tab-doctor-branch-schedule-${bid}`}
                                     >
-                                      {b?.branchName || 'Clinic'} ({slotCount} slot
-                                      {slotCount === 1 ? '' : 's'})
+                                      <span>
+                                        {b?.branchName || 'Clinic'} ({slotCount} slot
+                                        {slotCount === 1 ? '' : 's'})
+                                      </span>
+                                      {hasBranchOverlap && (
+                                        <AlertTriangle
+                                          className="h-3.5 w-3.5 text-amber-600"
+                                          aria-label="Overlaps with another clinic"
+                                        />
+                                      )}
                                     </button>
                                   );
                                 })}
@@ -2675,6 +2825,13 @@ export default function ClinicPortalPage() {
                 {filteredDoctors.map((doc) => {
                   const slotWindows = summarizeUniqueSlotWindows(doc.slots || []);
                   const upcomingUnavails = doc.upcomingUnavailabilities || [];
+                  const docOverlaps = getDoctorCrossClinicOverlaps(doc);
+                  const overlapTooltip = docOverlaps
+                    .map(
+                      (o) =>
+                        `${o.dayOfWeek} ${formatSlotRange(o.overlapStartTime, o.overlapEndTime)}: ${o.clinicA.branchName} & ${o.clinicB.branchName}`,
+                    )
+                    .join('\n');
                   return (
                     <div
                       key={doc.id}
@@ -2696,6 +2853,18 @@ export default function ClinicPortalPage() {
                             status={doc.portalLinkStatus}
                             testId={`badge-doctor-portal-status-${doc.id}`}
                           />
+                          {docOverlaps.length > 0 && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800"
+                              title={overlapTooltip}
+                              data-testid={`badge-doctor-overlap-${doc.id}`}
+                            >
+                              <AlertTriangle className="h-3 w-3 text-amber-600" />
+                              {docOverlaps.length === 1
+                                ? 'Schedule overlap'
+                                : `${docOverlaps.length} schedule overlaps`}
+                            </span>
+                          )}
                           {upcomingUnavails.length > 0 && (
                             <span
                               className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700"
@@ -3883,6 +4052,92 @@ export default function ClinicPortalPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={Boolean(overlapConfirmState)}
+        onOpenChange={(open) => {
+          if (!open && !savingDoctor) {
+            setOverlapConfirmState(null);
+          }
+        }}
+      >
+        <AlertDialogContent
+          className="max-w-lg rounded-2xl border-amber-200"
+          data-testid="dialog-cross-clinic-overlap-confirm"
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 text-[#172B4D]">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                <AlertTriangle className="h-4 w-4" />
+              </span>
+              <span>Overlapping multi-clinic schedule detected</span>
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs leading-relaxed text-[#4A5975]">
+              This doctor is scheduled during overlapping hours at more than one clinic on the same weekday. Review the conflicts below — you can go back to adjust the slots or save anyway.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="max-h-64 space-y-2 overflow-y-auto py-1">
+            {(overlapConfirmState?.overlaps || []).map((o, idx) => (
+              <div
+                key={`${o.dayOfWeek}-${o.clinicA.branchId}-${o.clinicB.branchId}-${o.overlapStartTime}-${idx}`}
+                className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2.5 text-xs"
+                data-testid={`overlap-item-${idx}`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="rounded-md bg-amber-200/70 px-2 py-0.5 text-[11px] font-bold text-amber-950">
+                    {o.dayOfWeek}
+                  </span>
+                  <span className="font-bold text-amber-900">
+                    Overlap: {formatSlotRange(o.overlapStartTime, o.overlapEndTime)}
+                  </span>
+                </div>
+                <div className="mt-1.5 space-y-0.5 text-[11px] text-[#4A5975]">
+                  <div>
+                    <span className="font-semibold text-[#172B4D]">{o.clinicA.branchName}</span>:{' '}
+                    {formatSlotRange(o.clinicA.startTime, o.clinicA.endTime)}
+                  </div>
+                  <div>
+                    <span className="font-semibold text-[#172B4D]">{o.clinicB.branchName}</span>:{' '}
+                    {formatSlotRange(o.clinicB.startTime, o.clinicB.endTime)}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              disabled={savingDoctor}
+              className="rounded-xl text-xs"
+              data-testid="button-cancel-overlap-dialog"
+            >
+              Cancel &amp; Adjust
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={!overlapConfirmState || savingDoctor}
+              onClick={(e) => {
+                e.preventDefault();
+                if (!overlapConfirmState) return;
+                if (overlapConfirmState.mode === 'branch' && overlapConfirmState.branchPayload) {
+                  submitBranchSchedule(overlapConfirmState.branchPayload, true);
+                } else if (overlapConfirmState.mode === 'doctor' && overlapConfirmState.doctorPayload) {
+                  submitDoctorPayload(overlapConfirmState.doctorPayload, true);
+                }
+              }}
+              className="rounded-xl bg-amber-600 text-xs font-semibold text-white hover:bg-amber-700"
+              data-testid="button-confirm-save-overlaps"
+            >
+              {savingDoctor ? (
+                <>
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  Saving...
+                </>
+              ) : (
+                'Save Anyway'
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={Boolean(doctorPendingDeactivate)}

@@ -1,5 +1,7 @@
 import {
   DAYS_OF_WEEK,
+  type ClinicDoctor,
+  type CrossClinicScheduleOverlap,
   type DayOfWeek,
   type DoctorSlot,
   type DoctorUnavailability,
@@ -233,4 +235,105 @@ export function groupUnavailabilityEntries(
 
   flushRun();
   return items;
+}
+
+export interface BranchScheduleOverlapInput {
+  branchId: string;
+  branchName: string;
+  status?: 'active' | 'inactive';
+  slots: Array<{
+    dayOfWeek: DayOfWeek;
+    startTime: string;
+    endTime: string;
+  }>;
+}
+
+/**
+ * Detects strict time-slot overlaps across different active clinics (branches) on the same weekday.
+ * Adjacent back-to-back slots (e.g. 09:00-13:00 and 13:00-17:00) do not overlap.
+ */
+export function detectCrossClinicOverlaps(
+  branchEntries: BranchScheduleOverlapInput[],
+): CrossClinicScheduleOverlap[] {
+  const activeEntries = branchEntries
+    .filter((e) => e.status !== 'inactive' && e.slots.length > 0)
+    .sort((a, b) => {
+      const nameCmp = a.branchName.toLowerCase().localeCompare(b.branchName.toLowerCase());
+      return nameCmp !== 0 ? nameCmp : a.branchId.localeCompare(b.branchId);
+    });
+
+  const overlaps: CrossClinicScheduleOverlap[] = [];
+  for (let i = 0; i < activeEntries.length; i += 1) {
+    const entryA = activeEntries[i];
+    for (let j = i + 1; j < activeEntries.length; j += 1) {
+      const entryB = activeEntries[j];
+      if (entryA.branchId === entryB.branchId) continue;
+
+      for (const slotA of entryA.slots) {
+        const startA = slotA.startTime?.trim();
+        const endA = slotA.endTime?.trim();
+        if (!startA || !endA || endA <= startA) continue;
+
+        for (const slotB of entryB.slots) {
+          if (slotA.dayOfWeek !== slotB.dayOfWeek) continue;
+          const startB = slotB.startTime?.trim();
+          const endB = slotB.endTime?.trim();
+          if (!startB || !endB || endB <= startB) continue;
+
+          if (startA < endB && startB < endA) {
+            overlaps.push({
+              dayOfWeek: slotA.dayOfWeek,
+              overlapStartTime: startA > startB ? startA : startB,
+              overlapEndTime: endA < endB ? endA : endB,
+              clinicA: {
+                branchId: entryA.branchId,
+                branchName: entryA.branchName,
+                startTime: startA,
+                endTime: endA,
+              },
+              clinicB: {
+                branchId: entryB.branchId,
+                branchName: entryB.branchName,
+                startTime: startB,
+                endTime: endB,
+              },
+            });
+          }
+        }
+      }
+    }
+  }
+
+  overlaps.sort((a, b) => {
+    const dayCmp = DAYS_OF_WEEK.indexOf(a.dayOfWeek) - DAYS_OF_WEEK.indexOf(b.dayOfWeek);
+    if (dayCmp !== 0) return dayCmp;
+    const startCmp = a.overlapStartTime.localeCompare(b.overlapStartTime);
+    if (startCmp !== 0) return startCmp;
+    const endCmp = a.overlapEndTime.localeCompare(b.overlapEndTime);
+    if (endCmp !== 0) return endCmp;
+    const aNameCmp = a.clinicA.branchName.toLowerCase().localeCompare(b.clinicA.branchName.toLowerCase());
+    if (aNameCmp !== 0) return aNameCmp;
+    return a.clinicB.branchName.toLowerCase().localeCompare(b.clinicB.branchName.toLowerCase());
+  });
+
+  return overlaps;
+}
+
+export function getDoctorCrossClinicOverlaps(
+  doctor: Pick<ClinicDoctor, 'branchMappings' | 'scheduleOverlaps'>,
+): CrossClinicScheduleOverlap[] {
+  if (doctor.scheduleOverlaps && doctor.scheduleOverlaps.length > 0) {
+    return doctor.scheduleOverlaps;
+  }
+  if (!doctor.branchMappings || doctor.branchMappings.length < 2) {
+    return [];
+  }
+  return detectCrossClinicOverlaps(
+    doctor.branchMappings.map((m) => ({
+      branchId: m.branchId,
+      branchName: m.branchName,
+      status: m.status,
+      slots: m.slots || [],
+    })),
+  );
 }
