@@ -27,7 +27,7 @@ from app.models import (  # noqa: E402
     ClinicSession,
 )
 from app.routers import clinic_portal as portal_router  # noqa: E402
-from app.security import hash_password  # noqa: E402
+from app.security import clinic_login_rate_limiter as security_clinic_login_rate_limiter, hash_password  # noqa: E402
 
 TEST_PHONE_PREFIX = "+9199997"
 STRONG_PW = "ClinicPortal#2026!"
@@ -49,10 +49,12 @@ def _cleanup() -> None:
 @pytest.fixture(autouse=True)
 def clean_state():
     portal_router.clinic_login_rate_limiter.reset()
+    security_clinic_login_rate_limiter.reset()
     _cleanup()
     yield
     _cleanup()
     portal_router.clinic_login_rate_limiter.reset()
+    security_clinic_login_rate_limiter.reset()
 
 
 def _seed_clinic(
@@ -987,5 +989,357 @@ def test_cross_clinic_schedule_overlap_alert_and_confirmation():
     )
     assert bm_ok.status_code == 200, bm_ok.text
     assert len(bm_ok.json()["doctor"]["scheduleOverlaps"]) == 1
+
+
+def test_public_clinic_today_availability_excludes_past_sessions_and_filters_remaining_slots(
+    monkeypatch,
+):
+    from datetime import date
+
+    fixed_monday = date(2026, 4, 20)
+    monkeypatch.setattr(portal_router, "_today_local", lambda: fixed_monday)
+
+    _seed_clinic(
+        phone=f"{TEST_PHONE_PREFIX}00031",
+        email="past-sessions@test-portal.digiq.in",
+        clinic_name="IST Cutoff Clinic",
+        slug="ist-cutoff-clinic-test",
+        clinic_type="individual",
+    )
+    client = TestClient(app)
+    csrf = _login(client, "past-sessions@test-portal.digiq.in")
+    headers = {"X-CSRF-Token": csrf}
+
+    # Doc 1: all Monday sessions end by 17:00
+    d1 = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={
+            "fullName": "Dr. All Ended",
+            "specialization": "General Medicine",
+            "status": "active",
+            "clinicDays": ["Mon", "Tue"],
+            "slots": [
+                {"dayOfWeek": "Mon", "startTime": "09:00", "endTime": "12:00", "label": "Morning"},
+                {"dayOfWeek": "Mon", "startTime": "14:00", "endTime": "17:00", "label": "Afternoon"},
+                {"dayOfWeek": "Tue", "startTime": "09:00", "endTime": "12:00", "label": "Morning"},
+            ],
+        },
+    )
+    assert d1.status_code == 201, d1.text
+    doc1_id = d1.json()["doctor"]["id"]
+
+    # Doc 2: Morning ended, Evening still upcoming
+    d2 = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={
+            "fullName": "Dr. Mixed Sessions",
+            "specialization": "Cardiology",
+            "status": "active",
+            "clinicDays": ["Mon", "Wed"],
+            "slots": [
+                {"dayOfWeek": "Mon", "startTime": "09:00", "endTime": "12:00", "label": "Morning"},
+                {"dayOfWeek": "Mon", "startTime": "18:00", "endTime": "20:00", "label": "Evening"},
+                {"dayOfWeek": "Wed", "startTime": "09:00", "endTime": "12:00", "label": "Morning"},
+            ],
+        },
+    )
+    assert d2.status_code == 201, d2.text
+    doc2_id = d2.json()["doctor"]["id"]
+
+    # Doc 3: Morning ended, Afternoon on leave, Evening upcoming
+    d3 = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={
+            "fullName": "Dr. Partial Leave",
+            "specialization": "Dermatology",
+            "status": "active",
+            "clinicDays": ["Mon"],
+            "slots": [
+                {"dayOfWeek": "Mon", "startTime": "09:00", "endTime": "12:00", "label": "Morning"},
+                {"dayOfWeek": "Mon", "startTime": "14:00", "endTime": "16:00", "label": "Afternoon"},
+                {"dayOfWeek": "Mon", "startTime": "18:00", "endTime": "20:00", "label": "Evening"},
+            ],
+        },
+    )
+    assert d3.status_code == 201, d3.text
+    doc3 = d3.json()["doctor"]
+    doc3_id = doc3["id"]
+    doc3_afternoon_slot = next(s for s in doc3["slots"] if s["startTime"] == "14:00")
+    u3 = client.post(
+        f"/api/clinic-portal/doctors/{doc3_id}/unavailabilities",
+        headers=headers,
+        json={
+            "date": fixed_monday.isoformat(),
+            "isFullDay": False,
+            "slotIds": [doc3_afternoon_slot["id"]],
+            "reason": "Clinic meeting",
+        },
+    )
+    assert u3.status_code == 201, u3.text
+
+    # Doc 4: Morning ended, Evening on leave -> no remaining sessions today
+    d4 = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={
+            "fullName": "Dr. Ended Plus Leave",
+            "specialization": "Pediatrics",
+            "status": "active",
+            "clinicDays": ["Mon"],
+            "slots": [
+                {"dayOfWeek": "Mon", "startTime": "09:00", "endTime": "12:00", "label": "Morning"},
+                {"dayOfWeek": "Mon", "startTime": "18:00", "endTime": "20:00", "label": "Evening"},
+            ],
+        },
+    )
+    assert d4.status_code == 201, d4.text
+    doc4 = d4.json()["doctor"]
+    doc4_id = doc4["id"]
+    doc4_evening_slot = next(s for s in doc4["slots"] if s["startTime"] == "18:00")
+    u4 = client.post(
+        f"/api/clinic-portal/doctors/{doc4_id}/unavailabilities",
+        headers=headers,
+        json={
+            "date": fixed_monday.isoformat(),
+            "isFullDay": False,
+            "slotIds": [doc4_evening_slot["id"]],
+            "reason": "Hospital rounds",
+        },
+    )
+    assert u4.status_code == 201, u4.text
+
+    # Doc 5: Legacy fallback schedule without explicit slots (09:00–17:00)
+    d5 = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={
+            "fullName": "Dr. Fallback Hours",
+            "specialization": "Orthopedics",
+            "status": "active",
+            "clinicDays": ["Mon", "Tue"],
+            "clinicStartTime": "09:00",
+            "clinicEndTime": "17:00",
+            "slots": [],
+        },
+    )
+    assert d5.status_code == 201, d5.text
+    doc5_id = d5.json()["doctor"]["id"]
+
+    # At 17:00 IST (exact boundary: 17:00 sessions have ended)
+    monkeypatch.setattr(portal_router, "_now_local_hhmm", lambda: "17:00")
+    pub_1700 = client.get("/api/clinic-portal/public/ist-cutoff-clinic-test")
+    assert pub_1700.status_code == 200, pub_1700.text
+    by_id_1700 = {doc["id"]: doc for doc in pub_1700.json()["doctors"]}
+
+    assert by_id_1700[doc1_id]["todayAvailability"] == {
+        "status": "unavailable_today",
+        "label": "Sessions Ended Today",
+        "reason": None,
+    }
+    assert by_id_1700[doc1_id]["todayRemainingSlots"] == []
+    assert len(by_id_1700[doc1_id]["slots"]) == 3
+
+    assert by_id_1700[doc2_id]["todayAvailability"] == {
+        "status": "available",
+        "label": "Available Today",
+        "reason": None,
+    }
+    assert [(s["dayOfWeek"], s["startTime"], s["endTime"]) for s in by_id_1700[doc2_id]["todayRemainingSlots"]] == [
+        ("Mon", "18:00", "20:00")
+    ]
+    assert len(by_id_1700[doc2_id]["slots"]) == 3
+
+    assert by_id_1700[doc3_id]["todayAvailability"] == {
+        "status": "partial_unavailable",
+        "label": "1 of 3 slots available today",
+        "reason": None,
+    }
+    assert [(s["dayOfWeek"], s["startTime"], s["endTime"]) for s in by_id_1700[doc3_id]["todayRemainingSlots"]] == [
+        ("Mon", "18:00", "20:00")
+    ]
+
+    assert by_id_1700[doc4_id]["todayAvailability"] == {
+        "status": "unavailable_today",
+        "label": "Unavailable Today",
+        "reason": "Hospital rounds",
+    }
+    assert by_id_1700[doc4_id]["todayRemainingSlots"] == []
+
+    assert by_id_1700[doc5_id]["todayAvailability"] == {
+        "status": "unavailable_today",
+        "label": "Sessions Ended Today",
+        "reason": None,
+    }
+    assert by_id_1700[doc5_id]["todayRemainingSlots"] == []
+
+    available_today_1700 = [
+        doc["id"]
+        for doc in pub_1700.json()["doctors"]
+        if doc["todayAvailability"]["status"] in {"available", "partial_unavailable"}
+    ]
+    assert set(available_today_1700) == {doc2_id, doc3_id}
+
+    # At 16:59 IST (before 17:00 cutoff: Doc 1 afternoon & Doc 5 fallback are still active)
+    monkeypatch.setattr(portal_router, "_now_local_hhmm", lambda: "16:59")
+    pub_1659 = client.get("/api/clinic-portal/public/ist-cutoff-clinic-test")
+    assert pub_1659.status_code == 200, pub_1659.text
+    by_id_1659 = {doc["id"]: doc for doc in pub_1659.json()["doctors"]}
+
+    assert by_id_1659[doc1_id]["todayAvailability"]["status"] == "available"
+    assert [(s["startTime"], s["endTime"]) for s in by_id_1659[doc1_id]["todayRemainingSlots"]] == [
+        ("14:00", "17:00")
+    ]
+    assert by_id_1659[doc5_id]["todayAvailability"] == {
+        "status": "available",
+        "label": "Available Today",
+        "reason": None,
+    }
+    available_today_1659 = [
+        doc["id"]
+        for doc in pub_1659.json()["doctors"]
+        if doc["todayAvailability"]["status"] in {"available", "partial_unavailable"}
+    ]
+    assert set(available_today_1659) == {doc1_id, doc2_id, doc3_id, doc5_id}
+
+
+def test_public_group_clinic_branch_scoped_past_sessions_and_fallback_cutoff(
+    monkeypatch,
+):
+    from datetime import date
+
+    fixed_monday = date(2026, 4, 20)
+    monkeypatch.setattr(portal_router, "_today_local", lambda: fixed_monday)
+    monkeypatch.setattr(portal_router, "_now_local_hhmm", lambda: "17:00")
+
+    _seed_clinic(
+        phone=f"{TEST_PHONE_PREFIX}00032",
+        email="branch-cutoff@test-portal.digiq.in",
+        clinic_name="Branch Cutoff Group",
+        slug="branch-cutoff-group-test",
+        clinic_type="group",
+    )
+    client = TestClient(app)
+    csrf = _login(client, "branch-cutoff@test-portal.digiq.in")
+    headers = {"X-CSRF-Token": csrf}
+
+    b1 = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "East Wing",
+            "pincode": "560038",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "100 Feet Road",
+            "status": "active",
+        },
+    ).json()["branch"]
+    b2 = client.post(
+        "/api/clinic-portal/branches",
+        headers=headers,
+        json={
+            "branchName": "West Wing",
+            "pincode": "560034",
+            "country": "India",
+            "state": "Karnataka",
+            "city": "Bengaluru",
+            "addressLine1": "80 Feet Road",
+            "status": "active",
+        },
+    ).json()["branch"]
+
+    # Doc with explicit slots: upcoming evening at East Wing, ended morning only at West Wing
+    d1 = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={
+            "fullName": "Dr. Branch Slots",
+            "specialization": "ENT",
+            "status": "active",
+            "branchMappings": [
+                {
+                    "branchId": b1["id"],
+                    "status": "active",
+                    "slots": [
+                        {"dayOfWeek": "Mon", "startTime": "09:00", "endTime": "12:00", "label": "Morning"},
+                        {"dayOfWeek": "Mon", "startTime": "18:00", "endTime": "20:00", "label": "Evening"},
+                    ],
+                },
+                {
+                    "branchId": b2["id"],
+                    "status": "active",
+                    "slots": [
+                        {"dayOfWeek": "Mon", "startTime": "13:00", "endTime": "15:00", "label": "Afternoon"},
+                    ],
+                },
+            ],
+        },
+    )
+    assert d1.status_code == 201, d1.text
+    doc1_id = d1.json()["doctor"]["id"]
+
+    # Doc with fallback hours: ended at East Wing (16:00), active at West Wing (19:00)
+    d2 = client.post(
+        "/api/clinic-portal/doctors",
+        headers=headers,
+        json={
+            "fullName": "Dr. Branch Fallback",
+            "specialization": "Neurology",
+            "status": "active",
+            "branchMappings": [
+                {
+                    "branchId": b1["id"],
+                    "status": "active",
+                    "clinicDays": ["Mon"],
+                    "clinicStartTime": "09:00",
+                    "clinicEndTime": "16:00",
+                    "slots": [],
+                },
+                {
+                    "branchId": b2["id"],
+                    "status": "active",
+                    "clinicDays": ["Mon"],
+                    "clinicStartTime": "09:00",
+                    "clinicEndTime": "19:00",
+                    "slots": [],
+                },
+            ],
+        },
+    )
+    assert d2.status_code == 201, d2.text
+    doc2_id = d2.json()["doctor"]["id"]
+
+    pub_b1 = client.get(f"/api/clinic-portal/public/branch-cutoff-group-test?branch={b1['id']}")
+    assert pub_b1.status_code == 200, pub_b1.text
+    b1_docs = {d["id"]: d for d in pub_b1.json()["doctors"]}
+    assert b1_docs[doc1_id]["todayAvailability"]["status"] == "available"
+    assert [(s["startTime"], s["endTime"]) for s in b1_docs[doc1_id]["todayRemainingSlots"]] == [
+        ("18:00", "20:00")
+    ]
+    assert b1_docs[doc2_id]["todayAvailability"] == {
+        "status": "unavailable_today",
+        "label": "Sessions Ended Today",
+        "reason": None,
+    }
+
+    pub_b2 = client.get(f"/api/clinic-portal/public/branch-cutoff-group-test?branch={b2['id']}")
+    assert pub_b2.status_code == 200, pub_b2.text
+    b2_docs = {d["id"]: d for d in pub_b2.json()["doctors"]}
+    assert b2_docs[doc1_id]["todayAvailability"] == {
+        "status": "unavailable_today",
+        "label": "Sessions Ended Today",
+        "reason": None,
+    }
+    assert b2_docs[doc1_id]["todayRemainingSlots"] == []
+    assert b2_docs[doc2_id]["todayAvailability"] == {
+        "status": "available",
+        "label": "Available Today",
+        "reason": None,
+    }
+
 
 

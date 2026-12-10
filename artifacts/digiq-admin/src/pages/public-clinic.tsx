@@ -525,7 +525,19 @@ export default function PublicClinicPage() {
                 ) : (
                   <div className="grid gap-4 sm:grid-cols-2">
                     {filteredDoctors.map((doc) => {
-                      const slotWindows = summarizeUniqueSlotWindows(doc.slots || []);
+                      const hasExplicitSlots = (doc.slots?.length ?? 0) > 0;
+                      const activeSlots = availableTodayOnly
+                        ? (doc.todayRemainingSlots ?? [])
+                        : (doc.slots || []);
+                      const slotWindows = summarizeUniqueSlotWindows(activeSlots);
+                      const visibleSlotWindows = availableTodayOnly
+                        ? slotWindows
+                        : slotWindows.slice(0, 3);
+                      const hasFallbackWindow =
+                        !hasExplicitSlots && Boolean(doc.clinicStartTime && doc.clinicEndTime);
+                      const showScheduleBox = availableTodayOnly
+                        ? slotWindows.length > 0 || hasFallbackWindow
+                        : doc.clinicDays?.length > 0 || slotWindows.length > 0 || hasFallbackWindow;
                       const nextUnavail = doc.upcomingUnavailabilities?.[0] ?? null;
                       const bookingHref =
                         doc.doctorSharePath ||
@@ -603,24 +615,39 @@ export default function PublicClinicPage() {
                             )}
 
                             {/* Working Days & Predefined Slots */}
-                            {(doc.clinicDays?.length > 0 || slotWindows.length > 0) && (
-                              <div className="mt-3 space-y-2 rounded-xl border border-[#DCEEF2] bg-[#F5FCFD]/90 p-3 text-[11px]">
-                                {doc.clinicDays?.length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <Calendar className="mr-0.5 h-3 w-3 text-[#0A7D8C]" />
-                                    {doc.clinicDays.map((day) => (
-                                      <span
-                                        key={day}
-                                        className="rounded-md bg-[#E6F8FA] px-1.5 py-0.5 font-bold text-[#0A6C7A]"
-                                      >
-                                        {day}
-                                      </span>
-                                    ))}
+                            {showScheduleBox && (
+                              <div
+                                className="mt-3 space-y-2 rounded-xl border border-[#DCEEF2] bg-[#F5FCFD]/90 p-3 text-[11px]"
+                                data-testid={`public-clinic-doctor-schedule-${doc.id}`}
+                              >
+                                {availableTodayOnly ? (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Calendar className="h-3 w-3 text-[#0A7D8C]" />
+                                    <span className="rounded-md bg-[#E6F8FA] px-1.5 py-0.5 font-bold text-[#0A6C7A]">
+                                      Today
+                                    </span>
+                                    <span className="text-[10.5px] font-semibold text-[#5F6F86]">
+                                      Remaining sessions
+                                    </span>
                                   </div>
+                                ) : (
+                                  doc.clinicDays?.length > 0 && (
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <Calendar className="mr-0.5 h-3 w-3 text-[#0A7D8C]" />
+                                      {doc.clinicDays.map((day) => (
+                                        <span
+                                          key={day}
+                                          className="rounded-md bg-[#E6F8FA] px-1.5 py-0.5 font-bold text-[#0A6C7A]"
+                                        >
+                                          {day}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )
                                 )}
-                                {slotWindows.length > 0 ? (
+                                {visibleSlotWindows.length > 0 ? (
                                   <div className="flex flex-wrap gap-1.5 text-[#4A5975]">
-                                    {slotWindows.slice(0, 3).map((win) => (
+                                    {visibleSlotWindows.map((win) => (
                                       <span
                                         key={win}
                                         className="inline-flex items-center gap-1 rounded-lg border border-[#D4EBF0] bg-white px-2 py-0.5 font-medium"
@@ -629,13 +656,13 @@ export default function PublicClinicPage() {
                                         {win}
                                       </span>
                                     ))}
-                                    {slotWindows.length > 3 && (
+                                    {!availableTodayOnly && slotWindows.length > 3 && (
                                       <span className="px-1 py-0.5 text-[#5F6F86]">
                                         +{slotWindows.length - 3} more
                                       </span>
                                     )}
                                   </div>
-                                ) : doc.clinicStartTime && doc.clinicEndTime ? (
+                                ) : hasFallbackWindow && doc.clinicStartTime && doc.clinicEndTime ? (
                                   <div className="inline-flex items-center gap-1 text-[#4A5975]">
                                     <Clock className="h-3 w-3 text-[#087DE5]" />
                                     {formatSlotRange(doc.clinicStartTime, doc.clinicEndTime)}

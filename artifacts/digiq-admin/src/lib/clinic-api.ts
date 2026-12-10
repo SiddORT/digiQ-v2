@@ -358,6 +358,7 @@ export interface PublicDoctorSummary {
   clinicStartTime: string | null;
   clinicEndTime: string | null;
   slots: DoctorSlot[];
+  todayRemainingSlots?: DoctorSlot[];
   upcomingUnavailabilities: DoctorUnavailability[];
   todayAvailability: TodayAvailability;
   doctorSharePath: string;

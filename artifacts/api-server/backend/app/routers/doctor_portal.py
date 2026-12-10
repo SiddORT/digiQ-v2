@@ -344,6 +344,7 @@ def get_doctor_portal_overview(
                             branch_id=b.id,
                             filter_by_branch=True,
                             fallback_clinic_days=list(m.clinic_days or []),
+                            fallback_end_time=m.clinic_end_time,
                         ),
                         "liveOpd": _compute_live_opd_summary(
                             today=today, bookings=b_bookings, sessions=b_sessions
@@ -375,6 +376,7 @@ def get_doctor_portal_overview(
                         branch_id=None,
                         filter_by_branch=True,
                         fallback_clinic_days=list(d.clinic_days or []),
+                        fallback_end_time=d.clinic_end_time,
                     ),
                     "liveOpd": live_opd,
                 }
@@ -411,7 +413,10 @@ def get_doctor_portal_overview(
                 "slots": [_serialize_slot(s) for s in all_slots],
                 "upcomingUnavailabilities": [_serialize_unavailability(u) for u in upcoming_unavails],
                 "todayAvailability": _compute_today_availability(
-                    d, today_local, filter_by_branch=False
+                    d,
+                    today_local,
+                    filter_by_branch=False,
+                    fallback_end_time=d.clinic_end_time,
                 ),
                 "liveOpd": live_opd,
             }

@@ -133,6 +133,10 @@ def _today_local() -> date:
     return datetime.now(IST).date()
 
 
+def _now_local_hhmm() -> str:
+    return datetime.now(IST).strftime("%H:%M")
+
+
 class DoctorSlotInput(BaseModel):
     id: str | None = Field(default=None, max_length=64)
     dayOfWeek: Literal["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -384,6 +388,8 @@ def _compute_today_availability(
     branch_id: uuid.UUID | None = None,
     filter_by_branch: bool = False,
     fallback_clinic_days: list[str] | None = None,
+    fallback_end_time: str | None = None,
+    current_hhmm: str | None = None,
 ) -> dict:
     today_dow = VALID_DAYS[today.weekday()]
     slots = _sorted_doctor_slots(
@@ -411,7 +417,8 @@ def _compute_today_availability(
             "label": "Off Today",
             "reason": None,
         }
-    if today_slots and today_unavails:
+    now_hhmm = current_hhmm if current_hhmm is not None else _now_local_hhmm()
+    if today_slots:
         unavail_slot_ids = {u.slot_id for u in today_unavails if u.slot_id}
         blocked_count = sum(1 for s in today_slots if s.id in unavail_slot_ids)
         if blocked_count >= len(today_slots):
@@ -421,17 +428,100 @@ def _compute_today_availability(
                 "label": "Unavailable Today",
                 "reason": first_reason,
             }
+        non_past_slots = [
+            s for s in today_slots if not (s.end_time and s.end_time <= now_hhmm)
+        ]
+        if not non_past_slots:
+            return {
+                "status": "unavailable_today",
+                "label": "Sessions Ended Today",
+                "reason": None,
+            }
+        remaining_slots = [s for s in non_past_slots if s.id not in unavail_slot_ids]
+        if not remaining_slots:
+            non_past_ids = {s.id for s in non_past_slots}
+            remaining_unavail_reasons = [
+                u.reason for u in today_unavails if u.reason and u.slot_id in non_past_ids
+            ]
+            first_reason = (
+                remaining_unavail_reasons[0]
+                if remaining_unavail_reasons
+                else next((u.reason for u in today_unavails if u.reason), None)
+            )
+            return {
+                "status": "unavailable_today",
+                "label": "Unavailable Today",
+                "reason": first_reason,
+            }
         if blocked_count > 0:
             return {
                 "status": "partial_unavailable",
-                "label": f"{len(today_slots) - blocked_count} of {len(today_slots)} slots available today",
+                "label": f"{len(remaining_slots)} of {len(today_slots)} slots available today",
                 "reason": None,
             }
+        return {
+            "status": "available",
+            "label": "Available Today",
+            "reason": None,
+        }
+
+    effective_end_time = fallback_end_time
+    if effective_end_time is None:
+        if filter_by_branch and branch_id is not None:
+            mapping = next(
+                (m for m in (doctor.branch_mappings or []) if m.branch_id == branch_id),
+                None,
+            )
+            effective_end_time = (
+                mapping.clinic_end_time if mapping is not None else doctor.clinic_end_time
+            )
+        else:
+            effective_end_time = doctor.clinic_end_time
+    if (
+        effective_end_time
+        and TIME_24H_RE.match(effective_end_time.strip())
+        and effective_end_time.strip() <= now_hhmm
+    ):
+        return {
+            "status": "unavailable_today",
+            "label": "Sessions Ended Today",
+            "reason": None,
+        }
     return {
         "status": "available",
         "label": "Available Today",
         "reason": None,
     }
+
+
+def _compute_today_remaining_slots(
+    doctor: ClinicDoctor,
+    today: date,
+    *,
+    branch_id: uuid.UUID | None = None,
+    filter_by_branch: bool = False,
+    current_hhmm: str | None = None,
+) -> list[ClinicDoctorSlot]:
+    today_dow = VALID_DAYS[today.weekday()]
+    slots = _sorted_doctor_slots(
+        doctor, branch_id=branch_id, filter_by_branch=filter_by_branch
+    )
+    today_slots = [s for s in slots if s.day_of_week == today_dow]
+    if not today_slots:
+        return []
+    unavails = _filter_doctor_unavailabilities(
+        doctor, branch_id=branch_id, filter_by_branch=filter_by_branch
+    )
+    today_unavails = [u for u in unavails if u.unavailable_date == today]
+    if any(u.is_full_day for u in today_unavails):
+        return []
+    unavail_slot_ids = {u.slot_id for u in today_unavails if u.slot_id}
+    now_hhmm = current_hhmm if current_hhmm is not None else _now_local_hhmm()
+    return [
+        s
+        for s in today_slots
+        if s.id not in unavail_slot_ids and not (s.end_time and s.end_time <= now_hhmm)
+    ]
 
 
 def _build_upcoming_days(
@@ -1125,6 +1215,7 @@ def _serialize_doctor_mapping(
             branch_id=b_id,
             filter_by_branch=True,
             fallback_clinic_days=derived_days,
+            fallback_end_time=mapping.clinic_end_time,
         ),
         "doctorSharePath": share_path,
         "doctorShareUrl": share_url,
@@ -1162,12 +1253,15 @@ def _serialize_doctor(
             ],
             key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
         )
+        start_time = active_mapping.clinic_start_time if active_mapping else doctor.clinic_start_time
+        end_time = active_mapping.clinic_end_time if active_mapping else doctor.clinic_end_time
         today_avail = _compute_today_availability(
             doctor,
             today,
             branch_id=scope_branch_id,
             filter_by_branch=True,
             fallback_clinic_days=derived_days,
+            fallback_end_time=end_time,
         )
         resolved_branch_id = str(scope_branch_id)
         resolved_branch_name = (
@@ -1175,8 +1269,6 @@ def _serialize_doctor(
             if (active_mapping and active_mapping.branch)
             else (doctor.branch.branch_name if doctor.branch_id == scope_branch_id and doctor.branch else None)
         )
-        start_time = active_mapping.clinic_start_time if active_mapping else doctor.clinic_start_time
-        end_time = active_mapping.clinic_end_time if active_mapping else doctor.clinic_end_time
         share_path = (
             _build_doctor_share_path(clinic_slug, str(doctor.id), resolved_branch_id)
             if clinic_slug
@@ -1200,7 +1292,11 @@ def _serialize_doctor(
             key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
         )
         today_avail = _compute_today_availability(
-            doctor, today, filter_by_branch=False, fallback_clinic_days=derived_days
+            doctor,
+            today,
+            filter_by_branch=False,
+            fallback_clinic_days=derived_days,
+            fallback_end_time=doctor.clinic_end_time,
         )
         first_branch = (
             visible_mappings[0].branch
@@ -4270,6 +4366,7 @@ def get_public_clinic_profile(
         doctors = list(all_doctors)
 
     today = _today_local()
+    current_hhmm = _now_local_hhmm()
 
     def _serialize_public_doctor(d: ClinicDoctor) -> dict:
         if selected_branch_id is not None:
@@ -4296,20 +4393,29 @@ def get_public_clinic_profile(
                 ],
                 key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
             )
+            start_time = active_mapping.clinic_start_time if active_mapping else d.clinic_start_time
+            end_time = active_mapping.clinic_end_time if active_mapping else d.clinic_end_time
             today_avail = _compute_today_availability(
                 d,
                 today,
                 branch_id=selected_branch_id,
                 filter_by_branch=True,
                 fallback_clinic_days=derived_days,
+                fallback_end_time=end_time,
+                current_hhmm=current_hhmm,
+            )
+            today_remaining_slots = _compute_today_remaining_slots(
+                d,
+                today,
+                branch_id=selected_branch_id,
+                filter_by_branch=True,
+                current_hhmm=current_hhmm,
             )
             b_name = (
                 active_mapping.branch.branch_name
                 if (active_mapping and active_mapping.branch)
                 else None
             )
-            start_time = active_mapping.clinic_start_time if active_mapping else d.clinic_start_time
-            end_time = active_mapping.clinic_end_time if active_mapping else d.clinic_end_time
             share_path = _build_doctor_share_path(clinic.slug, str(d.id), str(selected_branch_id))
             visible_mappings = [active_mapping] if active_mapping else []
         else:
@@ -4328,8 +4434,21 @@ def get_public_clinic_profile(
                 [u for u in (d.unavailabilities or []) if u.unavailable_date >= today],
                 key=lambda u: (u.unavailable_date, not u.is_full_day, u.slot_start_time or ""),
             )
+            start_time = d.clinic_start_time
+            end_time = d.clinic_end_time
             today_avail = _compute_today_availability(
-                d, today, filter_by_branch=False, fallback_clinic_days=derived_days
+                d,
+                today,
+                filter_by_branch=False,
+                fallback_clinic_days=derived_days,
+                fallback_end_time=end_time,
+                current_hhmm=current_hhmm,
+            )
+            today_remaining_slots = _compute_today_remaining_slots(
+                d,
+                today,
+                filter_by_branch=False,
+                current_hhmm=current_hhmm,
             )
             first_branch = (
                 visible_mappings[0].branch
@@ -4337,8 +4456,6 @@ def get_public_clinic_profile(
                 else d.branch
             )
             b_name = first_branch.branch_name if first_branch else None
-            start_time = d.clinic_start_time
-            end_time = d.clinic_end_time
             default_bid = str(visible_mappings[0].branch_id) if visible_mappings else None
             share_path = _build_doctor_share_path(clinic.slug, str(d.id), default_bid)
 
@@ -4363,6 +4480,7 @@ def get_public_clinic_profile(
             "clinicStartTime": start_time,
             "clinicEndTime": end_time,
             "slots": [_serialize_slot(s) for s in sorted_slots],
+            "todayRemainingSlots": [_serialize_slot(s) for s in today_remaining_slots],
             "upcomingUnavailabilities": [
                 _serialize_unavailability(u) for u in upcoming_unavails
             ],
@@ -4532,6 +4650,7 @@ def get_public_doctor_profile(
                 branch_id=scope_branch_id,
                 filter_by_branch=filter_by_branch,
                 fallback_clinic_days=derived_days,
+                fallback_end_time=selected_mapping.clinic_end_time if selected_mapping else doctor.clinic_end_time,
             ),
             "doctorSharePath": _build_doctor_share_path(
                 clinic.slug,
