@@ -449,6 +449,7 @@ def list_enquiries(
     inquiryType: Literal["all", "demo", "pricing", "onboarding", "enterprise", "support", "other"] = Query(
         default="all"
     ),
+    state: str | None = Query(default=None, max_length=120),
     search: str | None = Query(default=None, max_length=120),
     page: int = Query(default=1, ge=1, le=500),
     pageSize: int = Query(default=20, ge=5, le=100),
@@ -467,6 +468,10 @@ def list_enquiries(
     if inquiryType != "all":
         stmt = stmt.where(WebsiteEnquiry.inquiry_type == inquiryType)
         count_stmt = count_stmt.where(WebsiteEnquiry.inquiry_type == inquiryType)
+    if state and state.strip() and state.strip().lower() != "all":
+        state_cond = func.lower(WebsiteEnquiry.state) == state.strip().lower()
+        stmt = stmt.where(state_cond)
+        count_stmt = count_stmt.where(state_cond)
     if search and search.strip():
         like = f"%{search.strip()}%"
         search_cond = or_(

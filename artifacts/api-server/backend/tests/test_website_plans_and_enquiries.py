@@ -265,6 +265,29 @@ def test_public_enquiry_submission_and_admin_workflow():
     assert state_search_res.status_code == 200, state_search_res.text
     assert any(item["id"] == enquiry_id for item in state_search_res.json()["items"])
 
+    # Dedicated state filter matches exact state (case-insensitive) and excludes legacy/other states
+    legacy_id = legacy_res.json()["enquiry"]["id"]
+    state_filter_res = admin_client.get(f"/api/enquiries?state=Maharashtra&search={TEST_TAG}")
+    assert state_filter_res.status_code == 200, state_filter_res.text
+    state_filter_ids = [item["id"] for item in state_filter_res.json()["items"]]
+    assert enquiry_id in state_filter_ids
+    assert legacy_id not in state_filter_ids
+
+    state_ci_res = admin_client.get(f"/api/enquiries?state=maharashtra&status=new&inquiryType=pricing&search={TEST_TAG}")
+    assert state_ci_res.status_code == 200, state_ci_res.text
+    assert any(item["id"] == enquiry_id for item in state_ci_res.json()["items"])
+
+    state_all_res = admin_client.get(f"/api/enquiries?state=all&search={TEST_TAG}")
+    assert state_all_res.status_code == 200, state_all_res.text
+    state_all_ids = [item["id"] for item in state_all_res.json()["items"]]
+    assert enquiry_id in state_all_ids
+    assert legacy_id in state_all_ids
+
+    state_mismatch_res = admin_client.get(f"/api/enquiries?state=Karnataka&search={TEST_TAG}")
+    assert state_mismatch_res.status_code == 200, state_mismatch_res.text
+    assert state_mismatch_res.json()["total"] == 0
+    assert state_mismatch_res.json()["items"] == []
+
     detail_res = admin_client.get(f"/api/enquiries/{enquiry_id}")
     assert detail_res.status_code == 200, detail_res.text
     assert detail_res.json()["enquiry"]["ackEmailStatus"] == "sent"

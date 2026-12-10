@@ -59,6 +59,7 @@ import {
   type EnquiryStatus,
   type WebsiteEnquiry,
 } from '@/lib/enquiries-api';
+import { INDIA_STATES } from '@/lib/india-locations';
 
 function statusTone(status: EnquiryStatus): Tone {
   if (status === 'new') return 'info';
@@ -87,6 +88,7 @@ export default function EnquiriesPage() {
 
   const [statusFilter, setStatusFilter] = useState<'all' | EnquiryStatus>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | EnquiryInquiryType>('all');
+  const [stateFilter, setStateFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
 
@@ -98,11 +100,12 @@ export default function EnquiriesPage() {
   const [replyBanner, setReplyBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const listQuery = useQuery({
-    queryKey: ['superadmin-enquiries', statusFilter, typeFilter, search, page],
+    queryKey: ['superadmin-enquiries', statusFilter, typeFilter, stateFilter, search, page],
     queryFn: () =>
       fetchAdminEnquiries({
         status: statusFilter,
         inquiryType: typeFilter,
+        state: stateFilter,
         search,
         page,
         pageSize: 15,
@@ -332,6 +335,26 @@ export default function EnquiriesPage() {
                 <SelectItem value="enterprise">Multi-Branch</SelectItem>
                 <SelectItem value="support">General Support</SelectItem>
                 <SelectItem value="other">Other</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={stateFilter}
+              onValueChange={(v) => {
+                setStateFilter(v);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-9 w-44 text-xs" data-testid="select-filter-state">
+                <SelectValue placeholder="State" />
+              </SelectTrigger>
+              <SelectContent className="max-h-72">
+                <SelectItem value="all">All States</SelectItem>
+                {INDIA_STATES.map((stateName) => (
+                  <SelectItem key={stateName} value={stateName}>
+                    {stateName}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
