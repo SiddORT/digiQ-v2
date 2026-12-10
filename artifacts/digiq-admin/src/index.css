@@ -788,3 +788,15 @@ html {
     animation: none;
   }
 }
+
+@media print {
+  body,
+  .app-bg {
+    background: #ffffff !important;
+  }
+  .glass-card {
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+}

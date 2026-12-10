@@ -55,6 +55,7 @@ import PlanEditorPage from '@/pages/plan-editor';
 import WebsiteHomePage from '@/pages/website-home';
 import EnquiriesPage from '@/pages/enquiries';
 import FeedbacksPage from '@/pages/feedbacks';
+import DocumentationPage from '@/pages/documentation';
 
 const PUBLIC_PATHS = new Set([
   '/',
@@ -166,6 +167,8 @@ function Router() {
               <Route path="/notifications" component={NotificationsPage} />
               <Route path="/support-tickets" component={SupportTicketsPage} />
               <Route path="/reports-analytics" component={ReportsAnalyticsPage} />
+              <Route path="/documentation/:tab" component={DocumentationPage} />
+              <Route path="/documentation" component={DocumentationPage} />
               {MODULES.map((m) => <Route key={m} path={m} component={ModuleShellPage} />)}
               <Route component={NotFound} />
             </Switch>

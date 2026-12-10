@@ -10,7 +10,7 @@ import {
   LayoutDashboard, Building2, CreditCard, Inbox, Star, Stethoscope, Award, LifeBuoy, Mail,
   MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Shield, Settings, KeyRound, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
-  CheckCircle2, XCircle, Clock, ShieldOff,
+  CheckCircle2, XCircle, Clock, ShieldOff, BookOpen,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DigiQWordmark, DigiQMark } from '@/components/brand-logo';
@@ -82,6 +82,13 @@ export const NAV_GROUPS: Array<{ id: string; label: string; items: NavItemDef[] 
       { href: '/admin-users', label: 'Admin Users', icon: UserCog, moduleKey: 'admin_users' },
       { href: '/role-master', label: 'Role Master', icon: Shield, moduleKey: 'role_master' },
       { href: '/change-password', label: 'Change Password', icon: KeyRound, moduleKey: 'settings' },
+    ],
+  },
+  {
+    id: 'resources',
+    label: 'Resources',
+    items: [
+      { href: '/documentation', label: 'Documentation', icon: BookOpen },
     ],
   },
 ];
@@ -224,6 +231,7 @@ function SidebarContent({
     operations: true,
     communications: true,
     governance: true,
+    resources: true,
   });
 
   const superAdmin = isAdminSuperAdmin(admin);
@@ -669,7 +677,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
   return (
     <AdminCtx.Provider value={admin}>
       <div className="app-bg flex min-h-[100dvh]">
-        <aside className={cn('sidebar-bg sticky top-0 hidden h-[100dvh] shrink-0 flex-col transition-[width] duration-300 lg:flex', collapsed ? 'w-[72px]' : 'w-[264px]')}>
+        <aside className={cn('sidebar-bg sticky top-0 hidden h-[100dvh] shrink-0 flex-col transition-[width] duration-300 lg:flex print:hidden', collapsed ? 'w-[72px]' : 'w-[264px]')}>
           <div className={cn('flex h-[76px] items-center justify-center border-b border-[#C5DCF8]/75', collapsed ? 'px-2' : 'px-5')}>
             <DigiQWordmark collapsed={collapsed} />
           </div>
@@ -711,7 +719,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
         )}
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2.5 border-b border-[#E6ECF7] bg-[#F4F7FC]/80 px-3 backdrop-blur-md sm:gap-3 sm:px-6 lg:px-8">
+          <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2.5 border-b border-[#E6ECF7] bg-[#F4F7FC]/80 px-3 backdrop-blur-md sm:gap-3 sm:px-6 lg:px-8 print:hidden">
             <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
               <button
                 type="button"
