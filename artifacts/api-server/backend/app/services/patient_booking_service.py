@@ -43,7 +43,7 @@ from app.services.notification_service import (
     notify_clinic_appointment_booked,
     notify_clinic_appointment_cancelled,
 )
-from app.services.token_code_service import generate_token_code
+from app.services.token_code_service import allocate_next_token
 
 logger = logging.getLogger("digiq.patient_booking")
 
@@ -1660,20 +1660,19 @@ def create_slot_booking(
                 now=now,
             )
 
-    next_token_number = max((b.token_number for b in existing_bookings), default=0) + 1
-    token_code = generate_token_code(
+    effective_room = queue_session.room if queue_session is not None else slot.room
+    next_token_number, token_code = allocate_next_token(
         db,
-        clinic=clinic,
-        branch=selected_branch,
-        doctor=doctor,
-        token_number=next_token_number,
+        clinic_id=clinic.id,
+        branch_id=scope_branch_id,
+        room=effective_room,
+        booking_date=target_date,
     )
     queue_position = max((b.queue_position for b in active_bookings), default=0) + 1
     tentative_time, recommended_arrival_time = compute_tentative_and_arrival_times(
         slot.start_time, queue_position, avg_mins
     )
 
-    effective_room = queue_session.room if queue_session is not None else slot.room
     booking = QueueBooking(
         clinic_id=clinic.id,
         branch_id=scope_branch_id,

@@ -81,7 +81,17 @@ def _cleanup() -> None:
 
 
 @pytest.fixture(autouse=True)
-def clean_state():
+def clean_state(monkeypatch):
+    from app.services import messaging_service, notification_service, patient_booking_service
+
+    isolated_delivery = lambda *args, **kwargs: messaging_service.DeliveryResult(
+        attempted=True, sent=False, reason="Test transport isolated"
+    )
+    monkeypatch.setattr(messaging_service, "send_template_email", isolated_delivery)
+    monkeypatch.setattr(messaging_service, "send_template_sms", isolated_delivery)
+    monkeypatch.setattr(notification_service, "send_template_email", isolated_delivery)
+    monkeypatch.setattr(notification_service, "send_template_sms", isolated_delivery)
+    monkeypatch.setattr(patient_booking_service, "send_template_sms", isolated_delivery)
     patient_otp_send_rate_limiter.reset()
     patient_otp_verify_rate_limiter.reset()
     _cleanup()
@@ -394,7 +404,7 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
     assert book1.status_code == 201
     b1 = book1.json()["booking"]
     assert b1["tokenNumber"] == 1
-    assert b1["tokenCode"].endswith("-01") and len(b1["tokenCode"].split("-")) == 3
+    assert b1["tokenCode"] == "T1"
     assert b1["queuePosition"] == 1
     assert b1["tentativeTime"] == "10:00"
     assert b1["recommendedArrivalTime"] == "09:50"
@@ -424,7 +434,7 @@ def test_availability_guest_otp_sequential_tokens_and_capacity_limit():
     assert book2.status_code == 201
     b2 = book2.json()["booking"]
     assert b2["tokenNumber"] == 2
-    assert b2["tokenCode"].endswith("-02") and b2["tokenCode"].rsplit("-", 1)[0] == b1["tokenCode"].rsplit("-", 1)[0]
+    assert b2["tokenCode"] == "T2"
     assert b2["queuePosition"] == 2
     assert b2["tentativeTime"] == "10:15"
     assert b2["recommendedArrivalTime"] == "10:05"
@@ -531,7 +541,7 @@ def test_signed_in_patient_otp_auth_direct_booking_and_my_tokens():
     )
     assert book_a.status_code == 201
     booking_a = book_a.json()["booking"]
-    assert booking_a["tokenCode"].endswith("-01") and len(booking_a["tokenCode"].split("-")) == 3
+    assert booking_a["tokenCode"] == "T1"
     assert booking_a["bookingSource"] == "qr_patient"
     assert booking_a["tentativeTime"] == "09:00"
     assert booking_a["recommendedArrivalTime"] == "08:50"
@@ -624,20 +634,20 @@ def test_otp_send_hides_pii_and_cancellation_compacts_queue_positions():
         headers={"X-CSRF-Token": csrf2},
         json={"branchId": seed["branch_a_id"], "bookingDate": seed["tomorrow"], "slotId": seed["slot_a_id"]},
     ).json()["booking"]
-    assert b1["tokenCode"].endswith("-01") and b1["queuePosition"] == 1 and b1["tentativeTime"] == "09:00"
-    assert b2["tokenCode"].endswith("-02") and b2["queuePosition"] == 2 and b2["tentativeTime"] == "09:20"
+    assert b1["tokenCode"] == "T1" and b1["queuePosition"] == 1 and b1["tentativeTime"] == "09:00"
+    assert b2["tokenCode"] == "T2" and b2["queuePosition"] == 2 and b2["tentativeTime"] == "09:20"
 
-    # T-01 cancels -> T-02 compacts to queuePosition=1 (09:00 / arrive 08:50)
+    # T1 cancels -> T2 compacts to queuePosition=1 (09:00 / arrive 08:50)
     cancel1 = c1.post(f"/api/patient/bookings/{b1['id']}/cancel", headers={"X-CSRF-Token": csrf1})
     assert cancel1.status_code == 200
 
-    # T-03 books next -> gets token *-03, queuePosition=2 (09:20 / arrive 09:10), NOT colliding with *-02!
+    # T3 books next -> gets token T3, queuePosition=2 (09:20 / arrive 09:10), NOT colliding with T2!
     b3 = c3.post(
         f"/api/patient/public/{seed['clinic_slug']}/doctors/{seed['doctor_id']}/book",
         headers={"X-CSRF-Token": csrf3},
         json={"branchId": seed["branch_a_id"], "bookingDate": seed["tomorrow"], "slotId": seed["slot_a_id"]},
     ).json()["booking"]
-    assert b3["tokenCode"].endswith("-03")
+    assert b3["tokenCode"] == "T3"
     assert b3["queuePosition"] == 2
     assert b3["tentativeTime"] == "09:20"
     assert b3["recommendedArrivalTime"] == "09:10"

@@ -883,3 +883,347 @@ def test_opt_in_waiting_patient_notifications_and_communication_logs(monkeypatch
             if orig_sms_enabled is not None and sms_row is not None:
                 sms_row.enabled = orig_sms_enabled
             db.commit()
+
+
+def test_live_room_switch_preserves_existing_tokens_even_with_prior_room_bookings():
+    """Switching a live OPD session mid-session keeps existing issued token codes unchanged
+    (even when the destination room already had earlier bookings with overlapping token_numbers),
+    while newly issued tokens after the switch use the new room's code and daily sequence.
+    """
+    from datetime import timedelta
+
+    clinic_client, _clinic = _create_logged_in_clinic()
+    target_day = today_ist() + timedelta(days=1)
+    target_iso = target_day.isoformat()
+    target_dow = VALID_DAYS[target_day.weekday()]
+
+    room_a = clinic_client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Room Alpha"},
+    ).json()["room"]
+    room_b = clinic_client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Room Beta"},
+    ).json()["room"]
+    assert room_a["roomCode"] == "A"
+    assert room_b["roomCode"] == "B"
+
+    # Doctor 2 has an early slot in Room B (08:00-09:00)
+    doc2 = clinic_client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Early Beta",
+            "specialization": "General Medicine",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": target_dow,
+                    "startTime": "08:00",
+                    "endTime": "09:00",
+                    "roomId": room_b["id"],
+                }
+            ],
+        },
+    ).json()["doctor"]
+    doc2_slot_id = doc2["slots"][0]["id"]
+
+    # Doctor 1 has a later slot in Room A (10:00-13:00)
+    doc1 = clinic_client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Late Alpha",
+            "specialization": "Cardiology",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": target_dow,
+                    "startTime": "10:00",
+                    "endTime": "13:00",
+                    "roomId": room_a["id"],
+                }
+            ],
+        },
+    ).json()["doctor"]
+    doc1_slot_id = doc1["slots"][0]["id"]
+
+    # Issue B1 and B2 in Room B's early slot
+    b1 = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc2["id"],
+            "bookingDate": target_iso,
+            "slotId": doc2_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Beta One",
+            "patientPhone": "+919822220001",
+        },
+    ).json()["token"]
+    b2 = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc2["id"],
+            "bookingDate": target_iso,
+            "slotId": doc2_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Beta Two",
+            "patientPhone": "+919822220002",
+        },
+    ).json()["token"]
+    assert [b1["tokenCode"], b2["tokenCode"]] == ["B1", "B2"]
+
+    # Issue A1 (completed) and A2 (waiting) in Room A's slot
+    a1 = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc1["id"],
+            "bookingDate": target_iso,
+            "slotId": doc1_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Alpha One",
+            "patientPhone": "+919822220003",
+            "markArrived": True,
+        },
+    ).json()["token"]
+    a2 = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc1["id"],
+            "bookingDate": target_iso,
+            "slotId": doc1_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Alpha Two",
+            "patientPhone": "+919822220004",
+        },
+    ).json()["token"]
+    assert [a1["tokenCode"], a2["tokenCode"]] == ["A1", "A2"]
+
+    # Complete A1
+    assert clinic_client.post(
+        f"/api/clinic-portal/queue/tokens/{a1['id']}/action",
+        json={"action": "start_consultation"},
+    ).status_code == 200
+    assert clinic_client.post(
+        f"/api/clinic-portal/queue/tokens/{a1['id']}/action",
+        json={"action": "complete"},
+    ).status_code == 200
+
+    # Switch Doctor 1's live session from Room A to Room B (which already has B1 and B2!)
+    sw_res = clinic_client.post(
+        "/api/clinic-portal/queue/session/room",
+        json={
+            "doctorId": doc1["id"],
+            "bookingDate": target_iso,
+            "slotId": doc1_slot_id,
+            "roomId": room_b["id"],
+        },
+    )
+    assert sw_res.status_code == 200, sw_res.text
+    assert sw_res.json()["updatedBookingsCount"] == 1
+
+    # Verify both A1 and A2 kept their exact issued tokenCode ("A1", "A2") AND tokenNumber unchanged!
+    with SessionLocal() as db:
+        db_a1 = db.get(QueueBooking, uuid.UUID(a1["id"]))
+        db_a2 = db.get(QueueBooking, uuid.UUID(a2["id"]))
+        assert db_a1 is not None
+        assert db_a2 is not None
+        assert db_a1.token_code == "A1"
+        assert db_a1.token_number == 1
+        assert str(db_a1.room_id) == room_a["id"]
+        assert db_a2.token_code == "A2"
+        assert db_a2.token_number == 2
+        assert str(db_a2.room_id) == room_b["id"]
+
+    # New token issued after the room switch gets Room B's exact next sequence B3 (no skipped numbers!)
+    new_tok = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc1["id"],
+            "bookingDate": target_iso,
+            "slotId": doc1_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "After Switch",
+            "patientPhone": "+919822220005",
+        },
+    )
+    assert new_tok.status_code == 201, new_tok.text
+    assert new_tok.json()["token"]["tokenCode"] == "B3"
+    assert new_tok.json()["token"]["tokenNumber"] == 3
+
+
+def test_live_room_switch_to_empty_room_and_waiting_a1_with_completed_a2():
+    """Regression coverage for two critical live room-switch scenarios:
+    (a) Completing A1 in Room A, switching to an empty Room B, and issuing B1 in the same slot.
+    (b) Room B already has B1 while Room A has waiting A1 (1) and completed A2 (2); switching to
+        Room B keeps A1's token_code and token_number unchanged, does not collide with A2, and
+        the next Room B booking allocates B2 (not skipping to B3).
+    """
+    from datetime import timedelta
+
+    clinic_client, _clinic = _create_logged_in_clinic()
+    target_day = today_ist() + timedelta(days=2)
+    target_iso = target_day.isoformat()
+    target_dow = VALID_DAYS[target_day.weekday()]
+
+    room_a = clinic_client.post("/api/clinic-portal/rooms", json={"roomName": "Room A"}).json()["room"]
+    room_b = clinic_client.post("/api/clinic-portal/rooms", json={"roomName": "Room B"}).json()["room"]
+    room_c = clinic_client.post("/api/clinic-portal/rooms", json={"roomName": "Room C"}).json()["room"]
+    assert [room_a["roomCode"], room_b["roomCode"], room_c["roomCode"]] == ["A", "B", "C"]
+
+    doc1 = clinic_client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Switch One",
+            "specialization": "General Medicine",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {"dayOfWeek": target_dow, "startTime": "09:00", "endTime": "11:00", "roomId": room_a["id"]},
+            ],
+        },
+    ).json()["doctor"]
+    doc1_slot_id = doc1["slots"][0]["id"]
+
+    doc2 = clinic_client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Switch Two",
+            "specialization": "Pediatrics",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {"dayOfWeek": target_dow, "startTime": "14:00", "endTime": "16:00", "roomId": room_c["id"]},
+            ],
+        },
+    ).json()["doctor"]
+    doc2_slot_id = doc2["slots"][0]["id"]
+
+    # Scenario (a): Complete A1 in Room A -> switch to empty Room B -> issue B1 in the SAME slot
+    a1 = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc1["id"],
+            "bookingDate": target_iso,
+            "slotId": doc1_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Completed A1",
+            "patientPhone": "+919833330001",
+            "markArrived": True,
+        },
+    ).json()["token"]
+    assert a1["tokenCode"] == "A1"
+    assert clinic_client.post(
+        f"/api/clinic-portal/queue/tokens/{a1['id']}/action",
+        json={"action": "start_consultation"},
+    ).status_code == 200
+    assert clinic_client.post(
+        f"/api/clinic-portal/queue/tokens/{a1['id']}/action",
+        json={"action": "complete"},
+    ).status_code == 200
+
+    sw_empty = clinic_client.post(
+        "/api/clinic-portal/queue/session/room",
+        json={
+            "doctorId": doc1["id"],
+            "bookingDate": target_iso,
+            "slotId": doc1_slot_id,
+            "roomId": room_b["id"],
+        },
+    )
+    assert sw_empty.status_code == 200, sw_empty.text
+
+    b1_res = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc1["id"],
+            "bookingDate": target_iso,
+            "slotId": doc1_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "First In Empty Room B",
+            "patientPhone": "+919833330002",
+        },
+    )
+    assert b1_res.status_code == 201, b1_res.text
+    b1 = b1_res.json()["token"]
+    assert b1["tokenCode"] == "B1"
+    assert b1["tokenNumber"] == 1
+
+    # Scenario (b): Room B now has B1 (token_number=1).
+    # In doc2's afternoon slot in Room C, create waiting C1 (1) and completed C2 (2),
+    # then switch doc2's live session to Room B.
+    c1 = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc2["id"],
+            "bookingDate": target_iso,
+            "slotId": doc2_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Waiting C1",
+            "patientPhone": "+919833330003",
+        },
+    ).json()["token"]
+    c2 = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc2["id"],
+            "bookingDate": target_iso,
+            "slotId": doc2_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Completed C2",
+            "patientPhone": "+919833330004",
+            "markArrived": True,
+        },
+    ).json()["token"]
+    assert [c1["tokenCode"], c2["tokenCode"]] == ["C1", "C2"]
+
+    # Complete C2 while C1 stays waiting
+    assert clinic_client.post(
+        f"/api/clinic-portal/queue/tokens/{c2['id']}/action",
+        json={"action": "start_consultation"},
+    ).status_code == 200
+    assert clinic_client.post(
+        f"/api/clinic-portal/queue/tokens/{c2['id']}/action",
+        json={"action": "complete"},
+    ).status_code == 200
+
+    sw_b = clinic_client.post(
+        "/api/clinic-portal/queue/session/room",
+        json={
+            "doctorId": doc2["id"],
+            "bookingDate": target_iso,
+            "slotId": doc2_slot_id,
+            "roomId": room_b["id"],
+        },
+    )
+    assert sw_b.status_code == 200, sw_b.text
+    assert sw_b.json()["updatedBookingsCount"] == 1
+
+    with SessionLocal() as db:
+        db_c1 = db.get(QueueBooking, uuid.UUID(c1["id"]))
+        db_c2 = db.get(QueueBooking, uuid.UUID(c2["id"]))
+        assert db_c1 is not None and db_c2 is not None
+        assert db_c1.token_code == "C1"
+        assert db_c1.token_number == 1
+        assert str(db_c1.room_id) == room_b["id"]
+        assert db_c2.token_code == "C2"
+        assert db_c2.token_number == 2
+        assert str(db_c2.room_id) == room_c["id"]
+
+    # Next booking in doc2's switched session (Room B) must get B2 (not skipping to B3!)
+    b2_res = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc2["id"],
+            "bookingDate": target_iso,
+            "slotId": doc2_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Next Room B Token",
+            "patientPhone": "+919833330005",
+        },
+    )
+    assert b2_res.status_code == 201, b2_res.text
+    assert b2_res.json()["token"]["tokenCode"] == "B2"
+    assert b2_res.json()["token"]["tokenNumber"] == 2
+
+

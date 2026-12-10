@@ -13,9 +13,13 @@ from app.database import SessionLocal
 from app.main import app
 from app.models import ClinicBranch, ClinicDoctor, ClinicOpdRoom, ClinicRegistration, QueueBooking
 from app.security import hash_password
-from app.services import notification_service
+from app.services import clinic_queue_service, notification_service
 from app.services.patient_booking_service import VALID_DAYS, today_ist
-from app.services.token_code_service import backfill_missing_opd_room_codes
+from app.services.token_code_service import (
+    backfill_missing_opd_room_codes,
+    format_token_code_for_prefix,
+    pick_unique_room_code,
+)
 
 TEST_SLUG_PREFIX = "test-opd-rooms-"
 
@@ -37,6 +41,16 @@ def isolate_and_cleanup(monkeypatch):
         notification_service,
         "dispatch_template_notifications",
         lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        clinic_queue_service,
+        "dispatch_template_notifications",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        clinic_queue_service,
+        "enqueue_template_notifications",
+        lambda notifications: len(notifications),
     )
     _cleanup_test_clinics()
     yield
@@ -261,7 +275,7 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     )
     assert t1_res.status_code == 201, t1_res.text
     t1 = t1_res.json()["token"]
-    assert t1["tokenCode"] == f"SUN-{d1['effectiveTokenPrefix']}-01"
+    assert t1["tokenCode"] == "R101-1"
     assert t1["roomName"] == "Room 101"
 
     t2_res = client.post(
@@ -278,7 +292,7 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     )
     assert t2_res.status_code == 201, t2_res.text
     t2 = t2_res.json()["token"]
-    assert t2["tokenCode"] == f"SUN-{d2['effectiveTokenPrefix']}-01"
+    assert t2["tokenCode"] == "R102-1"
     assert t2["tokenCode"] != t1["tokenCode"]
     assert t2["roomName"] == "Room 102"
 
@@ -324,7 +338,7 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     )
     assert t3_res.status_code == 201
     t3 = t3_res.json()["token"]
-    assert t3["tokenCode"] == f"SUN-{d1['effectiveTokenPrefix']}-02"
+    assert t3["tokenCode"] == "R101-2"
 
     resched_res = client.post(
         f"/api/clinic-portal/queue/tokens/{t3['id']}/reschedule",
@@ -336,7 +350,7 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     )
     assert resched_res.status_code == 200, resched_res.text
     moved = resched_res.json()["token"]
-    assert moved["tokenCode"] == f"SUN-{d1['effectiveTokenPrefix']}-01"
+    assert moved["tokenCode"] == "R101-1"
     assert moved["roomName"] == "Room 101"
 
     # Public availability API returns room info on slots
@@ -502,17 +516,13 @@ def test_doctor_token_prefix_auto_generation_and_validation():
 def test_opd_room_short_code_auto_generation_and_deduplication():
     client, _clinic = _create_logged_in_clinic(token_prefix="GEN")
 
-    # 1. Varied room names with omitted or blank roomCode
+    # 1. Auto-generated room codes assign sequential letters A, B, C, ... regardless of room name
     cases = [
-        ("Room 1", None, "R1"),
-        ("Room 101", "", "R101"),
-        ("Cabin B", "   ", "CB"),
-        ("Cabin B1", None, "CB1"),
-        ("Pediatrics", None, "PED"),
-        ("ENT", None, "ENT"),
-        ("102", None, "R102"),
-        ("OPD Room 2A", None, "OR2A"),
-        ("---", None, "RM"),
+        ("Room 1", None, "A"),
+        ("Room 101", "", "B"),
+        ("Cabin B", "   ", "C"),
+        ("Pediatrics", None, "D"),
+        ("ENT", None, "E"),
     ]
     created_by_name = {}
     for name, raw_code, expected_code in cases:
@@ -525,27 +535,12 @@ def test_opd_room_short_code_auto_generation_and_deduplication():
         assert room["roomCode"] == expected_code, f"{name}: got {room['roomCode']}, expected {expected_code}"
         created_by_name[name] = room
 
-    # Long name stays concise (<= 12 uppercase alphanumeric chars)
-    long_res = client.post(
-        "/api/clinic-portal/rooms",
-        json={"roomName": "Super Specialty Cardiology Consultation Room 1234567890"},
-    )
-    assert long_res.status_code == 201, long_res.text
-    long_code = long_res.json()["room"]["roomCode"]
-    assert long_code and len(long_code) <= 12
-    assert long_code.isalnum() and long_code == long_code.upper()
+    # Sequential letter roll-over past Z -> AA, AB
+    all_single_letters = {chr(ord("A") + i) for i in range(26)}
+    assert pick_unique_room_code("Overflow 1", all_single_letters) == "AA"
+    assert pick_unique_room_code("Overflow 2", all_single_letters | {"AA"}) == "AB"
 
-    # 2. Collision avoidance within the same clinic (case-insensitive)
-    # "Cabin B" already owns "CB"
-    c2_res = client.post("/api/clinic-portal/rooms", json={"roomName": "Cardiology Block"})
-    assert c2_res.status_code == 201, c2_res.text
-    assert c2_res.json()["room"]["roomCode"] == "CB2"
-
-    c3_res = client.post("/api/clinic-portal/rooms", json={"roomName": "Consultation Bay"})
-    assert c3_res.status_code == 201, c3_res.text
-    assert c3_res.json()["room"]["roomCode"] == "CB3"
-
-    # 3. Custom roomCode is preserved on create and update; blank on update auto-generates
+    # 2. Custom roomCode is preserved on create and update; blank on update picks next available letter
     custom_res = client.post(
         "/api/clinic-portal/rooms",
         json={"roomName": "Room 5", "roomCode": "vip-5"},
@@ -566,16 +561,16 @@ def test_opd_room_short_code_auto_generation_and_deduplication():
         json={"roomName": "VIP Room 5", "roomCode": "   ", "status": "active"},
     )
     assert upd_blank.status_code == 200, upd_blank.text
-    assert upd_blank.json()["room"]["roomCode"] == "VR5"
+    assert upd_blank.json()["room"]["roomCode"] == "F"
 
-    # Updating "Room 1" with blank code keeps "R1" (does not collide with itself)
+    # Updating "Room 1" (which holds "A") with blank code keeps "A" (does not collide with itself)
     r1_room = created_by_name["Room 1"]
     upd_self = client.patch(
         f"/api/clinic-portal/rooms/{r1_room['id']}",
         json={"roomName": "Room 1", "roomCode": "", "status": "active"},
     )
     assert upd_self.status_code == 200, upd_self.text
-    assert upd_self.json()["room"]["roomCode"] == "R1"
+    assert upd_self.json()["room"]["roomCode"] == "A"
 
 
 def test_opd_room_short_code_branch_scope_independence():
@@ -612,28 +607,28 @@ def test_opd_room_short_code_branch_scope_independence():
         b1_id = str(b1.id)
         b2_id = str(b2.id)
 
-    # Same room name in two different branches -> both get "R1" independently
+    # First room in two different branches -> both independently get "A"
     r_b1 = client.post(
         "/api/clinic-portal/rooms",
         json={"roomName": "Room 1", "branchId": b1_id},
     )
     assert r_b1.status_code == 201, r_b1.text
-    assert r_b1.json()["room"]["roomCode"] == "R1"
+    assert r_b1.json()["room"]["roomCode"] == "A"
 
     r_b2 = client.post(
         "/api/clinic-portal/rooms",
         json={"roomName": "Room 1", "branchId": b2_id},
     )
     assert r_b2.status_code == 201, r_b2.text
-    assert r_b2.json()["room"]["roomCode"] == "R1"
+    assert r_b2.json()["room"]["roomCode"] == "A"
 
-    # Second room deriving "R1" in Branch 1 deduplicates within Branch 1 only
-    r_b1_dup = client.post(
+    # Second room in Branch 1 gets "B" independently
+    r_b1_second = client.post(
         "/api/clinic-portal/rooms",
         json={"roomName": "Reception 1", "branchId": b1_id},
     )
-    assert r_b1_dup.status_code == 201, r_b1_dup.text
-    assert r_b1_dup.json()["room"]["roomCode"] == "R12"
+    assert r_b1_second.status_code == 201, r_b1_second.text
+    assert r_b1_second.json()["room"]["roomCode"] == "B"
 
 
 def test_backfill_missing_opd_room_codes_is_scoped_and_idempotent():
@@ -800,20 +795,17 @@ def test_backfill_missing_opd_room_codes_is_scoped_and_idempotent():
         assert by_key["indiv_existing_cb"] == "cb"
         assert by_key["grp_b2_existing"] == "KEEP-PED"
 
-        # Missing / blank codes are filled deterministically within (clinic_id, branch_id) scope
-        assert by_key["indiv_null_r1"] == "R1"
-        assert by_key["indiv_empty_r1_dup"] == "R12"
-        assert by_key["indiv_spaces_cb_dup"] == "CB2"  # avoids colliding with existing "cb"
-        assert by_key["indiv_symbols"] == "RM"
+        # Missing / blank codes are filled sequentially (A, B, C, ...) within (clinic_id, branch_id) scope
+        assert by_key["indiv_null_r1"] == "A"
+        assert by_key["indiv_empty_r1_dup"] == "B"
+        assert by_key["indiv_spaces_cb_dup"] == "C"
+        assert by_key["indiv_symbols"] == "D"
+        assert by_key["indiv_long"] == "E"
 
-        long_code = by_key["indiv_long"]
-        assert long_code and len(long_code) <= 12
-        assert long_code.isalnum() and long_code == long_code.upper()
-
-        # Group branches get independent scopes
-        assert by_key["grp_b1_r1"] == "R1"
-        assert by_key["grp_b1_r1_dup"] == "R12"
-        assert by_key["grp_b2_r1"] == "R1"
+        # Group branches get independent sequential scopes
+        assert by_key["grp_b1_r1"] == "A"
+        assert by_key["grp_b1_r1_dup"] == "B"
+        assert by_key["grp_b2_r1"] == "A"
 
         # Second backfill run is idempotent: 0 rows updated and all codes unchanged
         updated_second = backfill_missing_opd_room_codes(db)
@@ -824,5 +816,155 @@ def test_backfill_missing_opd_room_codes_is_scoped_and_idempotent():
             k: db.get(ClinicOpdRoom, rid).room_code for k, rid in room_ids.items()
         }
         assert after_second == by_key
+
+
+def test_room_specific_token_continuous_daily_counter_reset_custom_and_fallback():
+    """Verify room-specific A1/B1 tokens:
+    - Sequential default room codes (A, B) -> A1, A2, B1 (no leading zeros)
+    - Continuous daily numbering across multiple slots and doctors sharing the same room
+    - Automatic daily reset on the next day (A1 again)
+    - Digit-ending custom room codes (R1 -> R1-1, R1-2)
+    - Unassigned-room T fallback (T1, T2 across slots on same day, resets next day)
+    - Database partial unique index enforces unique (room_id, booking_date, token_number)
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    # Unit checks for token code formatter
+    assert format_token_code_for_prefix("A", 1) == "A1"
+    assert format_token_code_for_prefix("A", 21) == "A21"
+    assert format_token_code_for_prefix("R1", 1) == "R1-1"
+    assert format_token_code_for_prefix("R101", 12) == "R101-12"
+    assert format_token_code_for_prefix(None, 3) == "T3"
+    assert format_token_code_for_prefix("  ", 4) == "T4"
+
+    client, _clinic = _create_logged_in_clinic(token_prefix="TST")
+    day1 = today_ist() + timedelta(days=1)
+    day2 = today_ist() + timedelta(days=2)
+    day1_dow = VALID_DAYS[day1.weekday()]
+    day2_dow = VALID_DAYS[day2.weekday()]
+
+    # Create rooms: Room A (auto -> A), Room B (auto -> B), Room Custom (R1)
+    room_a = client.post("/api/clinic-portal/rooms", json={"roomName": "Consultation 1"}).json()["room"]
+    room_b = client.post("/api/clinic-portal/rooms", json={"roomName": "Consultation 2"}).json()["room"]
+    room_r1 = client.post(
+        "/api/clinic-portal/rooms", json={"roomName": "Procedure Room", "roomCode": "R1"}
+    ).json()["room"]
+    assert room_a["roomCode"] == "A"
+    assert room_b["roomCode"] == "B"
+    assert room_r1["roomCode"] == "R1"
+
+    # Doctor 1: Morning & Afternoon slots in Room A on day1, Morning in Room A on day2,
+    # plus an unassigned-room slot on day1 and day2
+    d1 = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Priya Nair",
+            "specialization": "General Medicine",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {"dayOfWeek": day1_dow, "startTime": "09:00", "endTime": "11:00", "roomId": room_a["id"]},
+                {"dayOfWeek": day1_dow, "startTime": "14:00", "endTime": "16:00", "roomId": room_a["id"]},
+                {"dayOfWeek": day2_dow, "startTime": "09:00", "endTime": "11:00", "roomId": room_a["id"]},
+                {"dayOfWeek": day1_dow, "startTime": "11:00", "endTime": "12:00", "roomId": None},
+                {"dayOfWeek": day2_dow, "startTime": "11:00", "endTime": "12:00", "roomId": None},
+            ],
+        },
+    ).json()["doctor"]
+
+    # Doctor 2: Evening slot in Room A on day1, Morning in Room B, Morning in Room R1, Afternoon unassigned
+    d2 = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Vikram Joshi",
+            "specialization": "Cardiology",
+            "avgConsultationMinutes": 15,
+            "status": "active",
+            "slots": [
+                {"dayOfWeek": day1_dow, "startTime": "17:00", "endTime": "19:00", "roomId": room_a["id"]},
+                {"dayOfWeek": day1_dow, "startTime": "09:00", "endTime": "11:00", "roomId": room_b["id"]},
+                {"dayOfWeek": day1_dow, "startTime": "11:30", "endTime": "13:00", "roomId": room_r1["id"]},
+                {"dayOfWeek": day1_dow, "startTime": "15:00", "endTime": "16:00", "roomId": None},
+            ],
+        },
+    ).json()["doctor"]
+
+    def _slot(doc, dow, start):
+        return next(s for s in doc["slots"] if s["dayOfWeek"] == dow and s["startTime"] == start)
+
+    def _issue(doc_id, target_date, slot_id, name, phone):
+        res = client.post(
+            "/api/clinic-portal/queue/tokens",
+            json={
+                "doctorId": doc_id,
+                "bookingDate": target_date.isoformat(),
+                "slotId": slot_id,
+                "bookingSource": "walk_in",
+                "patientName": name,
+                "patientPhone": phone,
+            },
+        )
+        assert res.status_code == 201, res.text
+        return res.json()["token"]
+
+    # Room A continuous numbering across morning slot, afternoon slot, and second doctor's evening slot on day1
+    a1 = _issue(d1["id"], day1, _slot(d1, day1_dow, "09:00")["id"], "P1", "9800000001")
+    a2 = _issue(d1["id"], day1, _slot(d1, day1_dow, "09:00")["id"], "P2", "9800000002")
+    a3 = _issue(d1["id"], day1, _slot(d1, day1_dow, "14:00")["id"], "P3", "9800000003")
+    a4 = _issue(d2["id"], day1, _slot(d2, day1_dow, "17:00")["id"], "P4", "9800000004")
+    assert [a1["tokenCode"], a2["tokenCode"], a3["tokenCode"], a4["tokenCode"]] == ["A1", "A2", "A3", "A4"]
+    assert [a1["tokenNumber"], a2["tokenNumber"], a3["tokenNumber"], a4["tokenNumber"]] == [1, 2, 3, 4]
+
+    # Room A resets automatically on day2
+    a1_next_day = _issue(d1["id"], day2, _slot(d1, day2_dow, "09:00")["id"], "P5", "9800000005")
+    assert a1_next_day["tokenCode"] == "A1"
+    assert a1_next_day["tokenNumber"] == 1
+
+    # Room B has its own independent counter
+    b1 = _issue(d2["id"], day1, _slot(d2, day1_dow, "09:00")["id"], "P6", "9800000006")
+    b2 = _issue(d2["id"], day1, _slot(d2, day1_dow, "09:00")["id"], "P7", "9800000007")
+    assert [b1["tokenCode"], b2["tokenCode"]] == ["B1", "B2"]
+
+    # Digit-ending custom room code R1 inserts hyphen: R1-1, R1-2
+    r1_1 = _issue(d2["id"], day1, _slot(d2, day1_dow, "11:30")["id"], "P8", "9800000008")
+    r1_2 = _issue(d2["id"], day1, _slot(d2, day1_dow, "11:30")["id"], "P9", "9800000009")
+    assert [r1_1["tokenCode"], r1_2["tokenCode"]] == ["R1-1", "R1-2"]
+
+    # Unassigned room fallback T1, T2 continuously across different doctors/slots on day1, resets to T1 on day2
+    t1 = _issue(d1["id"], day1, _slot(d1, day1_dow, "11:00")["id"], "P10", "9800000010")
+    t2 = _issue(d2["id"], day1, _slot(d2, day1_dow, "15:00")["id"], "P11", "9800000011")
+    t1_day2 = _issue(d1["id"], day2, _slot(d1, day2_dow, "11:00")["id"], "P12", "9800000012")
+    assert [t1["tokenCode"], t2["tokenCode"], t1_day2["tokenCode"]] == ["T1", "T2", "T1"]
+
+    # Database uniqueness safeguard rejects duplicate (room_id, booking_date, token_number)
+    with SessionLocal() as db:
+        existing_a1 = db.get(QueueBooking, uuid.UUID(a1["id"]))
+        assert existing_a1 is not None
+        dup_row = QueueBooking(
+            clinic_id=existing_a1.clinic_id,
+            branch_id=None,
+            doctor_id=uuid.UUID(d2["id"]),
+            slot_id=uuid.UUID(_slot(d2, day1_dow, "17:00")["id"]),
+            room_id=uuid.UUID(room_a["id"]),
+            room_name=room_a["roomName"],
+            booking_date=day1,
+            slot_start_time="17:00",
+            slot_end_time="19:00",
+            token_number=1,
+            token_code="A1",
+            queue_position=99,
+            booking_source="walk_in",
+            patient_name="Dup Test",
+            patient_phone="+919800000099",
+            avg_consultation_minutes=15,
+            tentative_time="17:00",
+            recommended_arrival_time="16:50",
+            status="booked",
+        )
+        db.add(dup_row)
+        with pytest.raises(IntegrityError):
+            db.flush()
+        db.rollback()
+
 
 

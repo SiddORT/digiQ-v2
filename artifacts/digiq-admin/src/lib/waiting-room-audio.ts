@@ -61,9 +61,11 @@ export function isSpeechSynthesisSupported(): boolean {
 /**
  * Formats clinic token codes for clear speech synthesis.
  * Examples:
- * - "T-04" -> "T 4"
+ * - "A1" -> "A 1"
+ * - "B12" -> "B 12"
+ * - "R1-1" -> "R 1, 1"
+ * - "T4" -> "T 4"
  * - "OPD-012" -> "O P D 12"
- * - "D1-05" -> "D 1, 5"
  */
 export function formatTokenCodeForSpeech(tokenCode: string): string {
   const parts = tokenCode

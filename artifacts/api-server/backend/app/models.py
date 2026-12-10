@@ -1128,23 +1128,35 @@ class QueueBooking(Base):
             postgresql_where=text("reminder_sent_at IS NULL"),
         ),
         Index(
-            "uq_queue_bookings_token_no_branch",
-            "doctor_id",
+            "uq_queue_bookings_room_date_token_code",
+            "room_id",
             "booking_date",
-            "slot_start_time",
-            "token_number",
+            "token_code",
             unique=True,
-            postgresql_where=text("branch_id IS NULL"),
+            postgresql_where=text(
+                "room_id IS NOT NULL AND token_code !~ '^([A-Z0-9]{2,6}-[A-Z0-9]{2,6}-[0-9]{2,}|T-[0-9]{2,})$'"
+            ),
         ),
         Index(
-            "uq_queue_bookings_token_with_branch",
-            "doctor_id",
+            "uq_queue_bookings_unassigned_no_branch_token",
+            "clinic_id",
+            "booking_date",
+            "token_code",
+            unique=True,
+            postgresql_where=text(
+                "room_id IS NULL AND branch_id IS NULL AND token_code !~ '^([A-Z0-9]{2,6}-[A-Z0-9]{2,6}-[0-9]{2,}|T-[0-9]{2,})$'"
+            ),
+        ),
+        Index(
+            "uq_queue_bookings_unassigned_with_branch_token",
+            "clinic_id",
             "branch_id",
             "booking_date",
-            "slot_start_time",
-            "token_number",
+            "token_code",
             unique=True,
-            postgresql_where=text("branch_id IS NOT NULL"),
+            postgresql_where=text(
+                "room_id IS NULL AND branch_id IS NOT NULL AND token_code !~ '^([A-Z0-9]{2,6}-[A-Z0-9]{2,6}-[0-9]{2,}|T-[0-9]{2,})$'"
+            ),
         ),
     )
 

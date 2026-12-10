@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import {
   Building2,
   CheckCircle2,
@@ -9,7 +9,6 @@ import {
   MapPin,
   Plus,
   Power,
-  Save,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -48,44 +47,31 @@ interface ClinicOpdRoomsPanelProps {
   onProfileChanged: () => Promise<void>;
 }
 
-const MAX_AUTO_ROOM_CODE_LEN = 12;
-
-function deriveBaseRoomCode(roomName: string): string {
-  const words = roomName.toUpperCase().match(/[A-Z0-9]+/g) ?? [];
-  if (words.length === 0) {
-    return 'RM';
+function indexToRoomLetterCode(index: number): string {
+  const chars: string[] = [];
+  let n = index + 1;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    n = Math.floor((n - 1) / 26);
+    chars.push(String.fromCharCode(65 + rem));
   }
-  if (words.length === 1) {
-    const word = words[0];
-    if (/^\d+$/.test(word)) {
-      return `R${word}`.slice(0, MAX_AUTO_ROOM_CODE_LEN);
-    }
-    if (/\d/.test(word)) {
-      return word.slice(0, MAX_AUTO_ROOM_CODE_LEN);
-    }
-    return (word.length <= 4 ? word : word.slice(0, 3)).slice(0, MAX_AUTO_ROOM_CODE_LEN);
-  }
-  const code = words
-    .map((w) => (/\d/.test(w) ? w : w[0]))
-    .join('')
-    .slice(0, MAX_AUTO_ROOM_CODE_LEN);
-  return code || 'RM';
+  return chars.reverse().join('');
 }
 
-function generateUniqueRoomCode(roomName: string, existingCodes: Set<string>): string {
-  const base = deriveBaseRoomCode(roomName);
-  if (!existingCodes.has(base)) {
-    return base;
-  }
-  let counter = 2;
+function generateNextSequentialRoomCode(existingCodes: Set<string>): string {
+  let index = 0;
   while (true) {
-    const suffix = String(counter);
-    const candidate = `${base.slice(0, MAX_AUTO_ROOM_CODE_LEN - suffix.length)}${suffix}`;
+    const candidate = indexToRoomLetterCode(index);
     if (!existingCodes.has(candidate)) {
       return candidate;
     }
-    counter += 1;
+    index += 1;
   }
+}
+
+export function formatRoomTokenPreview(roomCode: string | null | undefined, sampleNumber = 1): string {
+  const prefix = (roomCode ?? '').trim().toUpperCase().replace(/\s+/g, '') || 'T';
+  return /\d$/.test(prefix) ? `${prefix}-${sampleNumber}` : `${prefix}${sampleNumber}`;
 }
 
 interface RoomFormState {
@@ -112,27 +98,10 @@ export function ClinicOpdRoomsPanel({
   rooms,
   loadingRooms,
   onRoomsChanged,
-  onProfileChanged,
 }: ClinicOpdRoomsPanelProps) {
   const { toast } = useToast();
   const isGroup = me.clinic.clinicType === 'group';
   const isBranchSession = me.sessionScope === 'branch' && Boolean(me.branch);
-
-  // Token prefix settings
-  const currentPrefix = isBranchSession
-    ? (me.branch?.tokenPrefix ?? '')
-    : (me.clinic.tokenPrefix ?? '');
-  const effectivePrefix = isBranchSession
-    ? (me.branch?.effectiveTokenPrefix ?? 'BRN')
-    : (me.clinic.effectiveTokenPrefix ?? 'CLN');
-
-  const [prefixInput, setPrefixInput] = useState(currentPrefix);
-  const [savingPrefix, setSavingPrefix] = useState(false);
-  const [prefixError, setPrefixError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setPrefixInput(currentPrefix);
-  }, [currentPrefix]);
 
   // Branch filter for group admins
   const [branchFilter, setBranchFilter] = useState<string>('all');
@@ -178,9 +147,11 @@ export function ClinicOpdRoomsPanel({
             ? branchFilter
             : (branches.find((b) => b.isPrimary)?.id ?? branches[0]?.id ?? ''))
         : '';
+    const nextCode = generateNextSequentialRoomCode(getExistingRoomCodesInScope(defaultBranchId));
     setForm({
       ...EMPTY_ROOM_FORM,
       branchId: defaultBranchId,
+      roomCode: nextCode,
     });
     setRoomCodeManuallyEdited(false);
     setFormError(null);
@@ -200,26 +171,6 @@ export function ClinicOpdRoomsPanel({
     setRoomCodeManuallyEdited(true);
     setFormError(null);
     setDialogOpen(true);
-  }
-
-  async function handleSavePrefix(e: FormEvent) {
-    e.preventDefault();
-    setPrefixError(null);
-    setSavingPrefix(true);
-    try {
-      const res = await clinicApi.updateProfile({
-        tokenPrefix: prefixInput.trim() ? prefixInput.trim().toUpperCase() : null,
-      });
-      toast({
-        title: 'Token prefix saved',
-        description: res.message,
-      });
-      await onProfileChanged();
-    } catch (err) {
-      setPrefixError(err instanceof Error ? err.message : 'Unable to save token prefix.');
-    } finally {
-      setSavingPrefix(false);
-    }
   }
 
   async function handleSaveRoom(e: FormEvent) {
@@ -287,53 +238,54 @@ export function ClinicOpdRoomsPanel({
     }
   }
 
+  const activeRoomsWithCodes = visibleRooms.filter((r) => r.status === 'active' && r.roomCode?.trim());
+  const sampleTokenPreviews =
+    activeRoomsWithCodes.length > 0
+      ? activeRoomsWithCodes.slice(0, 3).map((r) => formatRoomTokenPreview(r.roomCode, 1))
+      : ['A1', 'B1'];
+
   return (
     <div className="space-y-6" data-testid="clinic-opd-rooms-panel">
-      {/* Clinic / Branch Short Token Code Card */}
+      {/* Room-Based Token Format Overview Card */}
       <Panel
-        title={isBranchSession ? 'Branch Token Short Code' : 'Clinic Token Short Code'}
-        subtitle="Used as the prefix on every newly issued queue token (for example, CLN-DR-01). Leave blank to auto-derive cleanly from the clinic name."
+        title="Room-Based Queue Tokens"
+        subtitle="Each OPD room issues short, easy-to-read daily tokens using its room code (for example, A1, A2, B1). Numbering continues across slots in the same room and resets automatically each day."
         actions={
-          <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-[#EAF3FF] px-3 py-1.5 font-mono text-xs font-extrabold text-[#172C83]">
+          <span
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE6F7] bg-[#EAF3FF] px-3 py-1.5 font-mono text-xs font-extrabold text-[#172C83]"
+            data-testid="room-token-format-sample"
+          >
             <Hash className="h-3.5 w-3.5 text-[#315CEB]" />
-            Sample: {effectivePrefix}-DR-01
+            Sample: {sampleTokenPreviews.join(', ')}
           </span>
         }
       >
-        <form onSubmit={handleSavePrefix} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-end sm:p-5">
-          <div className="w-full flex-1 space-y-1.5 sm:max-w-xs">
-            <Label htmlFor="clinic-token-prefix" className="text-xs font-bold text-[#172B4D]">
-              {isBranchSession ? 'Branch Short Code (2–6 letters/digits)' : 'Clinic Short Code (2–6 letters/digits)'}
-            </Label>
-            <Input
-              id="clinic-token-prefix"
-              value={prefixInput}
-              onChange={(e) => setPrefixInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))}
-              placeholder={`Auto: ${effectivePrefix}`}
-              maxLength={6}
-              className="h-10 rounded-xl font-mono text-sm uppercase tracking-wider"
-              data-testid="input-clinic-token-prefix"
-            />
-          </div>
-          <Button
-            type="submit"
-            disabled={savingPrefix}
-            className="h-10 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-5 text-xs font-bold text-white hover:opacity-95"
-            data-testid="button-save-clinic-token-prefix"
-          >
-            {savingPrefix ? (
-              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Save className="mr-1.5 h-3.5 w-3.5" />
-            )}
-            Save Short Code
-          </Button>
-          {prefixError && (
-            <p className="text-xs font-medium text-rose-600" role="alert">
-              {prefixError}
+        <div className="grid gap-3 p-4 sm:grid-cols-3 sm:p-5">
+          <div className="rounded-xl border border-[#E2EAF7] bg-[#F7FAFF] px-3.5 py-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-[#5F6F86]">
+              Sequential Room Codes
+            </div>
+            <p className="mt-1 text-xs text-[#172B4D]">
+              New rooms default to <span className="font-mono font-bold text-[#172C83]">A, B, C…</span> so tokens stay short (<span className="font-mono font-bold text-[#172C83]">A1, B1</span>).
             </p>
-          )}
-        </form>
+          </div>
+          <div className="rounded-xl border border-[#E2EAF7] bg-[#F7FAFF] px-3.5 py-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-[#5F6F86]">
+              Custom Codes Supported
+            </div>
+            <p className="mt-1 text-xs text-[#172B4D]">
+              Edit any room code anytime. Codes ending in a digit like <span className="font-mono font-bold text-[#172C83]">R1</span> format as <span className="font-mono font-bold text-[#172C83]">R1-1</span>.
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#E2EAF7] bg-[#F7FAFF] px-3.5 py-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-[#5F6F86]">
+              Unassigned Room Fallback
+            </div>
+            <p className="mt-1 text-xs text-[#172B4D]">
+              Slots without an assigned OPD room automatically issue <span className="font-mono font-bold text-[#172C83]">T1, T2…</span> per day.
+            </p>
+          </div>
+        </div>
       </Panel>
 
       {/* OPD Rooms List Card */}
@@ -400,11 +352,19 @@ export function ClinicOpdRoomsPanel({
                           <div className="text-sm font-extrabold text-[#172B4D]">
                             {room.roomName}
                           </div>
-                          {room.roomCode && (
-                            <span className="font-mono text-[11px] font-bold text-[#315CEB]">
-                              Code: {room.roomCode}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            {room.roomCode && (
+                              <span className="font-mono text-[11px] font-bold text-[#315CEB]">
+                                Code: {room.roomCode}
+                              </span>
+                            )}
+                            <span
+                              className="inline-flex items-center rounded-md border border-[#DCE6F7] bg-[#EAF3FF] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#172C83]"
+                              data-testid={`opd-room-token-preview-${room.id}`}
+                            >
+                              Tokens: {formatRoomTokenPreview(room.roomCode, 1)}, {formatRoomTokenPreview(room.roomCode, 2)}
                             </span>
-                          )}
+                          </div>
                         </div>
                       </div>
                       <StatusPill tone={room.status === 'active' ? 'success' : 'expired'}>
@@ -495,9 +455,7 @@ export function ClinicOpdRoomsPanel({
                       branchId: v,
                       roomCode:
                         !editingRoom && !roomCodeManuallyEdited
-                          ? f.roomName.trim()
-                            ? generateUniqueRoomCode(f.roomName, getExistingRoomCodesInScope(v))
-                            : ''
+                          ? generateNextSequentialRoomCode(getExistingRoomCodesInScope(v))
                           : f.roomCode,
                     }))
                   }
@@ -530,12 +488,6 @@ export function ClinicOpdRoomsPanel({
                     setForm((f) => ({
                       ...f,
                       roomName: nextName,
-                      roomCode:
-                        !editingRoom && !roomCodeManuallyEdited
-                          ? nextName.trim()
-                            ? generateUniqueRoomCode(nextName, getExistingRoomCodesInScope(f.branchId))
-                            : ''
-                          : f.roomCode,
                     }));
                   }}
                   placeholder="e.g. Room 101, Cabin B"
@@ -545,7 +497,7 @@ export function ClinicOpdRoomsPanel({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="opd-room-code" className="text-xs font-bold">
-                  Short Code (Auto-generated)
+                  Short Code (Auto-assigned)
                 </Label>
                 <Input
                   id="opd-room-code"
@@ -554,12 +506,16 @@ export function ClinicOpdRoomsPanel({
                     setRoomCodeManuallyEdited(true);
                     setForm((f) => ({ ...f, roomCode: e.target.value.toUpperCase().slice(0, 12) }));
                   }}
-                  placeholder="Auto-filled (e.g. R101)"
+                  placeholder="e.g. A, B, C"
                   className="h-10 rounded-xl font-mono uppercase"
                   data-testid="input-opd-room-code"
                 />
                 <p className="text-[11px] text-slate-500">
-                  Auto-filled from room name; edit anytime.
+                  Tokens preview:{' '}
+                  <span className="font-mono font-semibold text-[#172C83]">
+                    {formatRoomTokenPreview(form.roomCode, 1)}, {formatRoomTokenPreview(form.roomCode, 2)}
+                  </span>{' '}
+                  (editable anytime).
                 </p>
               </div>
             </div>

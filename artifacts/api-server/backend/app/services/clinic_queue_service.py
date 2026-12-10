@@ -42,7 +42,7 @@ from app.services.patient_booking_service import (
     now_ist_hhmm,
     today_ist,
 )
-from app.services.token_code_service import generate_token_code
+from app.services.token_code_service import allocate_next_token
 
 logger = logging.getLogger("digiq.clinic_queue")
 
@@ -1007,21 +1007,20 @@ def create_manual_queue_token(
         )
 
     now = utcnow()
-    next_token_number = max((b.token_number for b in existing_bookings), default=0) + 1
-    token_code = generate_token_code(
+    initial_status = "checked_in" if mark_arrived else "booked"
+    effective_room = _resolve_effective_session_room(slot, slot_session)
+    next_token_number, token_code = allocate_next_token(
         db,
-        clinic=clinic,
-        branch=_branch,
-        doctor=doctor,
-        token_number=next_token_number,
+        clinic_id=clinic.id,
+        branch_id=scope_branch_id,
+        room=effective_room,
+        booking_date=target_date,
     )
     next_queue_position = max((b.queue_position for b in active_bookings), default=0) + 1
     tentative_time, recommended_arrival_time = compute_tentative_and_arrival_times(
         slot.start_time, next_queue_position, avg_mins
     )
 
-    initial_status = "checked_in" if mark_arrived else "booked"
-    effective_room = _resolve_effective_session_room(slot, slot_session)
     booking = QueueBooking(
         clinic_id=clinic.id,
         branch_id=scope_branch_id,
@@ -1716,20 +1715,20 @@ def reschedule_queue_token(
     ]
 
     branch_obj = db.get(ClinicBranch, scope_branch_id) if scope_branch_id else None
-    next_token_number = max((b.token_number for b in target_bookings), default=0) + 1
-    new_token_code = generate_token_code(
+    effective_target_room = _resolve_effective_session_room(slot, target_session)
+    next_token_number, new_token_code = allocate_next_token(
         db,
-        clinic=clinic,
-        branch=branch_obj,
-        doctor=doctor,
-        token_number=next_token_number,
+        clinic_id=clinic.id,
+        branch_id=scope_branch_id,
+        room=effective_target_room,
+        booking_date=target_date,
+        exclude_booking_id=booking.id,
     )
     next_queue_position = max((b.queue_position for b in active_target_bookings), default=0) + 1
     tentative_time, recommended_arrival_time = compute_tentative_and_arrival_times(
         slot.start_time, next_queue_position, avg_mins
     )
 
-    effective_target_room = _resolve_effective_session_room(slot, target_session)
     booking.slot_id = slot.id
     booking.room_id = effective_target_room.id if effective_target_room else None
     booking.room_name = effective_target_room.room_name if effective_target_room else None
@@ -2284,7 +2283,8 @@ def update_queue_session_room(
         session.updated_at = now
 
     # Propagate updated room to active/waiting/in-consultation bookings for this session,
-    # preserving completed and cancelled booking history intact.
+    # preserving completed and cancelled booking history intact and keeping issued token codes
+    # and token numbers completely unchanged.
     slot_bookings = _fetch_slot_bookings(
         db,
         doctor_id=doctor.id,

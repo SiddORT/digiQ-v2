@@ -283,8 +283,7 @@ def test_reschedule_end_to_end_notifications_and_metadata(superadmin_client, mon
         )
         assert create_res.status_code == 201, create_res.text
         orig_token = create_res.json()["token"]
-        assert orig_token["tokenCode"].endswith("-01")
-        assert len(orig_token["tokenCode"].split("-")) == 3
+        assert orig_token["tokenCode"] == "T1"
         assert orig_token["isRescheduled"] is False
 
         # Clear any booking confirmation notifications captured above
@@ -533,8 +532,7 @@ def test_reschedule_validations_and_overbook_override(monkeypatch):
         )
         assert overbook_res.status_code == 200, overbook_res.text
         moved_a = overbook_res.json()["token"]
-        assert moved_a["tokenCode"].endswith("-02")
-        assert len(moved_a["tokenCode"].split("-")) == 3
+        assert moved_a["tokenCode"] == "T3"
         assert moved_a["isOverbooked"] is True
         assert moved_a["isRescheduled"] is True
         assert moved_a["status"] == "booked"

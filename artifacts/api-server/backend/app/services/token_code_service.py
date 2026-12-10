@@ -1,12 +1,13 @@
 import re
 import uuid
+from datetime import date
 
 import sqlalchemy as sa
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
-from app.models import ClinicBranch, ClinicDoctor, ClinicRegistration
+from app.models import ClinicBranch, ClinicDoctor, ClinicOpdRoom, ClinicRegistration, QueueBooking
 
 TOKEN_PREFIX_RE = re.compile(r"^[A-Z0-9]{2,6}$")
 MAX_AUTO_ROOM_CODE_LEN = 12
@@ -290,6 +291,100 @@ def derive_doctor_token_prefix(
     return _doctor_candidate_prefixes(doctor.full_name)[0]
 
 
+def _normalize_room_token_prefix(room_code: str | None) -> str:
+    prefix = re.sub(r"\s+", "", (room_code or "").strip().upper())
+    return prefix or "T"
+
+
+def format_token_code_for_prefix(room_code: str | None, token_number: int) -> str:
+    """Format a short room-specific token code such as A1, B2, R1-1, or T1.
+
+    - No leading zeros on token_number.
+    - Uses 'T' when room_code is missing/blank (unassigned room fallback).
+    - Inserts a hyphen only when the room code ends with a digit (e.g. R1 -> R1-1).
+    """
+    prefix = _normalize_room_token_prefix(room_code)
+    suffix = f"-{token_number}" if prefix[-1].isdigit() else f"{token_number}"
+    max_prefix_len = max(1, 24 - len(suffix))
+    return f"{prefix[:max_prefix_len]}{suffix}"
+
+
+def format_room_token_code(room: ClinicOpdRoom | None, token_number: int) -> str:
+    """Format a token code for an optional OPD room and daily token number."""
+    return format_token_code_for_prefix(room.room_code if room is not None else None, token_number)
+
+
+def allocate_next_token(
+    db: Session,
+    *,
+    clinic_id: uuid.UUID,
+    branch_id: uuid.UUID | None,
+    room: ClinicOpdRoom | None,
+    booking_date: date,
+    exclude_booking_id: uuid.UUID | None = None,
+) -> tuple[int, str]:
+    """Allocate the next continuous daily token number and formatted token code.
+
+    - When an OPD room is assigned, the counter is scoped to (room_id, booking_date).
+    - When no room is assigned, the counter is scoped to (clinic_id, branch_id, booking_date)
+      across unassigned-room bookings and uses the 'T' prefix (T1, T2, ...).
+    - Counts only tokens matching the target room prefix so bookings moved in from another
+      room during a live session switch never cause sequence numbers to be skipped.
+    - Uses a transaction-scoped PostgreSQL advisory lock so concurrent bookings cannot collide.
+    """
+    if room is not None:
+        lock_scope = f"token:room:{room.id}"
+        stmt = select(QueueBooking.token_code).where(
+            QueueBooking.room_id == room.id,
+            QueueBooking.booking_date == booking_date,
+        )
+    else:
+        lock_scope = f"token:noroom:{clinic_id}:{branch_id or 'none'}"
+        stmt = select(QueueBooking.token_code).where(
+            QueueBooking.clinic_id == clinic_id,
+            QueueBooking.room_id.is_(None),
+            QueueBooking.booking_date == booking_date,
+        )
+        if branch_id is not None:
+            stmt = stmt.where(QueueBooking.branch_id == branch_id)
+        else:
+            stmt = stmt.where(QueueBooking.branch_id.is_(None))
+
+    if exclude_booking_id is not None:
+        stmt = stmt.where(QueueBooking.id != exclude_booking_id)
+
+    db.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtext(:scope_key), hashtext(:date_key))"),
+        {"scope_key": lock_scope, "date_key": booking_date.isoformat()},
+    )
+    existing_codes = [
+        code.strip().upper()
+        for code in db.scalars(stmt).all()
+        if code and code.strip()
+    ]
+    existing_set = set(existing_codes)
+
+    prefix = _normalize_room_token_prefix(room.room_code if room is not None else None)
+    sep = "-" if prefix[-1].isdigit() else ""
+    pattern = re.compile(rf"^{re.escape(prefix)}{re.escape(sep)}([1-9]\d*)$")
+
+    max_number = 0
+    for code in existing_codes:
+        match = pattern.match(code)
+        if match:
+            num = int(match.group(1))
+            if num > max_number:
+                max_number = num
+
+    next_number = max_number + 1
+    token_code = format_room_token_code(room, next_number)
+    while token_code in existing_set:
+        next_number += 1
+        token_code = format_room_token_code(room, next_number)
+
+    return next_number, token_code
+
+
 def generate_token_code(
     db: Session,
     *,
@@ -297,48 +392,42 @@ def generate_token_code(
     branch: ClinicBranch | None,
     doctor: ClinicDoctor,
     token_number: int,
+    room: ClinicOpdRoom | None = None,
 ) -> str:
-    """Generate a clinic-and-doctor-specific token code such as CLN-ASH-01."""
-    clinic_prefix = derive_clinic_token_prefix(clinic, branch)
-    doctor_prefix = derive_doctor_token_prefix(db, clinic_id=clinic.id, doctor=doctor)
-    return f"{clinic_prefix}-{doctor_prefix}-{token_number:02d}"
+    """Generate a short room-specific token code (A1, B1, R1-1, or T1 fallback)."""
+    return format_room_token_code(room, token_number)
+
+
+def index_to_room_letter_code(index: int) -> str:
+    """Convert a 0-based index into sequential uppercase letters: 0->A, 25->Z, 26->AA, ..."""
+    chars: list[str] = []
+    n = index + 1
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        chars.append(chr(ord("A") + rem))
+    return "".join(reversed(chars))
 
 
 def derive_base_room_code(room_name: str) -> str:
-    """Derive an uppercase alphanumeric base short code (<= 12 chars) from an OPD room name."""
-    words = [w for w in re.findall(r"[A-Za-z0-9]+", (room_name or "").upper()) if w]
-    if not words:
-        return "RM"
-    if len(words) == 1:
-        word = words[0]
-        if word.isdigit():
-            return f"R{word}"[:MAX_AUTO_ROOM_CODE_LEN]
-        if any(ch.isdigit() for ch in word):
-            return word[:MAX_AUTO_ROOM_CODE_LEN]
-        return (word if len(word) <= 4 else word[:3])[:MAX_AUTO_ROOM_CODE_LEN]
-    parts = [w if any(ch.isdigit() for ch in w) else w[0] for w in words]
-    code = "".join(parts)[:MAX_AUTO_ROOM_CODE_LEN]
-    return code or "RM"
+    """Legacy helper retained for compatibility; new rooms use sequential letters (A, B, C, ...)."""
+    return "A"
 
 
 def pick_unique_room_code(room_name: str, existing_codes: set[str]) -> str:
-    """Pick a unique uppercase alphanumeric short code avoiding case-insensitive collisions."""
+    """Pick the next available sequential uppercase letter room code (A, B, ..., Z, AA, ...)
+    avoiding case-insensitive collisions with existing_codes.
+    """
     normalized_existing = {
         code.strip().upper()
         for code in existing_codes
         if code and code.strip()
     }
-    base = derive_base_room_code(room_name)
-    if base not in normalized_existing:
-        return base
-
-    counter = 2
+    index = 0
     while True:
-        suffix = str(counter)
-        candidate = f"{base[: MAX_AUTO_ROOM_CODE_LEN - len(suffix)]}{suffix}"
+        candidate = index_to_room_letter_code(index)
         if candidate not in normalized_existing:
             return candidate
-        counter += 1
+        index += 1
 
 
 def backfill_missing_opd_room_codes(conn: Connection | Session) -> int:
