@@ -694,6 +694,7 @@ export interface ClinicQueueToken {
   bookingSourceLabel: string;
   patientName: string;
   patientPhone: string;
+  patientEmail?: string | null;
   patientAge: number | null;
   patientGender: string | null;
   notes: string | null;
@@ -766,6 +767,7 @@ export interface ManualTokenPayload {
   bookingSource: 'phone' | 'walk_in';
   patientName: string;
   patientPhone: string;
+  patientEmail?: string | null;
   patientAge?: number | null;
   patientGender?: string | null;
   notes?: string | null;

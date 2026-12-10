@@ -1202,6 +1202,7 @@ class QueueBooking(Base):
     )
     patient_name: Mapped[str] = mapped_column(String(160), nullable=False)
     patient_phone: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    patient_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     patient_age: Mapped[int | None] = mapped_column(Integer, nullable=True)
     patient_gender: Mapped[str | None] = mapped_column(String(24), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

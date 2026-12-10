@@ -15,6 +15,7 @@ import {
   Footprints,
   ListOrdered,
   Loader2,
+  Mail,
   PauseCircle,
   Phone,
   Play,
@@ -321,6 +322,7 @@ export function ClinicQueueWorkspace({
   const [manualSource, setManualSource] = useState<'walk_in' | 'phone'>('walk_in');
   const [manualName, setManualName] = useState('');
   const [manualPhone, setManualPhone] = useState('');
+  const [manualEmail, setManualEmail] = useState('');
   const [manualAge, setManualAge] = useState('');
   const [manualGender, setManualGender] = useState('');
   const [manualNotes, setManualNotes] = useState('');
@@ -578,6 +580,7 @@ export function ClinicQueueWorkspace({
     setManualSource(initialSource);
     setManualName('');
     setManualPhone('');
+    setManualEmail('');
     setManualAge('');
     setManualGender('');
     setManualNotes('');
@@ -638,6 +641,11 @@ export function ClinicQueueWorkspace({
       setManualError('Please enter a valid 10-digit mobile number.');
       return;
     }
+    const trimmedEmail = manualEmail.trim();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setManualError('Please enter a valid patient email address.');
+      return;
+    }
     if (manualNeedsOverride && !manualConfirmOverbook) {
       setManualError('Please confirm the capacity override checkbox to issue an overbooked token.');
       return;
@@ -653,6 +661,7 @@ export function ClinicQueueWorkspace({
         bookingSource: manualSource,
         patientName: manualName.trim(),
         patientPhone: manualPhone.trim(),
+        patientEmail: trimmedEmail || null,
         patientAge: manualAge.trim() ? Number(manualAge) : null,
         patientGender: manualGender || null,
         notes: manualNotes.trim() || null,
@@ -1789,8 +1798,11 @@ export function ClinicQueueWorkspace({
                         {queueData.currentlyServing.patientName}
                       </span>
                     </div>
-                    <div className="text-[11px] text-[#718096]">
+                    <div className="truncate text-[11px] text-[#718096]">
                       {queueData.currentlyServing.patientPhone}
+                      {queueData.currentlyServing.patientEmail
+                        ? ` · ${queueData.currentlyServing.patientEmail}`
+                        : ''}
                     </div>
                   </div>
                   <Button
@@ -2111,6 +2123,15 @@ export function ClinicQueueWorkspace({
                             <span className="font-mono font-semibold text-[#172B4D]">
                               {token.patientPhone}
                             </span>
+                            {token.patientEmail && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[#4A5975]"
+                                data-testid={`token-patient-email-${token.tokenCode}`}
+                              >
+                                <Mail className="h-3 w-3 text-[#315CEB]" />
+                                {token.patientEmail}
+                              </span>
+                            )}
                             {(token.patientAge !== null || token.patientGender) && (
                               <span>
                                 {[
@@ -2611,6 +2632,20 @@ export function ClinicQueueWorkspace({
                   data-testid="input-manual-patient-phone"
                 />
               </div>
+            </div>
+
+            <div>
+              <Label className="text-xs font-bold text-[#172B4D]">
+                Patient Email ID (optional)
+              </Label>
+              <Input
+                type="email"
+                value={manualEmail}
+                onChange={(e) => setManualEmail(e.target.value)}
+                placeholder="e.g. patient@example.com"
+                className="mt-1 h-10 rounded-xl"
+                data-testid="input-manual-patient-email"
+              />
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">

@@ -156,16 +156,20 @@ def process_due_appointment_reminders(
         if clinic is None or doctor is None:
             continue
 
-        linked_patient = (
-            db.get(PatientAccount, booking.patient_id)
-            if booking.patient_id
-            else db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
-        )
-        to_email = (
-            linked_patient.email.strip()
-            if linked_patient is not None and linked_patient.email and linked_patient.email.strip()
-            else None
-        )
+        booking_email = (booking.patient_email or "").strip() or None
+        if booking_email:
+            to_email = booking_email
+        else:
+            linked_patient = (
+                db.get(PatientAccount, booking.patient_id)
+                if booking.patient_id
+                else db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
+            )
+            to_email = (
+                linked_patient.email.strip()
+                if linked_patient is not None and linked_patient.email and linked_patient.email.strip()
+                else None
+            )
         to_phone = (booking.patient_phone or "").strip() or None
 
         if not ((email_ready and to_email) or (sms_ready and to_phone)):

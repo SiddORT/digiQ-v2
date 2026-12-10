@@ -77,6 +77,7 @@ def serialize_booking_record(booking: QueueBooking) -> dict:
         "patientId": str(booking.patient_id) if booking.patient_id else None,
         "patientName": booking.patient_name,
         "patientPhone": booking.patient_phone,
+        "patientEmail": booking.patient_email,
         "patientAge": booking.patient_age,
         "patientGender": booking.patient_gender,
         "notes": booking.notes,

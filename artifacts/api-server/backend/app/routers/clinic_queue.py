@@ -29,6 +29,7 @@ class ManualTokenCreateInput(BaseModel):
     bookingSource: Literal["phone", "walk_in"] = "walk_in"
     patientName: str = Field(..., min_length=2, max_length=160)
     patientPhone: str = Field(..., min_length=10, max_length=24)
+    patientEmail: str | None = Field(default=None, max_length=255)
     patientAge: int | None = Field(default=None, ge=0, le=120)
     patientGender: str | None = Field(default=None, max_length=24)
     notes: str | None = Field(default=None, max_length=500)
@@ -138,6 +139,7 @@ def clinic_create_manual_token(
             booking_source=payload.bookingSource,
             patient_name_raw=payload.patientName,
             patient_phone_raw=payload.patientPhone,
+            patient_email_raw=payload.patientEmail,
             patient_age=payload.patientAge,
             patient_gender=payload.patientGender,
             notes=payload.notes,

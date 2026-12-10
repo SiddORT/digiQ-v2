@@ -1570,6 +1570,7 @@ def serialize_booking(
         "bookingSource": booking.booking_source,
         "patientName": booking.patient_name,
         "patientPhone": booking.patient_phone,
+        "patientEmail": booking.patient_email,
         "patientAge": booking.patient_age,
         "patientGender": booking.patient_gender,
         "notes": booking.notes,
@@ -2048,6 +2049,11 @@ def create_slot_booking(
         booking_source=resolved_source,
         patient_name=resolved_name[:160],
         patient_phone=resolved_phone,
+        patient_email=clean_email or (
+            provisioned_patient.email.strip().lower()
+            if provisioned_patient is not None and provisioned_patient.email and provisioned_patient.email.strip()
+            else None
+        ),
         patient_age=patient_age,
         patient_gender=clean_gender,
         notes=(notes.strip()[:500] if notes and notes.strip() else None),

@@ -18,7 +18,7 @@ from app.models import (
     QueueSession,
     utcnow,
 )
-from app.routers.clinic_registration import normalize_phone
+from app.routers.clinic_registration import normalize_email, normalize_phone
 from app.services.notification_jobs import enqueue_template_notifications
 from app.services.notification_service import (
     build_portal_url,
@@ -401,6 +401,7 @@ def serialize_clinic_queue_token(
         "bookingSourceLabel": BOOKING_SOURCE_LABELS.get(booking.booking_source, booking.booking_source),
         "patientName": booking.patient_name,
         "patientPhone": booking.patient_phone,
+        "patientEmail": booking.patient_email,
         "patientAge": booking.patient_age,
         "patientGender": booking.patient_gender,
         "notes": booking.notes,
@@ -434,6 +435,27 @@ def serialize_clinic_queue_token(
         "cancelReason": booking.cancel_reason,
         "createdAt": _iso(booking.created_at),
     }
+
+
+def _resolve_booking_patient_email(
+    db: Session,
+    booking: QueueBooking,
+    *,
+    linked_patient: PatientAccount | None = None,
+) -> str | None:
+    booking_email = (booking.patient_email or "").strip()
+    if booking_email:
+        return booking_email
+    patient = linked_patient
+    if patient is None:
+        patient = booking.patient if "patient" in booking.__dict__ else None
+    if patient is None and booking.patient_id:
+        patient = db.get(PatientAccount, booking.patient_id)
+    if patient is None:
+        patient = db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
+    if patient is not None and patient.email and patient.email.strip():
+        return patient.email.strip()
+    return None
 
 
 def _parse_turn_alerts_sent(raw: str | None) -> set[str]:
@@ -557,14 +579,7 @@ def dispatch_turn_milestone_alerts(
             now_dt=now_dt,
         )
 
-        linked_patient = w_booking.patient
-        if linked_patient is None and w_booking.patient_id:
-            linked_patient = db.get(PatientAccount, w_booking.patient_id)
-        if linked_patient is None:
-            linked_patient = db.scalar(
-                select(PatientAccount).where(PatientAccount.phone == w_booking.patient_phone)
-            )
-        patient_email = linked_patient.email if linked_patient else None
+        patient_email = _resolve_booking_patient_email(db, w_booking)
         doctor_name = format_doctor(w_booking.doctor)
         room_name = _resolve_booking_room_label(w_booking, queue_session=qs)
         est_time_display = metrics.get("liveEstimatedTimeDisplay") or format_hhmm_12h(w_booking.tentative_time)
@@ -980,6 +995,7 @@ def create_manual_queue_token(
     booking_source: str,
     patient_name_raw: str,
     patient_phone_raw: str,
+    patient_email_raw: str | None = None,
     patient_age: int | None = None,
     patient_gender: str | None = None,
     notes: str | None = None,
@@ -1032,6 +1048,16 @@ def create_manual_queue_token(
             if hasattr(exc, "detail") and isinstance(exc.detail, dict)
             else "Please enter a valid mobile number.",
             code="INVALID_PHONE",
+            status_code=400,
+        )
+    try:
+        clean_email = normalize_email(patient_email_raw)
+    except Exception as exc:
+        raise ClinicQueueError(
+            getattr(exc, "detail", {}).get("error", "Please enter a valid email address.")
+            if hasattr(exc, "detail") and isinstance(exc.detail, dict)
+            else "Please enter a valid email address.",
+            code="INVALID_EMAIL",
             status_code=400,
         )
 
@@ -1190,6 +1216,7 @@ def create_manual_queue_token(
         booking_source=booking_source,
         patient_name=clean_name[:160],
         patient_phone=clean_phone,
+        patient_email=clean_email,
         patient_age=patient_age,
         patient_gender=(patient_gender.strip()[:24] if patient_gender and patient_gender.strip() else None),
         notes=(notes.strip()[:500] if notes and notes.strip() else None),
@@ -1215,6 +1242,10 @@ def create_manual_queue_token(
         key=lambda b: (b.queue_position, b.token_number),
     )
     _reindex_slot_queue(all_slot_bookings, ordered_waiting=ordered_waiting, now=now)
+    linked_patient = db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
+    if linked_patient is not None and clean_email and not (linked_patient.email and linked_patient.email.strip()):
+        linked_patient.email = clean_email
+        linked_patient.updated_at = now
     notify_clinic_appointment_booked(
         db,
         booking,
@@ -1224,8 +1255,7 @@ def create_manual_queue_token(
     db.commit()
     db.refresh(booking)
 
-    linked_patient = db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
-    patient_email = linked_patient.email if linked_patient else None
+    patient_email = _resolve_booking_patient_email(db, booking, linked_patient=linked_patient)
     slot_time_display = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
     branch_label = _branch.branch_name if _branch else "Main Clinic"
     doctor_display = format_doctor(doctor)
@@ -1571,12 +1601,7 @@ def update_queue_token_action(
     waiting_pos = next((i for i, b in enumerate(refreshed_waiting, start=1) if b.id == booking.id), None)
 
     # Enqueue active-gated patient notifications for queue token transitions in the background
-    linked_patient = (
-        db.get(PatientAccount, booking.patient_id)
-        if booking.patient_id
-        else db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
-    )
-    patient_email = linked_patient.email if linked_patient else None
+    patient_email = _resolve_booking_patient_email(db, booking)
     doctor_name = format_doctor(booking.doctor)
     branch_label = booking.branch.branch_name if booking.branch else "Main Clinic"
     slot_time_display = f"{format_hhmm_12h(booking.slot_start_time)} – {format_hhmm_12h(booking.slot_end_time)}"
@@ -2062,7 +2087,7 @@ def reschedule_queue_token(
                 template_key="appointment_rescheduled",
                 owner_type="patient",
                 owner_name=booking.patient_name,
-                to_email=linked_patient.email if linked_patient else None,
+                to_email=_resolve_booking_patient_email(db, booking, linked_patient=linked_patient),
                 to_phone=booking.patient_phone,
                 variables={
                     "patient_name": booking.patient_name,
@@ -2297,16 +2322,11 @@ def update_queue_session_status(
     portal_url = build_portal_url("/my-tokens")
     notifications = []
     for wb in waiting_patients:
-        linked_patient = (
-            db.get(PatientAccount, wb.patient_id)
-            if wb.patient_id
-            else db.scalar(select(PatientAccount).where(PatientAccount.phone == wb.patient_phone))
-        )
         notifications.append(dict(
             template_key="opd_session_status_changed",
             owner_type="patient",
             owner_name=wb.patient_name,
-            to_email=linked_patient.email if linked_patient else None,
+            to_email=_resolve_booking_patient_email(db, wb),
             to_phone=wb.patient_phone,
             variables={
                 "patient_name": wb.patient_name,
@@ -2616,7 +2636,7 @@ def update_queue_session_room(
                     template_key="opd_room_changed",
                     owner_type="patient",
                     owner_name=wb.patient_name,
-                    to_email=linked_patient.email if linked_patient else None,
+                    to_email=_resolve_booking_patient_email(db, wb, linked_patient=linked_patient),
                     to_phone=wb.patient_phone,
                     variables={
                         "patient_name": wb.patient_name,

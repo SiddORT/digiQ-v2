@@ -824,6 +824,7 @@ def admin_create_manual_token(
             booking_source=payload.bookingSource,
             patient_name_raw=payload.patientName,
             patient_phone_raw=payload.patientPhone,
+            patient_email_raw=payload.patientEmail,
             patient_age=payload.patientAge,
             patient_gender=payload.patientGender,
             notes=payload.notes,
