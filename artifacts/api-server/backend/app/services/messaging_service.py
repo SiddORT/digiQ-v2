@@ -2506,6 +2506,46 @@ class DeliveryResult:
     reason: str | None = None
 
 
+_ONLY_DR_PREFIX_RE = re.compile(r"^(?:dr\.?\s*)+$", re.IGNORECASE)
+_LEADING_DR_DOTS_RE = re.compile(r"^(?:dr\.\s*)+", re.IGNORECASE)
+
+
+def deduplicate_doctor_salutation(name: str | None) -> str:
+    """Canonicalize and collapse repeated or missing-space leading doctor salutations.
+
+    Preserves a single configured salutation (e.g. "Dr.", "Prof. Dr."), leaves names
+    without a salutation untouched, and falls back to the trimmed value if nothing
+    would remain after stripping prefixes.
+    """
+    trimmed = (name or "").strip()
+    if not trimmed:
+        return ""
+    if _ONLY_DR_PREFIX_RE.match(trimmed):
+        return trimmed
+
+    spaced = _LEADING_DR_DOTS_RE.sub(
+        lambda m: re.sub(r"(?i)dr\.", "Dr. ", m.group(0)),
+        trimmed,
+    )
+    from app.services.doctor_name_service import extract_leading_salutation
+
+    sal, rest = extract_leading_salutation(spaced)
+    if sal is not None and rest:
+        return f"{sal} {rest}"
+    return trimmed
+
+
+def normalize_sms_template_variables(variables: dict[str, str]) -> dict[str, str]:
+    if not variables or "doctor_name" not in variables:
+        return variables
+    raw_doctor_name = variables.get("doctor_name")
+    if raw_doctor_name is None:
+        return variables
+    normalized = dict(variables)
+    normalized["doctor_name"] = deduplicate_doctor_salutation(str(raw_doctor_name))
+    return normalized
+
+
 def render_template_text(text: str | None, variables: dict[str, str]) -> str:
     raw = text or ""
     doctor_name_val = variables.get("doctor_name")
@@ -2514,7 +2554,7 @@ def render_template_text(text: str | None, variables: dict[str, str]) -> str:
 
         if has_leading_salutation(str(doctor_name_val)):
             raw = re.sub(
-                r"\bDr\.\s+(\{\{\s*doctor_name\s*\}\})",
+                r"\bDr\.?\s+(\{\{\s*doctor_name\s*\}\})",
                 r"\1",
                 raw,
                 flags=re.IGNORECASE,
@@ -2524,6 +2564,10 @@ def render_template_text(text: str | None, variables: dict[str, str]) -> str:
         lambda m: str(variables.get(m.group(1), m.group(0))),
         raw,
     )
+
+
+def render_sms_template_text(text: str | None, variables: dict[str, str]) -> str:
+    return render_template_text(text, normalize_sms_template_variables(variables))
 
 
 def strip_html(html: str) -> str:
@@ -2715,7 +2759,7 @@ def send_template_sms(
     else:
         country_code, mobile = "91", digits
 
-    rendered_body = render_template_text(template.body or "", variables)
+    rendered_body = render_sms_template_text(template.body or "", variables)
     dlt_template_id = (template.dlt_template_id or "").strip()
 
     headers: dict[str, str] = {

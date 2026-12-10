@@ -22,6 +22,7 @@ from app.models import (
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import (
     ensure_default_templates,
+    render_sms_template_text,
     render_template_text,
     send_template_email,
     send_template_sms,
@@ -708,7 +709,7 @@ def dispatch_template_notifications(
         elif sms_row is None or not sms_row.enabled:
             summary["sms"]["reason"] = "SMS channel is disabled."
         else:
-            rendered_sms = render_template_text(sms_tpl.body or "", merged_sms_vars)
+            rendered_sms = render_sms_template_text(sms_tpl.body or "", merged_sms_vars)
             preview = redacted_preview or rendered_sms[:400]
             try:
                 delivery = send_template_sms(
@@ -917,7 +918,7 @@ def send_support_ticket_external_alerts(
                 "ticket_number": ticket_number,
                 "ticket_subject": clean_subject[:100],
             }
-            rendered_sms = render_template_text(sms_template.body or "", sms_vars)
+            rendered_sms = render_sms_template_text(sms_template.body or "", sms_vars)
             try:
                 delivery = send_template_sms(
                     db,

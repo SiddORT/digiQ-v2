@@ -30,6 +30,7 @@ from app.services.messaging_service import (
     DEFAULT_TEMPLATES,
     SAMPLE_TEMPLATE_DATA,
     ensure_default_templates,
+    render_sms_template_text,
     render_template_text,
     send_raw_email,
     strip_html,
@@ -605,7 +606,7 @@ def send_test_sms(
 
     raw_body = payload.body if payload.body is not None else (template.body or "")
     dlt_id = (payload.dltTemplateId if payload.dltTemplateId is not None else (template.dlt_template_id or "")).strip()
-    rendered_message = render_template_text(raw_body, SAMPLE_TEMPLATE_DATA).strip()
+    rendered_message = render_sms_template_text(raw_body, SAMPLE_TEMPLATE_DATA).strip()
 
     if not rendered_message:
         raise HTTPException(

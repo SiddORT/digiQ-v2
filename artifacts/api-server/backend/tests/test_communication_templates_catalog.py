@@ -35,7 +35,9 @@ from app.services.messaging_service import (  # noqa: E402
     DEFAULT_TEMPLATES,
     SAMPLE_TEMPLATE_DATA,
     DeliveryResult,
+    deduplicate_doctor_salutation,
     ensure_default_templates,
+    render_sms_template_text,
     render_template_text,
     send_template_email,
     send_template_sms,
@@ -480,3 +482,372 @@ def test_event_dispatch_respects_active_toggle(superadmin_client, monkeypatch):
             if c is not None:
                 db.delete(c)
             db.commit()
+
+
+def test_render_sms_template_text_strips_duplicate_dr_salutation():
+    cases = [
+        ("Dr Rishabh Momaya", "Dr. Rishabh Momaya"),
+        ("Dr. Rishabh Momaya", "Dr. Rishabh Momaya"),
+        ("DR. Rishabh Momaya", "Dr. Rishabh Momaya"),
+        ("dr.   Rishabh Momaya", "Dr. Rishabh Momaya"),
+        ("Dr.Rishabh Momaya", "Dr. Rishabh Momaya"),
+        ("Dr. Dr Rishabh Momaya", "Dr. Rishabh Momaya"),
+        ("DR dr.  Dr. Rishabh Momaya", "Dr. Rishabh Momaya"),
+        ("Prof. Dr. Vikram Rao", "Prof. Dr. Vikram Rao"),
+        ("Prof. Dr. Dr. Vikram Rao", "Prof. Dr. Vikram Rao"),
+        ("Ananya Sharma", "Ananya Sharma"),
+        ("Drew Patel", "Drew Patel"),
+        ("Dr", "Dr"),
+        ("Dr.", "Dr."),
+        ("  Dr. Dr.  ", "Dr. Dr."),
+    ]
+    for raw_name, expected in cases:
+        assert deduplicate_doctor_salutation(raw_name) == expected
+
+    original_vars = {"doctor_name": "Dr Rishabh Momaya", "clinic_name": "Care Clinic"}
+    # Current {{doctor_name}} template preserves single canonical salutation.
+    assert (
+        render_sms_template_text("Confirmed with {{doctor_name}} at {{clinic_name}}.", original_vars)
+        == "Confirmed with Dr. Rishabh Momaya at Care Clinic."
+    )
+    # Legacy custom templates with "Dr. {{doctor_name}}" or "Dr {{doctor_name}}" also deduplicate.
+    assert (
+        render_sms_template_text("Confirmed with Dr. {{doctor_name}} at {{clinic_name}}.", original_vars)
+        == "Confirmed with Dr. Rishabh Momaya at Care Clinic."
+    )
+    assert (
+        render_sms_template_text("Confirmed with Dr {{doctor_name}} at {{clinic_name}}.", original_vars)
+        == "Confirmed with Dr. Rishabh Momaya at Care Clinic."
+    )
+    assert (
+        render_sms_template_text(
+            "Confirmed with Dr. {{doctor_name}}.",
+            {"doctor_name": "Dr.Rishabh Momaya"},
+        )
+        == "Confirmed with Dr. Rishabh Momaya."
+    )
+    assert (
+        render_sms_template_text(
+            "Confirmed with Dr. {{doctor_name}}.",
+            {"doctor_name": "Prof. Dr. Vikram Rao"},
+        )
+        == "Confirmed with Prof. Dr. Vikram Rao."
+    )
+    assert (
+        render_sms_template_text(
+            "Confirmed with Dr. {{doctor_name}}.",
+            {"doctor_name": "Ananya Sharma"},
+        )
+        == "Confirmed with Dr. Ananya Sharma."
+    )
+    assert (
+        render_template_text("Confirmed with Dr {{doctor_name}}.", original_vars)
+        == "Confirmed with Dr Rishabh Momaya."
+    )
+    # Original variables dict is not mutated.
+    assert original_vars["doctor_name"] == "Dr Rishabh Momaya"
+
+    # Every default SMS template with {{doctor_name}} renders a single salutation.
+    sms_with_doctor = [
+        spec for spec in DEFAULT_TEMPLATES
+        if spec["channel"] == "sms" and "{{doctor_name}}" in (spec["body"] or "")
+    ]
+    assert sms_with_doctor
+    for spec in sms_with_doctor:
+        for input_name, expected in [
+            ("Dr Rishabh Momaya", "Dr. Rishabh Momaya"),
+            ("Dr. Dr. Rishabh Momaya", "Dr. Rishabh Momaya"),
+            ("Prof. Dr. Vikram Rao", "Prof. Dr. Vikram Rao"),
+            ("Ananya Sharma", "Ananya Sharma"),
+        ]:
+            sample = {**SAMPLE_TEMPLATE_DATA, "doctor_name": input_name}
+            body = render_sms_template_text(spec["body"], sample)
+            assert expected in body, f"Missing '{expected}' in {spec['template_key']}: {body}"
+            assert "Dr. Dr" not in body, f"Duplicate salutation in {spec['template_key']}: {body}"
+
+
+def test_send_template_sms_and_log_preview_strip_dr_salutation(monkeypatch):
+    import json
+    from app.services import messaging_service
+
+    captured_payloads: list[dict] = []
+
+    class FakeResponse:
+        status_code = 200
+        text = '{"Success": true}'
+
+        def json(self):
+            return {"Success": True}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            captured_payloads.append({"url": url, "json": json})
+            return FakeResponse()
+
+    monkeypatch.setattr(messaging_service.httpx, "Client", FakeClient)
+
+    test_phone = f"+9199{secrets.randbelow(90000000) + 10000000}"
+
+    with SessionLocal() as db:
+        ensure_default_templates(db)
+        sms_row = db.get(CommunicationChannelSetting, "sms")
+        prev_sms_state = (
+            (sms_row.enabled, sms_row.config_json, sms_row.secret_json)
+            if sms_row is not None
+            else None
+        )
+        if sms_row is None:
+            sms_row = CommunicationChannelSetting(channel="sms")
+            db.add(sms_row)
+        sms_row.enabled = True
+        sms_row.config_json = json.dumps({
+            "apiBaseUrl": "https://kit.example.test/SendSMS",
+            "senderId": "DIGIQT",
+        })
+        sms_row.secret_json = json.dumps({
+            "bearerToken": "test-bearer",
+            "clientKey": "test-client",
+            "apiKey": "test-api-key",
+        })
+
+        tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "sms",
+                CommunicationTemplate.template_key == "appointment_booked_patient",
+            )
+        )
+        assert tpl is not None
+        orig_tpl_active = tpl.is_active
+        orig_tpl_body = tpl.body
+        tpl.is_active = True
+        db.commit()
+
+    try:
+        with SessionLocal() as db:
+            # 1. Current {{doctor_name}} template preserves single salutation and collapses duplicates.
+            for doctor_input, expected_fragment in [
+                ("Dr Rishabh Momaya", "Dr. Rishabh Momaya"),
+                ("Dr. Rishabh Momaya", "Dr. Rishabh Momaya"),
+                ("DR. Dr. Rishabh Momaya", "Dr. Rishabh Momaya"),
+                ("Dr.Rishabh Momaya", "Dr. Rishabh Momaya"),
+                ("Prof. Dr. Vikram Rao", "Prof. Dr. Vikram Rao"),
+                ("Ananya Sharma", "Ananya Sharma"),
+            ]:
+                captured_payloads.clear()
+                res = send_template_sms(
+                    db,
+                    template_key="appointment_booked_patient",
+                    to_phone=test_phone,
+                    variables={**SAMPLE_TEMPLATE_DATA, "doctor_name": doctor_input},
+                )
+                assert res.attempted is True
+                assert res.sent is True
+                assert len(captured_payloads) == 1
+                msg = captured_payloads[0]["json"]["message"]
+                assert expected_fragment in msg
+                assert "Dr. Dr" not in msg
+
+            # Template body itself must remain untouched.
+            tpl_after = db.scalar(
+                select(CommunicationTemplate).where(
+                    CommunicationTemplate.channel == "sms",
+                    CommunicationTemplate.template_key == "appointment_booked_patient",
+                )
+            )
+            assert tpl_after is not None
+            assert tpl_after.body == orig_tpl_body
+
+            # 2. Notification dispatch sends single-salutation SMS and logs matching preview.
+            captured_payloads.clear()
+            notification_service.dispatch_template_notifications(
+                db,
+                template_key="appointment_booked_patient",
+                to_email=None,
+                to_phone=test_phone,
+                owner_name="Test Patient",
+                owner_type="patient",
+                variables={**SAMPLE_TEMPLATE_DATA, "doctor_name": "Dr. Dr Rishabh Momaya"},
+            )
+            assert len(captured_payloads) == 1
+            sent_msg = captured_payloads[0]["json"]["message"]
+            assert "Dr. Rishabh Momaya" in sent_msg
+            assert "Dr. Dr" not in sent_msg
+
+            log = db.scalar(
+                select(CommunicationLog)
+                .where(
+                    CommunicationLog.channel == "sms",
+                    CommunicationLog.recipient == test_phone,
+                    CommunicationLog.template_key == "appointment_booked_patient",
+                )
+                .order_by(CommunicationLog.created_at.desc())
+                .limit(1)
+            )
+            assert log is not None
+            assert log.message_preview == sent_msg[:400]
+            assert "Dr. Rishabh Momaya" in (log.message_preview or "")
+            assert "Dr. Dr" not in (log.message_preview or "")
+
+            # 3. Legacy custom template with "Dr. {{doctor_name}}" or "Dr {{doctor_name}}" also deduplicates.
+            for legacy_body in (
+                "Confirmed: Token {{token_code}} with Dr. {{doctor_name}} at {{clinic_name}}.",
+                "Confirmed: Token {{token_code}} with Dr {{doctor_name}} at {{clinic_name}}.",
+            ):
+                tpl_after.body = legacy_body
+                db.commit()
+                captured_payloads.clear()
+                res = send_template_sms(
+                    db,
+                    template_key="appointment_booked_patient",
+                    to_phone=test_phone,
+                    variables={**SAMPLE_TEMPLATE_DATA, "doctor_name": "Dr Rishabh Momaya"},
+                )
+                assert res.attempted is True and res.sent is True
+                msg = captured_payloads[0]["json"]["message"]
+                assert "Dr. Rishabh Momaya" in msg
+                assert "Dr. Dr" not in msg
+                assert "Dr Dr" not in msg
+    finally:
+        with SessionLocal() as db:
+            db.execute(delete(CommunicationLog).where(CommunicationLog.recipient == test_phone))
+            tpl_row = db.scalar(
+                select(CommunicationTemplate).where(
+                    CommunicationTemplate.channel == "sms",
+                    CommunicationTemplate.template_key == "appointment_booked_patient",
+                )
+            )
+            if tpl_row is not None:
+                tpl_row.is_active = orig_tpl_active
+                tpl_row.body = orig_tpl_body
+            row = db.get(CommunicationChannelSetting, "sms")
+            if prev_sms_state is None:
+                if row is not None:
+                    db.delete(row)
+            elif row is not None:
+                row.enabled, row.config_json, row.secret_json = prev_sms_state
+            db.commit()
+
+
+def test_admin_test_sms_endpoint_strips_dr_salutation(superadmin_client, monkeypatch):
+    import json
+    from app.routers import communication_templates as comm_router
+
+    captured_requests: list[dict] = []
+
+    class FakeUrllibResponse:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return b'{"Success": true}'
+
+    def fake_urlopen(req, timeout=45):
+        captured_requests.append(json.loads(req.data.decode("utf-8")))
+        return FakeUrllibResponse()
+
+    monkeypatch.setattr(comm_router.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        comm_router,
+        "SAMPLE_TEMPLATE_DATA",
+        {**SAMPLE_TEMPLATE_DATA, "doctor_name": "Dr. Dr Rishabh Momaya"},
+    )
+
+    test_phone = f"+9199{secrets.randbelow(90000000) + 10000000}"
+
+    with SessionLocal() as db:
+        ensure_default_templates(db)
+        sms_row = db.get(CommunicationChannelSetting, "sms")
+        prev_sms_state = (
+            (sms_row.enabled, sms_row.config_json, sms_row.secret_json)
+            if sms_row is not None
+            else None
+        )
+        if sms_row is None:
+            sms_row = CommunicationChannelSetting(channel="sms")
+            db.add(sms_row)
+        sms_row.enabled = True
+        sms_row.config_json = json.dumps({
+            "apiBaseUrl": "https://kit.example.test/SendSMS",
+            "senderId": "DIGIQT",
+        })
+        sms_row.secret_json = json.dumps({
+            "bearerToken": "test-bearer",
+            "clientKey": "test-client",
+            "apiKey": "test-api-key",
+        })
+        tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "sms",
+                CommunicationTemplate.template_key == "appointment_booked_patient",
+            )
+        )
+        assert tpl is not None
+        tpl_id = str(tpl.id)
+        db.commit()
+
+    try:
+        # 1. Default stored template ({{doctor_name}})
+        res = superadmin_client.post(
+            f"/api/communication-templates/{tpl_id}/test-sms",
+            json={"toPhone": test_phone},
+        )
+        assert res.status_code == 200, res.text
+        assert len(captured_requests) == 1
+        sent_msg = captured_requests[0]["message"]
+        assert "Dr. Rishabh Momaya" in sent_msg
+        assert "Dr. Dr" not in sent_msg
+
+        with SessionLocal() as db:
+            log = db.scalar(
+                select(CommunicationLog)
+                .where(
+                    CommunicationLog.channel == "sms",
+                    CommunicationLog.recipient == test_phone,
+                    CommunicationLog.template_key == "appointment_booked_patient",
+                )
+                .order_by(CommunicationLog.created_at.desc())
+                .limit(1)
+            )
+            assert log is not None
+            assert log.message_preview == sent_msg
+            assert "Dr. Dr" not in (log.message_preview or "")
+
+        # 2. Legacy custom body override with "Dr. {{doctor_name}}" and "Dr {{doctor_name}}"
+        for custom_body in (
+            "Confirmed with Dr. {{doctor_name}} at {{clinic_name}}.",
+            "Confirmed with Dr {{doctor_name}} at {{clinic_name}}.",
+        ):
+            captured_requests.clear()
+            res2 = superadmin_client.post(
+                f"/api/communication-templates/{tpl_id}/test-sms",
+                json={"toPhone": test_phone, "body": custom_body},
+            )
+            assert res2.status_code == 200, res2.text
+            assert len(captured_requests) == 1
+            msg2 = captured_requests[0]["message"]
+            assert msg2 == f"Confirmed with Dr. Rishabh Momaya at {SAMPLE_TEMPLATE_DATA['clinic_name']}."
+    finally:
+        with SessionLocal() as db:
+            db.execute(delete(CommunicationLog).where(CommunicationLog.recipient == test_phone))
+            row = db.get(CommunicationChannelSetting, "sms")
+            if prev_sms_state is None:
+                if row is not None:
+                    db.delete(row)
+            elif row is not None:
+                row.enabled, row.config_json, row.secret_json = prev_sms_state
+            db.commit()
+
