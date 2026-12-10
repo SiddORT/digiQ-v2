@@ -5,7 +5,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
@@ -295,6 +295,15 @@ def authenticate_clinic(
                 func.lower(ClinicRegistration.email) == normalized_id
             )
         )
+        if clinic is None:
+            branch = db.scalar(
+                select(ClinicBranch)
+                .options(joinedload(ClinicBranch.clinic))
+                .where(
+                    func.lower(ClinicBranch.email) == normalized_id,
+                    ClinicBranch.login_enabled.is_(True),
+                )
+            )
     elif kind == "phone":
         clinic = db.scalar(
             select(ClinicRegistration).where(ClinicRegistration.phone == normalized_id)
@@ -303,7 +312,15 @@ def authenticate_clinic(
             branch = db.scalar(
                 select(ClinicBranch)
                 .options(joinedload(ClinicBranch.clinic))
-                .where(func.upper(ClinicBranch.login_id) == (identifier or "").strip().upper())
+                .where(
+                    or_(
+                        func.upper(ClinicBranch.login_id) == (identifier or "").strip().upper(),
+                        and_(
+                            ClinicBranch.phone == normalized_id,
+                            ClinicBranch.login_enabled.is_(True),
+                        ),
+                    )
+                )
             )
     else:
         branch = db.scalar(
