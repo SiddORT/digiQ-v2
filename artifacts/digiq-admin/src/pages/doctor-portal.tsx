@@ -119,6 +119,22 @@ function opdStatusTone(status: string): Tone {
   return 'expired';
 }
 
+function queueSessionStatusLabel(status: string, isNotStarted: boolean): string {
+  if (isNotStarted) return 'Queue Not Started';
+  switch (status) {
+    case 'active':
+      return 'Queue Active';
+    case 'paused':
+      return 'Queue Paused';
+    case 'stopped':
+      return 'Queue Stopped';
+    case 'ended':
+      return 'Queue Ended';
+    default:
+      return `Queue ${status.charAt(0).toUpperCase()}${status.slice(1)}`;
+  }
+}
+
 function tokenStatusTone(status: string): Tone {
   if (status === 'in_consultation') return 'info';
   if (status === 'checked_in' || status === 'completed') return 'active';
@@ -472,7 +488,7 @@ export default function DoctorPortalPage() {
     } catch (err) {
       setBanner({
         type: 'error',
-        text: err instanceof DoctorApiError ? err.message : 'Could not update OPD status.',
+        text: err instanceof DoctorApiError ? err.message : 'Could not update queue status.',
       });
     } finally {
       setUpdatingSession(false);
@@ -1208,11 +1224,7 @@ export default function DoctorPortalPage() {
                                   }
                                   testId="pill-doctor-opd-status"
                                 >
-                                  {isNotStarted
-                                    ? 'OPD Not Started'
-                                    : queueData.session.status === 'active'
-                                      ? 'OPD Live'
-                                      : `OPD ${queueData.session.status}`}
+                                  {queueSessionStatusLabel(queueData.session.status, isNotStarted)}
                                 </StatusPill>
                                 <span className="text-xs font-semibold text-[#172B4D]">
                                   {queueData.selectedSlot.startTime} – {queueData.selectedSlot.endTime}
@@ -1350,15 +1362,16 @@ export default function DoctorPortalPage() {
                                 onClick={() =>
                                   setSessionDialog({
                                     action: 'pause',
-                                    title: 'Pause OPD Session',
-                                    description: 'Temporarily pause this OPD slot. Patients will see the pause reason.',
+                                    title: 'Pause Slot Queue',
+                                    description:
+                                      'Temporarily pause this queue. The reason will be visible to clinic staff and patients viewing their token.',
                                   })
                                 }
                                 className="h-9 rounded-lg border-amber-200 bg-amber-50 text-xs font-semibold text-amber-800 hover:bg-amber-100 sm:h-8"
                                 data-testid="button-opd-pause"
                               >
                                 <PauseCircle className="mr-1.5 h-3.5 w-3.5" />
-                                Pause OPD
+                                Pause Queue
                               </Button>
                             )}
                             {(queueData.session.status === 'paused' ||
@@ -1372,7 +1385,7 @@ export default function DoctorPortalPage() {
                                 data-testid="button-opd-resume"
                               >
                                 <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
-                                Resume OPD
+                                Resume Queue
                               </Button>
                             )}
                             {queueData.session.status !== 'stopped' &&
@@ -1384,15 +1397,16 @@ export default function DoctorPortalPage() {
                                   onClick={() =>
                                     setSessionDialog({
                                       action: 'stop',
-                                      title: 'Stop OPD Bookings',
-                                      description: 'Stop accepting new bookings for this slot while finishing existing tokens.',
+                                      title: 'Stop Slot Queue',
+                                      description:
+                                        'Stopping the queue immediately blocks new public QR bookings for this slot and shows the reason to patients.',
                                     })
                                   }
                                   className="h-9 rounded-lg border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50 sm:h-8"
                                   data-testid="button-opd-stop"
                                 >
                                   <StopCircle className="mr-1.5 h-3.5 w-3.5" />
-                                  Stop OPD
+                                  Stop Queue
                                 </Button>
                               )}
                             {queueData.session.status !== 'ended' && (
@@ -1403,15 +1417,16 @@ export default function DoctorPortalPage() {
                                 onClick={() =>
                                   setSessionDialog({
                                     action: 'end',
-                                    title: 'End OPD Session',
-                                    description: 'Permanently close this OPD session for today. Ended sessions cannot be reopened.',
+                                    title: 'End Slot Queue',
+                                    description:
+                                      'Ending the queue closes this slot permanently and blocks all new public QR bookings.',
                                   })
                                 }
                                 className="h-9 rounded-lg border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 sm:h-8"
                                 data-testid="button-opd-end"
                               >
                                 <Square className="mr-1.5 h-3.5 w-3.5" />
-                                End Session
+                                End Queue
                               </Button>
                             )}
                           </div>
@@ -2368,13 +2383,13 @@ export default function DoctorPortalPage() {
           </DialogHeader>
           <div className="space-y-1.5 py-2">
             <Label htmlFor="opd-session-reason" className="text-xs font-semibold text-[#172B4D]">
-              Reason (Required)
+              Reason *
             </Label>
             <Input
               id="opd-session-reason"
               value={sessionReason}
               onChange={(e) => setSessionReason(e.target.value)}
-              placeholder="e.g. Emergency round, lunch break, OPD completed"
+              placeholder="Enter the reason shown to staff and patients..."
               className="h-10 rounded-xl"
               data-testid="input-opd-session-reason"
             />
@@ -2400,7 +2415,12 @@ export default function DoctorPortalPage() {
               data-testid="button-confirm-opd-session-action"
             >
               {updatingSession ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
-              Confirm
+              Confirm{' '}
+              {sessionDialog?.action === 'pause'
+                ? 'Pause'
+                : sessionDialog?.action === 'stop'
+                  ? 'Stop'
+                  : 'End'}
             </Button>
           </DialogFooter>
         </DialogContent>
