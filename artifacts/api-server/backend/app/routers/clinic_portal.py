@@ -4393,10 +4393,16 @@ def get_public_clinic_profile(
 def get_public_clinic_waiting_room_display(
     slug: str,
     branch: str | None = Query(default=None, max_length=64),
+    slot: str | None = Query(default=None, max_length=64),
     db: Session = Depends(get_db),
 ) -> dict:
     try:
-        return get_public_waiting_room_display(db, slug=slug, branch_id_raw=branch)
+        return get_public_waiting_room_display(
+            db,
+            slug=slug,
+            branch_id_raw=branch,
+            slot_id_raw=slot,
+        )
     except ClinicQueueError as exc:
         raise HTTPException(
             status_code=exc.status_code,

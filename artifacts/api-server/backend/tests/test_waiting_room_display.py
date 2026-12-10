@@ -356,6 +356,21 @@ def test_public_waiting_room_display_branch_filtering_and_404s():
     assert b1_data["selectedBranch"]["id"] == b1["id"]
     assert len(b1_data["opds"]) == 1
     assert b1_data["opds"][0]["branchName"] == "Kothrud Branch"
+    b1_slot_id = b1_data["opds"][0]["slotId"]
+
+    # Matching branch + slot succeeds; mismatched branch + slot returns 404
+    match_res = public_client.get(
+        f"/api/clinic-portal/public/{clinic['slug']}/display?branch={b1['id']}&slot={b1_slot_id}"
+    )
+    assert match_res.status_code == 200
+    assert match_res.json()["selectedSlot"]["slotId"] == b1_slot_id
+    assert len(match_res.json()["opds"]) == 1
+
+    mismatch_res = public_client.get(
+        f"/api/clinic-portal/public/{clinic['slug']}/display?branch={b2['id']}&slot={b1_slot_id}"
+    )
+    assert mismatch_res.status_code == 404
+    assert mismatch_res.json()["code"] == "SLOT_NOT_FOUND"
 
     # Unknown clinic returns 404
     not_found = public_client.get("/api/clinic-portal/public/nonexistent-clinic-xyz/display")
@@ -473,4 +488,181 @@ def test_public_waiting_room_display_started_status_and_late_start_minutes():
     assert unstarted_opd["isStarted"] is False
     assert unstarted_opd["startedAt"] is None
     assert unstarted_opd["lateStartMinutes"] is None
+
+
+def test_public_waiting_room_display_slot_scoping_same_day_and_other_day():
+    client, clinic = _create_logged_in_clinic(token_prefix="SLT")
+    _, other_clinic = _create_logged_in_clinic(token_prefix="OTH")
+    today = today_ist()
+    today_iso = today.isoformat()
+    today_dow = VALID_DAYS[today.weekday()]
+    other_dow = VALID_DAYS[(today.weekday() + 1) % 7]
+
+    r1 = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Morning Room 1", "roomCode": "M1"},
+    ).json()["room"]
+    r2 = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Evening Room 2", "roomCode": "E2"},
+    ).json()["room"]
+
+    doc_res = client.post(
+        "/api/clinic-portal/doctors",
+        json={
+            "fullName": "Dr. Ananya Rao",
+            "tokenPrefix": "AR",
+            "specialization": "General Medicine",
+            "status": "active",
+            "slots": [
+                {
+                    "dayOfWeek": today_dow,
+                    "startTime": "09:00",
+                    "endTime": "12:00",
+                    "label": "Morning OPD",
+                    "roomId": r1["id"],
+                },
+                {
+                    "dayOfWeek": today_dow,
+                    "startTime": "17:00",
+                    "endTime": "20:00",
+                    "label": "Evening OPD",
+                    "roomId": r2["id"],
+                },
+                {
+                    "dayOfWeek": other_dow,
+                    "startTime": "10:00",
+                    "endTime": "13:00",
+                    "label": "Next Day OPD",
+                    "roomId": r1["id"],
+                },
+            ],
+        },
+    )
+    assert doc_res.status_code == 201, doc_res.text
+    doc = doc_res.json()["doctor"]
+    slots_by_label = {s["label"]: s for s in doc["slots"]}
+    morning_slot_id = slots_by_label["Morning OPD"]["id"]
+    evening_slot_id = slots_by_label["Evening OPD"]["id"]
+    other_day_slot_id = slots_by_label["Next Day OPD"]["id"]
+
+    # Issue a token in the morning slot and two tokens in the evening slot
+    m_tok = client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc["id"],
+            "bookingDate": today_iso,
+            "slotId": morning_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Morning Patient",
+            "patientPhone": "9810000001",
+            "markArrived": True,
+        },
+    ).json()["token"]
+    e_tok1 = client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc["id"],
+            "bookingDate": today_iso,
+            "slotId": evening_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Evening Patient 1",
+            "patientPhone": "9810000002",
+            "markArrived": True,
+        },
+    ).json()["token"]
+    e_tok2 = client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doc["id"],
+            "bookingDate": today_iso,
+            "slotId": evening_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Evening Patient 2",
+            "patientPhone": "9810000003",
+            "markArrived": False,
+        },
+    ).json()["token"]
+    assert client.post(
+        f"/api/clinic-portal/queue/tokens/{e_tok1['id']}/action",
+        json={"action": "start_consultation"},
+    ).status_code == 200
+
+    public_client = TestClient(app)
+
+    # Clinic-wide display still returns both today slots
+    wide_res = public_client.get(f"/api/clinic-portal/public/{clinic['slug']}/display")
+    assert wide_res.status_code == 200, wide_res.text
+    wide_data = wide_res.json()
+    assert wide_data["selectedSlot"] is None
+    assert len(wide_data["opds"]) == 2
+
+    # Slot-scoped display for the evening slot returns ONLY the evening slot and recomputed summary
+    ev_res = public_client.get(
+        f"/api/clinic-portal/public/{clinic['slug']}/display?slot={evening_slot_id}"
+    )
+    assert ev_res.status_code == 200, ev_res.text
+    ev_data = ev_res.json()
+    assert ev_data["selectedSlot"] is not None
+    assert ev_data["selectedSlot"]["slotId"] == evening_slot_id
+    assert ev_data["selectedSlot"]["doctorName"] == "Dr. Ananya Rao"
+    assert ev_data["selectedSlot"]["label"] == "Evening OPD"
+    assert ev_data["selectedSlot"]["isScheduledToday"] is True
+    assert len(ev_data["opds"]) == 1
+    assert ev_data["opds"][0]["slotId"] == evening_slot_id
+    assert ev_data["opds"][0]["roomName"] == "Evening Room 2"
+    assert ev_data["opds"][0]["nowServing"]["tokenCode"] == e_tok1["tokenCode"]
+    assert [n["tokenCode"] for n in ev_data["opds"][0]["nextUp"]] == [e_tok2["tokenCode"]]
+    assert m_tok["tokenCode"] not in json.dumps(ev_data)
+    assert ev_data["summary"]["totalOpds"] == 1
+    assert ev_data["summary"]["servingCount"] == 1
+    assert ev_data["summary"]["totalWaiting"] == 1
+
+    # Slot scheduled on a different day of the week returns selectedSlot + empty opds
+    other_day_res = public_client.get(
+        f"/api/clinic-portal/public/{clinic['slug']}/display?slot={other_day_slot_id}"
+    )
+    assert other_day_res.status_code == 200, other_day_res.text
+    other_day_data = other_day_res.json()
+    assert other_day_data["selectedSlot"]["slotId"] == other_day_slot_id
+    assert other_day_data["selectedSlot"]["dayOfWeek"] == other_dow
+    assert other_day_data["selectedSlot"]["isScheduledToday"] is False
+    assert other_day_data["opds"] == []
+    assert other_day_data["summary"]["totalOpds"] == 0
+    assert other_day_data["summary"]["totalWaiting"] == 0
+
+    # Stop the evening session and verify slot-scoped display preserves stopped status + reason
+    stop_res = client.post(
+        "/api/clinic-portal/queue/session/status",
+        json={
+            "doctorId": doc["id"],
+            "bookingDate": today_iso,
+            "slotId": evening_slot_id,
+            "action": "stop",
+            "reason": "Doctor called to emergency surgery",
+        },
+    )
+    assert stop_res.status_code == 200, stop_res.text
+
+    stopped_res = public_client.get(
+        f"/api/clinic-portal/public/{clinic['slug']}/display?slot={evening_slot_id}"
+    )
+    assert stopped_res.status_code == 200, stopped_res.text
+    stopped_data = stopped_res.json()
+    assert len(stopped_data["opds"]) == 1
+    assert stopped_data["opds"][0]["slotId"] == evening_slot_id
+    assert stopped_data["opds"][0]["sessionStatus"] == "stopped"
+    assert stopped_data["opds"][0]["displayStatus"] == "ended"
+    assert stopped_data["opds"][0]["statusReason"] == "Doctor called to emergency surgery"
+
+    # Unknown UUID, malformed slot ID, and cross-clinic slot ID all return 404 SLOT_NOT_FOUND
+    for bad_url in (
+        f"/api/clinic-portal/public/{clinic['slug']}/display?slot={uuid.uuid4()}",
+        f"/api/clinic-portal/public/{clinic['slug']}/display?slot=not-a-uuid",
+        f"/api/clinic-portal/public/{other_clinic['slug']}/display?slot={evening_slot_id}",
+    ):
+        bad_res = public_client.get(bad_url)
+        assert bad_res.status_code == 404, bad_res.text
+        assert bad_res.json()["code"] == "SLOT_NOT_FOUND"
+
 

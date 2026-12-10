@@ -1057,17 +1057,34 @@ export function ClinicQueueWorkspace({
   const isQueueClosed = sessionStatus === 'stopped' || sessionStatus === 'ended';
 
   const tvBranchScope = isGroup ? (lockedBranchId || selectedBranchId || null) : null;
+  const activeTvSlot = queueData?.selectedSlot ?? null;
+  const tvSlotScope = activeTvSlot?.id || selectedSlotId || null;
+  const tvSlotScopeSummary = useMemo(() => {
+    if (!activeTvSlot) return null;
+    const doctorLabel = queueData?.doctor.displayName || queueData?.doctor.fullName || null;
+    return [
+      doctorLabel,
+      formatSlotRange(activeTvSlot.startTime, activeTvSlot.endTime),
+      activeTvSlot.label,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }, [activeTvSlot, queueData?.doctor.displayName, queueData?.doctor.fullName]);
   const tvDisplayUrls = useMemo(
-    () => buildWaitingRoomDisplayUrls(me.clinic.slug, tvBranchScope),
-    [me.clinic.slug, tvBranchScope],
+    () => buildWaitingRoomDisplayUrls(me.clinic.slug, tvBranchScope, tvSlotScope),
+    [me.clinic.slug, tvBranchScope, tvSlotScope],
   );
 
   async function handleCopyTvLink() {
     try {
       await navigator.clipboard.writeText(tvDisplayUrls.fullUrl);
       toast({
-        title: 'Waiting Room Display link copied',
-        description: 'Open this link on any waiting-room TV or monitor.',
+        title: tvSlotScopeSummary
+          ? 'Session Waiting Room TV link copied'
+          : 'Waiting Room Display link copied',
+        description: tvSlotScopeSummary
+          ? `Scoped to ${tvSlotScopeSummary}. Open this link on any waiting-room TV or monitor.`
+          : 'Open this link on any waiting-room TV or monitor.',
       });
     } catch {
       toast({

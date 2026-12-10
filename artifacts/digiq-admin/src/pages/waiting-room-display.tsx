@@ -2,12 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearch } from 'wouter';
 import {
   AlertCircle,
+  Ban,
   Building2,
+  CalendarClock,
+  CheckCircle2,
   Clock,
   DoorOpen,
   Maximize2,
   Megaphone,
   Minimize2,
+  OctagonX,
   PauseCircle,
   RefreshCw,
   Stethoscope,
@@ -22,6 +26,8 @@ import { DigiQMark } from '@/components/brand-logo';
 import {
   clinicApi,
   ClinicApiError,
+  type DayOfWeek,
+  type QueueSessionStatus,
   type WaitingRoomDisplayOpd,
   type WaitingRoomDisplayResponse,
   type WaitingRoomDisplayStatus,
@@ -40,6 +46,16 @@ import {
 
 const DEFAULT_POLL_INTERVAL_MS = 5000;
 const HIGHLIGHT_DURATION_MS = 6500;
+
+const FULL_DAY_NAMES: Record<DayOfWeek, string> = {
+  Mon: 'Monday',
+  Tue: 'Tuesday',
+  Wed: 'Wednesday',
+  Thu: 'Thursday',
+  Fri: 'Friday',
+  Sat: 'Saturday',
+  Sun: 'Sunday',
+};
 
 function formatLiveClock(now: Date): { time: string; period: string; dateLine: string } {
   const hours24 = now.getHours();
@@ -60,7 +76,10 @@ function formatLiveClock(now: Date): { time: string; period: string; dateLine: s
   };
 }
 
-function getStatusBadge(status: WaitingRoomDisplayStatus): {
+function getStatusBadge(
+  status: WaitingRoomDisplayStatus,
+  sessionStatus?: QueueSessionStatus,
+): {
   label: string;
   className: string;
   dotClass: string;
@@ -94,14 +113,21 @@ function getStatusBadge(status: WaitingRoomDisplayStatus): {
         dotClass: 'bg-sky-500',
       };
     case 'ended':
+      if (sessionStatus === 'stopped') {
+        return {
+          label: 'Queue Stopped',
+          className: 'bg-rose-500/12 text-rose-700 border-rose-500/30',
+          dotClass: 'bg-rose-500',
+        };
+      }
       return {
-        label: 'Ended',
-        className: 'bg-slate-200 text-slate-600 border-slate-300',
-        dotClass: 'bg-slate-400',
+        label: 'Queue Ended',
+        className: 'bg-slate-200 text-slate-700 border-slate-300',
+        dotClass: 'bg-slate-500',
       };
     case 'unavailable':
       return {
-        label: 'Unavailable',
+        label: 'Doctor Unavailable',
         className: 'bg-rose-500/12 text-rose-700 border-rose-500/30',
         dotClass: 'bg-rose-500',
       };
@@ -112,6 +138,10 @@ export default function WaitingRoomDisplayPage() {
   const params = useParams<{ slug: string }>();
   const search = useSearch();
   const queryBranch = useMemo(() => new URLSearchParams(search).get('branch'), [search]);
+  const querySlot = useMemo(
+    () => new URLSearchParams(search).get('slot')?.trim() || null,
+    [search],
+  );
 
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(queryBranch);
   const [data, setData] = useState<WaitingRoomDisplayResponse | null>(null);
@@ -182,14 +212,17 @@ export default function WaitingRoomDisplayPage() {
     const prevTitle = document.title;
     if (data?.clinic.clinicName) {
       const branchSuffix = data.selectedBranch ? ` — ${data.selectedBranch.branchName}` : '';
-      document.title = `${data.clinic.clinicName}${branchSuffix} · Waiting Room Display | DigiQ`;
+      const slotSuffix = data.selectedSlot
+        ? ` · ${data.selectedSlot.doctorName} (${data.selectedSlot.timeRangeDisplay})`
+        : '';
+      document.title = `${data.clinic.clinicName}${branchSuffix}${slotSuffix} · Waiting Room Display | DigiQ`;
     } else {
       document.title = 'Waiting Room Display | DigiQ';
     }
     return () => {
       document.title = prevTitle;
     };
-  }, [data?.clinic.clinicName, data?.selectedBranch]);
+  }, [data?.clinic.clinicName, data?.selectedBranch, data?.selectedSlot]);
 
   // Cleanup highlight timers on unmount
   useEffect(() => {
@@ -230,6 +263,7 @@ export default function WaitingRoomDisplayPage() {
           params.slug,
           selectedBranchId,
           opts?.signal,
+          querySlot,
         );
         if (opts?.signal?.aborted) return;
 
@@ -285,7 +319,7 @@ export default function WaitingRoomDisplayPage() {
         }
       }
     },
-    [params.slug, selectedBranchId, triggerHighlight],
+    [params.slug, selectedBranchId, querySlot, triggerHighlight],
   );
 
   // Initial load + flicker-free polling loop
@@ -307,7 +341,7 @@ export default function WaitingRoomDisplayPage() {
       controller.abort();
       window.clearInterval(pollId);
     };
-  }, [params.slug, selectedBranchId, fetchDisplay, data?.refreshIntervalSeconds]);
+  }, [params.slug, selectedBranchId, querySlot, fetchDisplay, data?.refreshIntervalSeconds]);
 
   const toggleFullscreen = async () => {
     try {
@@ -354,9 +388,13 @@ export default function WaitingRoomDisplayPage() {
     }
   };
 
-  // Visible OPDs for the TV board (keep active/serving/paused/not_started; omit ended/unavailable)
+  const isSingleSessionMode = Boolean(querySlot || data?.selectedSlot);
+
+  // Visible OPDs for the TV board (in clinic-wide mode keep active/serving/paused/not_started;
+  // in single-session mode keep the selected session visible even if stopped, ended, or unavailable)
   const visibleOpds = useMemo(() => {
     if (!data) return [];
+    if (isSingleSessionMode) return data.opds;
     return data.opds.filter(
       (o) =>
         o.displayStatus === 'serving' ||
@@ -364,7 +402,7 @@ export default function WaitingRoomDisplayPage() {
         o.displayStatus === 'paused' ||
         o.displayStatus === 'not_started',
     );
-  }, [data]);
+  }, [data, isSingleSessionMode]);
 
   const count = visibleOpds.length;
   const gridClass = useMemo(() => {
@@ -427,6 +465,18 @@ export default function WaitingRoomDisplayPage() {
                   >
                     <Building2 className="h-3.5 w-3.5" />
                     {data.selectedBranch.branchName}
+                  </span>
+                )}
+                {data?.selectedSlot && (
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#5CA4FF]/45 bg-[#315CEB]/25 px-3 py-1 text-xs font-bold text-[#D9EAFF] sm:text-sm"
+                    data-testid="tv-session-badge"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-[#7CECF6]" />
+                    <span>
+                      {data.selectedSlot.doctorName} · {data.selectedSlot.timeRangeDisplay}
+                      {data.selectedSlot.label ? ` (${data.selectedSlot.label})` : ''}
+                    </span>
                   </span>
                 )}
               </div>
@@ -644,28 +694,59 @@ export default function WaitingRoomDisplayPage() {
               </button>
             </div>
           ) : visibleOpds.length === 0 ? (
-            <div
-              className="mx-auto max-w-2xl rounded-3xl border border-white/15 bg-white/[0.06] px-8 py-14 text-center shadow-2xl backdrop-blur-md sm:px-12"
-              data-testid="tv-empty-state"
-            >
-              <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-[#315CEB]/30 to-[#12BFD0]/25 ring-1 ring-white/20">
-                <Stethoscope className="h-10 w-10 text-[#7CECF6]" />
+            data?.selectedSlot && !data.selectedSlot.isScheduledToday ? (
+              <div
+                className="mx-auto max-w-2xl rounded-3xl border border-white/15 bg-white/[0.06] px-8 py-14 text-center shadow-2xl backdrop-blur-md sm:px-12"
+                data-testid="tv-session-not-today"
+              >
+                <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-[#315CEB]/30 to-[#12BFD0]/25 ring-1 ring-white/20">
+                  <CalendarClock className="h-10 w-10 text-[#7CECF6]" />
+                </div>
+                <h2 className="mt-6 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                  This OPD Session Is Not Scheduled Today
+                </h2>
+                <p className="mx-auto mt-3 max-w-lg text-base leading-relaxed text-[#BFD0EE]">
+                  <span className="font-bold text-white">{data.selectedSlot.doctorName}</span>
+                  {data.selectedSlot.label ? ` (${data.selectedSlot.label})` : ''} is scheduled on{' '}
+                  <span className="font-bold text-[#7CECF6]">
+                    {FULL_DAY_NAMES[data.selectedSlot.dayOfWeek] ?? data.selectedSlot.dayOfWeek}s
+                  </span>{' '}
+                  from{' '}
+                  <span className="font-bold text-white">
+                    {data.selectedSlot.timeRangeDisplay}
+                  </span>
+                  {data.selectedSlot.roomName ? ` in ${data.selectedSlot.roomName}` : ''}.
+                </p>
+                <div className="mt-8 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.07] px-4 py-2 text-xs font-semibold text-[#A9BCE2]">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                  Today is {FULL_DAY_NAMES[data.dayOfWeek] ?? data.dayOfWeek} · Auto-refreshing every{' '}
+                  {data.refreshIntervalSeconds ?? 5} seconds
+                </div>
               </div>
-              <h2 className="mt-6 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-                {data && data.opds.length > 0
-                  ? 'All OPDs for Today Have Concluded'
-                  : 'No OPDs Are Currently Running'}
-              </h2>
-              <p className="mx-auto mt-3 max-w-lg text-base leading-relaxed text-[#BFD0EE]">
-                {data && data.opds.length > 0
-                  ? 'Today’s scheduled consultations have finished. Please check with the reception desk for upcoming timings.'
-                  : 'There are no active OPD sessions running at the moment. This display updates automatically as soon as a consultation room opens.'}
-              </p>
-              <div className="mt-8 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.07] px-4 py-2 text-xs font-semibold text-[#A9BCE2]">
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                Auto-refreshing every {data?.refreshIntervalSeconds ?? 5} seconds
+            ) : (
+              <div
+                className="mx-auto max-w-2xl rounded-3xl border border-white/15 bg-white/[0.06] px-8 py-14 text-center shadow-2xl backdrop-blur-md sm:px-12"
+                data-testid="tv-empty-state"
+              >
+                <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-[#315CEB]/30 to-[#12BFD0]/25 ring-1 ring-white/20">
+                  <Stethoscope className="h-10 w-10 text-[#7CECF6]" />
+                </div>
+                <h2 className="mt-6 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                  {data && data.opds.length > 0
+                    ? 'All OPDs for Today Have Concluded'
+                    : 'No OPDs Are Currently Running'}
+                </h2>
+                <p className="mx-auto mt-3 max-w-lg text-base leading-relaxed text-[#BFD0EE]">
+                  {data && data.opds.length > 0
+                    ? 'Today’s scheduled consultations have finished. Please check with the reception desk for upcoming timings.'
+                    : 'There are no active OPD sessions running at the moment. This display updates automatically as soon as a consultation room opens.'}
+                </p>
+                <div className="mt-8 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.07] px-4 py-2 text-xs font-semibold text-[#A9BCE2]">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                  Auto-refreshing every {data?.refreshIntervalSeconds ?? 5} seconds
+                </div>
               </div>
-            </div>
+            )
           ) : (
             <div
               className={cn('grid gap-5 lg:gap-6', gridClass)}
@@ -725,10 +806,13 @@ function OpdDisplayCard({
   showBranchBadge: boolean;
   compact: boolean;
 }) {
-  const statusBadge = getStatusBadge(opd.displayStatus);
+  const statusBadge = getStatusBadge(opd.displayStatus, opd.sessionStatus);
   const isServing = opd.displayStatus === 'serving' && Boolean(opd.nowServing);
   const isPaused = opd.displayStatus === 'paused';
   const isNotStarted = opd.displayStatus === 'not_started';
+  const isUnavailable = opd.displayStatus === 'unavailable';
+  const isStopped = opd.displayStatus === 'ended' && opd.sessionStatus === 'stopped';
+  const isEnded = opd.displayStatus === 'ended' && opd.sessionStatus !== 'stopped';
   const isStarted = Boolean(opd.isStarted || opd.startedAt || isServing);
   const lateStartMinutes = opd.lateStartMinutes ?? 0;
   const hasLateStart = isStarted && lateStartMinutes > 0;
@@ -741,13 +825,17 @@ function OpdDisplayCard({
         'flex flex-col justify-between overflow-hidden rounded-3xl border-2 bg-white text-[#10235D] shadow-[0_22px_50px_-18px_rgba(4,12,38,0.65)] transition-all duration-300',
         isHighlighted
           ? 'tv-token-called-card border-[#12BFD0] ring-4 ring-[#12BFD0]/35'
-          : isPaused
-            ? 'border-amber-400/90'
-            : isServing
-              ? 'border-[#315CEB]/55'
-              : isNotStarted
-                ? 'border-sky-300/80'
-                : 'border-white/90',
+          : isUnavailable || isStopped
+            ? 'border-rose-300/90'
+            : isEnded
+              ? 'border-slate-300/90'
+              : isPaused
+                ? 'border-amber-400/90'
+                : isServing
+                  ? 'border-[#315CEB]/55'
+                  : isNotStarted
+                    ? 'border-sky-300/80'
+                    : 'border-white/90',
       )}
       data-testid={`tv-opd-card-${opd.slotId}`}
     >
@@ -854,11 +942,15 @@ function OpdDisplayCard({
               ? isHighlighted
                 ? 'bg-gradient-to-br from-[#0F2C8C] via-[#1B57DF] to-[#0B9EB0] text-white shadow-inner'
                 : 'bg-gradient-to-br from-[#0F1F5C] via-[#172C83] to-[#1245A8] text-white shadow-inner'
-              : isPaused
-                ? 'border border-amber-300 bg-amber-50 text-amber-950'
-                : isNotStarted
-                  ? 'border border-sky-200 bg-sky-50/75 text-[#172C83]'
-                  : 'border border-[#DCE6F7] bg-[#F4F8FF] text-[#172C83]',
+              : isUnavailable || isStopped
+                ? 'border border-rose-200 bg-rose-50 text-rose-950'
+                : isEnded
+                  ? 'border border-slate-200 bg-slate-100 text-slate-800'
+                  : isPaused
+                    ? 'border border-amber-300 bg-amber-50 text-amber-950'
+                    : isNotStarted
+                      ? 'border border-sky-200 bg-sky-50/75 text-[#172C83]'
+                      : 'border border-[#DCE6F7] bg-[#F4F8FF] text-[#172C83]',
           )}
           data-testid={`tv-now-serving-${opd.slotId}`}
         >
@@ -868,18 +960,28 @@ function OpdDisplayCard({
                 'text-xs font-extrabold uppercase tracking-[0.2em] sm:text-sm',
                 isServing
                   ? 'text-[#7CECF6]'
-                  : isPaused
-                    ? 'text-amber-700'
-                    : isNotStarted
-                      ? 'text-sky-700'
-                      : 'text-[#526586]',
+                  : isUnavailable || isStopped
+                    ? 'text-rose-700'
+                    : isEnded
+                      ? 'text-slate-600'
+                      : isPaused
+                        ? 'text-amber-700'
+                        : isNotStarted
+                          ? 'text-sky-700'
+                          : 'text-[#526586]',
               )}
             >
-              {isPaused
-                ? 'OPD Temporarily Paused'
-                : isNotStarted
-                  ? 'Queue Not Started'
-                  : 'Now Serving'}
+              {isUnavailable
+                ? 'Doctor Unavailable'
+                : isStopped
+                  ? 'Queue Stopped'
+                  : isEnded
+                    ? 'Queue Ended'
+                    : isPaused
+                      ? 'OPD Temporarily Paused'
+                      : isNotStarted
+                        ? 'Queue Not Started'
+                        : 'Now Serving'}
             </span>
             {isHighlighted && isServing && (
               <span
@@ -900,6 +1002,36 @@ function OpdDisplayCard({
               data-testid={`tv-now-serving-code-${opd.slotId}`}
             >
               {opd.nowServing.tokenCode}
+            </div>
+          ) : isUnavailable ? (
+            <div className="mt-2.5 flex flex-col items-center" data-testid={`tv-status-callout-${opd.slotId}`}>
+              <Ban className="h-9 w-9 text-rose-600" />
+              <p className="mt-1.5 text-lg font-extrabold text-rose-950 sm:text-xl">
+                {opd.statusReason || 'The doctor is unavailable for this OPD session'}
+              </p>
+              <p className="mt-1 text-xs font-semibold text-rose-700 sm:text-sm">
+                Please check with the reception desk for assistance
+              </p>
+            </div>
+          ) : isStopped ? (
+            <div className="mt-2.5 flex flex-col items-center" data-testid={`tv-status-callout-${opd.slotId}`}>
+              <OctagonX className="h-9 w-9 text-rose-600" />
+              <p className="mt-1.5 text-lg font-extrabold text-rose-950 sm:text-xl">
+                {opd.statusReason || 'This OPD queue has been stopped'}
+              </p>
+              <p className="mt-1 text-xs font-semibold text-rose-700 sm:text-sm">
+                Please check with the reception desk for further updates
+              </p>
+            </div>
+          ) : isEnded ? (
+            <div className="mt-2.5 flex flex-col items-center" data-testid={`tv-status-callout-${opd.slotId}`}>
+              <CheckCircle2 className="h-9 w-9 text-slate-500" />
+              <p className="mt-1.5 text-lg font-extrabold text-slate-800 sm:text-xl">
+                {opd.statusReason || 'This OPD session has concluded for today'}
+              </p>
+              <p className="mt-1 text-xs font-semibold text-slate-600 sm:text-sm">
+                Please check with the reception desk for upcoming timings
+              </p>
             </div>
           ) : isPaused ? (
             <div className="mt-2.5 flex flex-col items-center">

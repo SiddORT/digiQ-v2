@@ -465,6 +465,22 @@ export interface WaitingRoomDisplayOpd {
   completedCount: number;
 }
 
+export interface WaitingRoomDisplaySelectedSlot {
+  slotId: string;
+  doctorId: string;
+  doctorName: string;
+  specialization: string;
+  branchId: string | null;
+  branchName: string | null;
+  roomName: string | null;
+  dayOfWeek: DayOfWeek;
+  startTime: string;
+  endTime: string;
+  timeRangeDisplay: string;
+  label: string | null;
+  isScheduledToday: boolean;
+}
+
 export interface WaitingRoomDisplayResponse {
   clinic: {
     clinicName: string;
@@ -479,6 +495,7 @@ export interface WaitingRoomDisplayResponse {
     branchCode: string | null;
     city: string | null;
   } | null;
+  selectedSlot?: WaitingRoomDisplaySelectedSlot | null;
   branches: Array<{
     id: string;
     branchName: string;
@@ -505,10 +522,18 @@ export interface WaitingRoomDisplayResponse {
 export function buildWaitingRoomDisplayUrls(
   slug: string,
   branchId?: string | null,
+  slotId?: string | null,
 ): { relativeHref: string; fullUrl: string; displayPath: string } {
   const cleanBase = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
-  const qs =
-    branchId && branchId !== 'all' ? `?branch=${encodeURIComponent(branchId)}` : '';
+  const params = new URLSearchParams();
+  if (branchId && branchId !== 'all') {
+    params.set('branch', branchId);
+  }
+  if (slotId && slotId.trim()) {
+    params.set('slot', slotId.trim());
+  }
+  const queryString = params.toString();
+  const qs = queryString ? `?${queryString}` : '';
   const displayPath = `/c/${encodeURIComponent(slug)}/display${qs}`;
   const relativeHref = `${cleanBase}${displayPath}`;
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -1226,9 +1251,17 @@ export const clinicApi = {
     slug: string,
     branchId?: string | null,
     signal?: AbortSignal,
+    slotId?: string | null,
   ) => {
-    const qs =
-      branchId && branchId !== 'all' ? `?branch=${encodeURIComponent(branchId)}` : '';
+    const params = new URLSearchParams();
+    if (branchId && branchId !== 'all') {
+      params.set('branch', branchId);
+    }
+    if (slotId && slotId.trim()) {
+      params.set('slot', slotId.trim());
+    }
+    const queryString = params.toString();
+    const qs = queryString ? `?${queryString}` : '';
     return clinicFetch<WaitingRoomDisplayResponse>(
       `/public/${encodeURIComponent(slug)}/display${qs}`,
       { signal },

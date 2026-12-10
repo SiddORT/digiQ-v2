@@ -2903,9 +2903,10 @@ def get_public_waiting_room_display(
     *,
     slug: str,
     branch_id_raw: str | None = None,
+    slot_id_raw: str | None = None,
 ) -> dict:
     """Return a strictly PII-free, read-only snapshot of today's concurrent OPDs
-    for a clinic's public Waiting Room TV display.
+    (or a single scoped OPD slot) for a clinic's public Waiting Room TV display.
     """
     normalized_slug = (slug or "").strip().lower()
     if not normalized_slug:
@@ -3134,41 +3135,140 @@ def get_public_waiting_room_display(
             }
         )
 
-    for doc in all_doctors:
+    selected_slot_meta: dict | None = None
+    matched_doc: ClinicDoctor | None = None
+    matched_branch: ClinicBranch | None = None
+    matched_slot: ClinicDoctorSlot | None = None
+
+    if slot_id_raw and slot_id_raw.strip():
+        try:
+            slot_uuid = uuid.UUID(slot_id_raw.strip())
+        except ValueError:
+            raise ClinicQueueError(
+                "Selected OPD session was not found.",
+                code="SLOT_NOT_FOUND",
+                status_code=404,
+            )
+
+        for doc in all_doctors:
+            for slot in doc.slots or []:
+                if slot.id == slot_uuid:
+                    matched_doc = doc
+                    matched_slot = slot
+                    break
+            if matched_slot is not None:
+                break
+
+        if matched_doc is None or matched_slot is None:
+            raise ClinicQueueError(
+                "Selected OPD session was not found.",
+                code="SLOT_NOT_FOUND",
+                status_code=404,
+            )
+
         if is_group:
+            mapped_ids = {
+                m.branch_id for m in (matched_doc.branch_mappings or []) if m.status == "active"
+            }
+            if matched_doc.branch_id:
+                mapped_ids.add(matched_doc.branch_id)
             if filter_branch is not None:
-                mapped_ids = {
-                    m.branch_id for m in (doc.branch_mappings or []) if m.status == "active"
-                }
-                if filter_branch.id not in mapped_ids and doc.branch_id != filter_branch.id:
-                    continue
-                target_branches = [filter_branch]
+                if matched_slot.branch_id != filter_branch.id or filter_branch.id not in mapped_ids:
+                    raise ClinicQueueError(
+                        "Selected OPD session was not found for this branch.",
+                        code="SLOT_NOT_FOUND",
+                        status_code=404,
+                    )
+                matched_branch = filter_branch
             else:
-                mapped_ids = {
-                    m.branch_id for m in (doc.branch_mappings or []) if m.status == "active"
-                }
-                if doc.branch_id:
-                    mapped_ids.add(doc.branch_id)
-                target_branches = [
-                    branches_by_id[bid]
-                    for bid in mapped_ids
-                    if bid in branches_by_id
-                ]
-                target_branches.sort(key=lambda b: (not b.is_primary, b.branch_name))
-            for br in target_branches:
+                if (
+                    matched_slot.branch_id is None
+                    or matched_slot.branch_id not in branches_by_id
+                    or matched_slot.branch_id not in mapped_ids
+                ):
+                    raise ClinicQueueError(
+                        "Selected OPD session was not found.",
+                        code="SLOT_NOT_FOUND",
+                        status_code=404,
+                    )
+                matched_branch = branches_by_id[matched_slot.branch_id]
+        else:
+            if matched_slot.branch_id is not None:
+                raise ClinicQueueError(
+                    "Selected OPD session was not found.",
+                    code="SLOT_NOT_FOUND",
+                    status_code=404,
+                )
+            matched_branch = None
+
+        matched_sess = (
+            sessions_by_key.get(
+                (
+                    matched_doc.id,
+                    matched_branch.id if matched_branch else None,
+                    matched_slot.start_time,
+                    matched_slot.end_time,
+                )
+            )
+            if matched_slot.day_of_week == today_dow
+            else None
+        )
+        matched_room = _resolve_effective_session_room(matched_slot, matched_sess)
+        selected_slot_meta = {
+            "slotId": str(matched_slot.id),
+            "doctorId": str(matched_doc.id),
+            "doctorName": format_doctor(matched_doc),
+            "specialization": matched_doc.specialization,
+            "branchId": str(matched_branch.id) if matched_branch else None,
+            "branchName": matched_branch.branch_name if matched_branch else None,
+            "roomName": matched_room.room_name if matched_room else None,
+            "dayOfWeek": matched_slot.day_of_week,
+            "startTime": matched_slot.start_time,
+            "endTime": matched_slot.end_time,
+            "timeRangeDisplay": f"{format_hhmm_12h(matched_slot.start_time)} – {format_hhmm_12h(matched_slot.end_time)}",
+            "label": matched_slot.label,
+            "isScheduledToday": matched_slot.day_of_week == today_dow,
+        }
+
+    if matched_slot is not None and matched_doc is not None:
+        if matched_slot.day_of_week == today_dow:
+            _append_display_opd(matched_doc, matched_branch, matched_slot)
+    else:
+        for doc in all_doctors:
+            if is_group:
+                if filter_branch is not None:
+                    mapped_ids = {
+                        m.branch_id for m in (doc.branch_mappings or []) if m.status == "active"
+                    }
+                    if filter_branch.id not in mapped_ids and doc.branch_id != filter_branch.id:
+                        continue
+                    target_branches = [filter_branch]
+                else:
+                    mapped_ids = {
+                        m.branch_id for m in (doc.branch_mappings or []) if m.status == "active"
+                    }
+                    if doc.branch_id:
+                        mapped_ids.add(doc.branch_id)
+                    target_branches = [
+                        branches_by_id[bid]
+                        for bid in mapped_ids
+                        if bid in branches_by_id
+                    ]
+                    target_branches.sort(key=lambda b: (not b.is_primary, b.branch_name))
+                for br in target_branches:
+                    day_slots = sorted(
+                        [s for s in (doc.slots or []) if s.branch_id == br.id and s.day_of_week == today_dow],
+                        key=lambda s: (s.start_time, s.display_order),
+                    )
+                    for slot in day_slots:
+                        _append_display_opd(doc, br, slot)
+            else:
                 day_slots = sorted(
-                    [s for s in (doc.slots or []) if s.branch_id == br.id and s.day_of_week == today_dow],
+                    [s for s in (doc.slots or []) if s.branch_id is None and s.day_of_week == today_dow],
                     key=lambda s: (s.start_time, s.display_order),
                 )
                 for slot in day_slots:
-                    _append_display_opd(doc, br, slot)
-        else:
-            day_slots = sorted(
-                [s for s in (doc.slots or []) if s.branch_id is None and s.day_of_week == today_dow],
-                key=lambda s: (s.start_time, s.display_order),
-            )
-            for slot in day_slots:
-                _append_display_opd(doc, None, slot)
+                    _append_display_opd(doc, None, slot)
 
     opds.sort(key=lambda item: item["_sortKey"])
     for item in opds:
@@ -3192,6 +3292,7 @@ def get_public_waiting_room_display(
             if filter_branch
             else None
         ),
+        "selectedSlot": selected_slot_meta,
         "branches": [
             {
                 "id": str(b.id),
