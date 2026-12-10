@@ -4,7 +4,7 @@ import secrets
 import time
 import uuid
 from collections import defaultdict, deque
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from threading import Lock
 from typing import Literal
 
@@ -31,6 +31,8 @@ public_router = APIRouter(prefix="/public/enquiries", tags=["public-enquiries"])
 router = APIRouter(prefix="/enquiries", tags=["enquiries"])
 
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_DATE_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_IST = timezone(timedelta(hours=5, minutes=30))
 
 
 class _EnquiryRateLimiter:
@@ -110,6 +112,43 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat()
 
 
+def _parse_optional_date(raw: str | None, label: str) -> date | None:
+    if raw is None:
+        return None
+    clean = raw.strip()
+    if not clean:
+        return None
+    if not _DATE_ISO_RE.match(clean):
+        raise HTTPException(
+            status_code=400,
+            detail={"error": f"{label} must use YYYY-MM-DD format.", "code": "INVALID_DATE"},
+        )
+    try:
+        return date.fromisoformat(clean)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": f"Invalid {label.lower()}.", "code": "INVALID_DATE"},
+        )
+
+
+def _parse_optional_date_range(
+    start_date: str | None,
+    end_date: str | None,
+) -> tuple[date | None, date | None]:
+    parsed_start = _parse_optional_date(start_date, "Start date")
+    parsed_end = _parse_optional_date(end_date, "End date")
+    if parsed_start and parsed_end and parsed_end < parsed_start:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "End date must be on or after the start date.",
+                "code": "INVALID_DATE_RANGE",
+            },
+        )
+    return parsed_start, parsed_end
+
+
 def _apply_enquiry_filters(
     stmt,
     *,
@@ -118,6 +157,8 @@ def _apply_enquiry_filters(
     state: str | None,
     city: str | None = None,
     search: str | None,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ):
     if status != "all":
         stmt = stmt.where(WebsiteEnquiry.status == status)
@@ -127,6 +168,17 @@ def _apply_enquiry_filters(
         stmt = stmt.where(func.lower(WebsiteEnquiry.state) == state.strip().lower())
     if city and city.strip() and city.strip().lower() != "all":
         stmt = stmt.where(func.lower(WebsiteEnquiry.city) == city.strip().lower())
+    if start_date is not None:
+        start_bound_utc = datetime(
+            start_date.year, start_date.month, start_date.day, 0, 0, 0, tzinfo=_IST
+        ).astimezone(timezone.utc)
+        stmt = stmt.where(WebsiteEnquiry.created_at >= start_bound_utc)
+    if end_date is not None:
+        end_exclusive_utc = (
+            datetime(end_date.year, end_date.month, end_date.day, 0, 0, 0, tzinfo=_IST)
+            + timedelta(days=1)
+        ).astimezone(timezone.utc)
+        stmt = stmt.where(WebsiteEnquiry.created_at < end_exclusive_utc)
     if search and search.strip():
         like = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -489,11 +541,15 @@ def list_enquiries(
     state: str | None = Query(default=None, max_length=120),
     city: str | None = Query(default=None, max_length=120),
     search: str | None = Query(default=None, max_length=120),
+    startDate: str | None = Query(default=None, max_length=10),
+    endDate: str | None = Query(default=None, max_length=10),
     page: int = Query(default=1, ge=1, le=500),
     pageSize: int = Query(default=20, ge=5, le=100),
     _ctx: AuthContext = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ) -> dict:
+    parsed_start, parsed_end = _parse_optional_date_range(startDate, endDate)
+
     stmt = select(WebsiteEnquiry).options(
         selectinload(WebsiteEnquiry.replies),
         selectinload(WebsiteEnquiry.last_replied_by),
@@ -507,6 +563,8 @@ def list_enquiries(
         state=state,
         city=city,
         search=search,
+        start_date=parsed_start,
+        end_date=parsed_end,
     )
     count_stmt = _apply_enquiry_filters(
         count_stmt,
@@ -515,6 +573,8 @@ def list_enquiries(
         state=state,
         city=city,
         search=search,
+        start_date=parsed_start,
+        end_date=parsed_end,
     )
 
     total = int(db.scalar(count_stmt) or 0)
@@ -562,9 +622,13 @@ def export_enquiries_csv(
     state: str | None = Query(default=None, max_length=120),
     city: str | None = Query(default=None, max_length=120),
     search: str | None = Query(default=None, max_length=120),
+    startDate: str | None = Query(default=None, max_length=10),
+    endDate: str | None = Query(default=None, max_length=10),
     _ctx: AuthContext = Depends(require_superadmin),
     db: Session = Depends(get_db),
 ) -> Response:
+    parsed_start, parsed_end = _parse_optional_date_range(startDate, endDate)
+
     stmt = _apply_enquiry_filters(
         select(WebsiteEnquiry),
         status=status,
@@ -572,6 +636,8 @@ def export_enquiries_csv(
         state=state,
         city=city,
         search=search,
+        start_date=parsed_start,
+        end_date=parsed_end,
     )
     items = db.scalars(stmt.order_by(WebsiteEnquiry.created_at.desc())).all()
 
@@ -618,7 +684,17 @@ def export_enquiries_csv(
     filename_parts = ["digiq-enquiries"]
     if state_slug:
         filename_parts.append(state_slug)
-    filename_parts.append(today_ist().isoformat())
+    if parsed_start and parsed_end:
+        if parsed_start == parsed_end:
+            filename_parts.append(parsed_start.isoformat())
+        else:
+            filename_parts.append(f"{parsed_start.isoformat()}-to-{parsed_end.isoformat()}")
+    elif parsed_start:
+        filename_parts.append(f"from-{parsed_start.isoformat()}")
+    elif parsed_end:
+        filename_parts.append(f"until-{parsed_end.isoformat()}")
+    else:
+        filename_parts.append(today_ist().isoformat())
     filename = f"{'-'.join(filename_parts)}.csv"
 
     return build_csv_response(headers, rows, filename)

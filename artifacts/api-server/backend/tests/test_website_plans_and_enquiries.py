@@ -7,6 +7,7 @@ import csv
 import io
 import secrets
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -449,3 +450,119 @@ def test_public_enquiry_submission_and_admin_workflow():
     empty_rows = list(csv.reader(io.StringIO(empty_csv_res.content.decode("utf-8-sig"))))
     assert len(empty_rows) == 1
     assert empty_rows[0] == rows[0]
+
+
+def test_enquiries_date_range_filtering_and_export():
+    admin_client, _csrf = _login_client()
+    tag = f"{TEST_TAG}DateRange"
+
+    # Seed three enquiries across distinct IST calendar dates directly so we can assert
+    # exact IST day boundary handling (e.g. 2026-03-14 19:00 UTC == 2026-03-15 00:30 IST).
+    db = SessionLocal()
+    try:
+        enq_early = WebsiteEnquiry(
+            enquiry_number=f"ENQ-20260301-{secrets.token_hex(2).upper()}",
+            full_name=f"{tag} Early Lead",
+            email=f"{tag.lower()}.early@example.com",
+            state="Maharashtra",
+            city="Pune",
+            inquiry_type="demo",
+            message="Early March enquiry",
+            source="website",
+            status="new",
+            created_at=datetime(2026, 3, 1, 6, 0, 0, tzinfo=timezone.utc),  # 2026-03-01 11:30 IST
+        )
+        enq_mid = WebsiteEnquiry(
+            enquiry_number=f"ENQ-20260315-{secrets.token_hex(2).upper()}",
+            full_name=f"{tag} IST Boundary Lead",
+            email=f"{tag.lower()}.mid@example.com",
+            state="Maharashtra",
+            city="Mumbai",
+            inquiry_type="pricing",
+            message="Submitted late UTC March 14 = early IST March 15",
+            source="website",
+            status="new",
+            created_at=datetime(2026, 3, 14, 19, 0, 0, tzinfo=timezone.utc),  # 2026-03-15 00:30 IST
+        )
+        enq_late = WebsiteEnquiry(
+            enquiry_number=f"ENQ-20260328-{secrets.token_hex(2).upper()}",
+            full_name=f"{tag} Late Lead",
+            email=f"{tag.lower()}.late@example.com",
+            state="Karnataka",
+            city="Bengaluru",
+            inquiry_type="onboarding",
+            message="Late March enquiry",
+            source="website",
+            status="new",
+            created_at=datetime(2026, 3, 28, 10, 0, 0, tzinfo=timezone.utc),  # 2026-03-28 15:30 IST
+        )
+        db.add_all([enq_early, enq_mid, enq_late])
+        db.commit()
+        early_id, mid_id, late_id = str(enq_early.id), str(enq_mid.id), str(enq_late.id)
+    finally:
+        db.close()
+
+    # Exact IST day match for the UTC-14 / IST-15 boundary enquiry
+    on_14 = admin_client.get(f"/api/enquiries?search={tag}&startDate=2026-03-14&endDate=2026-03-14")
+    assert on_14.status_code == 200, on_14.text
+    assert on_14.json()["total"] == 0
+
+    on_15 = admin_client.get(f"/api/enquiries?search={tag}&startDate=2026-03-15&endDate=2026-03-15")
+    assert on_15.status_code == 200, on_15.text
+    assert [item["id"] for item in on_15.json()["items"]] == [mid_id]
+
+    # Multi-day window returns early + mid, excludes late
+    first_half = admin_client.get(f"/api/enquiries?search={tag}&startDate=2026-03-01&endDate=2026-03-20")
+    assert first_half.status_code == 200, first_half.text
+    first_half_ids = [item["id"] for item in first_half.json()["items"]]
+    assert set(first_half_ids) == {early_id, mid_id}
+
+    # Open-ended startDate only
+    from_15 = admin_client.get(f"/api/enquiries?search={tag}&startDate=2026-03-15")
+    assert from_15.status_code == 200, from_15.text
+    assert set(item["id"] for item in from_15.json()["items"]) == {mid_id, late_id}
+
+    # Open-ended endDate only
+    until_15 = admin_client.get(f"/api/enquiries?search={tag}&endDate=2026-03-15")
+    assert until_15.status_code == 200, until_15.text
+    assert set(item["id"] for item in until_15.json()["items"]) == {early_id, mid_id}
+
+    # CSV export honors startDate + endDate and includes date range in filename
+    csv_range = admin_client.get(
+        f"/api/enquiries/export?search={tag}&startDate=2026-03-01&endDate=2026-03-20"
+    )
+    assert csv_range.status_code == 200, csv_range.text
+    assert "digiq-enquiries-2026-03-01-to-2026-03-20.csv" in csv_range.headers.get(
+        "content-disposition", ""
+    )
+    range_rows = list(csv.reader(io.StringIO(csv_range.content.decode("utf-8-sig"))))
+    assert len(range_rows) == 3  # header + 2 matching rows
+    exported_names = {row[1] for row in range_rows[1:]}
+    assert exported_names == {f"{tag} Early Lead", f"{tag} IST Boundary Lead"}
+
+    # Single-day CSV export filename
+    csv_single = admin_client.get(
+        f"/api/enquiries/export?search={tag}&startDate=2026-03-15&endDate=2026-03-15"
+    )
+    assert csv_single.status_code == 200, csv_single.text
+    assert "digiq-enquiries-2026-03-15.csv" in csv_single.headers.get("content-disposition", "")
+    single_rows = list(csv.reader(io.StringIO(csv_single.content.decode("utf-8-sig"))))
+    assert len(single_rows) == 2
+    assert single_rows[1][1] == f"{tag} IST Boundary Lead"
+
+    # Validation errors on both list and export endpoints
+    bad_format = admin_client.get("/api/enquiries?startDate=15-03-2026")
+    assert bad_format.status_code == 400
+    assert bad_format.json()["code"] == "INVALID_DATE"
+
+    bad_calendar = admin_client.get("/api/enquiries?endDate=2026-02-30")
+    assert bad_calendar.status_code == 400
+    assert bad_calendar.json()["code"] == "INVALID_DATE"
+
+    inverted_list = admin_client.get("/api/enquiries?startDate=2026-03-20&endDate=2026-03-10")
+    assert inverted_list.status_code == 400
+    assert inverted_list.json()["code"] == "INVALID_DATE_RANGE"
+
+    inverted_export = admin_client.get("/api/enquiries/export?startDate=2026-03-20&endDate=2026-03-10")
+    assert inverted_export.status_code == 400
+    assert inverted_export.json()["code"] == "INVALID_DATE_RANGE"

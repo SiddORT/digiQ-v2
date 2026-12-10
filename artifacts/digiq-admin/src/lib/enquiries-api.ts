@@ -184,6 +184,8 @@ export async function fetchAdminEnquiries(params: {
   state?: string;
   city?: string;
   search: string;
+  startDate?: string;
+  endDate?: string;
   page: number;
   pageSize?: number;
 }): Promise<EnquiryListResponse> {
@@ -193,6 +195,8 @@ export async function fetchAdminEnquiries(params: {
   if (params.state && params.state !== 'all') qs.set('state', params.state);
   if (params.city && params.city !== 'all') qs.set('city', params.city);
   if (params.search.trim()) qs.set('search', params.search.trim());
+  if (params.startDate?.trim()) qs.set('startDate', params.startDate.trim());
+  if (params.endDate?.trim()) qs.set('endDate', params.endDate.trim());
   qs.set('page', String(params.page));
   qs.set('pageSize', String(params.pageSize ?? 20));
   return requestJson<EnquiryListResponse>(
@@ -208,6 +212,8 @@ export async function exportAdminEnquiriesCsv(params: {
   state?: string;
   city?: string;
   search: string;
+  startDate?: string;
+  endDate?: string;
 }): Promise<string> {
   const qs = new URLSearchParams();
   qs.set('status', params.status);
@@ -215,6 +221,8 @@ export async function exportAdminEnquiriesCsv(params: {
   if (params.state && params.state !== 'all') qs.set('state', params.state);
   if (params.city && params.city !== 'all') qs.set('city', params.city);
   if (params.search.trim()) qs.set('search', params.search.trim());
+  if (params.startDate?.trim()) qs.set('startDate', params.startDate.trim());
+  if (params.endDate?.trim()) qs.set('endDate', params.endDate.trim());
 
   let res: Response;
   try {

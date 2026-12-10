@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building2,
+  CalendarRange,
   CheckCircle2,
   Clock,
   Inbox,
@@ -85,6 +86,45 @@ function formatDateTime(iso: string | null): string {
   });
 }
 
+type EnquiryDatePreset = 'all' | 'today' | 'last_7_days' | 'this_month' | 'last_30_days' | 'custom';
+
+const ENQUIRY_DATE_PRESETS: Array<{ key: Exclude<EnquiryDatePreset, 'custom'>; label: string }> = [
+  { key: 'all', label: 'All Dates' },
+  { key: 'today', label: 'Today' },
+  { key: 'last_7_days', label: 'Last 7 Days' },
+  { key: 'this_month', label: 'This Month' },
+  { key: 'last_30_days', label: 'Last 30 Days' },
+];
+
+function computeEnquiryPresetDates(
+  preset: Exclude<EnquiryDatePreset, 'all' | 'custom'>,
+): { startDate: string; endDate: string } {
+  const now = new Date();
+  const fmt = (d: Date) => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (preset === 'today') {
+    const iso = fmt(end);
+    return { startDate: iso, endDate: iso };
+  }
+  if (preset === 'last_7_days') {
+    const start = new Date(end);
+    start.setDate(start.getDate() - 6);
+    return { startDate: fmt(start), endDate: fmt(end) };
+  }
+  if (preset === 'this_month') {
+    const start = new Date(end.getFullYear(), end.getMonth(), 1);
+    return { startDate: fmt(start), endDate: fmt(end) };
+  }
+  const start = new Date(end);
+  start.setDate(start.getDate() - 29);
+  return { startDate: fmt(start), endDate: fmt(end) };
+}
+
 export default function EnquiriesPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -94,10 +134,14 @@ export default function EnquiriesPage() {
   const [stateFilter, setStateFilter] = useState<string>('all');
   const [cityFilter, setCityFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [datePreset, setDatePreset] = useState<EnquiryDatePreset>('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [page, setPage] = useState(1);
   const [exportingCsv, setExportingCsv] = useState(false);
 
   const availableCities = stateFilter !== 'all' ? getCitiesForIndiaState(stateFilter) : [];
+  const dateRangeInvalid = Boolean(startDate && endDate && endDate < startDate);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editStatus, setEditStatus] = useState<EnquiryStatus>('new');
@@ -107,7 +151,17 @@ export default function EnquiriesPage() {
   const [replyBanner, setReplyBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const listQuery = useQuery({
-    queryKey: ['superadmin-enquiries', statusFilter, typeFilter, stateFilter, cityFilter, search, page],
+    queryKey: [
+      'superadmin-enquiries',
+      statusFilter,
+      typeFilter,
+      stateFilter,
+      cityFilter,
+      search,
+      startDate,
+      endDate,
+      page,
+    ],
     queryFn: () =>
       fetchAdminEnquiries({
         status: statusFilter,
@@ -115,9 +169,12 @@ export default function EnquiriesPage() {
         state: stateFilter,
         city: cityFilter,
         search,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
         page,
         pageSize: 15,
       }),
+    enabled: !dateRangeInvalid,
   });
 
   const detailQuery = useQuery({
@@ -194,8 +251,28 @@ export default function EnquiriesPage() {
     });
   }
 
+  function handleDatePresetSelect(nextPreset: Exclude<EnquiryDatePreset, 'custom'>) {
+    setDatePreset(nextPreset);
+    if (nextPreset === 'all') {
+      setStartDate('');
+      setEndDate('');
+    } else {
+      const range = computeEnquiryPresetDates(nextPreset);
+      setStartDate(range.startDate);
+      setEndDate(range.endDate);
+    }
+    setPage(1);
+  }
+
+  function handleClearDates() {
+    setDatePreset('all');
+    setStartDate('');
+    setEndDate('');
+    setPage(1);
+  }
+
   async function handleExportCsv() {
-    if (exportingCsv) return;
+    if (exportingCsv || dateRangeInvalid) return;
     setExportingCsv(true);
     try {
       const filename = await exportAdminEnquiriesCsv({
@@ -204,6 +281,8 @@ export default function EnquiriesPage() {
         state: stateFilter,
         city: cityFilter,
         search,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
       });
       toast({
         title: 'Enquiries exported',
@@ -251,7 +330,12 @@ export default function EnquiriesPage() {
               variant="outline"
               size="sm"
               onClick={handleExportCsv}
-              disabled={exportingCsv || listQuery.isLoading || (listQuery.data?.total ?? 0) === 0}
+              disabled={
+                exportingCsv ||
+                dateRangeInvalid ||
+                listQuery.isLoading ||
+                (listQuery.data?.total ?? 0) === 0
+              }
               data-testid="button-export-enquiries-csv"
             >
               {exportingCsv ? (
@@ -322,7 +406,11 @@ export default function EnquiriesPage() {
       {/* Filters + Table */}
       <Panel
         title="Incoming Enquiries"
-        subtitle={`${listQuery.data?.total ?? 0} matching enquiry record(s)`}
+        subtitle={
+          startDate || endDate
+            ? `${listQuery.data?.total ?? 0} matching enquiry record(s) · ${startDate || 'Start'} to ${endDate || 'Today'}`
+            : `${listQuery.data?.total ?? 0} matching enquiry record(s)`
+        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-56">
@@ -444,7 +532,111 @@ export default function EnquiriesPage() {
           </div>
         }
       >
-        {listQuery.isLoading ? (
+        {/* Submission Date Range Toolbar */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6ECF7] bg-[#F8FAFE] px-5 py-3"
+          data-testid="enquiries-date-filter-bar"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-semibold text-[#455E87]">
+              <CalendarRange className="h-3.5 w-3.5 text-[#315CEB]" />
+              Submitted:
+            </span>
+            {ENQUIRY_DATE_PRESETS.map((preset) => {
+              const active = datePreset === preset.key;
+              return (
+                <button
+                  key={preset.key}
+                  type="button"
+                  onClick={() => handleDatePresetSelect(preset.key)}
+                  data-testid={`button-enquiry-date-preset-${preset.key}`}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
+                    active
+                      ? 'bg-[#172C83] text-white shadow-sm'
+                      : 'border border-[#DCE6F7] bg-white text-[#455E87] hover:border-[#315CEB]/40 hover:text-[#172C83]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <Label htmlFor="enquiries-start-date" className="text-xs font-medium text-[#64748B]">
+                From
+              </Label>
+              <Input
+                id="enquiries-start-date"
+                type="date"
+                value={startDate}
+                max={endDate || undefined}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setStartDate(nextStart);
+                  setDatePreset(nextStart || endDate ? 'custom' : 'all');
+                  setPage(1);
+                }}
+                className="h-8 w-36 bg-white font-mono text-xs"
+                data-testid="input-enquiries-start-date"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Label htmlFor="enquiries-end-date" className="text-xs font-medium text-[#64748B]">
+                To
+              </Label>
+              <Input
+                id="enquiries-end-date"
+                type="date"
+                value={endDate}
+                min={startDate || undefined}
+                onChange={(e) => {
+                  const nextEnd = e.target.value;
+                  setEndDate(nextEnd);
+                  setDatePreset(startDate || nextEnd ? 'custom' : 'all');
+                  setPage(1);
+                }}
+                className="h-8 w-36 bg-white font-mono text-xs"
+                data-testid="input-enquiries-end-date"
+              />
+            </div>
+
+            {(startDate || endDate) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleClearDates}
+                className="h-8 px-2 text-xs text-[#315CEB] hover:bg-[#EAF3FF] hover:text-[#172C83]"
+                data-testid="button-clear-enquiries-dates"
+              >
+                <X className="mr-1 h-3.5 w-3.5" />
+                Clear
+              </Button>
+            )}
+          </div>
+
+          {dateRangeInvalid && (
+            <div
+              role="alert"
+              data-testid="enquiries-date-range-error"
+              className="flex w-full items-center gap-1.5 text-xs font-medium text-rose-600"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              End date must be on or after the start date.
+            </div>
+          )}
+        </div>
+
+        {dateRangeInvalid ? (
+          <EmptyState
+            title="Invalid date range"
+            description="Adjust the start or end date so the end date is on or after the start date."
+            icon={<CalendarRange className="h-5 w-5" />}
+          />
+        ) : listQuery.isLoading ? (
           <TableSkeleton rows={6} cols={6} />
         ) : listQuery.isError ? (
           <ErrorState message={errorMessage(listQuery.error)} onRetry={() => listQuery.refetch()} />
