@@ -54,6 +54,7 @@ import { ClinicQrCard } from '@/components/clinic-qr-card';
 import { ClinicReportsView } from '@/components/clinic-reports-view';
 import { ClinicSupportView } from '@/components/clinic-support-view';
 import { DailySummaryPreferencesCard } from '@/components/daily-summary-preferences-card';
+import { EarlyQueueStartPreferencesCard } from '@/components/early-queue-start-preferences-card';
 import { DoctorSalutationSelect } from '@/components/doctor-salutation-select';
 import { DEFAULT_DOCTOR_SALUTATION, formatDoctorName } from '@/lib/doctor-name';
 import { GlassPortalShell, type GlassPortalNavGroup } from '@/components/glass-portal-shell';
@@ -3084,38 +3085,65 @@ export default function ClinicPortalPage() {
       ) : isSettingsRoute ? (
         <div className="mx-auto max-w-3xl space-y-6" data-testid="clinic-settings-section">
           {isBranchSession && scopedBranch ? (
-            <DailySummaryPreferencesCard
-              title={`Daily OPD Summary — ${scopedBranch.branchName}`}
-              subtitle="Receive an end-of-day digest of OPDs run, doctor breakdown, and token status for this branch."
-              recipientEmail={scopedBranch.email}
-              missingEmailNote="No branch email is saved for this location. Ask your Group Admin to add a branch email to receive branch-specific daily summaries."
-              sharedGroupEmailNote={
-                scopedBranch.email &&
-                clinic.email &&
-                scopedBranch.email.trim().toLowerCase() === clinic.email.trim().toLowerCase()
-                  ? `This branch shares the group email (${clinic.email}), so it is covered by the consolidated group daily summary.`
-                  : null
-              }
-              enabled={scopedBranch.dailySummaryEnabled ?? true}
-              preferredHourIst={scopedBranch.dailySummaryHourIst ?? null}
-              defaultHourIst={scopedBranch.defaultDailySummaryHourIst ?? 20}
-              testIdPrefix="clinic-daily-summary"
-              onSave={async (payload) => {
-                const res = await clinicApi.updateProfile(payload);
-                setMe((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        clinic: res.clinic,
-                        branch: res.branch ?? prev.branch,
-                      }
-                    : prev,
-                );
-                return { message: res.message };
-              }}
-            />
+            <>
+              <EarlyQueueStartPreferencesCard
+                bufferMinutes={clinic.earlyQueueStartBufferMinutes ?? 30}
+                defaultBufferMinutes={clinic.defaultEarlyQueueStartBufferMinutes ?? 30}
+                readOnly
+                readOnlyNote={`Managed by the ${clinic.clinicName} Group Admin. All branches share this early queue start window.`}
+                testIdPrefix="clinic-early-queue-start"
+              />
+              <DailySummaryPreferencesCard
+                title={`Daily OPD Summary — ${scopedBranch.branchName}`}
+                subtitle="Receive an end-of-day digest of OPDs run, doctor breakdown, and token status for this branch."
+                recipientEmail={scopedBranch.email}
+                missingEmailNote="No branch email is saved for this location. Ask your Group Admin to add a branch email to receive branch-specific daily summaries."
+                sharedGroupEmailNote={
+                  scopedBranch.email &&
+                  clinic.email &&
+                  scopedBranch.email.trim().toLowerCase() === clinic.email.trim().toLowerCase()
+                    ? `This branch shares the group email (${clinic.email}), so it is covered by the consolidated group daily summary.`
+                    : null
+                }
+                enabled={scopedBranch.dailySummaryEnabled ?? true}
+                preferredHourIst={scopedBranch.dailySummaryHourIst ?? null}
+                defaultHourIst={scopedBranch.defaultDailySummaryHourIst ?? 20}
+                testIdPrefix="clinic-daily-summary"
+                onSave={async (payload) => {
+                  const res = await clinicApi.updateProfile(payload);
+                  setMe((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          clinic: res.clinic,
+                          branch: res.branch ?? prev.branch,
+                        }
+                      : prev,
+                  );
+                  return { message: res.message };
+                }}
+              />
+            </>
           ) : (
             <>
+              <EarlyQueueStartPreferencesCard
+                bufferMinutes={clinic.earlyQueueStartBufferMinutes ?? 30}
+                defaultBufferMinutes={clinic.defaultEarlyQueueStartBufferMinutes ?? 30}
+                testIdPrefix="clinic-early-queue-start"
+                onSave={async (earlyQueueStartBufferMinutes) => {
+                  const res = await clinicApi.updateProfile({ earlyQueueStartBufferMinutes });
+                  setMe((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          clinic: res.clinic,
+                        }
+                      : prev,
+                  );
+                  return { message: res.message };
+                }}
+              />
+
               <DailySummaryPreferencesCard
                 title={
                   isGroup

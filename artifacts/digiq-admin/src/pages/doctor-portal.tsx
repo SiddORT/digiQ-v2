@@ -96,7 +96,7 @@ import { useToast } from '@/hooks/use-toast';
 import { formatDoctorName } from '@/lib/doctor-name';
 
 import { Checkbox } from '@/components/ui/checkbox';
-import { formatSlotRange, getTodayIsoIst } from '@/lib/schedule-utils';
+import { formatEarlyQueueStartCopy, formatSlotRange, getTodayIsoIst } from '@/lib/schedule-utils';
 
 import { QueueCloseCancelOptions } from '@/components/queue-close-cancel-options';
 import { PriorityCallInDialog } from '@/components/priority-call-in-dialog';
@@ -1409,14 +1409,15 @@ export default function DoctorPortalPage() {
                       const canStartOpdNow = queueData.session.canStartNow ?? true;
                       const earliestStartTimeDisplay =
                         queueData.session.earliestStartTimeDisplay ?? null;
+                      const earlyStartBufferMinutes =
+                        queueData.session.earlyStartBufferMinutes ?? 30;
                       const isEarlyStartBlocked =
                         !isFutureOpdDate && !isOpdStarted && !canStartOpdNow;
-                      const earlyStartTooltip = earliestStartTimeDisplay
-                        ? `Queue can be started from ${earliestStartTimeDisplay} (30 min before session start)`
-                        : 'Queue can only be started within 30 minutes of the scheduled start time';
-                      const earlyStartHelperText = earliestStartTimeDisplay
-                        ? `Available from ${earliestStartTimeDisplay}`
-                        : 'Available 30 min before start';
+                      const { tooltip: earlyStartTooltip, helperText: earlyStartHelperText } =
+                        formatEarlyQueueStartCopy(
+                          earliestStartTimeDisplay,
+                          earlyStartBufferMinutes,
+                        );
                       const isSessionActive =
                         queueData.session.status === 'active' && isOpdStarted;
                       const earliestArrivedToken =

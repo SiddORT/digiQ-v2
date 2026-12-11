@@ -343,6 +343,10 @@ class ClinicRegistration(Base):
             "daily_summary_hour_ist IS NULL OR (daily_summary_hour_ist >= 0 AND daily_summary_hour_ist <= 23)",
             name="ck_clinic_registrations_daily_summary_hour_ist",
         ),
+        CheckConstraint(
+            "early_queue_start_buffer_minutes >= 0 AND early_queue_start_buffer_minutes <= 120",
+            name="ck_clinic_registrations_early_queue_start_buffer_minutes",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -364,6 +368,9 @@ class ClinicRegistration(Base):
         Boolean, nullable=False, default=True, server_default="true"
     )
     daily_summary_hour_ist: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    early_queue_start_buffer_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=30, server_default="30"
+    )
     failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

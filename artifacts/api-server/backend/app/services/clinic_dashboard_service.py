@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.services.clinic_queue_service import (
     WAITING_STATUSES,
+    resolve_early_start_buffer_minutes,
     select_next_up_waiting_token,
     serialize_clinic_queue_token,
     serialize_queue_session,
@@ -493,7 +494,12 @@ def get_clinic_dashboard(
                         "unavailabilityReason": unavail_reason,
                         "windowState": win_state,
                     },
-                    "session": serialize_queue_session(sess),
+                    "session": serialize_queue_session(
+                        sess,
+                        queue_date=today,
+                        slot_start_time=slot.start_time,
+                        early_start_buffer_minutes=resolve_early_start_buffer_minutes(clinic),
+                    ),
                     "currentToken": current_token,
                     "nextToken": next_token,
                     "waitingCount": len(waiting),

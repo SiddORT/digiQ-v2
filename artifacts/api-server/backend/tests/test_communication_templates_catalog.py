@@ -251,10 +251,10 @@ def test_queue_status_enqueues_only_real_transitions(monkeypatch):
     )
     doctor = SimpleNamespace(id=uuid.uuid4(), full_name="Test Doctor")
     clinic = SimpleNamespace(id=uuid.uuid4(), clinic_name="Test Clinic")
-    session = SimpleNamespace(status="active")
+    session = SimpleNamespace(status="active", started_at=None)
     booking = SimpleNamespace(
-        patient_id=None, patient_name="Test Patient", patient_phone="+919800000001",
-        token_code="T-01", status="booked",
+        id=uuid.uuid4(), patient_id=None, patient_name="Test Patient", patient_phone="+919800000001",
+        patient_email=None, token_code="T-01", status="booked",
     )
     db = MagicMock()
     db.get.return_value = SimpleNamespace(email="patient@example.com")
@@ -263,11 +263,11 @@ def test_queue_status_enqueues_only_real_transitions(monkeypatch):
     monkeypatch.setattr(queue, "_get_doctor_slots_for_scope", lambda *a: [slot])
     monkeypatch.setattr(queue, "_fetch_queue_session", lambda *a, **kw: session)
     monkeypatch.setattr(queue, "_fetch_slot_bookings", lambda *a, **kw: [booking])
-    monkeypatch.setattr(queue, "serialize_queue_session", lambda s: {"status": s.status})
+    monkeypatch.setattr(queue, "serialize_queue_session", lambda s, **_kw: {"status": s.status})
     enqueue = MagicMock(return_value=True)
     send = MagicMock(side_effect=AssertionError("Request must not send external notifications"))
     monkeypatch.setattr(queue, "enqueue_template_notifications", enqueue)
-    monkeypatch.setattr(queue, "dispatch_template_notifications", send)
+    monkeypatch.setattr(queue, "dispatch_template_notifications", send, raising=False)
     args = dict(
         clinic=clinic, scoped_branch=None, doctor_id=str(doctor.id),
         branch_id_raw=None, booking_date_raw=date.today().isoformat(),

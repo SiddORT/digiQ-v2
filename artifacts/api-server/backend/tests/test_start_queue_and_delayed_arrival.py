@@ -24,6 +24,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
+    ClinicBranch,
     ClinicDoctor,
     ClinicDoctorSlot,
     ClinicRegistration,
@@ -744,6 +745,313 @@ def test_early_queue_start_blocked_before_30_min_window_and_allowed_within_windo
         assert m_sess["earliestStartTime"] == "00:00"
         assert m_sess["earliestStartTimeDisplay"] == "12:00 AM"
         assert m_sess["canStartNow"] is True
+    finally:
+        with SessionLocal() as db:
+            if clinic_id is not None:
+                db.execute(delete(QueueSession).where(QueueSession.clinic_id == clinic_id))
+                db.execute(delete(QueueBooking).where(QueueBooking.clinic_id == clinic_id))
+                db.execute(delete(ClinicRegistration).where(ClinicRegistration.id == clinic_id))
+            if doctor_account_id is not None:
+                db.execute(delete(DoctorAccount).where(DoctorAccount.id == doctor_account_id))
+            db.commit()
+
+
+def test_custom_early_queue_start_buffer_setting_and_enforcement(monkeypatch):
+    suffix = secrets.token_hex(4)
+    today = today_ist()
+    today_dow = VALID_DAYS[today.weekday()]
+    current_hhmm = {"value": "17:59"}
+
+    monkeypatch.setattr(clinic_queue_service, "enqueue_template_notifications", lambda items: None)
+    monkeypatch.setattr(clinic_queue_service, "today_ist", lambda: today)
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: current_hhmm["value"])
+
+    clinic_password = f"Clinic#{secrets.token_hex(3)}99!"
+    branch_password = f"Branch#{secrets.token_hex(3)}99!"
+    doctor_password = f"Doctor#{secrets.token_hex(3)}99!"
+    clinic_phone = f"+9195{secrets.randbelow(90000000) + 10000000}"
+    doctor_phone = f"+9194{secrets.randbelow(90000000) + 10000000}"
+    branch_login_id = f"brn-{suffix}"
+
+    clinic_id = None
+    doctor_account_id = None
+
+    with SessionLocal() as db:
+        clinic = ClinicRegistration(
+            clinic_name=f"Custom Buffer Clinic {suffix}",
+            slug=f"custom-buffer-{suffix}",
+            clinic_type="group",
+            phone=clinic_phone,
+            email=f"clinic-cb-{suffix}@example.com",
+            city="Bengaluru",
+            state="Karnataka",
+            pincode="560001",
+            status="active",
+            password_hash=hash_password(clinic_password),
+        )
+        db.add(clinic)
+        db.flush()
+        clinic_id = clinic.id
+
+        branch = ClinicBranch(
+            clinic_id=clinic.id,
+            branch_name=f"Main Branch {suffix}",
+            branch_code=f"MB{suffix[:3].upper()}",
+            pincode="560001",
+            country="India",
+            state="Karnataka",
+            city="Bengaluru",
+            address_line_1="100 MG Road",
+            login_id=branch_login_id,
+            login_enabled=True,
+            password_hash=hash_password(branch_password),
+            is_primary=True,
+            status="active",
+        )
+        db.add(branch)
+        db.flush()
+
+        doc_account = DoctorAccount(
+            phone=doctor_phone,
+            full_name=f"Dr. Buffer Test {suffix}",
+            email=f"doc-cb-{suffix}@example.com",
+            password_hash=hash_password(doctor_password),
+            status="active",
+            phone_verified_at=utcnow(),
+            activated_at=utcnow(),
+        )
+        db.add(doc_account)
+        db.flush()
+        doctor_account_id = doc_account.id
+
+        doctor = ClinicDoctor(
+            clinic_id=clinic.id,
+            branch_id=branch.id,
+            full_name=f"Dr. Buffer Test {suffix}",
+            specialization="General Medicine",
+            avg_consultation_minutes=15,
+            status="active",
+            phone=doctor_phone,
+            doctor_account_id=doc_account.id,
+            portal_link_status="accepted",
+        )
+        db.add(doctor)
+        db.flush()
+
+        slot_60 = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            branch_id=branch.id,
+            day_of_week=today_dow,
+            start_time="19:00",
+            end_time="20:00",
+            label="Evening 1",
+            display_order=0,
+        )
+        slot_15 = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            branch_id=branch.id,
+            day_of_week=today_dow,
+            start_time="20:00",
+            end_time="21:00",
+            label="Evening 2",
+            display_order=1,
+        )
+        slot_0 = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            branch_id=branch.id,
+            day_of_week=today_dow,
+            start_time="21:00",
+            end_time="22:00",
+            label="Evening 3",
+            display_order=2,
+        )
+        db.add_all([slot_60, slot_15, slot_0])
+        db.commit()
+
+        branch_id_str = str(branch.id)
+        doctor_id_str = str(doctor.id)
+        slot_60_id = str(slot_60.id)
+        slot_15_id = str(slot_15.id)
+        slot_0_id = str(slot_0.id)
+
+    try:
+        clinic_client = TestClient(app)
+        c_login = clinic_client.post(
+            "/api/clinic-portal/auth/login",
+            json={"identifier": clinic_phone, "password": clinic_password},
+        )
+        assert c_login.status_code == 200, c_login.text
+        clinic_csrf = c_login.json()["csrfToken"]
+        assert c_login.json()["clinic"]["earlyQueueStartBufferMinutes"] == 30
+        assert c_login.json()["clinic"]["defaultEarlyQueueStartBufferMinutes"] == 30
+
+        branch_client = TestClient(app)
+        b_login = branch_client.post(
+            "/api/clinic-portal/auth/login",
+            json={"identifier": branch_login_id, "password": branch_password},
+        )
+        assert b_login.status_code == 200, b_login.text
+        branch_csrf = b_login.json()["csrfToken"]
+
+        doc_client = TestClient(app)
+        d_login = doc_client.post(
+            "/api/doctor-auth/login",
+            json={"phone": doctor_phone, "password": doctor_password, "rememberMe": False},
+        )
+        assert d_login.status_code == 200, d_login.text
+        doc_csrf = d_login.json()["csrfToken"]
+
+        # 1. Branch-scoped login cannot change clinic-wide early queue start buffer
+        b_patch = branch_client.patch(
+            "/api/clinic-portal/profile",
+            headers={"X-CSRF-Token": branch_csrf},
+            json={"earlyQueueStartBufferMinutes": 60},
+        )
+        assert b_patch.status_code == 403, b_patch.text
+
+        # 2. Invalid out-of-range values rejected by validation
+        bad_low = clinic_client.patch(
+            "/api/clinic-portal/profile",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"earlyQueueStartBufferMinutes": -5},
+        )
+        assert bad_low.status_code == 400
+
+        bad_high = clinic_client.patch(
+            "/api/clinic-portal/profile",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"earlyQueueStartBufferMinutes": 121},
+        )
+        assert bad_high.status_code == 400
+
+        # 3. Configure 60-minute early start buffer
+        upd_60 = clinic_client.patch(
+            "/api/clinic-portal/profile",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"earlyQueueStartBufferMinutes": 60},
+        )
+        assert upd_60.status_code == 200, upd_60.text
+        assert upd_60.json()["clinic"]["earlyQueueStartBufferMinutes"] == 60
+
+        # At 17:59 (61 min before 19:00), both portals report earliest=6:00 PM, buffer=60, canStartNow=False
+        q_c = clinic_client.get(
+            f"/api/clinic-portal/queue/slot?doctorId={doctor_id_str}&branchId={branch_id_str}&date={today.isoformat()}&slotId={slot_60_id}"
+        )
+        assert q_c.status_code == 200, q_c.text
+        assert q_c.json()["session"]["earlyStartBufferMinutes"] == 60
+        assert q_c.json()["session"]["earliestStartTime"] == "18:00"
+        assert q_c.json()["session"]["earliestStartTimeDisplay"] == "6:00 PM"
+        assert q_c.json()["session"]["canStartNow"] is False
+
+        q_d = doc_client.get(
+            f"/api/doctor-portal/queue/slot?clinicDoctorId={doctor_id_str}&branchId={branch_id_str}&date={today.isoformat()}&slotId={slot_60_id}"
+        )
+        assert q_d.status_code == 200, q_d.text
+        assert q_d.json()["session"]["earlyStartBufferMinutes"] == 60
+        assert q_d.json()["session"]["earliestStartTimeDisplay"] == "6:00 PM"
+        assert q_d.json()["session"]["canStartNow"] is False
+
+        c_block = clinic_client.post(
+            "/api/clinic-portal/queue/session/status",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "doctorId": doctor_id_str,
+                "branchId": branch_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot_60_id,
+                "action": "start",
+            },
+        )
+        assert c_block.status_code == 400
+        assert c_block.json()["code"] == "QUEUE_START_TOO_EARLY"
+        assert "6:00 PM" in c_block.json()["error"]
+        assert "60 minutes" in c_block.json()["error"]
+
+        # At 18:00 (60 min before 19:00), starting succeeds
+        current_hhmm["value"] = "18:00"
+        d_ok = doc_client.post(
+            "/api/doctor-portal/queue/session/status",
+            headers={"X-CSRF-Token": doc_csrf},
+            json={
+                "clinicDoctorId": doctor_id_str,
+                "branchId": branch_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot_60_id,
+                "action": "start",
+            },
+        )
+        assert d_ok.status_code == 200, d_ok.text
+        assert d_ok.json()["session"]["isStarted"] is True
+        assert d_ok.json()["session"]["earlyStartBufferMinutes"] == 60
+
+        # 4. Configure 15-minute early start buffer
+        upd_15 = clinic_client.patch(
+            "/api/clinic-portal/profile",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"earlyQueueStartBufferMinutes": 15},
+        )
+        assert upd_15.status_code == 200, upd_15.text
+        assert upd_15.json()["clinic"]["earlyQueueStartBufferMinutes"] == 15
+
+        # At 19:30 (30 min before 20:00), starting is now blocked because buffer is 15 min (earliest 7:45 PM)
+        current_hhmm["value"] = "19:30"
+        c_block_15 = clinic_client.post(
+            "/api/clinic-portal/queue/session/status",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "doctorId": doctor_id_str,
+                "branchId": branch_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot_15_id,
+                "action": "start",
+            },
+        )
+        assert c_block_15.status_code == 400
+        assert c_block_15.json()["code"] == "QUEUE_START_TOO_EARLY"
+        assert "7:45 PM" in c_block_15.json()["error"]
+        assert "15 minutes" in c_block_15.json()["error"]
+
+        # At 19:45, starting succeeds
+        current_hhmm["value"] = "19:45"
+        c_ok_15 = clinic_client.post(
+            "/api/clinic-portal/queue/session/status",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "doctorId": doctor_id_str,
+                "branchId": branch_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot_15_id,
+                "action": "start",
+            },
+        )
+        assert c_ok_15.status_code == 200, c_ok_15.text
+        assert c_ok_15.json()["session"]["earlyStartBufferMinutes"] == 15
+
+        # 5. Configure 0-minute buffer (at scheduled start time)
+        upd_0 = clinic_client.patch(
+            "/api/clinic-portal/profile",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"earlyQueueStartBufferMinutes": 0},
+        )
+        assert upd_0.status_code == 200, upd_0.text
+        assert upd_0.json()["clinic"]["earlyQueueStartBufferMinutes"] == 0
+
+        current_hhmm["value"] = "20:59"
+        c_block_0 = clinic_client.post(
+            "/api/clinic-portal/queue/session/status",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "doctorId": doctor_id_str,
+                "branchId": branch_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot_0_id,
+                "action": "start",
+            },
+        )
+        assert c_block_0.status_code == 400
+        assert c_block_0.json()["code"] == "QUEUE_START_TOO_EARLY"
+        assert "9:00 PM" in c_block_0.json()["error"]
+        assert "scheduled" in c_block_0.json()["error"]
     finally:
         with SessionLocal() as db:
             if clinic_id is not None:

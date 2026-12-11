@@ -343,20 +343,31 @@ def _compute_session_start_meta(
     return _iso(session.started_at), started_at_display, late_start_minutes
 
 
+def resolve_early_start_buffer_minutes(clinic: ClinicRegistration | None = None) -> int:
+    if clinic is None:
+        return EARLY_QUEUE_START_BUFFER_MINUTES
+    raw = getattr(clinic, "early_queue_start_buffer_minutes", None)
+    if raw is None:
+        return EARLY_QUEUE_START_BUFFER_MINUTES
+    return max(0, int(raw))
+
+
 def _compute_queue_start_window(
     queue_date: date | None,
     slot_start_time: str | None,
     *,
     today: date | None = None,
     current_hhmm: str | None = None,
+    early_start_buffer_minutes: int = EARLY_QUEUE_START_BUFFER_MINUTES,
 ) -> dict:
     """Compute whether a queue session is within its allowed start window (IST)."""
+    buffer_minutes = max(0, int(early_start_buffer_minutes))
     if queue_date is None or not slot_start_time:
         return {
             "canStartNow": True,
             "earliestStartTime": None,
             "earliestStartTimeDisplay": None,
-            "earlyStartBufferMinutes": EARLY_QUEUE_START_BUFFER_MINUTES,
+            "earlyStartBufferMinutes": buffer_minutes,
         }
     try:
         slot_start_mins = parse_hhmm_to_minutes(slot_start_time)
@@ -365,10 +376,10 @@ def _compute_queue_start_window(
             "canStartNow": True,
             "earliestStartTime": None,
             "earliestStartTimeDisplay": None,
-            "earlyStartBufferMinutes": EARLY_QUEUE_START_BUFFER_MINUTES,
+            "earlyStartBufferMinutes": buffer_minutes,
         }
 
-    earliest_mins = max(0, slot_start_mins - EARLY_QUEUE_START_BUFFER_MINUTES)
+    earliest_mins = max(0, slot_start_mins - buffer_minutes)
     earliest_hhmm = format_minutes_to_hhmm(earliest_mins)
     earliest_display = format_hhmm_12h(earliest_hhmm)
 
@@ -389,7 +400,7 @@ def _compute_queue_start_window(
         "canStartNow": can_start_now,
         "earliestStartTime": earliest_hhmm,
         "earliestStartTimeDisplay": earliest_display,
-        "earlyStartBufferMinutes": EARLY_QUEUE_START_BUFFER_MINUTES,
+        "earlyStartBufferMinutes": buffer_minutes,
     }
 
 
@@ -400,12 +411,17 @@ def serialize_queue_session(
     has_consultation_activity: bool = False,
     queue_date: date | None = None,
     slot_start_time: str | None = None,
+    early_start_buffer_minutes: int = EARLY_QUEUE_START_BUFFER_MINUTES,
 ) -> dict:
     effective_queue_date = queue_date if queue_date is not None else (session.queue_date if session is not None else None)
     effective_slot_start_time = (
         slot_start_time if slot_start_time is not None else (session.slot_start_time if session is not None else None)
     )
-    start_window = _compute_queue_start_window(effective_queue_date, effective_slot_start_time)
+    start_window = _compute_queue_start_window(
+        effective_queue_date,
+        effective_slot_start_time,
+        early_start_buffer_minutes=early_start_buffer_minutes,
+    )
 
     if session is None:
         room = default_room
@@ -970,7 +986,10 @@ def get_clinic_slot_queue(
             "availableSlots": available_slots_out,
             "availableRooms": available_rooms_out,
             "selectedSlot": None,
-            "session": serialize_queue_session(None),
+            "session": serialize_queue_session(
+                None,
+                early_start_buffer_minutes=resolve_early_start_buffer_minutes(clinic),
+            ),
             "capacity": {
                 "totalSpots": 0,
                 "activeCount": 0,
@@ -1071,6 +1090,7 @@ def get_clinic_slot_queue(
             has_consultation_activity=bool(in_consult or completed),
             queue_date=target_date,
             slot_start_time=selected_slot.start_time,
+            early_start_buffer_minutes=resolve_early_start_buffer_minutes(clinic),
         ),
         "capacity": {
             "totalSpots": total_spots,
@@ -2529,15 +2549,25 @@ def update_queue_session_status(
             status_code=409,
         )
 
+    early_buffer_minutes = resolve_early_start_buffer_minutes(clinic)
+
     if action == "start" or (action == "resume" and not was_started):
         if not was_started:
-            start_window = _compute_queue_start_window(target_date, slot.start_time)
+            start_window = _compute_queue_start_window(
+                target_date,
+                slot.start_time,
+                early_start_buffer_minutes=early_buffer_minutes,
+            )
             if not start_window["canStartNow"]:
                 earliest_display = start_window["earliestStartTimeDisplay"]
                 slot_start_display = format_hhmm_12h(slot.start_time)
+                if early_buffer_minutes == 0:
+                    window_note = f"at the scheduled {slot_start_display} session start"
+                else:
+                    minute_word = "minute" if early_buffer_minutes == 1 else "minutes"
+                    window_note = f"{early_buffer_minutes} {minute_word} before the {slot_start_display} session"
                 raise ClinicQueueError(
-                    f"This queue can only be started from {earliest_display} "
-                    f"({EARLY_QUEUE_START_BUFFER_MINUTES} minutes before the {slot_start_display} session).",
+                    f"This queue can only be started from {earliest_display} ({window_note}).",
                     code="QUEUE_START_TOO_EARLY",
                     status_code=400,
                 )
@@ -2681,9 +2711,21 @@ def update_queue_session_status(
     # Repeated controls are idempotent: do not notify again for the same state unless tokens were cancelled.
     if action == "start":
         if was_started and previous_status == "active":
-            return {"session": serialize_queue_session(session), "cancelledCount": 0, "message": message}
+            return {
+                "session": serialize_queue_session(
+                    session, early_start_buffer_minutes=early_buffer_minutes
+                ),
+                "cancelledCount": 0,
+                "message": message,
+            }
     elif previous_status == session.status and not cancelled_tokens_info:
-        return {"session": serialize_queue_session(session), "cancelledCount": 0, "message": message}
+        return {
+            "session": serialize_queue_session(
+                session, early_start_buffer_minutes=early_buffer_minutes
+            ),
+            "cancelledCount": 0,
+            "message": message,
+        }
 
     # Notify active waiting patients about OPD session status change, and cancelled patients with cancellation SMS/email.
     if action == "start":
@@ -2772,7 +2814,9 @@ def update_queue_session_status(
         enqueue_template_notifications(notifications)
 
     return {
-        "session": serialize_queue_session(session),
+        "session": serialize_queue_session(
+            session, early_start_buffer_minutes=early_buffer_minutes
+        ),
         "cancelledCount": len(cancelled_tokens_info),
         "cancelledTokenCodes": [c["token_code"] for c in cancelled_tokens_info],
         "message": message,
@@ -3112,7 +3156,10 @@ def update_queue_session_room(
     else:
         message = "OPD room cleared for this live session."
     return {
-        "session": serialize_queue_session(session),
+        "session": serialize_queue_session(
+            session,
+            early_start_buffer_minutes=resolve_early_start_buffer_minutes(clinic),
+        ),
         "updatedBookingsCount": updated_count,
         "notifiedPatientsCount": notified_count,
         "notificationsQueued": notifications_queued,

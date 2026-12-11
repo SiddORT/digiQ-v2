@@ -73,6 +73,7 @@ import {
   type QueueSessionCancelMode,
 } from '@/lib/clinic-api';
 import {
+  formatEarlyQueueStartCopy,
   formatIsoDateShort,
   formatSlotRange,
   getOffsetIsoIst,
@@ -1244,13 +1245,10 @@ export function ClinicQueueWorkspace({
   const futureDateTooltip = 'Live queue actions are only available on the OPD date';
   const canStartQueueNow = queueData?.session.canStartNow ?? true;
   const earliestStartTimeDisplay = queueData?.session.earliestStartTimeDisplay ?? null;
+  const earlyStartBufferMinutes = queueData?.session.earlyStartBufferMinutes ?? 30;
   const isEarlyStartBlocked = !isFutureQueueDate && !isQueueStarted && !canStartQueueNow;
-  const earlyStartTooltip = earliestStartTimeDisplay
-    ? `Queue can be started from ${earliestStartTimeDisplay} (30 min before session start)`
-    : 'Queue can only be started within 30 minutes of the scheduled start time';
-  const earlyStartHelperText = earliestStartTimeDisplay
-    ? `Available from ${earliestStartTimeDisplay}`
-    : 'Available 30 min before start';
+  const { tooltip: earlyStartTooltip, helperText: earlyStartHelperText } =
+    formatEarlyQueueStartCopy(earliestStartTimeDisplay, earlyStartBufferMinutes);
   const earliestArrivedToken =
     queueData?.tokens
       ?.filter((tok) => tok.status === 'checked_in')

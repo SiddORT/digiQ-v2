@@ -347,6 +347,37 @@ export function detectCrossClinicOverlaps(
   return overlaps;
 }
 
+export function formatEarlyQueueStartCopy(
+  earliestStartTimeDisplay: string | null | undefined,
+  earlyStartBufferMinutes: number | null | undefined,
+): { tooltip: string; helperText: string } {
+  const buffer =
+    typeof earlyStartBufferMinutes === 'number' && Number.isFinite(earlyStartBufferMinutes)
+      ? Math.max(0, Math.round(earlyStartBufferMinutes))
+      : 30;
+
+  if (buffer === 0) {
+    return {
+      tooltip: earliestStartTimeDisplay
+        ? `Queue can be started from ${earliestStartTimeDisplay} (at scheduled session start)`
+        : 'Queue can only be started at the scheduled start time',
+      helperText: earliestStartTimeDisplay
+        ? `Available from ${earliestStartTimeDisplay}`
+        : 'Available at scheduled start',
+    };
+  }
+
+  const minuteWord = buffer === 1 ? 'minute' : 'minutes';
+  return {
+    tooltip: earliestStartTimeDisplay
+      ? `Queue can be started from ${earliestStartTimeDisplay} (${buffer} min before session start)`
+      : `Queue can only be started within ${buffer} ${minuteWord} of the scheduled start time`,
+    helperText: earliestStartTimeDisplay
+      ? `Available from ${earliestStartTimeDisplay}`
+      : `Available ${buffer} min before start`,
+  };
+}
+
 export function getDoctorCrossClinicOverlaps(
   doctor: Pick<ClinicDoctor, 'branchMappings' | 'scheduleOverlaps'>,
 ): CrossClinicScheduleOverlap[] {

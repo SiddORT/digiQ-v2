@@ -57,8 +57,10 @@ from app.services.clinic_patients_service import (
     query_clinic_patients,
 )
 from app.services.clinic_queue_service import (
+    EARLY_QUEUE_START_BUFFER_MINUTES,
     ClinicQueueError,
     get_public_waiting_room_display,
+    resolve_early_start_buffer_minutes,
 )
 from app.services.clinic_reports_service import (
     export_branch_comparison_csv,
@@ -229,6 +231,7 @@ class ClinicProfileUpdateInput(BaseModel):
     tokenPrefix: str | None = Field(default=None, max_length=12)
     dailySummaryEnabled: bool | None = None
     dailySummaryHourIst: int | None = Field(default=None, ge=0, le=23)
+    earlyQueueStartBufferMinutes: int | None = Field(default=None, ge=0, le=120)
 
 
 class BranchDailySummaryPreferencesInput(BaseModel):
@@ -1116,6 +1119,8 @@ def _serialize_clinic(clinic: ClinicRegistration) -> dict:
             else settings.daily_summary_hour_ist
         ),
         "defaultDailySummaryHourIst": settings.daily_summary_hour_ist,
+        "earlyQueueStartBufferMinutes": resolve_early_start_buffer_minutes(clinic),
+        "defaultEarlyQueueStartBufferMinutes": EARLY_QUEUE_START_BUFFER_MINUTES,
         "createdAt": _iso(clinic.created_at),
     }
 
@@ -1745,6 +1750,7 @@ def update_clinic_profile(
     fields_set = payload.model_fields_set
     updated_prefix = False
     updated_summary = False
+    updated_early_buffer = False
 
     clean_prefix: str | None = None
     if "tokenPrefix" in fields_set:
@@ -1764,6 +1770,16 @@ def update_clinic_profile(
         updated_summary = True
     if "dailySummaryHourIst" in fields_set:
         updated_summary = True
+    if "earlyQueueStartBufferMinutes" in fields_set:
+        if ctx.branch is not None:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "Only clinic administrators can update the early queue start buffer.",
+                    "code": "CLINIC_ADMIN_ONLY",
+                },
+            )
+        updated_early_buffer = True
 
     if ctx.branch is not None:
         if updated_prefix:
@@ -1794,16 +1810,24 @@ def update_clinic_profile(
         ctx.clinic.daily_summary_enabled = bool(payload.dailySummaryEnabled)
     if "dailySummaryHourIst" in fields_set:
         ctx.clinic.daily_summary_hour_ist = payload.dailySummaryHourIst
+    if updated_early_buffer:
+        ctx.clinic.early_queue_start_buffer_minutes = (
+            EARLY_QUEUE_START_BUFFER_MINUTES
+            if payload.earlyQueueStartBufferMinutes is None
+            else int(payload.earlyQueueStartBufferMinutes)
+        )
     ctx.clinic.updated_at = utcnow()
     db.commit()
     db.refresh(ctx.clinic)
-    msg = (
-        "Daily summary preferences updated."
-        if updated_summary and not updated_prefix
-        else "Clinic token prefix updated."
-        if updated_prefix and not updated_summary
-        else "Clinic settings updated."
-    )
+    updated_count = sum([updated_prefix, updated_summary, updated_early_buffer])
+    if updated_count == 1 and updated_early_buffer:
+        msg = "Early queue start buffer updated."
+    elif updated_count == 1 and updated_summary:
+        msg = "Daily summary preferences updated."
+    elif updated_count == 1 and updated_prefix:
+        msg = "Clinic token prefix updated."
+    else:
+        msg = "Clinic settings updated."
     return {
         "clinic": _serialize_clinic(ctx.clinic),
         "branch": None,
