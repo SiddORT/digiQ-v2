@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Headset,
   Layers,
   LogIn,
   Mail,
@@ -96,6 +97,13 @@ const PORTAL_LOGIN_LINKS = [
     description: 'Manage OPD queue & doctors',
     icon: Building2,
     testIdSuffix: 'clinic-login',
+  },
+  {
+    href: '/frontdesk-login',
+    label: 'Front Desk Login',
+    description: 'Run assigned doctors’ OPD queues',
+    icon: Headset,
+    testIdSuffix: 'frontdesk-login',
   },
   {
     href: '/doctor-login',
