@@ -299,7 +299,8 @@ def test_single_clinic_context_opd_rooms_and_conflicts():
     assert ctx_res.status_code == 200, ctx_res.text
     ctx_data = ctx_res.json()
     assert ctx_data["clinic"]["clinicType"] == "individual"
-    assert ctx_data["clinic"]["effectiveTokenPrefix"] == "SGL"
+    assert "tokenPrefix" not in ctx_data["clinic"]
+    assert "effectiveTokenPrefix" not in ctx_data["clinic"]
     assert len(ctx_data["rooms"]) == 1
     assert ctx_data["rooms"][0]["id"] == active_room_id
     assert "existingDoctorTokenPrefixes" not in ctx_data
@@ -457,7 +458,12 @@ def test_group_clinic_branch_mappings_overlap_confirmation_and_clinic_portal_par
     assert ctx_res.status_code == 200, ctx_res.text
     ctx_data = ctx_res.json()
     assert ctx_data["clinic"]["clinicType"] == "group"
+    assert "tokenPrefix" not in ctx_data["clinic"]
+    assert "effectiveTokenPrefix" not in ctx_data["clinic"]
     assert len(ctx_data["branches"]) == 2
+    for branch in ctx_data["branches"]:
+        assert "tokenPrefix" not in branch
+        assert "effectiveTokenPrefix" not in branch
     assert len(ctx_data["rooms"]) == 2
 
     payload = {

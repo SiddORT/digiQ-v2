@@ -89,8 +89,6 @@ interface ClinicSchedulingBranch {
   city: string | null;
   isPrimary: boolean;
   status: 'active' | 'inactive';
-  tokenPrefix: string | null;
-  effectiveTokenPrefix: string | null;
 }
 
 interface ClinicSchedulingContextResponse {
@@ -98,8 +96,6 @@ interface ClinicSchedulingContextResponse {
     id: string;
     clinicName: string;
     clinicType: 'individual' | 'group';
-    tokenPrefix: string | null;
-    effectiveTokenPrefix: string | null;
   };
   branches: ClinicSchedulingBranch[];
   rooms: ClinicOpdRoom[];

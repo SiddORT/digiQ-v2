@@ -45,7 +45,6 @@ from app.services.doctor_name_service import (
 )
 from app.services.rbac_service import get_scoped_clinic_ids, is_clinic_in_scope
 from app.services.token_code_service import (
-    derive_clinic_token_prefix,
     generate_unique_doctor_token_prefix,
     normalize_token_prefix,
     resolve_clinic_doctor_prefixes,
@@ -629,8 +628,6 @@ def get_admin_clinic_scheduling_context(
             "id": str(clinic.id),
             "clinicName": clinic.clinic_name,
             "clinicType": clinic.clinic_type,
-            "tokenPrefix": clinic.token_prefix,
-            "effectiveTokenPrefix": derive_clinic_token_prefix(clinic, None),
         },
         "branches": [
             {
@@ -640,8 +637,6 @@ def get_admin_clinic_scheduling_context(
                 "city": b.city,
                 "isPrimary": bool(b.is_primary),
                 "status": b.status,
-                "tokenPrefix": b.token_prefix,
-                "effectiveTokenPrefix": derive_clinic_token_prefix(clinic, b),
             }
             for b in branches
         ],
