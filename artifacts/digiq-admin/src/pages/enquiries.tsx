@@ -63,8 +63,10 @@ import {
   type WebsiteEnquiry,
   exportAdminEnquiriesCsv,
 } from '@/lib/enquiries-api';
-import { INDIA_STATES } from '@/lib/india-locations';
-import { IndiaCityFilterCombobox } from '@/components/india-location-fields';
+import {
+  IndiaCityFilterCombobox,
+  IndiaStateFilterCombobox,
+} from '@/components/india-location-fields';
 
 function statusTone(status: EnquiryStatus): Tone {
   if (status === 'new') return 'info';
@@ -480,26 +482,16 @@ export default function EnquiriesPage() {
               </SelectContent>
             </Select>
 
-            <Select
+            <IndiaStateFilterCombobox
               value={stateFilter}
-              onValueChange={(v) => {
+              onChange={(v) => {
                 setStateFilter(v);
                 setCityFilter('all');
                 setPage(1);
               }}
-            >
-              <SelectTrigger className="h-9 w-44 text-xs" data-testid="select-filter-state">
-                <SelectValue placeholder="State" />
-              </SelectTrigger>
-              <SelectContent className="max-h-72">
-                <SelectItem value="all">All States</SelectItem>
-                {INDIA_STATES.map((stateName) => (
-                  <SelectItem key={stateName} value={stateName}>
-                    {stateName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              className="h-9 w-44 text-xs"
+              testId="select-filter-state"
+            />
 
             <IndiaCityFilterCombobox
               state={stateFilter}

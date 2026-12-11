@@ -269,6 +269,145 @@ export function IndiaLocationFields({
   );
 }
 
+export interface IndiaStateFilterComboboxProps {
+  value: string;
+  onChange: (state: string) => void;
+  disabled?: boolean;
+  className?: string;
+  testId?: string;
+}
+
+export function IndiaStateFilterCombobox({
+  value,
+  onChange,
+  disabled = false,
+  className = 'h-9 w-44 text-xs',
+  testId = 'select-filter-state',
+}: IndiaStateFilterComboboxProps) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+
+  const stateOptions = useMemo(
+    () => getIndiaStateOptions(value === 'all' ? null : value),
+    [value],
+  );
+
+  const filteredStates = useMemo(
+    () => filterAndRankLocationOptions(stateOptions, search),
+    [stateOptions, search],
+  );
+
+  const normalizedSearch = search.trim().toLowerCase();
+  const showAllStatesOption = !normalizedSearch || 'all states'.includes(normalizedSearch);
+
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen);
+    if (!nextOpen) setSearch('');
+  }
+
+  function handleSelect(nextState: string) {
+    setOpen(false);
+    setSearch('');
+    if (nextState === value) {
+      return;
+    }
+    onChange(nextState);
+  }
+
+  const displayLabel = value === 'all' ? 'All States' : value;
+  const hasAnyMatches = showAllStatesOption || filteredStates.length > 0;
+
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          role="combobox"
+          aria-expanded={open}
+          aria-label="Filter by state"
+          disabled={disabled}
+          data-testid={testId}
+          title="Search and filter by state"
+          className={cn(
+            'flex items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-left shadow-sm ring-offset-background focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+            className,
+          )}
+        >
+          <span className="truncate">{displayLabel}</span>
+          <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-64 p-0" align="end">
+        <Command shouldFilter={false}>
+          <CommandInput
+            value={search}
+            onValueChange={setSearch}
+            placeholder="Search state or UT..."
+            className="h-9 text-xs"
+            data-testid="input-search-filter-state"
+          />
+          <CommandList
+            className="max-h-60 overscroll-contain touch-pan-y"
+            onWheel={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+          >
+            {!hasAnyMatches ? (
+              <CommandEmpty>No matching state found.</CommandEmpty>
+            ) : (
+              <>
+                {showAllStatesOption && (
+                  <CommandGroup>
+                    <CommandItem
+                      key="__all_states__"
+                      value="__all_states__"
+                      onSelect={() => handleSelect('all')}
+                      className="cursor-pointer text-xs"
+                      data-testid="option-filter-state-all"
+                    >
+                      <Check
+                        className={cn(
+                          'h-3.5 w-3.5 shrink-0',
+                          value === 'all' ? 'opacity-100 text-[#315CEB]' : 'opacity-0',
+                        )}
+                      />
+                      <span className="truncate font-medium">All States</span>
+                    </CommandItem>
+                  </CommandGroup>
+                )}
+
+                {filteredStates.length > 0 && (
+                  <CommandGroup>
+                    {filteredStates.map((stateName) => {
+                      const selected =
+                        value !== 'all' && value.toLowerCase() === stateName.toLowerCase();
+                      return (
+                        <CommandItem
+                          key={stateName}
+                          value={stateName}
+                          onSelect={() => handleSelect(stateName)}
+                          className="cursor-pointer text-xs"
+                        >
+                          <Check
+                            className={cn(
+                              'h-3.5 w-3.5 shrink-0',
+                              selected ? 'opacity-100 text-[#315CEB]' : 'opacity-0',
+                            )}
+                          />
+                          <span className="truncate">{stateName}</span>
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
+                )}
+              </>
+            )}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export interface IndiaCityFilterComboboxProps {
   state: string;
   value: string;
