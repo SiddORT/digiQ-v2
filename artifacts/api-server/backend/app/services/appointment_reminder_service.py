@@ -201,6 +201,7 @@ def process_due_appointment_reminders(
             "clinic_name": clinic.clinic_name,
             "booking_date": booking.booking_date.isoformat(),
             "slot_time": slot_time_display,
+            "tentative_time": format_hhmm_12h(booking.tentative_time),
             "arrival_time": format_hhmm_12h(booking.recommended_arrival_time),
             "portal_url": portal_url,
         }

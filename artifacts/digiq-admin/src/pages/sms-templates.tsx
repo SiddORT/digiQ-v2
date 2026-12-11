@@ -29,7 +29,7 @@ import {
   COMMUNICATION_TEMPLATES_API,
   audiencePillTone,
   inferTemplateAudience,
-  renderTemplateWithSample,
+  renderSmsTemplateWithSample,
   toggleTemplateStatusRequest,
 } from '@/lib/template-catalog';
 
@@ -91,7 +91,7 @@ async function sendTestSmsRequest(
 }
 
 function SmsPhonePreview({ body, dltTemplateId }: { body: string; dltTemplateId: string }) {
-  const rendered = renderTemplateWithSample(body);
+  const rendered = renderSmsTemplateWithSample(body);
   const { chars, segments } = smsSegments(rendered);
   return (
     <div className="mx-auto w-full max-w-[340px] rounded-[28px] border-4 border-[#1B2B4B] bg-[#F4F7FC] p-3 shadow-lg">

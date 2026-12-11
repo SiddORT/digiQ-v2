@@ -1094,11 +1094,11 @@ DEFAULT_APPOINTMENT_RESCHEDULED_SMS_BODY = (
 )
 DEFAULT_APPOINTMENT_CANCELLED_BY_PATIENT_SMS_BODY = (
     "Cancelled by patient: Token {{token_code}} ({{patient_name}}) with {{doctor_name}} "
-    "on {{booking_date}} ({{slot_time}}) has been cancelled. - DigiQ"
+    "on {{booking_date}} ({{tentative_time}}) has been cancelled. - DigiQ"
 )
 DEFAULT_APPOINTMENT_CANCELLED_BY_CLINIC_SMS_BODY = (
     "Appointment cancelled: Token {{token_code}} with {{doctor_name}} at {{clinic_name}} "
-    "on {{booking_date}} ({{slot_time}}) was cancelled. Reason: {{reason}} - DigiQ"
+    "on {{booking_date}} ({{tentative_time}}) was cancelled. Reason: {{reason}} - DigiQ"
 )
 DEFAULT_APPOINTMENT_REMINDER_SMS_BODY = (
     "Reminder: Token {{token_code}} with {{doctor_name}} at {{clinic_name}} on {{booking_date}} "
@@ -1801,6 +1801,7 @@ DEFAULT_TEMPLATES = [
             "clinic_name",
             "booking_date",
             "slot_time",
+            "tentative_time",
             "arrival_time",
         ],
         "is_active": True,
@@ -1822,6 +1823,7 @@ DEFAULT_TEMPLATES = [
             "token_code",
             "booking_date",
             "slot_time",
+            "tentative_time",
             "booking_source",
             "portal_url",
         ],
@@ -1843,6 +1845,7 @@ DEFAULT_TEMPLATES = [
             "doctor_name",
             "booking_date",
             "slot_time",
+            "tentative_time",
         ],
         "is_active": True,
     },
@@ -1902,6 +1905,8 @@ DEFAULT_TEMPLATES = [
             "token_code",
             "booking_date",
             "slot_time",
+            "tentative_time",
+            "arrival_time",
             "reason",
             "portal_url",
         ],
@@ -1915,7 +1920,16 @@ DEFAULT_TEMPLATES = [
         "subject": None,
         "body": DEFAULT_APPOINTMENT_CANCELLED_BY_PATIENT_SMS_BODY,
         "dlt_template_id": "",
-        "variables": ["token_code", "patient_name", "doctor_name", "booking_date", "slot_time", "reason"],
+        "variables": [
+            "token_code",
+            "patient_name",
+            "doctor_name",
+            "booking_date",
+            "slot_time",
+            "tentative_time",
+            "arrival_time",
+            "reason",
+        ],
         "is_active": True,
     },
     {
@@ -1934,6 +1948,8 @@ DEFAULT_TEMPLATES = [
             "branch_name",
             "booking_date",
             "slot_time",
+            "tentative_time",
+            "arrival_time",
             "reason",
             "portal_url",
         ],
@@ -1954,6 +1970,8 @@ DEFAULT_TEMPLATES = [
             "clinic_name",
             "booking_date",
             "slot_time",
+            "tentative_time",
+            "arrival_time",
             "reason",
         ],
         "is_active": True,
@@ -1973,6 +1991,7 @@ DEFAULT_TEMPLATES = [
             "clinic_name",
             "booking_date",
             "slot_time",
+            "tentative_time",
             "arrival_time",
             "portal_url",
         ],
@@ -1993,6 +2012,7 @@ DEFAULT_TEMPLATES = [
             "clinic_name",
             "booking_date",
             "slot_time",
+            "tentative_time",
             "arrival_time",
         ],
         "is_active": True,
@@ -2566,8 +2586,56 @@ def render_template_text(text: str | None, variables: dict[str, str]) -> str:
     )
 
 
+_SMS_GSM7_TRANSLATION = str.maketrans(
+    {
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2015": "-",
+        "\u2212": "-",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u2032": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u201f": '"',
+        "\u2033": '"',
+        "\u2026": "...",
+        "\u00b7": "-",
+        "\u2022": "-",
+        "\u00a0": " ",
+        "\u2002": " ",
+        "\u2003": " ",
+        "\u2004": " ",
+        "\u2005": " ",
+        "\u2006": " ",
+        "\u2007": " ",
+        "\u2008": " ",
+        "\u2009": " ",
+        "\u200a": " ",
+        "\u202f": " ",
+        "\u205f": " ",
+        "\u3000": " ",
+        "\u200b": "",
+        "\ufeff": "",
+    }
+)
+
+
+def normalize_sms_text(text: str | None) -> str:
+    if not text:
+        return ""
+    return text.translate(_SMS_GSM7_TRANSLATION)
+
+
 def render_sms_template_text(text: str | None, variables: dict[str, str]) -> str:
-    return render_template_text(text, normalize_sms_template_variables(variables))
+    rendered = render_template_text(text, normalize_sms_template_variables(variables))
+    return normalize_sms_text(rendered)
 
 
 def strip_html(html: str) -> str:
@@ -2581,7 +2649,7 @@ def strip_html(html: str) -> str:
 
 
 def ensure_default_templates(db: Session) -> None:
-    created_any = False
+    changed_any = False
     for spec in DEFAULT_TEMPLATES:
         exists = (
             db.query(CommunicationTemplate)
@@ -2605,8 +2673,21 @@ def ensure_default_templates(db: Session) -> None:
                     is_active=bool(spec.get("is_active", True)),
                 )
             )
-            created_any = True
-    if created_any:
+            changed_any = True
+        else:
+            spec_vars = list(spec.get("variables") or [])
+            try:
+                existing_vars = json.loads(exists.variables_json or "[]")
+                if not isinstance(existing_vars, list):
+                    existing_vars = []
+            except Exception:
+                existing_vars = []
+            existing_set = set(existing_vars)
+            missing_vars = [v for v in spec_vars if v not in existing_set]
+            if missing_vars:
+                exists.variables_json = json.dumps([*existing_vars, *missing_vars])
+                changed_any = True
+    if changed_any:
         db.commit()
 
 

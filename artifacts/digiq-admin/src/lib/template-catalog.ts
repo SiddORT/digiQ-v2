@@ -88,11 +88,61 @@ export const SAMPLE_TEMPLATE_VALUES: Record<string, string> = {
     '<tr><td style="padding:9px 12px;color:#172B4D;font-weight:600;">City Heart Centre</td><td align="right" style="padding:9px 10px;color:#4A5975;">1</td><td align="right" style="padding:9px 10px;color:#172B4D;font-weight:600;">14</td><td align="right" style="padding:9px 12px;color:#0F766E;font-weight:600;">12</td></tr>',
 };
 
+const SMS_GSM7_CHAR_MAP: Record<string, string> = {
+  '\u2010': '-',
+  '\u2011': '-',
+  '\u2012': '-',
+  '\u2013': '-',
+  '\u2014': '-',
+  '\u2015': '-',
+  '\u2212': '-',
+  '\u2018': "'",
+  '\u2019': "'",
+  '\u201a': "'",
+  '\u201b': "'",
+  '\u2032': "'",
+  '\u201c': '"',
+  '\u201d': '"',
+  '\u201e': '"',
+  '\u201f': '"',
+  '\u2033': '"',
+  '\u2026': '...',
+  '\u00b7': '-',
+  '\u2022': '-',
+  '\u00a0': ' ',
+  '\u2002': ' ',
+  '\u2003': ' ',
+  '\u2004': ' ',
+  '\u2005': ' ',
+  '\u2006': ' ',
+  '\u2007': ' ',
+  '\u2008': ' ',
+  '\u2009': ' ',
+  '\u200a': ' ',
+  '\u202f': ' ',
+  '\u205f': ' ',
+  '\u3000': ' ',
+  '\u200b': '',
+  '\ufeff': '',
+};
+
+const SMS_GSM7_REGEX =
+  /[\u2010-\u2015\u2212\u2018-\u201b\u2032\u201c-\u201f\u2033\u2026\u00b7\u2022\u00a0\u2002-\u200a\u202f\u205f\u3000\u200b\ufeff]/g;
+
+export function normalizeSmsText(text: string): string {
+  if (!text) return '';
+  return text.replace(SMS_GSM7_REGEX, (ch) => SMS_GSM7_CHAR_MAP[ch] ?? ch);
+}
+
 export function renderTemplateWithSample(text: string): string {
   return text.replace(
     /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
     (_, key: string) => SAMPLE_TEMPLATE_VALUES[key] ?? `{{${key}}}`,
   );
+}
+
+export function renderSmsTemplateWithSample(text: string): string {
+  return normalizeSmsText(renderTemplateWithSample(text));
 }
 
 export function inferTemplateAudience(
