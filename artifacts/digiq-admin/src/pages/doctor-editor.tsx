@@ -238,11 +238,12 @@ export default function DoctorEditorPage() {
   const initializedEditKeyRef = useRef<string | null>(null);
   const autoSelectedGroupClinicRef = useRef<string | null>(null);
 
-  const { data: activeSpecializations = [] } = useQuery({
+  const activeSpecializationsQuery = useQuery({
     queryKey: ['superadmin-specializations-options', 'active'],
     queryFn: () => fetchSpecializationOptions('active'),
     enabled: canPerformAction,
   });
+  const activeSpecializations = activeSpecializationsQuery.data ?? [];
 
   const { data: allSpecializations = [] } = useQuery({
     queryKey: ['superadmin-specializations-options', 'all'],
@@ -433,6 +434,19 @@ export default function DoctorEditorPage() {
     return list;
   }, [activeSpecializations, allSpecializations, editingDoctor?.specializationId]);
 
+  const effectiveSpecializationId =
+    form.specializationId ||
+    (!isEditMode ? (activeSpecializations[0]?.id ?? '') : '');
+
+  const selectedSpecializationLabel = useMemo(() => {
+    if (!effectiveSpecializationId) return '';
+    const spec = specializationOptions.find(
+      (s) => s.id === effectiveSpecializationId,
+    );
+    if (!spec) return '';
+    return `${spec.name}${spec.status === 'inactive' ? ' (Inactive)' : ''}`;
+  }, [effectiveSpecializationId, specializationOptions]);
+
   // Merge active OPD rooms from clinicContext with any inactive rooms already assigned to this doctor's slots
   const mergedRooms = useMemo<ClinicOpdRoom[]>(() => {
     if (!selectedClinicId) return [];
@@ -605,7 +619,7 @@ export default function DoctorEditorPage() {
       setFormError('Doctor full name must be at least 2 characters.');
       return;
     }
-    if (!form.specializationId) {
+    if (!effectiveSpecializationId) {
       setFormError('Please select a specialization from the master list.');
       return;
     }
@@ -662,7 +676,7 @@ export default function DoctorEditorPage() {
     const payload: AdminDoctorSavePayload = {
       salutation: form.salutation,
       fullName: form.fullName.trim(),
-      specializationId: form.specializationId,
+      specializationId: effectiveSpecializationId,
       qualification: form.qualification.trim() || null,
       registrationNumber: form.registrationNumber.trim() || null,
       experienceYears: form.experienceYears.trim()
@@ -734,13 +748,20 @@ export default function DoctorEditorPage() {
     );
   }
 
-  if (isEditMode && doctorQuery.isLoading) {
+  if (
+    (isEditMode && doctorQuery.isLoading) ||
+    (!isEditMode && activeSpecializationsQuery.isLoading)
+  ) {
     return (
       <div className="space-y-5">
         <PageHeader
           eyebrow="Operations"
-          title="Edit Doctor"
-          description="Loading doctor profile and weekly schedule…"
+          title={isEditMode ? 'Edit Doctor' : 'Add Doctor'}
+          description={
+            isEditMode
+              ? 'Loading doctor profile and weekly schedule…'
+              : 'Loading specializations and clinic options…'
+          }
           actions={
             <Button
               type="button"
@@ -884,7 +905,7 @@ export default function DoctorEditorPage() {
                   Specialization <span className="text-red-500">*</span>
                 </Label>
                 <Select
-                  value={form.specializationId}
+                  value={effectiveSpecializationId}
                   onValueChange={(v) =>
                     setForm((f) => ({ ...f, specializationId: v }))
                   }
@@ -894,13 +915,14 @@ export default function DoctorEditorPage() {
                     className="h-10 rounded-xl"
                     data-testid="select-doctor-specialization"
                   >
-                    <SelectValue placeholder="Select specialization" />
+                    <SelectValue placeholder="Select specialization">
+                      {selectedSpecializationLabel}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {specializationOptions.map((spec) => (
                       <SelectItem key={spec.id} value={spec.id}>
-                        {spec.name}
-                        {spec.status === 'inactive' ? ' (Inactive)' : ''}
+                        {`${spec.name}${spec.status === 'inactive' ? ' (Inactive)' : ''}`}
                       </SelectItem>
                     ))}
                   </SelectContent>
