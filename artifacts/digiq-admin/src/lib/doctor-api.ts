@@ -6,6 +6,8 @@ import type {
   DoctorSlot,
   DoctorSlotPayload,
   DoctorUnavailability,
+  QueueTokensListResponse,
+  QueueTokensQueryParams,
   TodayAvailability,
 } from '@/lib/clinic-api';
 
@@ -630,6 +632,30 @@ export const doctorPortalApi = {
     if (params.slotId) qs.set('slotId', params.slotId);
     if (params.branchId) qs.set('branchId', params.branchId);
     return doctorFetch<ClinicSlotQueueResponse>(`/queue/slot?${qs.toString()}`);
+  },
+
+  listQueueTokens: (
+    params?: Omit<QueueTokensQueryParams, 'doctorId'> & { clinicDoctorId?: string | null },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.clinicDoctorId && params.clinicDoctorId !== 'all') {
+      qs.set('clinicDoctorId', params.clinicDoctorId);
+    }
+    if (params?.branchId && params.branchId !== 'all') qs.set('branchId', params.branchId);
+    if (params?.startDate) qs.set('startDate', params.startDate);
+    if (params?.endDate) qs.set('endDate', params.endDate);
+    if (params?.slotId && params.slotId !== 'all') qs.set('slotId', params.slotId);
+    if (params?.timeFrom) qs.set('timeFrom', params.timeFrom);
+    if (params?.timeTo) qs.set('timeTo', params.timeTo);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.bookingSource && params.bookingSource !== 'all') {
+      qs.set('bookingSource', params.bookingSource);
+    }
+    if (params?.search && params.search.trim()) qs.set('search', params.search.trim());
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return doctorFetch<QueueTokensListResponse>(`/queue/tokens${suffix}`);
   },
 
   performTokenAction: (

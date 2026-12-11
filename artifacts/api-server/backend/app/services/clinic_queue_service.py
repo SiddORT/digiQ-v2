@@ -1,8 +1,9 @@
 import logging
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import (
@@ -4017,4 +4018,482 @@ def get_public_waiting_room_display(
             ),
         },
         "opds": opds,
+    }
+
+
+TIME_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+VALID_TOKEN_LIST_STATUSES = frozenset(
+    ("booked", "checked_in", "in_consultation", "completed", "missed", "no_show", "cancelled")
+)
+TOKEN_LIST_STATUS_GROUPS: dict[str, tuple[str, ...]] = {
+    "active": ("booked", "checked_in", "in_consultation"),
+    "missed_no_show": ("missed", "no_show"),
+}
+
+
+def _parse_optional_hhmm(raw: str | None, label: str) -> str | None:
+    if not raw or not raw.strip():
+        return None
+    clean = raw.strip()
+    if not TIME_HHMM_RE.match(clean):
+        raise ClinicQueueError(
+            f"{label} must use HH:MM 24-hour format.",
+            code="INVALID_TIME_FILTER",
+            status_code=400,
+        )
+    return clean
+
+
+def _parse_status_filter(raw: str | None) -> list[str] | None:
+    if not raw or not raw.strip() or raw.strip().lower() == "all":
+        return None
+    resolved: list[str] = []
+    for part in raw.split(","):
+        key = part.strip().lower()
+        if not key or key == "all":
+            continue
+        if key in TOKEN_LIST_STATUS_GROUPS:
+            for s in TOKEN_LIST_STATUS_GROUPS[key]:
+                if s not in resolved:
+                    resolved.append(s)
+        elif key in VALID_TOKEN_LIST_STATUSES:
+            if key not in resolved:
+                resolved.append(key)
+        else:
+            raise ClinicQueueError(
+                f"Invalid status filter '{part.strip()}'.",
+                code="INVALID_STATUS_FILTER",
+                status_code=400,
+            )
+    return resolved or None
+
+
+def _serialize_listed_queue_token(booking: QueueBooking) -> dict:
+    base = serialize_clinic_queue_token(booking)
+    slot_obj = getattr(booking, "slot", None)
+    room_obj = getattr(booking, "room", None) or (getattr(slot_obj, "room", None) if slot_obj else None)
+    clinic_obj = getattr(booking, "clinic", None)
+    branch_obj = getattr(booking, "branch", None)
+    doctor_obj = getattr(booking, "doctor", None)
+
+    resolved_room_name = booking.room_name or (room_obj.room_name if room_obj else None)
+    slot_window_display = (
+        f"{format_hhmm_12h(booking.slot_start_time)} – {format_hhmm_12h(booking.slot_end_time)}"
+        if booking.slot_start_time and booking.slot_end_time
+        else None
+    )
+
+    return {
+        **base,
+        "roomId": str(booking.room_id) if booking.room_id else (str(room_obj.id) if room_obj else None),
+        "roomName": resolved_room_name,
+        "roomCode": room_obj.room_code if room_obj else None,
+        "floorOrWing": room_obj.floor_or_wing if room_obj else None,
+        "slotWindowDisplay": slot_window_display,
+        "calledAt": _iso(booking.called_at),
+        "consultationStartedAt": _iso(booking.consultation_started_at),
+        "updatedAt": _iso(booking.updated_at),
+        "clinicId": str(booking.clinic_id),
+        "clinicName": clinic_obj.clinic_name if clinic_obj else None,
+        "branchId": str(booking.branch_id) if booking.branch_id else None,
+        "branchName": branch_obj.branch_name if branch_obj else None,
+        "branchCity": branch_obj.city if branch_obj else None,
+        "doctorId": str(booking.doctor_id),
+        "doctorName": format_doctor(doctor_obj) if doctor_obj else "Doctor",
+        "doctorSpecialization": doctor_obj.specialization if doctor_obj else None,
+    }
+
+
+def _build_available_token_slots(
+    db: Session,
+    *,
+    clinic: ClinicRegistration | None,
+    effective_branch_id: uuid.UUID | None,
+    effective_doctor_ids: list[uuid.UUID] | None,
+    scope_conditions: list,
+) -> list[dict]:
+    options_by_value: dict[str, dict] = {}
+
+    # 1. Active configured weekly slots in scope
+    slot_stmt = select(ClinicDoctorSlot).options(
+        joinedload(ClinicDoctorSlot.doctor),
+        joinedload(ClinicDoctorSlot.branch),
+    )
+    if effective_doctor_ids is not None:
+        if not effective_doctor_ids:
+            configured_slots: list[ClinicDoctorSlot] = []
+        else:
+            slot_stmt = slot_stmt.where(ClinicDoctorSlot.doctor_id.in_(effective_doctor_ids))
+            if effective_branch_id is not None:
+                slot_stmt = slot_stmt.where(ClinicDoctorSlot.branch_id == effective_branch_id)
+            configured_slots = list(db.scalars(slot_stmt).all())
+    elif clinic is not None:
+        slot_stmt = slot_stmt.join(ClinicDoctor, ClinicDoctorSlot.doctor_id == ClinicDoctor.id).where(
+            ClinicDoctor.clinic_id == clinic.id
+        )
+        if effective_branch_id is not None:
+            slot_stmt = slot_stmt.where(ClinicDoctorSlot.branch_id == effective_branch_id)
+        configured_slots = list(db.scalars(slot_stmt).all())
+    else:
+        configured_slots = []
+
+    for slot in configured_slots:
+        val = str(slot.id)
+        window_display = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
+        doc_name = format_doctor(slot.doctor) if slot.doctor else None
+        branch_name = slot.branch.branch_name if slot.branch else None
+        label_parts = [slot.day_of_week, window_display]
+        if slot.label:
+            label_parts.append(slot.label)
+        if doc_name and (effective_doctor_ids is None or len(effective_doctor_ids) != 1):
+            label_parts.append(doc_name)
+        options_by_value[val] = {
+            "value": val,
+            "slotId": val,
+            "dayOfWeek": slot.day_of_week,
+            "startTime": slot.start_time,
+            "endTime": slot.end_time,
+            "timeRangeDisplay": window_display,
+            "label": slot.label,
+            "doctorId": str(slot.doctor_id),
+            "doctorName": doc_name,
+            "branchId": str(slot.branch_id) if slot.branch_id else None,
+            "branchName": branch_name,
+            "displayLabel": " · ".join(label_parts),
+        }
+
+    # 2. Any slots present in matching bookings whose slot_id was cleared or deleted
+    booking_slots_stmt = (
+        select(
+            QueueBooking.slot_id,
+            QueueBooking.slot_start_time,
+            QueueBooking.slot_end_time,
+            QueueBooking.slot_label,
+        )
+        .where(*scope_conditions)
+        .distinct()
+    )
+    for b_slot_id, b_start, b_end, b_label in db.execute(booking_slots_stmt).all():
+        if b_slot_id is not None and str(b_slot_id) in options_by_value:
+            continue
+        if b_slot_id is not None:
+            val = str(b_slot_id)
+        else:
+            val = f"window:{b_start}-{b_end}"
+        if val in options_by_value:
+            continue
+        window_display = f"{format_hhmm_12h(b_start)} – {format_hhmm_12h(b_end)}"
+        label_parts = [window_display]
+        if b_label:
+            label_parts.append(b_label)
+        options_by_value[val] = {
+            "value": val,
+            "slotId": str(b_slot_id) if b_slot_id else None,
+            "dayOfWeek": None,
+            "startTime": b_start,
+            "endTime": b_end,
+            "timeRangeDisplay": window_display,
+            "label": b_label,
+            "doctorId": None,
+            "doctorName": None,
+            "branchId": None,
+            "branchName": None,
+            "displayLabel": " · ".join(label_parts),
+        }
+
+    return sorted(
+        options_by_value.values(),
+        key=lambda item: (
+            DAY_INDEX.get(item["dayOfWeek"], 99) if item["dayOfWeek"] else 99,
+            item["startTime"] or "",
+            item["endTime"] or "",
+            item["displayLabel"],
+        ),
+    )
+
+
+def list_queue_tokens(
+    db: Session,
+    *,
+    clinic: ClinicRegistration | None = None,
+    scoped_branch: ClinicBranch | None = None,
+    allowed_clinic_doctor_ids: list[uuid.UUID] | None = None,
+    clinic_doctor_id_raw: str | None = None,
+    start_date_raw: str | None = None,
+    end_date_raw: str | None = None,
+    branch_id_raw: str | None = None,
+    doctor_id_raw: str | None = None,
+    slot_id_raw: str | None = None,
+    time_from_raw: str | None = None,
+    time_to_raw: str | None = None,
+    status_raw: str | None = None,
+    booking_source_raw: str | None = None,
+    search_raw: str | None = None,
+    page: int = 1,
+    page_size: int = 25,
+) -> dict:
+    """List generated queue tokens with rich filters, status counter summary, and pagination."""
+    page = max(1, int(page))
+    page_size = max(1, min(100, int(page_size)))
+
+    start_date = _parse_date(start_date_raw) if (start_date_raw and start_date_raw.strip()) else None
+    end_date = _parse_date(end_date_raw) if (end_date_raw and end_date_raw.strip()) else None
+    if start_date and end_date and start_date > end_date:
+        raise ClinicQueueError(
+            "Start date cannot be after end date.",
+            code="INVALID_DATE_RANGE",
+            status_code=400,
+        )
+
+    time_from = _parse_optional_hhmm(time_from_raw, "Start time")
+    time_to = _parse_optional_hhmm(time_to_raw, "End time")
+    if time_from and time_to and time_from > time_to:
+        raise ClinicQueueError(
+            "Start time cannot be after end time.",
+            code="INVALID_TIME_RANGE",
+            status_code=400,
+        )
+
+    status_values = _parse_status_filter(status_raw)
+
+    booking_source: str | None = None
+    if booking_source_raw and booking_source_raw.strip() and booking_source_raw.strip().lower() != "all":
+        candidate_source = booking_source_raw.strip().lower()
+        if candidate_source not in BOOKING_SOURCE_LABELS:
+            raise ClinicQueueError(
+                f"Invalid booking source '{booking_source_raw.strip()}'.",
+                code="INVALID_BOOKING_SOURCE",
+                status_code=400,
+            )
+        booking_source = candidate_source
+
+    # Resolve scope conditions
+    scope_conditions: list = []
+    effective_branch_id: uuid.UUID | None = None
+    effective_doctor_ids: list[uuid.UUID] | None = None
+
+    if clinic is not None:
+        scope_conditions.append(QueueBooking.clinic_id == clinic.id)
+
+        if scoped_branch is not None:
+            effective_branch_id = scoped_branch.id
+            scope_conditions.append(QueueBooking.branch_id == scoped_branch.id)
+        elif branch_id_raw and branch_id_raw.strip() and branch_id_raw.strip().lower() != "all":
+            b_uuid = _parse_uuid(branch_id_raw, "branch")
+            branch_obj = db.scalar(
+                select(ClinicBranch).where(
+                    ClinicBranch.id == b_uuid,
+                    ClinicBranch.clinic_id == clinic.id,
+                )
+            )
+            if branch_obj is None:
+                raise ClinicQueueError(
+                    "Selected clinic branch was not found.",
+                    code="BRANCH_NOT_FOUND",
+                    status_code=404,
+                )
+            effective_branch_id = branch_obj.id
+            scope_conditions.append(QueueBooking.branch_id == branch_obj.id)
+
+        if doctor_id_raw and doctor_id_raw.strip() and doctor_id_raw.strip().lower() != "all":
+            d_uuid = _parse_uuid(doctor_id_raw, "doctor")
+            doctor_obj = db.scalar(
+                select(ClinicDoctor)
+                .options(selectinload(ClinicDoctor.branch_mappings))
+                .where(
+                    ClinicDoctor.id == d_uuid,
+                    ClinicDoctor.clinic_id == clinic.id,
+                )
+            )
+            if doctor_obj is None:
+                raise ClinicQueueError(
+                    "Doctor not found in your clinic.",
+                    code="DOCTOR_NOT_FOUND",
+                    status_code=404,
+                )
+            if scoped_branch is not None:
+                is_mapped = any(m.branch_id == scoped_branch.id for m in (doctor_obj.branch_mappings or []))
+                if not is_mapped and doctor_obj.branch_id != scoped_branch.id:
+                    raise ClinicQueueError(
+                        "This doctor is not assigned to your clinic branch.",
+                        code="DOCTOR_NOT_IN_BRANCH",
+                        status_code=403,
+                    )
+            effective_doctor_ids = [doctor_obj.id]
+            scope_conditions.append(QueueBooking.doctor_id == doctor_obj.id)
+
+    elif allowed_clinic_doctor_ids is not None:
+        if not allowed_clinic_doctor_ids:
+            return {
+                "items": [],
+                "total": 0,
+                "page": page,
+                "pageSize": page_size,
+                "summary": {
+                    "totalGenerated": 0,
+                    "activeWaiting": 0,
+                    "booked": 0,
+                    "checkedIn": 0,
+                    "inConsultation": 0,
+                    "served": 0,
+                    "missedNoShow": 0,
+                    "missed": 0,
+                    "noShow": 0,
+                    "cancelled": 0,
+                },
+                "availableSlots": [],
+            }
+        allowed_set = set(allowed_clinic_doctor_ids)
+        if (
+            clinic_doctor_id_raw
+            and clinic_doctor_id_raw.strip()
+            and clinic_doctor_id_raw.strip().lower() != "all"
+        ):
+            cd_uuid = _parse_uuid(clinic_doctor_id_raw, "clinic doctor")
+            if cd_uuid not in allowed_set:
+                raise ClinicQueueError(
+                    "Accepted clinic link not found.",
+                    code="CLINIC_LINK_NOT_FOUND",
+                    status_code=404,
+                )
+            effective_doctor_ids = [cd_uuid]
+            scope_conditions.append(QueueBooking.doctor_id == cd_uuid)
+        else:
+            effective_doctor_ids = list(allowed_clinic_doctor_ids)
+            scope_conditions.append(QueueBooking.doctor_id.in_(effective_doctor_ids))
+
+        if branch_id_raw and branch_id_raw.strip() and branch_id_raw.strip().lower() != "all":
+            b_uuid = _parse_uuid(branch_id_raw, "branch")
+            effective_branch_id = b_uuid
+            scope_conditions.append(QueueBooking.branch_id == b_uuid)
+    else:
+        raise ClinicQueueError(
+            "A clinic or doctor scope is required to list tokens.",
+            code="SCOPE_REQUIRED",
+            status_code=400,
+        )
+
+    # Conditions excluding status (used for summary counter cards so clicking a card preserves all counts)
+    base_conditions = list(scope_conditions)
+
+    if start_date is not None:
+        base_conditions.append(QueueBooking.booking_date >= start_date)
+    if end_date is not None:
+        base_conditions.append(QueueBooking.booking_date <= end_date)
+
+    if slot_id_raw and slot_id_raw.strip() and slot_id_raw.strip().lower() != "all":
+        clean_slot = slot_id_raw.strip()
+        if clean_slot.startswith("window:"):
+            window_part = clean_slot[len("window:") :]
+            parts = window_part.split("-", 1)
+            if len(parts) != 2 or not TIME_HHMM_RE.match(parts[0]) or not TIME_HHMM_RE.match(parts[1]):
+                raise ClinicQueueError(
+                    "Invalid slot window filter.",
+                    code="INVALID_SLOT_ID",
+                    status_code=400,
+                )
+            base_conditions.append(QueueBooking.slot_start_time == parts[0])
+            base_conditions.append(QueueBooking.slot_end_time == parts[1])
+        else:
+            s_uuid = _parse_uuid(clean_slot, "slot")
+            base_conditions.append(QueueBooking.slot_id == s_uuid)
+
+    if time_from is not None:
+        base_conditions.append(QueueBooking.tentative_time >= time_from)
+    if time_to is not None:
+        base_conditions.append(QueueBooking.tentative_time <= time_to)
+
+    if booking_source is not None:
+        base_conditions.append(QueueBooking.booking_source == booking_source)
+
+    if search_raw and search_raw.strip():
+        clean_search = search_raw.strip()
+        like_term = f"%{clean_search}%"
+        search_clauses = [
+            QueueBooking.patient_name.ilike(like_term),
+            QueueBooking.patient_phone.ilike(like_term),
+            QueueBooking.token_code.ilike(like_term),
+            QueueBooking.patient_email.ilike(like_term),
+        ]
+        digits = re.sub(r"\D", "", clean_search)
+        if digits and digits != clean_search:
+            search_clauses.append(QueueBooking.patient_phone.ilike(f"%{digits}%"))
+        base_conditions.append(or_(*search_clauses))
+
+    # Summary counters across base_conditions (independent of status filter)
+    counts_by_status: dict[str, int] = {s: 0 for s in VALID_TOKEN_LIST_STATUSES}
+    counts_rows = db.execute(
+        select(QueueBooking.status, func.count(QueueBooking.id))
+        .where(*base_conditions)
+        .group_by(QueueBooking.status)
+    ).all()
+    for st, cnt in counts_rows:
+        counts_by_status[st] = int(cnt or 0)
+
+    total_generated = sum(counts_by_status.values())
+    active_waiting = (
+        counts_by_status["booked"]
+        + counts_by_status["checked_in"]
+        + counts_by_status["in_consultation"]
+    )
+    served = counts_by_status["completed"]
+    missed_no_show = counts_by_status["missed"] + counts_by_status["no_show"]
+    cancelled = counts_by_status["cancelled"]
+
+    # Apply status filter for paginated items
+    item_conditions = list(base_conditions)
+    if status_values:
+        item_conditions.append(QueueBooking.status.in_(status_values))
+        total = sum(counts_by_status.get(s, 0) for s in status_values)
+    else:
+        total = total_generated
+
+    offset = (page - 1) * page_size
+    rows = list(
+        db.scalars(
+            select(QueueBooking)
+            .options(
+                joinedload(QueueBooking.clinic),
+                joinedload(QueueBooking.branch),
+                joinedload(QueueBooking.doctor),
+                joinedload(QueueBooking.slot).joinedload(ClinicDoctorSlot.room),
+                joinedload(QueueBooking.room),
+            )
+            .where(*item_conditions)
+            .order_by(
+                QueueBooking.booking_date.desc(),
+                QueueBooking.created_at.desc(),
+                QueueBooking.token_number.desc(),
+            )
+            .offset(offset)
+            .limit(page_size)
+        ).all()
+    )
+
+    available_slots = _build_available_token_slots(
+        db,
+        clinic=clinic,
+        effective_branch_id=effective_branch_id,
+        effective_doctor_ids=effective_doctor_ids,
+        scope_conditions=scope_conditions,
+    )
+
+    return {
+        "items": [_serialize_listed_queue_token(b) for b in rows],
+        "total": total,
+        "page": page,
+        "pageSize": page_size,
+        "summary": {
+            "totalGenerated": total_generated,
+            "activeWaiting": active_waiting,
+            "booked": counts_by_status["booked"],
+            "checkedIn": counts_by_status["checked_in"],
+            "inConsultation": counts_by_status["in_consultation"],
+            "served": served,
+            "missedNoShow": missed_no_show,
+            "missed": counts_by_status["missed"],
+            "noShow": counts_by_status["no_show"],
+            "cancelled": cancelled,
+        },
+        "availableSlots": available_slots,
     }

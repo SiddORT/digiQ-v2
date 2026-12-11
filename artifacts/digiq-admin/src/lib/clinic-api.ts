@@ -1403,6 +1403,26 @@ export const clinicApi = {
       body: JSON.stringify(payload),
     }),
 
+  listQueueTokens: (params?: QueueTokensQueryParams) => {
+    const qs = new URLSearchParams();
+    if (params?.startDate) qs.set('startDate', params.startDate);
+    if (params?.endDate) qs.set('endDate', params.endDate);
+    if (params?.branchId && params.branchId !== 'all') qs.set('branchId', params.branchId);
+    if (params?.doctorId && params.doctorId !== 'all') qs.set('doctorId', params.doctorId);
+    if (params?.slotId && params.slotId !== 'all') qs.set('slotId', params.slotId);
+    if (params?.timeFrom) qs.set('timeFrom', params.timeFrom);
+    if (params?.timeTo) qs.set('timeTo', params.timeTo);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.bookingSource && params.bookingSource !== 'all') {
+      qs.set('bookingSource', params.bookingSource);
+    }
+    if (params?.search && params.search.trim()) qs.set('search', params.search.trim());
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return clinicFetch<QueueTokensListResponse>(`/queue/tokens${suffix}`);
+  },
+
   scanTokenQr: (payload: ScanTokenQrPayload) =>
     clinicFetch<CheckInArrivalResponse>('/queue/scan', {
       method: 'POST',
@@ -1549,6 +1569,72 @@ export interface ClinicPatientsQueryParams {
   search?: string | null;
   page?: number;
   pageSize?: number;
+}
+
+export interface QueueTokensQueryParams {
+  startDate?: string | null;
+  endDate?: string | null;
+  branchId?: string | null;
+  doctorId?: string | null;
+  slotId?: string | null;
+  timeFrom?: string | null;
+  timeTo?: string | null;
+  status?: string | null;
+  bookingSource?: string | null;
+  search?: string | null;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface QueueTokenSlotOption {
+  value: string;
+  slotId: string | null;
+  dayOfWeek: DayOfWeek | null;
+  startTime: string;
+  endTime: string;
+  timeRangeDisplay: string;
+  label: string | null;
+  doctorId: string | null;
+  doctorName: string | null;
+  branchId: string | null;
+  branchName: string | null;
+  displayLabel: string;
+}
+
+export interface QueueTokenListSummary {
+  totalGenerated: number;
+  activeWaiting: number;
+  booked: number;
+  checkedIn: number;
+  inConsultation: number;
+  served: number;
+  missedNoShow: number;
+  missed: number;
+  noShow: number;
+  cancelled: number;
+}
+
+export interface QueueTokenListItem extends ClinicQueueToken {
+  slotWindowDisplay: string | null;
+  calledAt: string | null;
+  updatedAt: string | null;
+  clinicId: string;
+  clinicName: string | null;
+  branchId: string | null;
+  branchName: string | null;
+  branchCity: string | null;
+  doctorId: string;
+  doctorName: string;
+  doctorSpecialization: string | null;
+}
+
+export interface QueueTokensListResponse {
+  items: QueueTokenListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: QueueTokenListSummary;
+  availableSlots: QueueTokenSlotOption[];
 }
 
 export interface ClinicPatientItem {

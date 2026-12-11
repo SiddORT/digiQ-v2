@@ -43,6 +43,7 @@ from app.services.clinic_queue_service import (
     WAITING_STATUSES,
     ClinicQueueError,
     get_clinic_slot_queue,
+    list_queue_tokens,
     select_next_up_waiting_token,
     update_queue_session_online_booking,
     update_queue_session_room,
@@ -924,6 +925,52 @@ def delete_doctor_portal_unavailability(
     db.delete(entry)
     db.commit()
     return {"deleted": True, "id": str(u_uuid), "message": "Unavailability removed."}
+
+
+@router.get("/queue/tokens")
+def doctor_list_tokens(
+    clinicDoctorId: str | None = Query(default=None, max_length=64),
+    branchId: str | None = Query(default=None, max_length=64),
+    startDate: str | None = Query(default=None, max_length=10),
+    endDate: str | None = Query(default=None, max_length=10),
+    slotId: str | None = Query(default=None, max_length=64),
+    timeFrom: str | None = Query(default=None, max_length=5),
+    timeTo: str | None = Query(default=None, max_length=5),
+    status: str | None = Query(default=None, max_length=120),
+    bookingSource: str | None = Query(default=None, max_length=32),
+    search: str | None = Query(default=None, max_length=160),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=25, ge=1, le=100),
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+):
+    accepted_ids = list(
+        db.scalars(
+            select(ClinicDoctor.id).where(
+                ClinicDoctor.doctor_account_id == ctx.account.id,
+                ClinicDoctor.portal_link_status == "accepted",
+            )
+        ).all()
+    )
+    try:
+        return list_queue_tokens(
+            db,
+            allowed_clinic_doctor_ids=accepted_ids,
+            clinic_doctor_id_raw=clinicDoctorId,
+            branch_id_raw=branchId,
+            start_date_raw=startDate,
+            end_date_raw=endDate,
+            slot_id_raw=slotId,
+            time_from_raw=timeFrom,
+            time_to_raw=timeTo,
+            status_raw=status,
+            booking_source_raw=bookingSource,
+            search_raw=search,
+            page=page,
+            page_size=pageSize,
+        )
+    except ClinicQueueError as exc:
+        return _queue_error_response(exc)
 
 
 @router.get("/queue/slot")

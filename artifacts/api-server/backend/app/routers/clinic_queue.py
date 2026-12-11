@@ -12,6 +12,7 @@ from app.services.clinic_queue_service import (
     create_manual_queue_token,
     get_clinic_slot_queue,
     list_clinic_active_opds,
+    list_queue_tokens,
     lookup_clinic_patient_by_phone,
     reschedule_queue_token,
     update_queue_session_online_booking,
@@ -166,6 +167,45 @@ def clinic_lookup_patient_by_phone(
             clinic=ctx.clinic,
             scoped_branch=ctx.branch,
             phone_raw=phone,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.get("/tokens")
+def clinic_list_tokens(
+    startDate: str | None = Query(default=None, max_length=10),
+    endDate: str | None = Query(default=None, max_length=10),
+    branchId: str | None = Query(default=None, max_length=64),
+    doctorId: str | None = Query(default=None, max_length=64),
+    slotId: str | None = Query(default=None, max_length=64),
+    timeFrom: str | None = Query(default=None, max_length=5),
+    timeTo: str | None = Query(default=None, max_length=5),
+    status: str | None = Query(default=None, max_length=120),
+    bookingSource: str | None = Query(default=None, max_length=32),
+    search: str | None = Query(default=None, max_length=160),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=25, ge=1, le=100),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        return list_queue_tokens(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            start_date_raw=startDate,
+            end_date_raw=endDate,
+            branch_id_raw=branchId,
+            doctor_id_raw=doctorId,
+            slot_id_raw=slotId,
+            time_from_raw=timeFrom,
+            time_to_raw=timeTo,
+            status_raw=status,
+            booking_source_raw=bookingSource,
+            search_raw=search,
+            page=page,
+            page_size=pageSize,
         )
     except ClinicQueueError as exc:
         return _error_response(exc)

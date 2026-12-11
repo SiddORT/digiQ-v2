@@ -38,6 +38,7 @@ import {
   ShieldCheck,
   Star,
   Stethoscope,
+  Ticket,
   Trash2,
   ListOrdered,
   UserCheck,
@@ -52,6 +53,7 @@ import { ClinicNotificationsView } from '@/components/clinic-notifications-view'
 import { ClinicFrontDeskPanel } from '@/components/clinic-frontdesk-panel';
 import { ClinicOpdRoomsPanel } from '@/components/clinic-opd-rooms-panel';
 import { ClinicPatientsView } from '@/components/clinic-patients-view';
+import { TokensBookingsView } from '@/components/tokens-bookings-view';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
 import { ClinicReportsView } from '@/components/clinic-reports-view';
 import { ClinicSupportView } from '@/components/clinic-support-view';
@@ -404,6 +406,7 @@ export default function ClinicPortalPage() {
   const [isAddDoctorRoute] = useRoute('/clinic-portal/doctors/new');
   const [isEditDoctorRoute, editDoctorParams] = useRoute('/clinic-portal/doctors/:doctorId/edit');
   const [isDoctorsListRoute] = useRoute('/clinic-portal/doctors');
+  const [isTokensRoute] = useRoute('/clinic-portal/tokens');
   const [isPatientsRoute] = useRoute('/clinic-portal/patients');
   const [isReportsRoute] = useRoute('/clinic-portal/reports');
   const [isNotificationsRoute] = useRoute('/clinic-portal/notifications');
@@ -1721,6 +1724,7 @@ export default function ClinicPortalPage() {
 
   const isMainWorkspace =
     !isDoctorsSection &&
+    !isTokensRoute &&
     !isPatientsRoute &&
     !isReportsRoute &&
     !isNotificationsRoute &&
@@ -1758,6 +1762,15 @@ export default function ClinicPortalPage() {
           onClick: () => selectWorkspaceTab('queue', '/clinic-portal/queue'),
           testId: 'button-header-queue',
           mobileTestId: 'mobile-button-header-queue',
+        },
+        {
+          key: 'tokens',
+          label: 'Tokens & Bookings',
+          icon: Ticket,
+          active: isTokensRoute,
+          onClick: () => setLocation('/clinic-portal/tokens'),
+          testId: 'button-header-tokens',
+          mobileTestId: 'mobile-button-header-tokens',
         },
         {
           key: 'doctors',
@@ -1905,6 +1918,15 @@ export default function ClinicPortalPage() {
           title: isBranchSession && scopedBranch ? `Doctors at ${scopedBranch.branchName}` : 'Clinic Doctors',
           subtitle: 'Manage doctor profiles, weekly schedules, unavailability, and QR codes.',
         }
+      : isTokensRoute
+        ? {
+            title:
+              isBranchSession && scopedBranch
+                ? `Tokens & Bookings · ${scopedBranch.branchName}`
+                : 'Tokens & Bookings',
+            subtitle:
+              'Track generated OPD tokens, filter by doctor, slot, date, status, or source, and inspect full booking details.',
+          }
       : isPatientsRoute
         ? {
             title:
@@ -3072,6 +3094,8 @@ export default function ClinicPortalPage() {
             )}
           </Panel>
         </div>
+      ) : isTokensRoute ? (
+        <TokensBookingsView mode="clinic" me={me} branches={branches} doctors={doctors} />
       ) : isPatientsRoute ? (
         <ClinicPatientsView me={me} branches={branches} doctors={doctors} />
       ) : isReportsRoute ? (

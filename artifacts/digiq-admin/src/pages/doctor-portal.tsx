@@ -32,6 +32,7 @@ import {
   Square,
   Stethoscope,
   StopCircle,
+  Ticket,
   Trash2,
   Tv,
   User,
@@ -56,6 +57,7 @@ import {
 import { EmptyState, Panel, StatCard, StatusPill, type Tone } from '@/components/kit';
 import { PortalChangePasswordSection } from '@/components/portal-change-password-section';
 import { PortalFeedbackSection } from '@/components/portal-feedback-section';
+import { TokensBookingsView } from '@/components/tokens-bookings-view';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -106,6 +108,7 @@ import { PriorityCallInDialog } from '@/components/priority-call-in-dialog';
 type SectionKey =
   | 'overview'
   | 'opd'
+  | 'tokens'
   | 'schedule'
   | 'patients'
   | 'analytics'
@@ -189,6 +192,7 @@ export default function DoctorPortalPage() {
     const raw = matchSection ? paramsSection?.section : 'overview';
     if (
       raw === 'opd' ||
+      raw === 'tokens' ||
       raw === 'schedule' ||
       raw === 'patients' ||
       raw === 'analytics' ||
@@ -266,6 +270,7 @@ export default function DoctorPortalPage() {
   const [patientActiveOnly, setPatientActiveOnly] = useState(false);
   const [expandedPatientKey, setExpandedPatientKey] = useState<string | null>(null);
   const [analyticsRefreshSignal, setAnalyticsRefreshSignal] = useState(0);
+  const [tokensRefreshSignal, setTokensRefreshSignal] = useState(0);
   const [dailyFeedbackOpen, setDailyFeedbackOpen] = useState(false);
   const [feedbackRefreshSignal, setFeedbackRefreshSignal] = useState(0);
   const [stopOnlineModalOpen, setStopOnlineModalOpen] = useState(false);
@@ -868,6 +873,12 @@ export default function DoctorPortalPage() {
       badge: overview.summary.todayWaitingCount || undefined,
     },
     {
+      key: 'tokens',
+      label: 'Tokens & Bookings',
+      href: '/doctor-portal/tokens',
+      icon: Ticket,
+    },
+    {
       key: 'schedule',
       label: 'Schedule & Leave',
       href: '/doctor-portal/schedule',
@@ -935,6 +946,7 @@ export default function DoctorPortalPage() {
               onClick={() => {
                 loadOverview(true);
                 if (activeSection === 'opd') loadQueue(selectedSlotId || null);
+                if (activeSection === 'tokens') setTokensRefreshSignal((n) => n + 1);
                 if (activeSection === 'patients') loadPatients();
                 if (activeSection === 'analytics') setAnalyticsRefreshSignal((n) => n + 1);
                 if (activeSection === 'feedback') setFeedbackRefreshSignal((n) => n + 1);
@@ -2504,6 +2516,15 @@ export default function DoctorPortalPage() {
               </>
             )}
           </div>
+        )}
+
+        {/* -------------------- TOKENS & BOOKINGS SECTION -------------------- */}
+        {activeSection === 'tokens' && (
+          <TokensBookingsView
+            mode="doctor"
+            clinics={overview.clinics}
+            refreshSignal={tokensRefreshSignal}
+          />
         )}
 
         {/* -------------------- PATIENTS SECTION -------------------- */}
