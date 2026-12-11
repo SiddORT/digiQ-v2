@@ -174,6 +174,9 @@ export function PatientLoginPage() {
       imageSrc={PATIENT_BG_SRC}
       imageAlt="Sunlit patient lounge at a modern clinic"
       imageClassName="object-[34%_center]"
+      backHref="/"
+      backLabel="Back to home"
+      backTestId="link-back-home"
       badge="Patient Portal"
       badgeIcon={<Ticket className="h-3 w-3" />}
       title="Patient Sign In"
@@ -821,6 +824,9 @@ export function ClinicLoginPage() {
       imageSrc={CLINIC_BG_SRC}
       imageAlt="Modern clinic reception and doctor workspace"
       imageClassName="object-[62%_25%] lg:object-[62%_center]"
+      backHref="/"
+      backLabel="Back to home"
+      backTestId="link-back-home"
       badge="Clinic & Doctor Portal"
       badgeIcon={<Stethoscope className="h-3 w-3" />}
       title={view === 'forgot' ? 'Reset Clinic Password' : 'Clinic Sign In'}

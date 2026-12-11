@@ -301,6 +301,9 @@ export default function DoctorLoginPage() {
       theme="royal"
       imageSrc={CLINIC_BG_SRC}
       imageAlt="Doctor reviewing OPD schedules and live patient queues"
+      backHref="/"
+      backLabel="Back to home"
+      backTestId="link-back-home"
       badge="Doctor Portal"
       badgeIcon={<Stethoscope className="h-3 w-3" />}
       title={titleByView[view]}
