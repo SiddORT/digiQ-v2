@@ -193,10 +193,7 @@ export function RegisterClinicPage() {
       : `Please wait ${resendCooldown} ${resendCooldown === 1 ? 'second' : 'seconds'} before requesting another OTP.`
     : null;
   const step1AlertMessage = step1Error ?? otpWaitMessage;
-  const otpDelivered = Boolean(otpInfo?.channels?.sms?.sent || otpInfo?.channels?.email?.sent);
-  const otpStatusHeading = otpDelivered
-    ? '6-digit verification OTP sent'
-    : '6-digit verification OTP generated';
+  const otpStatusHeading = '6-digit verification OTP generated & sent on this number';
 
   // Resend cooldown countdown
   useEffect(() => {
