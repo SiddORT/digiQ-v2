@@ -54,6 +54,7 @@ const EMPTY_SUMMARY: TicketSummaryCounts = { total: 0, open: 0, replied: 0, reso
 export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewProps) {
   const [activeSubTab, setActiveSubTab] = useState<'patient' | 'system'>('patient');
   const [meta, setMeta] = useState<ClinicSupportMetaResponse | null>(null);
+  const [loadingMeta, setLoadingMeta] = useState(true);
 
   const [patientTickets, setPatientTickets] = useState<SupportTicketItem[]>([]);
   const [patientSummary, setPatientSummary] = useState<TicketSummaryCounts>(EMPTY_SUMMARY);
@@ -131,7 +132,8 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
           setCategoryKey((prev) => prev || res.categories.clinicToSystem[0].key);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoadingMeta(false));
   }, []);
 
   useEffect(() => {
@@ -148,18 +150,22 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
 
   const currentList = activeSubTab === 'patient' ? patientTickets : systemTickets;
   const currentSummary = activeSubTab === 'patient' ? patientSummary : systemSummary;
+  const systemCategories = meta?.categories.clinicToSystem ?? [];
+  const effectiveCategoryKey = categoryKey || (systemCategories[0]?.key ?? '');
+  const selectedCategoryLabel =
+    systemCategories.find((c) => c.key === effectiveCategoryKey)?.label ?? '';
 
   async function handleCreateSystemTicket(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
-    if (!categoryKey) {
+    if (!effectiveCategoryKey) {
       setFormError('Please choose a category.');
       return;
     }
     setSubmitting(true);
     try {
       const res = await clinicSupportApi.createSystemTicket({
-        categoryKey,
+        categoryKey: effectiveCategoryKey,
         subject: subject.trim(),
         description: description.trim(),
       });
@@ -431,22 +437,36 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateSystemTicket} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold text-[#172B4D]">Category *</Label>
-              <Select value={categoryKey} onValueChange={setCategoryKey}>
-                <SelectTrigger className="rounded-xl" data-testid="select-clinic-ticket-category">
-                  <SelectValue placeholder="Choose a category" />
-                </SelectTrigger>
-                <SelectContent>
-                  {(meta?.categories.clinicToSystem ?? []).map((c) => (
-                    <SelectItem key={c.key} value={c.key}>
-                      {c.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+          {loadingMeta ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-xs text-[#5F6F86]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#087DE5]" />
+              Loading support categories...
             </div>
+          ) : (
+            <form onSubmit={handleCreateSystemTicket} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-[#172B4D]">Category *</Label>
+                {systemCategories.length > 0 ? (
+                  <Select value={effectiveCategoryKey} onValueChange={setCategoryKey}>
+                    <SelectTrigger className="rounded-xl" data-testid="select-clinic-ticket-category">
+                      <SelectValue placeholder="Choose a category">
+                        {selectedCategoryLabel}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {systemCategories.map((c) => (
+                        <SelectItem key={c.key} value={c.key}>
+                          {c.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    Support categories could not be loaded. Please refresh and try again.
+                  </div>
+                )}
+              </div>
 
             <div className="space-y-1.5">
               <Label className="text-xs font-bold text-[#172B4D]">Subject *</Label>
@@ -492,7 +512,7 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
               </Button>
               <Button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || systemCategories.length === 0}
                 data-testid="button-submit-clinic-ticket"
                 className="rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] font-bold text-white"
               >
@@ -501,6 +521,7 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
               </Button>
             </DialogFooter>
           </form>
+          )}
         </DialogContent>
       </Dialog>
     </div>

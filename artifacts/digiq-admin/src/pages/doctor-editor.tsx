@@ -245,11 +245,12 @@ export default function DoctorEditorPage() {
   });
   const activeSpecializations = activeSpecializationsQuery.data ?? [];
 
-  const { data: allSpecializations = [] } = useQuery({
+  const allSpecializationsQuery = useQuery({
     queryKey: ['superadmin-specializations-options', 'all'],
     queryFn: () => fetchSpecializationOptions('all'),
     enabled: canPerformAction && isEditMode,
   });
+  const allSpecializations = allSpecializationsQuery.data ?? [];
 
   const { data: clinics = [] } = useQuery({
     queryKey: ['superadmin-clinics-options'],
@@ -434,9 +435,23 @@ export default function DoctorEditorPage() {
     return list;
   }, [activeSpecializations, allSpecializations, editingDoctor?.specializationId]);
 
+  const resolvedEditSpecializationId = useMemo(() => {
+    if (!isEditMode || !editingDoctor) return '';
+    return (
+      editingDoctor.specializationId ??
+      allSpecializations.find(
+        (s) =>
+          s.name.toLowerCase() === editingDoctor.specialization.toLowerCase(),
+      )?.id ??
+      ''
+    );
+  }, [isEditMode, editingDoctor, allSpecializations]);
+
   const effectiveSpecializationId =
     form.specializationId ||
-    (!isEditMode ? (activeSpecializations[0]?.id ?? '') : '');
+    (isEditMode
+      ? resolvedEditSpecializationId
+      : (activeSpecializations[0]?.id ?? ''));
 
   const selectedSpecializationLabel = useMemo(() => {
     if (!effectiveSpecializationId) return '';
@@ -749,7 +764,10 @@ export default function DoctorEditorPage() {
   }
 
   if (
-    (isEditMode && doctorQuery.isLoading) ||
+    (isEditMode &&
+      (doctorQuery.isLoading ||
+        activeSpecializationsQuery.isLoading ||
+        allSpecializationsQuery.isLoading)) ||
     (!isEditMode && activeSpecializationsQuery.isLoading)
   ) {
     return (

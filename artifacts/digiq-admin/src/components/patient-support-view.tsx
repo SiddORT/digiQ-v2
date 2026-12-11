@@ -59,6 +59,7 @@ export function PatientSupportView({
   onSummaryChange,
 }: PatientSupportViewProps) {
   const [meta, setMeta] = useState<PatientSupportMetaResponse | null>(null);
+  const [loadingMeta, setLoadingMeta] = useState(true);
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [summary, setSummary] = useState<TicketSummaryCounts>(EMPTY_SUMMARY);
   const [targetFilter, setTargetFilter] = useState<'all' | 'clinic' | 'system'>('all');
@@ -132,7 +133,8 @@ export function PatientSupportView({
           setCategoryKey((prev) => prev || res.categories.clinic[0].key);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoadingMeta(false));
   }, []);
 
   useEffect(() => {
@@ -153,15 +155,34 @@ export function PatientSupportView({
     }
   }, [selectedTicketId, loadTicketDetail]);
 
+  const availableClinics = meta?.clinics ?? [];
+
   const activeCategories = useMemo(() => {
     if (!meta) return [];
     return targetType === 'clinic' ? meta.categories.clinic : meta.categories.system;
   }, [meta, targetType]);
 
+  const effectiveClinicId =
+    clinicId && availableClinics.some((c) => c.id === clinicId)
+      ? clinicId
+      : (availableClinics[0]?.id ?? '');
+
+  const effectiveCategoryKey =
+    categoryKey && activeCategories.some((c) => c.key === categoryKey)
+      ? categoryKey
+      : (activeCategories[0]?.key ?? '');
+
   const selectedClinicObj = useMemo(
-    () => meta?.clinics.find((c) => c.id === clinicId) ?? null,
-    [meta, clinicId],
+    () => availableClinics.find((c) => c.id === effectiveClinicId) ?? null,
+    [availableClinics, effectiveClinicId],
   );
+
+  const selectedClinicLabel = selectedClinicObj
+    ? `${selectedClinicObj.clinicName}${selectedClinicObj.hasVisited ? ' (Visited)' : ''}`
+    : '';
+
+  const selectedCategoryLabel =
+    activeCategories.find((c) => c.key === effectiveCategoryKey)?.label ?? '';
 
   function handleTargetTypeSwitch(next: TicketTargetType) {
     setTargetType(next);
@@ -192,11 +213,11 @@ export function PatientSupportView({
   async function handleCreateSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
-    if (targetType === 'clinic' && !clinicId) {
+    if (targetType === 'clinic' && !effectiveClinicId) {
       setFormError('Please select a clinic.');
       return;
     }
-    if (!categoryKey) {
+    if (!effectiveCategoryKey) {
       setFormError('Please select a category.');
       return;
     }
@@ -204,10 +225,10 @@ export function PatientSupportView({
     try {
       const res = await patientSupportApi.createTicket({
         targetType,
-        categoryKey,
+        categoryKey: effectiveCategoryKey,
         subject: subject.trim(),
         description: description.trim(),
-        clinicId: targetType === 'clinic' ? clinicId : null,
+        clinicId: targetType === 'clinic' ? effectiveClinicId : null,
         branchId: targetType === 'clinic' && branchId !== 'none' ? branchId : null,
         bookingId: bookingId !== 'none' ? bookingId : null,
       });
@@ -440,7 +461,13 @@ export function PatientSupportView({
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateSubmit} className="space-y-4">
+          {loadingMeta ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-xs text-[#5F6F86]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#087DE5]" />
+              Loading clinics and support categories...
+            </div>
+          ) : (
+            <form onSubmit={handleCreateSubmit} className="space-y-4">
             {/* Target Toggle */}
             <div className="space-y-1.5">
               <Label className="text-xs font-bold text-[#172B4D]">Who is this query for?</Label>
@@ -481,25 +508,33 @@ export function PatientSupportView({
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label className="text-xs font-bold text-[#172B4D]">Clinic *</Label>
-                  <Select
-                    value={clinicId}
-                    onValueChange={(val) => {
-                      setClinicId(val);
-                      setBranchId('none');
-                    }}
-                  >
-                    <SelectTrigger className="rounded-xl" data-testid="select-ticket-clinic">
-                      <SelectValue placeholder="Select a clinic" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(meta?.clinics ?? []).map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.clinicName}
-                          {c.hasVisited ? ' (Visited)' : ''}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  {availableClinics.length > 0 ? (
+                    <Select
+                      value={effectiveClinicId}
+                      onValueChange={(val) => {
+                        setClinicId(val);
+                        setBranchId('none');
+                      }}
+                    >
+                      <SelectTrigger className="rounded-xl" data-testid="select-ticket-clinic">
+                        <SelectValue placeholder="Select a clinic">
+                          {selectedClinicLabel}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableClinics.map((c) => (
+                          <SelectItem key={c.id} value={c.id}>
+                            {c.clinicName}
+                            {c.hasVisited ? ' (Visited)' : ''}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                      No clinics available to select right now.
+                    </div>
+                  )}
                 </div>
 
                 {selectedClinicObj && selectedClinicObj.branches.length > 0 && (
@@ -526,18 +561,26 @@ export function PatientSupportView({
             {/* Category */}
             <div className="space-y-1.5">
               <Label className="text-xs font-bold text-[#172B4D]">Category *</Label>
-              <Select value={categoryKey} onValueChange={setCategoryKey}>
-                <SelectTrigger className="rounded-xl" data-testid="select-ticket-category">
-                  <SelectValue placeholder="Choose a category" />
-                </SelectTrigger>
-                <SelectContent>
-                  {activeCategories.map((c) => (
-                    <SelectItem key={c.key} value={c.key}>
-                      {c.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {activeCategories.length > 0 ? (
+                <Select value={effectiveCategoryKey} onValueChange={setCategoryKey}>
+                  <SelectTrigger className="rounded-xl" data-testid="select-ticket-category">
+                    <SelectValue placeholder="Choose a category">
+                      {selectedCategoryLabel}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {activeCategories.map((c) => (
+                      <SelectItem key={c.key} value={c.key}>
+                        {c.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  Support categories could not be loaded. Please refresh and try again.
+                </div>
+              )}
             </div>
 
             {/* Optional Linked Booking */}
@@ -608,7 +651,7 @@ export function PatientSupportView({
               </Button>
               <Button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || activeCategories.length === 0 || (targetType === 'clinic' && availableClinics.length === 0)}
                 data-testid="button-submit-patient-ticket"
                 className="rounded-xl bg-gradient-to-r from-[#087DE5] to-[#12BFD0] font-bold text-white"
               >
@@ -617,6 +660,7 @@ export function PatientSupportView({
               </Button>
             </DialogFooter>
           </form>
+          )}
         </DialogContent>
       </Dialog>
     </section>

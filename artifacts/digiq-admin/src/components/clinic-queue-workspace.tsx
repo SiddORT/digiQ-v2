@@ -2693,9 +2693,9 @@ export function ClinicQueueWorkspace({
                       <Building2 className="h-3.5 w-3.5 text-[#315CEB]" />
                       <span className="truncate">{me.branch.branchName}</span>
                     </div>
-                  ) : (
+                  ) : branches.length > 0 ? (
                     <Select
-                      value={manualBranchId}
+                      value={manualBranchId || branches[0].id}
                       onValueChange={(val) => {
                         setManualBranchId(val);
                         setManualSlotId('');
@@ -2706,7 +2706,16 @@ export function ClinicQueueWorkspace({
                         className="mt-1 h-10 rounded-xl border-[#DCE6F7] text-xs font-semibold"
                         data-testid="select-manual-branch"
                       >
-                        <SelectValue placeholder="Select branch" />
+                        <SelectValue placeholder="Select branch">
+                          {(() => {
+                            const activeBranch = branches.find(
+                              (b) => b.id === (manualBranchId || branches[0].id),
+                            );
+                            return activeBranch
+                              ? `${activeBranch.branchName} (${activeBranch.city})`
+                              : '';
+                          })()}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         {branches.map((b) => (
@@ -2716,35 +2725,60 @@ export function ClinicQueueWorkspace({
                         ))}
                       </SelectContent>
                     </Select>
+                  ) : (
+                    <div className="mt-1 flex h-10 items-center rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 text-xs text-[#5F6F86]">
+                      No branches available
+                    </div>
                   )}
                 </div>
               )}
 
               <div>
                 <Label className="text-xs font-bold text-[#172B4D]">Doctor *</Label>
-                <Select
-                  value={manualDoctorId}
-                  onValueChange={(val) => {
-                    setManualDoctorId(val);
-                    setManualSlotId('');
-                    setManualError(null);
-                  }}
-                  disabled={manualScopedDoctors.length === 0}
-                >
-                  <SelectTrigger
-                    className="mt-1 h-10 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                {manualScopedDoctors.length > 0 ? (
+                  <Select
+                    value={
+                      manualScopedDoctors.some((d) => d.id === manualDoctorId)
+                        ? manualDoctorId
+                        : manualScopedDoctors[0].id
+                    }
+                    onValueChange={(val) => {
+                      setManualDoctorId(val);
+                      setManualSlotId('');
+                      setManualError(null);
+                    }}
+                  >
+                    <SelectTrigger
+                      className="mt-1 h-10 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                      data-testid="select-manual-doctor"
+                    >
+                      <SelectValue placeholder="Select a doctor">
+                        {(() => {
+                          const activeDoc =
+                            manualScopedDoctors.find((d) => d.id === manualDoctorId) ??
+                            manualScopedDoctors[0];
+                          return activeDoc
+                            ? `${formatDoctorName(activeDoc)} · ${activeDoc.specialization}`
+                            : '';
+                        })()}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {manualScopedDoctors.map((doc) => (
+                        <SelectItem key={doc.id} value={doc.id}>
+                          {formatDoctorName(doc)} · {doc.specialization}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <div
+                    className="mt-1 flex h-10 items-center rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 text-xs text-[#5F6F86]"
                     data-testid="select-manual-doctor"
                   >
-                    <SelectValue placeholder="Select a doctor" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {manualScopedDoctors.map((doc) => (
-                      <SelectItem key={doc.id} value={doc.id}>
-                        {formatDoctorName(doc)} · {doc.specialization}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                    No doctors mapped to this branch
+                  </div>
+                )}
               </div>
             </div>
 
@@ -3073,11 +3107,15 @@ export function ClinicQueueWorkspace({
               </div>
               <div>
                 <Label className="text-xs font-bold text-[#172B4D]">Gender (optional)</Label>
-                <Select value={manualGender} onValueChange={setManualGender}>
+                <Select
+                  value={manualGender || 'none'}
+                  onValueChange={(v) => setManualGender(v === 'none' ? '' : v)}
+                >
                   <SelectTrigger className="mt-1 h-10 rounded-xl">
                     <SelectValue placeholder="Select gender" />
                   </SelectTrigger>
                   <SelectContent>
+                    <SelectItem value="none">Not specified</SelectItem>
                     <SelectItem value="Male">Male</SelectItem>
                     <SelectItem value="Female">Female</SelectItem>
                     <SelectItem value="Other">Other</SelectItem>

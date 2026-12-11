@@ -116,12 +116,20 @@ export function DoctorUnavailabilityDialog({
     }
   }, [open, doctor?.id, lockedBranchId]);
 
-  const effectiveBranchId = lockedBranchId || selectedBranchId || null;
+  const effectiveBranchId =
+    lockedBranchId ||
+    (selectedBranchId && mappings.some((m) => m.branchId === selectedBranchId)
+      ? selectedBranchId
+      : (mappings[0]?.branchId ?? null));
 
   const activeMapping = useMemo(() => {
     if (!effectiveBranchId) return null;
     return mappings.find((m) => m.branchId === effectiveBranchId) ?? null;
   }, [mappings, effectiveBranchId]);
+
+  const selectedBranchLabel = activeMapping
+    ? `${activeMapping.branchName}${activeMapping.city ? ` · ${activeMapping.city}` : ''}`
+    : '';
 
   const activeSlots = useMemo(() => {
     if (!doctor) return [];
@@ -399,7 +407,9 @@ export function DoctorUnavailabilityDialog({
                   className="h-10 rounded-xl"
                   data-testid="select-unavailability-branch"
                 >
-                  <SelectValue placeholder="Choose clinic" />
+                  <SelectValue placeholder="Choose clinic">
+                    {selectedBranchLabel}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {mappings.map((m) => (
