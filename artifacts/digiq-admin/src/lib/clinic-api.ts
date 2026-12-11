@@ -50,6 +50,7 @@ export interface DoctorSlot {
   endTime: string;
   label: string | null;
   displayOrder: number;
+  onlineBookingEnabled?: boolean;
 }
 
 export interface DoctorSlotPayload {
@@ -59,6 +60,7 @@ export interface DoctorSlotPayload {
   endTime: string;
   label?: string | null;
   roomId?: string | null;
+  onlineBookingEnabled?: boolean;
 }
 
 export interface DoctorUnavailability {
@@ -595,6 +597,11 @@ export interface ClinicQueueSession {
   stoppedAt: string | null;
   endedAt: string | null;
   updatedAt: string | null;
+  onlineBookingEnabled?: boolean;
+  onlineBookingWeeklyDefault?: boolean;
+  onlineBookingOverride?: boolean | null;
+  onlineBookingClosedReason?: string | null;
+  onlineBookingUpdatedAt?: string | null;
 }
 
 export interface ClinicQueueSlotSummary {
@@ -616,6 +623,11 @@ export interface ClinicQueueSlotSummary {
   isPast: boolean;
   isUnavailable: boolean;
   unavailabilityReason: string | null;
+  onlineBookingEnabled?: boolean;
+  onlineBookingWeeklyDefault?: boolean;
+  onlineBookingOverride?: boolean | null;
+  onlineBookingClosedReason?: string | null;
+  onlineBookingUpdatedAt?: string | null;
 }
 
 export interface ActiveOpdItem {
@@ -638,6 +650,11 @@ export interface ActiveOpdItem {
   roomCode: string | null;
   sessionStatus: QueueSessionStatus;
   sessionStatusReason: string | null;
+  onlineBookingEnabled?: boolean;
+  onlineBookingWeeklyDefault?: boolean;
+  onlineBookingOverride?: boolean | null;
+  onlineBookingClosedReason?: string | null;
+  onlineBookingUpdatedAt?: string | null;
   isUnavailable: boolean;
   unavailabilityReason: string | null;
   currentToken: {
@@ -851,6 +868,20 @@ export interface QueueSessionRoomPayload {
   slotId: string;
   roomId: string | null;
   notifyWaitingPatients?: boolean;
+}
+
+export interface QueueSessionOnlineBookingPayload {
+  doctorId: string;
+  branchId?: string | null;
+  bookingDate: string;
+  slotId: string;
+  enabled: boolean;
+  reason?: string | null;
+}
+
+export interface QueueSessionOnlineBookingResponse {
+  session: ClinicQueueSession;
+  message: string;
 }
 
 export type ClinicDashboardCapacityPeriod = 'week' | 'month' | 'custom';
@@ -1369,6 +1400,12 @@ export const clinicApi = {
       notificationsQueued?: boolean;
       message: string;
     }>('/queue/session/room', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateQueueSessionOnlineBooking: (payload: QueueSessionOnlineBookingPayload) =>
+    clinicFetch<QueueSessionOnlineBookingResponse>('/queue/session/online-booking', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

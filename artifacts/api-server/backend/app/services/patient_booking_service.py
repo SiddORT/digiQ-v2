@@ -151,6 +151,37 @@ def compute_slot_capacity(start_time: str, end_time: str, avg_consultation_minut
     return duration // avg_mins
 
 
+def resolve_slot_online_booking_state(
+    slot: ClinicDoctorSlot | None,
+    session: QueueSession | None,
+) -> dict:
+    """Resolve effective online booking state: per-date session override takes precedence over weekly slot default."""
+    weekly_enabled = bool(slot.online_booking_enabled) if slot is not None else True
+    override = (
+        session.online_booking_enabled_override
+        if session is not None
+        else None
+    )
+    effective_enabled = weekly_enabled if override is None else bool(override)
+    closed_reason = (
+        session.online_booking_closed_reason
+        if (session is not None and not effective_enabled)
+        else None
+    )
+    updated_at = (
+        _iso(session.online_booking_updated_at)
+        if session is not None and session.online_booking_updated_at is not None
+        else None
+    )
+    return {
+        "onlineBookingEnabled": effective_enabled,
+        "onlineBookingWeeklyDefault": weekly_enabled,
+        "onlineBookingOverride": override,
+        "onlineBookingClosedReason": closed_reason,
+        "onlineBookingUpdatedAt": updated_at,
+    }
+
+
 def compute_tentative_and_arrival_times(
     slot_start_time: str,
     queue_position: int,
@@ -1028,6 +1059,8 @@ def _compute_dynamic_booking_horizon(
                     qs = sessions_by_key.get((d, s.start_time, s.end_time))
                     if qs is not None and qs.status in ("stopped", "ended"):
                         continue
+                    if not resolve_slot_online_booking_state(s, qs)["onlineBookingEnabled"]:
+                        continue
                     total_spots = compute_slot_capacity(s.start_time, s.end_time, avg_mins)
                     if total_spots <= 0:
                         continue
@@ -1135,11 +1168,20 @@ def get_doctor_booking_availability(
             queue_status = qs.status if qs else "active"
             queue_status_reason = qs.status_reason if qs else None
             is_queue_blocked = queue_status in ("stopped", "ended")
+            ob_state = resolve_slot_online_booking_state(s, qs)
+            is_online_booking_closed = not ob_state["onlineBookingEnabled"]
+            online_booking_closed_reason = ob_state["onlineBookingClosedReason"]
             total_spots = compute_slot_capacity(s.start_time, s.end_time, avg_mins)
             booked_spots = booked_counts.get((d, s.start_time, s.end_time), 0)
             remaining_spots = max(0, total_spots - booked_spots)
             is_full = total_spots <= 0 or remaining_spots <= 0
-            is_bookable = (not is_unavail) and (not is_past) and (not is_full) and (not is_queue_blocked)
+            is_bookable = (
+                (not is_unavail)
+                and (not is_past)
+                and (not is_full)
+                and (not is_queue_blocked)
+                and (not is_online_booking_closed)
+            )
             if is_bookable:
                 bookable_slot_count += 1
                 total_day_remaining += remaining_spots
@@ -1193,6 +1235,9 @@ def get_doctor_booking_availability(
                     ),
                     "queueStatus": queue_status,
                     "queueStatusReason": queue_status_reason,
+                    "onlineBookingEnabled": ob_state["onlineBookingEnabled"],
+                    "isOnlineBookingClosed": is_online_booking_closed,
+                    "onlineBookingClosedReason": online_booking_closed_reason,
                     "isBookable": is_bookable,
                     "nextTentativeTime": next_tentative if is_bookable else None,
                     "nextRecommendedArrivalTime": next_arrival if is_bookable else None,
@@ -1913,6 +1958,19 @@ def create_slot_booking(
         raise PatientBookingError(
             f"New bookings are closed because the clinic has {queue_session.status} this slot's queue.{reason_text}",
             code=f"QUEUE_{queue_session.status.upper()}",
+            status_code=409,
+        )
+
+    ob_state = resolve_slot_online_booking_state(slot, queue_session)
+    if not ob_state["onlineBookingEnabled"]:
+        reason_text = (
+            f" Reason: {ob_state['onlineBookingClosedReason']}"
+            if ob_state["onlineBookingClosedReason"]
+            else ""
+        )
+        raise PatientBookingError(
+            f"Online booking is closed for this time slot.{reason_text} Please contact the clinic reception for walk-in or phone booking.",
+            code="ONLINE_BOOKING_CLOSED",
             status_code=409,
         )
 

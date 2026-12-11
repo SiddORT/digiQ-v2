@@ -41,6 +41,7 @@ from app.services.patient_booking_service import (
     format_minutes_to_hhmm,
     now_ist_hhmm,
     parse_hhmm_to_minutes,
+    resolve_slot_online_booking_state,
     today_ist,
 )
 from app.services.doctor_name_service import format_doctor
@@ -408,6 +409,7 @@ def serialize_queue_session(
     session: QueueSession | None,
     *,
     default_room: ClinicOpdRoom | None = None,
+    slot: ClinicDoctorSlot | None = None,
     has_consultation_activity: bool = False,
     queue_date: date | None = None,
     slot_start_time: str | None = None,
@@ -422,6 +424,7 @@ def serialize_queue_session(
         effective_slot_start_time,
         early_start_buffer_minutes=early_start_buffer_minutes,
     )
+    online_booking_state = resolve_slot_online_booking_state(slot, session)
 
     if session is None:
         room = default_room
@@ -453,6 +456,7 @@ def serialize_queue_session(
             "stoppedAt": None,
             "endedAt": None,
             "updatedAt": None,
+            **online_booking_state,
         }
     room = getattr(session, "room", None) if session.room_id else None
     started_at_iso, started_at_display, late_start_minutes = _compute_session_start_meta(session)
@@ -484,6 +488,7 @@ def serialize_queue_session(
         "stoppedAt": _iso(session.stopped_at),
         "endedAt": _iso(session.ended_at),
         "updatedAt": _iso(session.updated_at),
+        **online_booking_state,
     }
 
 
@@ -930,6 +935,7 @@ def get_clinic_slot_queue(
         total_spots = compute_slot_capacity(s.start_time, s.end_time, avg_mins)
         effective_room = _resolve_effective_session_room(s, qs)
         is_past = _is_slot_past(target_date, s.end_time, today=today, current_hhmm=current_hhmm)
+        ob_state = resolve_slot_online_booking_state(s, qs)
         available_slots_out.append(
             {
                 "id": str(s.id),
@@ -952,6 +958,7 @@ def get_clinic_slot_queue(
                 "unavailabilityReason": (
                     full_day_u.reason if full_day_u else (slot_u.reason if slot_u else None)
                 ),
+                **ob_state,
             }
         )
 
@@ -1087,6 +1094,7 @@ def get_clinic_slot_queue(
         "session": serialize_queue_session(
             slot_session,
             default_room=selected_slot.room if slot_session is None else None,
+            slot=selected_slot,
             has_consultation_activity=bool(in_consult or completed),
             queue_date=target_date,
             slot_start_time=selected_slot.start_time,
@@ -2815,7 +2823,9 @@ def update_queue_session_status(
 
     return {
         "session": serialize_queue_session(
-            session, early_start_buffer_minutes=early_buffer_minutes
+            session,
+            slot=slot,
+            early_start_buffer_minutes=early_buffer_minutes,
         ),
         "cancelledCount": len(cancelled_tokens_info),
         "cancelledTokenCodes": [c["token_code"] for c in cancelled_tokens_info],
@@ -3158,11 +3168,122 @@ def update_queue_session_room(
     return {
         "session": serialize_queue_session(
             session,
+            slot=slot,
             early_start_buffer_minutes=resolve_early_start_buffer_minutes(clinic),
         ),
         "updatedBookingsCount": updated_count,
         "notifiedPatientsCount": notified_count,
         "notificationsQueued": notifications_queued,
+        "message": message,
+    }
+
+
+def update_queue_session_online_booking(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    scoped_branch: ClinicBranch | None,
+    doctor_id: str,
+    branch_id_raw: str | None,
+    booking_date_raw: str,
+    slot_id_raw: str,
+    enabled: bool,
+    reason: str | None = None,
+) -> dict:
+    """Stop or reopen patient online/QR booking for a specific date and slot without altering OPD queue status."""
+    target_date = _parse_date(booking_date_raw)
+    today = today_ist()
+    if target_date < today:
+        raise ClinicQueueError(
+            "Online booking can only be changed for today or upcoming dates.",
+            code="PAST_DATE_NOT_ALLOWED",
+            status_code=400,
+        )
+
+    target_dow = VALID_DAYS[target_date.weekday()]
+    s_uuid = _parse_uuid(slot_id_raw, "slot")
+
+    doctor, _branch, scope_branch_id = _resolve_clinic_doctor_and_branch(
+        db,
+        clinic=clinic,
+        scoped_branch=scoped_branch,
+        doctor_id_raw=doctor_id,
+        branch_id_raw=branch_id_raw,
+        lock_doctor=True,
+    )
+    slots = _get_doctor_slots_for_scope(doctor, scope_branch_id)
+    slot = next((s for s in slots if s.id == s_uuid), None)
+    if slot is None:
+        raise ClinicQueueError("Selected time slot was not found.", code="SLOT_NOT_FOUND", status_code=404)
+    if slot.day_of_week != target_dow:
+        raise ClinicQueueError(
+            f"Selected slot is for {slot.day_of_week}, which does not match {target_date.isoformat()} ({target_dow}).",
+            code="SLOT_DAY_MISMATCH",
+            status_code=400,
+        )
+
+    session = _fetch_queue_session(
+        db,
+        doctor_id=doctor.id,
+        branch_id=scope_branch_id,
+        queue_date=target_date,
+        slot_start_time=slot.start_time,
+        slot_end_time=slot.end_time,
+    )
+    now = utcnow()
+    clean_reason = (reason or "").strip()[:500] or None
+
+    if session is None:
+        session = QueueSession(
+            clinic_id=clinic.id,
+            branch_id=scope_branch_id,
+            doctor_id=doctor.id,
+            slot_id=slot.id,
+            room_id=slot.room_id,
+            queue_date=target_date,
+            slot_start_time=slot.start_time,
+            slot_end_time=slot.end_time,
+            slot_label=slot.label,
+            status="active",
+        )
+        db.add(session)
+
+    session.slot_id = slot.id
+    session.slot_label = slot.label
+    session.online_booking_enabled_override = bool(enabled)
+    session.online_booking_closed_reason = None if enabled else clean_reason
+    session.online_booking_updated_at = now
+    session.updated_at = now
+
+    db.commit()
+    session = (
+        _fetch_queue_session(
+            db,
+            doctor_id=doctor.id,
+            branch_id=scope_branch_id,
+            queue_date=target_date,
+            slot_start_time=slot.start_time,
+            slot_end_time=slot.end_time,
+        )
+        or session
+    )
+    slot_range = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
+    if enabled:
+        message = f"Online booking reopened for {slot_range} on {target_date.isoformat()}."
+    else:
+        message = (
+            f"Online booking stopped for {slot_range} on {target_date.isoformat()}. "
+            "Reception walk-in and phone bookings remain open."
+        )
+    return {
+        "session": serialize_queue_session(
+            session,
+            default_room=slot.room if session is None else None,
+            slot=slot,
+            queue_date=target_date,
+            slot_start_time=slot.start_time,
+            early_start_buffer_minutes=resolve_early_start_buffer_minutes(clinic),
+        ),
         "message": message,
     }
 
@@ -3320,6 +3441,7 @@ def list_clinic_active_opds(
         cur = in_consult[0] if in_consult else None
         nxt = select_next_up_waiting_token(waiting)
         room_obj = _resolve_effective_session_room(slot, sess)
+        ob_state = resolve_slot_online_booking_state(slot, sess)
 
         opds.append(
             {
@@ -3342,6 +3464,7 @@ def list_clinic_active_opds(
                 "roomCode": room_obj.room_code if room_obj else None,
                 "sessionStatus": sess_status,
                 "sessionStatusReason": sess.status_reason if sess else None,
+                **ob_state,
                 "isUnavailable": is_unavail,
                 "unavailabilityReason": unavail_reason,
                 "currentToken": {

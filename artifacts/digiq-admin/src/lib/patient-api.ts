@@ -106,6 +106,9 @@ export interface BookingAvailabilitySlot {
   unavailabilityReason: string | null;
   queueStatus?: 'active' | 'paused' | 'stopped' | 'ended';
   queueStatusReason?: string | null;
+  onlineBookingEnabled?: boolean;
+  isOnlineBookingClosed?: boolean;
+  onlineBookingClosedReason?: string | null;
   isBookable: boolean;
   nextTentativeTime: string | null;
   nextRecommendedArrivalTime: string | null;

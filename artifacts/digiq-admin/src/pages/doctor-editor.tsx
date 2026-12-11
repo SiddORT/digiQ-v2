@@ -210,6 +210,7 @@ function mapSlotsToEditable(slots: DoctorSlot[]): EditableSlot[] {
     endTime: s.endTime,
     label: null,
     roomId: s.roomId ?? null,
+    onlineBookingEnabled: s.onlineBookingEnabled !== false,
   }));
 }
 
@@ -674,6 +675,7 @@ export default function DoctorEditorPage() {
             endTime: s.endTime,
             label: null,
             roomId: s.roomId || null,
+            onlineBookingEnabled: s.onlineBookingEnabled !== false,
           })),
         });
       }
@@ -719,6 +721,7 @@ export default function DoctorEditorPage() {
             endTime: s.endTime,
             label: null,
             roomId: selectedClinicId ? (s.roomId || null) : null,
+            onlineBookingEnabled: s.onlineBookingEnabled !== false,
           })),
       branchMappings: branchMappingsPayload,
     };

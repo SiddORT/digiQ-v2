@@ -40,6 +40,7 @@ from app.routers.clinic_portal import (
 )
 from app.routers.clinic_queue import (
     ManualTokenCreateInput,
+    QueueSessionOnlineBookingInput,
     QueueSessionStatusInput,
     TokenActionInput,
     _error_response,
@@ -60,6 +61,7 @@ from app.services.clinic_queue_service import (
     create_manual_queue_token,
     get_clinic_slot_queue,
     lookup_clinic_patient_by_phone,
+    update_queue_session_online_booking,
     update_queue_session_status,
     update_queue_token_action,
 )
@@ -953,6 +955,45 @@ def admin_update_queue_session_status(
             admin_user_id=ctx.user.id,
             description=(
                 f"Updated queue session ({payload.action}) for doctor {payload.doctorId} "
+                f"on {payload.bookingDate} at '{clinic.clinic_name}'."
+            ),
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+        )
+        db.commit()
+        return res
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.post("/{clinic_id}/queue/session/online-booking")
+def admin_update_queue_session_online_booking(
+    clinic_id: str,
+    payload: QueueSessionOnlineBookingInput,
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
+    db: Session = Depends(get_db),
+):
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
+    try:
+        res = update_queue_session_online_booking(
+            db,
+            clinic=clinic,
+            scoped_branch=None,
+            doctor_id=payload.doctorId,
+            branch_id_raw=payload.branchId,
+            booking_date_raw=payload.bookingDate,
+            slot_id_raw=payload.slotId,
+            enabled=payload.enabled,
+            reason=payload.reason,
+        )
+        action_verb = "Reopened" if payload.enabled else "Stopped"
+        record_audit_log(
+            db,
+            action="ADMIN_QUEUE_SESSION_ONLINE_BOOKING",
+            status="success",
+            admin_user_id=ctx.user.id,
+            description=(
+                f"{action_verb} patient online booking for doctor {payload.doctorId} "
                 f"on {payload.bookingDate} at '{clinic.clinic_name}'."
             ),
             ip_address=ctx.metadata.ip_address,

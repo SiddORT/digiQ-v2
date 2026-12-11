@@ -150,6 +150,7 @@ class DoctorSlotInput(BaseModel):
     endTime: str = Field(..., min_length=5, max_length=10)
     label: str | None = Field(default=None, max_length=80)
     roomId: str | None = Field(default=None, max_length=64)
+    onlineBookingEnabled: bool = True
 
 
 class DoctorBranchMappingInput(BaseModel):
@@ -342,6 +343,7 @@ def _serialize_slot(slot: ClinicDoctorSlot) -> dict:
         "endTime": slot.end_time,
         "label": slot.label,
         "displayOrder": slot.display_order,
+        "onlineBookingEnabled": bool(slot.online_booking_enabled),
     }
 
 
@@ -577,6 +579,7 @@ def _build_upcoming_days(
                     "roomId": str(s.room_id) if s.room_id else None,
                     "roomName": s.room.room_name if s.room else None,
                     "roomCode": s.room.room_code if s.room else None,
+                    "onlineBookingEnabled": bool(s.online_booking_enabled),
                     "isUnavailable": bool(full_day_entry or slot_u),
                     "unavailabilityReason": (
                         full_day_entry.reason
@@ -632,6 +635,7 @@ def _validate_slots_input(raw_slots: list[DoctorSlotInput]) -> list[dict]:
             "end_time": end_clean,
             "label": label_clean,
             "room_id": room_uuid,
+            "online_booking_enabled": bool(slot.onlineBookingEnabled),
             "input_order": idx,
         }
         by_day.setdefault(slot.dayOfWeek, []).append(item)
@@ -810,6 +814,7 @@ def _sync_doctor_schedule(
                 matched.label = item["label"]
                 matched.room_id = item["room_id"]
                 matched.display_order = item["display_order"]
+                matched.online_booking_enabled = item["online_booking_enabled"]
                 matched.updated_at = utcnow()
                 kept_ids.add(matched.id)
             else:
@@ -822,6 +827,7 @@ def _sync_doctor_schedule(
                     end_time=item["end_time"],
                     label=item["label"],
                     display_order=item["display_order"],
+                    online_booking_enabled=item["online_booking_enabled"],
                 )
                 db.add(new_slot)
 

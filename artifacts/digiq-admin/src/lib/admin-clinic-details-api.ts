@@ -12,9 +12,11 @@ import {
   type DoctorUnavailabilityPayload,
   type ManualTokenPayload,
   type QueueSessionActionPayload,
+  type QueueSessionActionResponse,
+  type QueueSessionOnlineBookingPayload,
+  type QueueSessionOnlineBookingResponse,
   type QueueTokenStatus,
   type TokenActionPayload,
-  type QueueSessionActionResponse,
 } from '@/lib/clinic-api';
 import type { ClinicQueueApiAdapter } from '@/components/clinic-queue-workspace';
 import type { DoctorUnavailabilityApiAdapter } from '@/components/doctor-unavailability-dialog';
@@ -428,6 +430,17 @@ export function createAdminClinicQueueApi(clinicId: string): ClinicQueueApiAdapt
     ): Promise<QueueSessionActionResponse> {
       return adminRequest<QueueSessionActionResponse>(
         `${base}/session/status`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
+    },
+    updateQueueSessionOnlineBooking(
+      payload: QueueSessionOnlineBookingPayload,
+    ): Promise<QueueSessionOnlineBookingResponse> {
+      return adminRequest<QueueSessionOnlineBookingResponse>(
+        `${base}/session/online-booking`,
         {
           method: 'POST',
           body: JSON.stringify(payload),

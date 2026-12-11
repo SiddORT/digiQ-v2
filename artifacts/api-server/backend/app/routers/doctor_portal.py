@@ -44,6 +44,7 @@ from app.services.clinic_queue_service import (
     ClinicQueueError,
     get_clinic_slot_queue,
     select_next_up_waiting_token,
+    update_queue_session_online_booking,
     update_queue_session_room,
     update_queue_session_status,
     update_queue_token_action,
@@ -112,6 +113,15 @@ class DoctorQueueSessionRoomInput(BaseModel):
     slotId: str = Field(..., min_length=1, max_length=64)
     roomId: str | None = Field(default=None, max_length=64)
     notifyWaitingPatients: bool = False
+
+
+class DoctorQueueSessionOnlineBookingInput(BaseModel):
+    clinicDoctorId: str = Field(..., min_length=1, max_length=64)
+    branchId: str | None = Field(default=None, max_length=64)
+    bookingDate: str = Field(..., min_length=10, max_length=10)
+    slotId: str = Field(..., min_length=1, max_length=64)
+    enabled: bool
+    reason: str | None = Field(default=None, max_length=500)
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -1035,6 +1045,32 @@ def doctor_update_session_room(
             slot_id_raw=payload.slotId,
             room_id_raw=payload.roomId,
             notify_waiting_patients=payload.notifyWaitingPatients,
+        )
+    except ClinicQueueError as exc:
+        return _queue_error_response(exc)
+
+
+@router.post("/queue/session/online-booking")
+def doctor_update_session_online_booking(
+    payload: DoctorQueueSessionOnlineBookingInput,
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+):
+    doctor = _load_accepted_clinic_doctor(
+        db, account_id=ctx.account.id, clinic_doctor_id_raw=payload.clinicDoctorId
+    )
+    assert doctor.clinic is not None
+    try:
+        return update_queue_session_online_booking(
+            db,
+            clinic=doctor.clinic,
+            scoped_branch=None,
+            doctor_id=str(doctor.id),
+            branch_id_raw=payload.branchId,
+            booking_date_raw=payload.bookingDate,
+            slot_id_raw=payload.slotId,
+            enabled=payload.enabled,
+            reason=payload.reason,
         )
     except ClinicQueueError as exc:
         return _queue_error_response(exc)

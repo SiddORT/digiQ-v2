@@ -14,6 +14,7 @@ from app.services.clinic_queue_service import (
     list_clinic_active_opds,
     lookup_clinic_patient_by_phone,
     reschedule_queue_token,
+    update_queue_session_online_booking,
     update_queue_session_room,
     update_queue_session_status,
     update_queue_token_action,
@@ -72,6 +73,15 @@ class QueueSessionRoomInput(BaseModel):
     slotId: str = Field(..., min_length=1, max_length=64)
     roomId: str | None = Field(default=None, max_length=64)
     notifyWaitingPatients: bool = False
+
+
+class QueueSessionOnlineBookingInput(BaseModel):
+    doctorId: str = Field(..., min_length=1, max_length=64)
+    branchId: str | None = Field(default=None, max_length=64)
+    bookingDate: str = Field(..., min_length=10, max_length=10)
+    slotId: str = Field(..., min_length=1, max_length=64)
+    enabled: bool
+    reason: str | None = Field(default=None, max_length=500)
 
 
 def _error_response(exc: ClinicQueueError) -> JSONResponse:
@@ -268,6 +278,28 @@ def clinic_update_session_room(
             slot_id_raw=payload.slotId,
             room_id_raw=payload.roomId,
             notify_waiting_patients=payload.notifyWaitingPatients,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.post("/session/online-booking")
+def clinic_update_session_online_booking(
+    payload: QueueSessionOnlineBookingInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        return update_queue_session_online_booking(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            doctor_id=payload.doctorId,
+            branch_id_raw=payload.branchId,
+            booking_date_raw=payload.bookingDate,
+            slot_id_raw=payload.slotId,
+            enabled=payload.enabled,
+            reason=payload.reason,
         )
     except ClinicQueueError as exc:
         return _error_response(exc)

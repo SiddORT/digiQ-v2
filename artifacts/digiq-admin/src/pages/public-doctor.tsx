@@ -807,11 +807,13 @@ export default function PublicDoctorPage() {
                                       ? 'bg-rose-100 text-rose-700'
                                       : slot.isPast
                                         ? 'bg-slate-100 text-slate-500'
-                                        : slot.isFull
+                                        : slot.isOnlineBookingClosed || slot.onlineBookingEnabled === false
                                           ? 'bg-amber-100 text-amber-800'
-                                          : slot.queueStatus === 'paused'
+                                          : slot.isFull
                                             ? 'bg-amber-100 text-amber-800'
-                                            : 'bg-emerald-50 text-emerald-700',
+                                            : slot.queueStatus === 'paused'
+                                              ? 'bg-amber-100 text-amber-800'
+                                              : 'bg-emerald-50 text-emerald-700',
                                 )}
                                 data-testid={`slot-spots-${slot.id}`}
                               >
@@ -823,11 +825,13 @@ export default function PublicDoctorPage() {
                                       ? 'Unavailable'
                                       : slot.isPast
                                         ? 'Ended'
-                                        : slot.isFull
-                                          ? 'Slot Full'
-                                          : slot.queueStatus === 'paused'
-                                            ? `Paused · ${slot.remainingSpots} left`
-                                            : `${slot.remainingSpots} of ${slot.totalSpots} spots left`}
+                                        : slot.isOnlineBookingClosed || slot.onlineBookingEnabled === false
+                                          ? 'Online Booking Closed'
+                                          : slot.isFull
+                                            ? 'Slot Full'
+                                            : slot.queueStatus === 'paused'
+                                              ? `Paused · ${slot.remainingSpots} left`
+                                              : `${slot.remainingSpots} of ${slot.totalSpots} spots left`}
                               </span>
                             </div>
 
@@ -856,7 +860,10 @@ export default function PublicDoctorPage() {
                                       ? slot.unavailabilityReason || 'Blocked by clinic'
                                       : slot.isPast
                                         ? 'Slot window has passed'
-                                        : 'All spots booked for this slot'}
+                                        : slot.isOnlineBookingClosed || slot.onlineBookingEnabled === false
+                                          ? slot.onlineBookingClosedReason ||
+                                            'Online booking closed — contact reception for walk-in or phone booking'
+                                          : 'All spots booked for this slot'}
                                 </span>
                               )}
                             </div>

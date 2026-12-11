@@ -915,6 +915,9 @@ class ClinicDoctorSlot(Base):
     end_time: Mapped[str] = mapped_column(String(10), nullable=False)
     label: Mapped[str | None] = mapped_column(String(80), nullable=True)
     display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    online_booking_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
     )
@@ -1327,6 +1330,11 @@ class QueueSession(Base):
     resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    online_booking_enabled_override: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    online_booking_closed_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    online_booking_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
     )

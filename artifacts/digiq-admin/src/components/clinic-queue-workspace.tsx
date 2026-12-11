@@ -4,6 +4,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  Ban,
   Building2,
   Calendar,
   CalendarClock,
@@ -13,6 +14,7 @@ import {
   DoorOpen,
   ExternalLink,
   Footprints,
+  Globe,
   ListOrdered,
   Loader2,
   Mail,
@@ -101,6 +103,7 @@ export interface ClinicQueueApiAdapter {
   rescheduleToken?: typeof clinicApi.rescheduleToken;
   updateQueueSessionStatus: typeof clinicApi.updateQueueSessionStatus;
   updateQueueSessionRoom?: typeof clinicApi.updateQueueSessionRoom;
+  updateQueueSessionOnlineBooking?: typeof clinicApi.updateQueueSessionOnlineBooking;
 }
 
 type PatientLookupStatus = 'idle' | 'loading' | 'found' | 'not_found';
@@ -383,6 +386,12 @@ export function ClinicQueueWorkspace({
   const [sessionCancelBookingIds, setSessionCancelBookingIds] = useState<string[]>([]);
   const [savingSession, setSavingSession] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
+
+  // Per-date online booking control modal state
+  const [stopOnlineModalOpen, setStopOnlineModalOpen] = useState(false);
+  const [stopOnlineReason, setStopOnlineReason] = useState('');
+  const [savingOnlineBooking, setSavingOnlineBooking] = useState(false);
+  const [onlineBookingError, setOnlineBookingError] = useState<string | null>(null);
 
   // Mark Late & Insert Position modal state
   const [lateToken, setLateToken] = useState<ClinicQueueToken | null>(null);
@@ -1152,6 +1161,46 @@ export function ClinicQueueWorkspace({
     }
   }
 
+  async function handleUpdateOnlineBooking(enabled: boolean, reason?: string) {
+    if (
+      !queueApi.updateQueueSessionOnlineBooking ||
+      !queueData?.selectedSlot ||
+      !selectedDoctorId
+    ) {
+      return;
+    }
+    setSavingOnlineBooking(true);
+    setOnlineBookingError(null);
+    try {
+      const res = await queueApi.updateQueueSessionOnlineBooking({
+        doctorId: selectedDoctorId,
+        branchId: isGroup ? selectedBranchId || null : null,
+        bookingDate: selectedDate,
+        slotId: queueData.selectedSlot.id,
+        enabled,
+        reason: enabled ? null : reason?.trim() || null,
+      });
+      toast({ title: res.message });
+      setStopOnlineModalOpen(false);
+      setStopOnlineReason('');
+      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Could not update online booking status.';
+      if (!enabled) {
+        setOnlineBookingError(msg);
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'Could not reopen online booking',
+          description: msg,
+        });
+      }
+    } finally {
+      setSavingOnlineBooking(false);
+    }
+  }
+
   async function handleSessionRoomChange(nextValue: string) {
     if (!queueApi.updateQueueSessionRoom || !queueData?.selectedSlot || !selectedDoctorId) return;
     const nextRoomId = nextValue === '__none__' ? null : nextValue;
@@ -1789,15 +1838,31 @@ export function ClinicQueueWorkspace({
                         Public QR bookings blocked
                       </span>
                     )}
+                    {queueData.session.onlineBookingEnabled === false && (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10.5px] font-bold text-amber-900"
+                        data-testid="badge-queue-online-booking-closed"
+                      >
+                        <Ban className="h-3 w-3 shrink-0" />
+                        Online Booking Closed
+                        {queueData.session.onlineBookingOverride === null &&
+                          queueData.session.onlineBookingWeeklyDefault === false &&
+                          ' (Weekly Default)'}
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 text-xs opacity-90" data-testid="queue-session-reason">
                     {queueData.session.statusReason
                       ? `Reason: ${queueData.session.statusReason}`
-                      : isNotStartedActive
-                        ? 'Click Start Queue when the doctor is ready to begin. Waiting patients will be notified.'
-                        : sessionStatus === 'active'
-                          ? 'Queue is live. Patients can book open spots via QR code.'
-                          : 'Status updated by clinic staff.'}
+                      : queueData.session.onlineBookingEnabled === false
+                        ? queueData.session.onlineBookingClosedReason
+                          ? `Online booking closed: ${queueData.session.onlineBookingClosedReason} · Walk-in & phone bookings remain open.`
+                          : 'Online/QR booking is closed for this slot. Reception walk-in & phone bookings remain open.'
+                        : isNotStartedActive
+                          ? 'Click Start Queue when the doctor is ready to begin. Waiting patients will be notified.'
+                          : sessionStatus === 'active'
+                            ? 'Queue is live. Patients can book open spots via QR code.'
+                            : 'Status updated by clinic staff.'}
                   </p>
                 </div>
               </div>
@@ -2011,8 +2076,104 @@ export function ClinicQueueWorkspace({
                     </span>
                   </label>
                 )}
+
+                {queueApi.updateQueueSessionOnlineBooking && selectedDate >= getTodayIsoIst() && (
+                  <div className="flex items-center gap-2 sm:ml-auto">
+                    {queueData.session.onlineBookingEnabled === false ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={savingOnlineBooking}
+                        onClick={() => handleUpdateOnlineBooking(true)}
+                        className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                        data-testid="button-reopen-online-booking"
+                      >
+                        {savingOnlineBooking ? (
+                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Globe className="mr-1.5 h-3.5 w-3.5" />
+                        )}
+                        Reopen Online Booking
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={savingOnlineBooking}
+                        onClick={() => {
+                          setStopOnlineReason('');
+                          setOnlineBookingError(null);
+                          setStopOnlineModalOpen(true);
+                        }}
+                        className="h-9 rounded-xl border-amber-300 bg-white text-xs font-bold text-amber-800 hover:bg-amber-50"
+                        data-testid="button-stop-online-booking"
+                      >
+                        <Ban className="mr-1.5 h-3.5 w-3.5" />
+                        Stop Online Booking
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
+
+            {!queueApi.updateQueueSessionRoom &&
+              queueApi.updateQueueSessionOnlineBooking &&
+              selectedDate >= getTodayIsoIst() && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 border-t border-current/15 pt-3"
+                  data-testid="queue-session-online-booking-controls"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold opacity-85">
+                    {queueData.session.onlineBookingEnabled === false ? (
+                      <>
+                        <Ban className="h-3.5 w-3.5 text-amber-700" />
+                        Patient online/QR booking is closed for this date
+                      </>
+                    ) : (
+                      <>
+                        <Globe className="h-3.5 w-3.5 text-emerald-700" />
+                        Patient online/QR booking is open
+                      </>
+                    )}
+                  </span>
+                  {queueData.session.onlineBookingEnabled === false ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={savingOnlineBooking}
+                      onClick={() => handleUpdateOnlineBooking(true)}
+                      className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                      data-testid="button-reopen-online-booking"
+                    >
+                      {savingOnlineBooking ? (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Globe className="mr-1.5 h-3.5 w-3.5" />
+                      )}
+                      Reopen Online Booking
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={savingOnlineBooking}
+                      onClick={() => {
+                        setStopOnlineReason('');
+                        setOnlineBookingError(null);
+                        setStopOnlineModalOpen(true);
+                      }}
+                      className="h-9 rounded-xl border-amber-300 bg-white text-xs font-bold text-amber-800 hover:bg-amber-50"
+                      data-testid="button-stop-online-booking"
+                    >
+                      <Ban className="mr-1.5 h-3.5 w-3.5" />
+                      Stop Online Booking
+                    </Button>
+                  )}
+                </div>
+              )}
 
             {roomError && (
               <div
@@ -3351,6 +3512,83 @@ export function ClinicQueueWorkspace({
                   sessionCancelMode === 'selected' &&
                   sessionCancelBookingIds.length > 0 &&
                   ` & Cancel (${sessionCancelBookingIds.length})`}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Stop Online Booking Dialog */}
+      <Dialog
+        open={stopOnlineModalOpen}
+        onOpenChange={(open) => {
+          if (!open && !savingOnlineBooking) {
+            setStopOnlineModalOpen(false);
+            setOnlineBookingError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-extrabold text-[#172B4D]">
+              Stop Online Booking for This Slot
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#5F6F86]">
+              Patients will not be able to book this slot via the public or QR page on{' '}
+              <strong>{formatIsoDateShort(selectedDate)}</strong>. Existing bookings stay intact,
+              the OPD queue keeps running normally, and reception can still issue walk-in or phone
+              tokens.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleUpdateOnlineBooking(false, stopOnlineReason);
+            }}
+            className="space-y-3.5"
+          >
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="stop-online-booking-reason"
+                className="text-xs font-bold text-[#172B4D]"
+              >
+                Reason (optional — shown to patients)
+              </Label>
+              <Input
+                id="stop-online-booking-reason"
+                value={stopOnlineReason}
+                onChange={(e) => setStopOnlineReason(e.target.value)}
+                placeholder="e.g. Walk-in rush, reception booking only"
+                maxLength={500}
+                className="h-10 rounded-xl text-xs"
+                data-testid="input-stop-online-booking-reason"
+              />
+            </div>
+
+            {onlineBookingError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                {onlineBookingError}
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={savingOnlineBooking}
+                onClick={() => setStopOnlineModalOpen(false)}
+                className="rounded-xl text-xs font-bold"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={savingOnlineBooking}
+                className="rounded-xl bg-amber-600 text-xs font-bold text-white hover:bg-amber-700"
+                data-testid="button-confirm-stop-online-booking"
+              >
+                {savingOnlineBooking && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                Stop Online Booking
               </Button>
             </DialogFooter>
           </form>

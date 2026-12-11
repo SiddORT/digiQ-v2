@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
   Calendar,
   Check,
   ChevronDown,
   Clock,
   Copy,
   DoorOpen,
+  Globe,
   Plus,
   SlidersHorizontal,
   Sparkles,
@@ -139,6 +141,7 @@ export function DoctorScheduleEditor({
           endTime: '13:00',
           label: null,
           roomId: existingRoomId,
+          onlineBookingEnabled: true,
         },
       ]);
     }
@@ -161,13 +164,14 @@ export function DoctorScheduleEditor({
         endTime: defaultEnd,
         label: null,
         roomId: last?.roomId ?? null,
+        onlineBookingEnabled: true,
       },
     ]);
   }
 
   function updateSlot(
     clientKey: string,
-    patch: Partial<Pick<EditableSlot, 'startTime' | 'endTime' | 'roomId'>>,
+    patch: Partial<Pick<EditableSlot, 'startTime' | 'endTime' | 'roomId' | 'onlineBookingEnabled'>>,
   ) {
     setMode('custom');
     onChange(
@@ -209,6 +213,7 @@ export function DoctorScheduleEditor({
           endTime: src.endTime,
           label: null,
           roomId: src.roomId ?? null,
+          onlineBookingEnabled: src.onlineBookingEnabled ?? true,
         });
       }
     }
@@ -245,6 +250,7 @@ export function DoctorScheduleEditor({
           startTime: w.startTime,
           endTime: w.endTime,
           label: null,
+          onlineBookingEnabled: true,
         });
       }
     }
@@ -546,17 +552,54 @@ export function DoctorScheduleEditor({
                           data-testid={`input-slot-end-${day}-${idx}`}
                         />
                         {rooms.length === 0 && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => removeSlot(slot.clientKey)}
-                            className="h-9 w-9 shrink-0 rounded-lg p-0 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
-                            aria-label={`Remove ${day} slot ${idx + 1}`}
-                            data-testid={`button-remove-slot-${day}-${idx}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
+                          <>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={slot.onlineBookingEnabled !== false}
+                              aria-label={`${day} slot ${idx + 1} online booking`}
+                              title={
+                                slot.onlineBookingEnabled !== false
+                                  ? 'Online/QR booking enabled — click to make walk-in / reception only'
+                                  : 'Online/QR booking disabled (walk-in / reception only) — click to enable'
+                              }
+                              onClick={() =>
+                                updateSlot(slot.clientKey, {
+                                  onlineBookingEnabled: slot.onlineBookingEnabled === false,
+                                })
+                              }
+                              className={cn(
+                                'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition-colors',
+                                slot.onlineBookingEnabled !== false
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                  : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100',
+                              )}
+                              data-testid={`toggle-slot-online-booking-${day}-${idx}`}
+                            >
+                              {slot.onlineBookingEnabled !== false ? (
+                                <>
+                                  <Globe className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="whitespace-nowrap">Online On</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Ban className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="whitespace-nowrap">Walk-in Only</span>
+                                </>
+                              )}
+                            </button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => removeSlot(slot.clientKey)}
+                              className="h-9 w-9 shrink-0 rounded-lg p-0 text-rose-500 hover:bg-rose-50 hover:text-rose-700"
+                              aria-label={`Remove ${day} slot ${idx + 1}`}
+                              data-testid={`button-remove-slot-${day}-${idx}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </>
                         )}
                       </div>
                       {rooms.length > 0 && (
@@ -583,6 +626,41 @@ export function DoctorScheduleEditor({
                                 </option>
                               ))}
                           </select>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={slot.onlineBookingEnabled !== false}
+                            aria-label={`${day} slot ${idx + 1} online booking`}
+                            title={
+                              slot.onlineBookingEnabled !== false
+                                ? 'Online/QR booking enabled — click to make walk-in / reception only'
+                                : 'Online/QR booking disabled (walk-in / reception only) — click to enable'
+                            }
+                            onClick={() =>
+                              updateSlot(slot.clientKey, {
+                                onlineBookingEnabled: slot.onlineBookingEnabled === false,
+                              })
+                            }
+                            className={cn(
+                              'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-bold transition-colors',
+                              slot.onlineBookingEnabled !== false
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100',
+                            )}
+                            data-testid={`toggle-slot-online-booking-${day}-${idx}`}
+                          >
+                            {slot.onlineBookingEnabled !== false ? (
+                              <>
+                                <Globe className="h-3.5 w-3.5 shrink-0" />
+                                <span className="whitespace-nowrap">Online On</span>
+                              </>
+                            ) : (
+                              <>
+                                <Ban className="h-3.5 w-3.5 shrink-0" />
+                                <span className="whitespace-nowrap">Walk-in Only</span>
+                              </>
+                            )}
+                          </button>
                           <Button
                             type="button"
                             variant="ghost"

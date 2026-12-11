@@ -878,6 +878,7 @@ export default function ClinicPortalPage() {
             endTime: s.endTime,
             label: null,
             roomId: s.roomId ?? null,
+            onlineBookingEnabled: s.onlineBookingEnabled !== false,
           }))
         : (doc.clinicDays || []).map((day, idx) => ({
             clientKey: `legacy-${day}-${idx}`,
@@ -886,6 +887,7 @@ export default function ClinicPortalPage() {
             endTime: doc.clinicEndTime || '17:00',
             label: null,
             roomId: null,
+            onlineBookingEnabled: true,
           }));
 
     const mappedBranchIds: string[] = [];
@@ -901,6 +903,7 @@ export default function ClinicPortalPage() {
           endTime: s.endTime,
           label: null,
           roomId: s.roomId ?? null,
+          onlineBookingEnabled: s.onlineBookingEnabled !== false,
         }));
       }
     } else if (doc.branchId) {
@@ -1166,6 +1169,7 @@ export default function ClinicPortalPage() {
           endTime: s.endTime,
           label: null,
           roomId: s.roomId || null,
+          onlineBookingEnabled: s.onlineBookingEnabled !== false,
         })),
       };
       await submitBranchSchedule(branchPayload, false);
@@ -1205,6 +1209,7 @@ export default function ClinicPortalPage() {
             endTime: s.endTime,
             label: null,
             roomId: s.roomId || null,
+            onlineBookingEnabled: s.onlineBookingEnabled !== false,
           })),
         });
       }
@@ -1252,6 +1257,7 @@ export default function ClinicPortalPage() {
             endTime: s.endTime,
             label: null,
             roomId: s.roomId || null,
+            onlineBookingEnabled: s.onlineBookingEnabled !== false,
           })),
       branchMappings: branchMappingsPayload,
     };

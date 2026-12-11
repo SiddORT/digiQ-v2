@@ -685,6 +685,22 @@ export const doctorPortalApi = {
       body: JSON.stringify(payload),
     }),
 
+  updateSessionOnlineBooking: (payload: {
+    clinicDoctorId: string;
+    branchId?: string | null;
+    bookingDate: string;
+    slotId: string;
+    enabled: boolean;
+    reason?: string | null;
+  }) =>
+    doctorFetch<{
+      session: ClinicQueueSession;
+      message: string;
+    }>('/queue/session/online-booking', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   listPatients: (params?: { clinicDoctorId?: string; search?: string; activeOnly?: boolean }) => {
     const qs = new URLSearchParams();
     if (params?.clinicDoctorId && params.clinicDoctorId !== 'all') {

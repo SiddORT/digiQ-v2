@@ -42,6 +42,8 @@ import {
   XCircle,
   DoorOpen,
   Settings,
+  Ban,
+  Globe,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
 import { SESSION_REASON_PRESETS } from '@/components/clinic-queue-workspace';
@@ -123,6 +125,7 @@ function toEditableSlots(slots: DoctorSlot[]): EditableSlot[] {
     endTime: s.endTime,
     label: s.label ?? null,
     roomId: s.roomId ?? null,
+    onlineBookingEnabled: s.onlineBookingEnabled !== false,
   }));
 }
 
@@ -265,6 +268,10 @@ export default function DoctorPortalPage() {
   const [analyticsRefreshSignal, setAnalyticsRefreshSignal] = useState(0);
   const [dailyFeedbackOpen, setDailyFeedbackOpen] = useState(false);
   const [feedbackRefreshSignal, setFeedbackRefreshSignal] = useState(0);
+  const [stopOnlineModalOpen, setStopOnlineModalOpen] = useState(false);
+  const [stopOnlineReason, setStopOnlineReason] = useState('');
+  const [updatingOnlineBooking, setUpdatingOnlineBooking] = useState(false);
+  const [onlineBookingError, setOnlineBookingError] = useState<string | null>(null);
   const checkedDailyPromptRef = useRef(false);
   const navContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -693,6 +700,38 @@ export default function DoctorPortalPage() {
     }
   }
 
+  async function handleUpdateOnlineBooking(enabled: boolean, reason?: string) {
+    if (!selectedClinic || !queueData?.selectedSlot) return;
+    setUpdatingOnlineBooking(true);
+    setOnlineBookingError(null);
+    try {
+      const res = await doctorPortalApi.updateSessionOnlineBooking({
+        clinicDoctorId: selectedClinic.clinicDoctorId,
+        branchId: selectedBranchId || null,
+        bookingDate: queueData.date,
+        slotId: queueData.selectedSlot.id,
+        enabled,
+        reason: enabled ? null : reason?.trim() || null,
+      });
+      setBanner({ type: 'success', text: res.message });
+      setStopOnlineModalOpen(false);
+      setStopOnlineReason('');
+      await loadQueue(queueData.selectedSlot.id);
+    } catch (err) {
+      const msg =
+        err instanceof DoctorApiError
+          ? err.message
+          : 'Could not update online booking status.';
+      if (!enabled) {
+        setOnlineBookingError(msg);
+      } else {
+        setBanner({ type: 'error', text: msg });
+      }
+    } finally {
+      setUpdatingOnlineBooking(false);
+    }
+  }
+
   async function handleSaveSchedule(e: FormEvent) {
     e.preventDefault();
     if (!selectedClinic) return;
@@ -708,6 +747,8 @@ export default function DoctorPortalPage() {
           startTime: s.startTime,
           endTime: s.endTime,
           label: s.label ?? null,
+          roomId: s.roomId ?? null,
+          onlineBookingEnabled: s.onlineBookingEnabled !== false,
         })),
       });
       setBanner({ type: 'success', text: res.message });
@@ -1503,6 +1544,21 @@ export default function DoctorPortalPage() {
                                     Reason: {queueData.session.statusReason}
                                   </span>
                                 )}
+                                {queueData.session.onlineBookingEnabled === false && (
+                                  <span
+                                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900"
+                                    data-testid="badge-doctor-online-booking-closed"
+                                  >
+                                    <Ban className="h-3 w-3 shrink-0" />
+                                    Online Booking Closed
+                                    {queueData.session.onlineBookingClosedReason
+                                      ? ` · ${queueData.session.onlineBookingClosedReason}`
+                                      : queueData.session.onlineBookingOverride === null &&
+                                          queueData.session.onlineBookingWeeklyDefault === false
+                                        ? ' (Weekly Default)'
+                                        : ''}
+                                  </span>
+                                )}
                               </div>
 
                               <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
@@ -1584,6 +1640,42 @@ export default function DoctorPortalPage() {
                                 </div>
 
                                 <div className="flex flex-wrap items-start gap-2">
+                                  {queueData.date >= getTodayIsoIst() && (
+                                    queueData.session.onlineBookingEnabled === false ? (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={updatingOnlineBooking}
+                                        onClick={() => handleUpdateOnlineBooking(true)}
+                                        className="h-8 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                                        data-testid="button-doctor-reopen-online-booking"
+                                      >
+                                        {updatingOnlineBooking ? (
+                                          <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                          <Globe className="mr-1 h-3.5 w-3.5" />
+                                        )}
+                                        Reopen Online Booking
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={updatingOnlineBooking}
+                                        onClick={() => {
+                                          setStopOnlineReason('');
+                                          setOnlineBookingError(null);
+                                          setStopOnlineModalOpen(true);
+                                        }}
+                                        className="h-8 rounded-lg border-amber-300 px-2.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
+                                        data-testid="button-doctor-stop-online-booking"
+                                      >
+                                        <Ban className="mr-1 h-3.5 w-3.5" />
+                                        Stop Online Booking
+                                      </Button>
+                                    )
+                                  )}
                                   {queueData.session.status === 'active' &&
                                     !isOpdStarted && (
                                       <div
@@ -2988,6 +3080,74 @@ export default function DoctorPortalPage() {
         onConfirm={handleConfirmPriorityCallIn}
       />
 
+      {/* Stop Online Booking Dialog */}
+      <Dialog
+        open={stopOnlineModalOpen}
+        onOpenChange={(open) => {
+          if (!open && !updatingOnlineBooking) {
+            setStopOnlineModalOpen(false);
+            setOnlineBookingError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-extrabold text-[#172B4D]">
+              Stop Online Booking for This Slot
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#718096]">
+              Patients will not be able to book this slot online or via QR code on{' '}
+              <strong>{queueData?.date}</strong>. Existing tokens stay intact, the OPD queue stays open,
+              and clinic reception can still add walk-in or phone bookings.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <div className="space-y-1.5">
+              <Label
+                htmlFor="doctor-stop-online-reason"
+                className="text-xs font-semibold text-[#172B4D]"
+              >
+                Reason (optional — shown to patients)
+              </Label>
+              <Input
+                id="doctor-stop-online-reason"
+                value={stopOnlineReason}
+                onChange={(e) => setStopOnlineReason(e.target.value)}
+                placeholder="e.g. Walk-in rush, reception booking only"
+                maxLength={500}
+                className="h-10 rounded-xl text-xs"
+                data-testid="input-doctor-stop-online-reason"
+              />
+            </div>
+            {onlineBookingError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                {onlineBookingError}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={updatingOnlineBooking}
+              onClick={() => setStopOnlineModalOpen(false)}
+              className="rounded-xl text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={updatingOnlineBooking}
+              onClick={() => handleUpdateOnlineBooking(false, stopOnlineReason)}
+              className="rounded-xl bg-amber-600 text-xs font-semibold text-white hover:bg-amber-700"
+              data-testid="button-confirm-doctor-stop-online-booking"
+            >
+              {updatingOnlineBooking && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              Stop Online Booking
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <DigiQFeedbackModal
         open={dailyFeedbackOpen}
         onOpenChange={setDailyFeedbackOpen}
