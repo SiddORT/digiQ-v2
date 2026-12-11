@@ -21,6 +21,7 @@ from app.routers import (
     audit,
     auth,
     clinic_auth,
+    clinic_frontdesk,
     clinic_portal,
     clinic_queue,
     clinic_registration,
@@ -35,6 +36,8 @@ from app.routers import (
     documentation,
     enquiries,
     feedback,
+    frontdesk_auth,
+    frontdesk_portal,
     health,
     notifications,
     patient_booking,
@@ -105,6 +108,8 @@ async def security_headers_middleware(request: Request, call_next):
         or request.url.path.startswith("/api/doctors")
         or request.url.path.startswith("/api/doctor-auth")
         or request.url.path.startswith("/api/doctor-portal")
+        or request.url.path.startswith("/api/frontdesk-auth")
+        or request.url.path.startswith("/api/frontdesk-portal")
         or request.url.path.startswith("/api/plans")
         or request.url.path.startswith("/api/enquiries")
         or request.url.path.startswith("/api/public/enquiries")
@@ -163,6 +168,7 @@ app.include_router(communication_templates.router, prefix=API_PREFIX)
 app.include_router(communication_logs.router, prefix=API_PREFIX)
 app.include_router(clinic_registration.router, prefix=API_PREFIX)
 app.include_router(clinic_portal.router, prefix=API_PREFIX)
+app.include_router(clinic_frontdesk.router, prefix=API_PREFIX)
 app.include_router(clinic_queue.router, prefix=API_PREFIX)
 app.include_router(clinics.router, prefix=API_PREFIX)
 app.include_router(notifications.router, prefix=API_PREFIX)
@@ -171,6 +177,8 @@ app.include_router(specializations.router, prefix=API_PREFIX)
 app.include_router(doctors.router, prefix=API_PREFIX)
 app.include_router(doctor_auth.router, prefix=API_PREFIX)
 app.include_router(doctor_portal.router, prefix=API_PREFIX)
+app.include_router(frontdesk_auth.router, prefix=API_PREFIX)
+app.include_router(frontdesk_portal.router, prefix=API_PREFIX)
 app.include_router(plans.router, prefix=API_PREFIX)
 app.include_router(enquiries.public_router, prefix=API_PREFIX)
 app.include_router(enquiries.router, prefix=API_PREFIX)

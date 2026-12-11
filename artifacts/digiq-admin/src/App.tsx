@@ -32,6 +32,8 @@ import ClinicResetPasswordPage from '@/pages/clinic-reset-password';
 import DoctorLoginPage from '@/pages/doctor-login';
 import DoctorActivatePage from '@/pages/doctor-activate';
 import DoctorPortalPage from '@/pages/doctor-portal';
+import FrontDeskLoginPage from '@/pages/frontdesk-login';
+import FrontDeskPortalPage from '@/pages/frontdesk-portal';
 import PublicClinicPage from '@/pages/public-clinic';
 import PublicDoctorPage from '@/pages/public-doctor';
 import WaitingRoomDisplayPage from '@/pages/waiting-room-display';
@@ -77,6 +79,8 @@ const PUBLIC_PATHS = new Set([
   '/doctor-login',
   '/doctor-activate',
   '/doctor-portal',
+  '/frontdesk-login',
+  '/frontdesk-portal',
   '/register-clinic',
   '/guest-booking',
   '/privacy-policy',
@@ -106,6 +110,7 @@ function UnauthorizedWatcher() {
         location.startsWith('/c/') ||
         location.startsWith('/clinic-portal') ||
         location.startsWith('/doctor-portal') ||
+        location.startsWith('/frontdesk-portal') ||
         location.startsWith('/my-tokens')
       ) return;
       queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== getGetCurrentAdminQueryKey()[0] });
@@ -140,6 +145,9 @@ function Router() {
         <Route path="/doctor-activate" component={DoctorActivatePage} />
         <Route path="/doctor-portal/:section" component={DoctorPortalPage} />
         <Route path="/doctor-portal" component={DoctorPortalPage} />
+        <Route path="/frontdesk-login" component={FrontDeskLoginPage} />
+        <Route path="/frontdesk-portal/:section" component={FrontDeskPortalPage} />
+        <Route path="/frontdesk-portal" component={FrontDeskPortalPage} />
         <Route path="/c/:slug/display" component={WaitingRoomDisplayPage} />
         <Route path="/c/:slug/doctors/:doctorId" component={PublicDoctorPage} />
         <Route path="/c/:slug" component={PublicClinicPage} />

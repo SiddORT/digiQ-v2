@@ -96,6 +96,7 @@ export interface QueueWorkspaceInitialSelection {
 }
 
 export interface ClinicQueueApiAdapter {
+  listActiveOpds?: typeof clinicApi.listActiveOpds;
   getSlotQueue: typeof clinicApi.getSlotQueue;
   lookupQueuePatient: typeof clinicApi.lookupQueuePatient;
   createManualToken: typeof clinicApi.createManualToken;
@@ -318,16 +319,17 @@ export function ClinicQueueWorkspace({
   const [roomError, setRoomError] = useState<string | null>(null);
   const [notifyOnRoomSwitch, setNotifyOnRoomSwitch] = useState(false);
 
-  // Concurrent Active OPDs switcher state (Clinic Portal mode)
-  const showActiveOpdsBar = queueApi === clinicApi;
+  // Concurrent Active OPDs switcher state (Clinic Portal & Front Desk mode)
+  const listActiveOpdsFn = queueApi.listActiveOpds;
+  const showActiveOpdsBar = Boolean(listActiveOpdsFn);
   const [activeOpds, setActiveOpds] = useState<ActiveOpdItem[]>([]);
   const [loadingActiveOpds, setLoadingActiveOpds] = useState(false);
 
   const loadActiveOpds = useCallback(async () => {
-    if (!showActiveOpdsBar) return;
+    if (!listActiveOpdsFn) return;
     setLoadingActiveOpds(true);
     try {
-      const res = await clinicApi.listActiveOpds({
+      const res = await listActiveOpdsFn({
         date: selectedDate,
         branchId: isGroup ? (lockedBranchId || null) : null,
       });
@@ -337,7 +339,7 @@ export function ClinicQueueWorkspace({
     } finally {
       setLoadingActiveOpds(false);
     }
-  }, [showActiveOpdsBar, selectedDate, isGroup, lockedBranchId]);
+  }, [listActiveOpdsFn, selectedDate, isGroup, lockedBranchId]);
 
   useEffect(() => {
     loadActiveOpds();

@@ -1988,4 +1988,106 @@ class DailySummaryDispatch(Base):
     )
 
 
+class FrontDeskUser(Base):
+    __tablename__ = "front_desk_users"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'inactive')", name="ck_front_desk_users_status"),
+        Index("ix_front_desk_users_clinic_status", "clinic_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_registrations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_branches.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="active", server_default="active")
+    failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
+    branch: Mapped["ClinicBranch | None"] = relationship("ClinicBranch")
+    doctor_assignments: Mapped[list["FrontDeskDoctorAssignment"]] = relationship(
+        "FrontDeskDoctorAssignment", back_populates="front_desk_user", cascade="all, delete-orphan"
+    )
+    sessions: Mapped[list["FrontDeskSession"]] = relationship(
+        "FrontDeskSession", back_populates="front_desk_user", cascade="all, delete-orphan"
+    )
+
+
+class FrontDeskDoctorAssignment(Base):
+    __tablename__ = "front_desk_doctor_assignments"
+    __table_args__ = (
+        UniqueConstraint(
+            "front_desk_user_id",
+            "doctor_id",
+            name="uq_front_desk_doctor_assignments_user_doctor",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    front_desk_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("front_desk_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    doctor_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clinic_doctors.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+
+    front_desk_user: Mapped["FrontDeskUser"] = relationship(
+        "FrontDeskUser", back_populates="doctor_assignments"
+    )
+    doctor: Mapped["ClinicDoctor"] = relationship("ClinicDoctor")
+
+
+class FrontDeskSession(Base):
+    __tablename__ = "front_desk_sessions"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'revoked', 'expired')", name="ck_front_desk_sessions_status"),
+        Index("ix_front_desk_sessions_user_status", "front_desk_user_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    front_desk_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("front_desk_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    session_token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    csrf_token: Mapped[str] = mapped_column(String(128), nullable=False)
+    device_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    browser: Mapped[str] = mapped_column(String(120), nullable=False)
+    operating_system: Mapped[str] = mapped_column(String(120), nullable=False)
+    ip_address: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    last_activity_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="active", server_default="active", index=True
+    )
+
+    front_desk_user: Mapped["FrontDeskUser"] = relationship("FrontDeskUser", back_populates="sessions")
+
+
+
 

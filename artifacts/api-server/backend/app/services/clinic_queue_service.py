@@ -3314,6 +3314,7 @@ def list_clinic_active_opds(
     scoped_branch: ClinicBranch | None,
     date_raw: str | None = None,
     branch_id_raw: str | None = None,
+    allowed_doctor_ids: set[uuid.UUID] | None = None,
 ) -> dict:
     """Return every scheduled OPD slot for the given date across all active doctors in scope.
 
@@ -3357,6 +3358,8 @@ def list_clinic_active_opds(
         .unique()
         .all()
     )
+    if allowed_doctor_ids is not None:
+        all_doctors = [d for d in all_doctors if d.id in allowed_doctor_ids]
 
     date_bookings = list(
         db.scalars(

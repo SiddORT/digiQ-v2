@@ -198,6 +198,11 @@ clinic_password_change_rate_limiter = SlidingWindowRateLimiter(
     window_seconds=60,
 )
 
+front_desk_login_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=settings.rate_limit_per_minute,
+    window_seconds=60,
+)
+
 patient_otp_send_rate_limiter = SlidingWindowRateLimiter(
     max_requests=10,
     window_seconds=60,

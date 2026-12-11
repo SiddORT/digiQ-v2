@@ -2,6 +2,7 @@ import { Link } from 'wouter';
 import {
   Building2,
   Stethoscope,
+  Headset,
   CalendarPlus,
   UserRound,
   ShieldCheck,
@@ -26,11 +27,20 @@ const PORTAL_ACTIONS = [
   {
     href: '/clinic-login',
     title: 'Clinic Login',
-    description: 'Sign in as a clinic administrator or front-desk staff to manage clinics and queues.',
+    description: 'Sign in as a clinic administrator to manage doctors, schedules, rooms, and queues.',
     icon: Building2,
-    badge: 'Clinic Staff',
+    badge: 'Clinic Admin',
     accent: 'from-[#315CEB] to-[#087DE5]',
     testId: 'button-portal-clinic-login',
+  },
+  {
+    href: '/frontdesk-login',
+    title: 'Front Desk Login',
+    description: 'Sign in with your reception username and password to run assigned doctors’ live OPD queues.',
+    icon: Headset,
+    badge: 'Front Desk',
+    accent: 'from-[#0284C7] to-[#0EA5E9]',
+    testId: 'button-portal-frontdesk-login',
   },
   {
     href: '/doctor-login',

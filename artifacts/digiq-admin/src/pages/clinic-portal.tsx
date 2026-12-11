@@ -18,6 +18,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  Headset,
   IndianRupee,
   KeyRound,
   LayoutDashboard,
@@ -48,6 +49,7 @@ import {
 import { DigiQLogo } from '@/components/brand-logo';
 import { useQuery } from '@tanstack/react-query';
 import { ClinicNotificationsView } from '@/components/clinic-notifications-view';
+import { ClinicFrontDeskPanel } from '@/components/clinic-frontdesk-panel';
 import { ClinicOpdRoomsPanel } from '@/components/clinic-opd-rooms-panel';
 import { ClinicPatientsView } from '@/components/clinic-patients-view';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
@@ -407,6 +409,7 @@ export default function ClinicPortalPage() {
   const [isNotificationsRoute] = useRoute('/clinic-portal/notifications');
   const [isSupportRoute] = useRoute('/clinic-portal/support');
   const [isFeedbackRoute] = useRoute('/clinic-portal/feedback');
+  const [isFrontDeskRoute] = useRoute('/clinic-portal/front-desk');
   const [isSettingsRoute] = useRoute('/clinic-portal/settings');
   const [isChangePasswordRoute] = useRoute('/clinic-portal/change-password');
   const editDoctorId = isEditDoctorRoute ? (editDoctorParams?.doctorId ?? null) : null;
@@ -1723,6 +1726,7 @@ export default function ClinicPortalPage() {
     !isNotificationsRoute &&
     !isSupportRoute &&
     !isFeedbackRoute &&
+    !isFrontDeskRoute &&
     !isSettingsRoute &&
     !isChangePasswordRoute;
 
@@ -1797,6 +1801,15 @@ export default function ClinicPortalPage() {
           badge: rooms.filter((r) => r.status === 'active').length || undefined,
           testId: 'tab-rooms',
           mobileTestId: 'mobile-tab-rooms',
+        },
+        {
+          key: 'front-desk',
+          label: 'Front Desk',
+          icon: Headset,
+          active: isFrontDeskRoute,
+          onClick: () => setLocation('/clinic-portal/front-desk'),
+          testId: 'tab-front-desk',
+          mobileTestId: 'mobile-tab-front-desk',
         },
         {
           key: 'qr',
@@ -1922,6 +1935,15 @@ export default function ClinicPortalPage() {
                 title: 'Feedback & Reviews',
                 subtitle: 'Share your DigiQ experience, check approval status, and manage clinic reviews.',
               }
+            : isFrontDeskRoute
+              ? {
+                  title:
+                    isBranchSession && scopedBranch
+                      ? `Front Desk Logins · ${scopedBranch.branchName}`
+                      : 'Front Desk Logins',
+                  subtitle:
+                    'Create username/password logins for reception staff and assign specific doctors whose live queues they can manage.',
+                }
             : isSettingsRoute
               ? {
                   title: 'Email Preferences',
@@ -3087,6 +3109,12 @@ export default function ClinicPortalPage() {
           }
           refreshSignal={feedbackRefreshSignal}
           onUnauthorized={() => setLocation('/clinic-login')}
+        />
+      ) : isFrontDeskRoute ? (
+        <ClinicFrontDeskPanel
+          me={me}
+          doctors={doctors}
+          branches={branches}
         />
       ) : isSettingsRoute ? (
         <div className="mx-auto max-w-3xl space-y-6" data-testid="clinic-settings-section">
