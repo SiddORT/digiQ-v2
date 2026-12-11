@@ -47,9 +47,12 @@ interface ClinicOpdRoomsPanelProps {
   onProfileChanged: () => Promise<void>;
 }
 
+const ROOM_CODE_PATTERN = /^[A-Z]{1,2}$/;
+
 function indexToRoomLetterCode(index: number): string {
   const chars: string[] = [];
-  let n = index + 1;
+  // Skip index 26 ("AA") so rollover after Z starts at AB, AC, AD, ...
+  let n = index >= 26 ? index + 2 : index + 1;
   while (n > 0) {
     const rem = (n - 1) % 26;
     n = Math.floor((n - 1) / 26);
@@ -180,16 +183,32 @@ export function ClinicOpdRoomsPanel({
       setFormError('Room name is required (e.g., Room 101 or Cabin B).');
       return;
     }
-    const payload: OpdRoomPayload = {
-      roomName: form.roomName.trim(),
-      roomCode: form.roomCode.trim() ? form.roomCode.trim().toUpperCase() : null,
-      floorOrWing: form.floorOrWing.trim() || null,
-      notes: form.notes.trim() || null,
-      branchId: isBranchSession && me.branch
+    const cleanedCode = form.roomCode.trim().toUpperCase();
+    if (cleanedCode && !ROOM_CODE_PATTERN.test(cleanedCode)) {
+      setFormError(
+        'Room prefix must be 1 to 2 uppercase letters (A-Z or AB-ZZ). Digits and symbols are not allowed.',
+      );
+      return;
+    }
+    const targetBranchId =
+      isBranchSession && me.branch
         ? me.branch.id
         : isGroup
           ? (form.branchId || null)
-          : null,
+          : null;
+    if (cleanedCode) {
+      const existingCodes = getExistingRoomCodesInScope(targetBranchId ?? '', editingRoom?.id);
+      if (existingCodes.has(cleanedCode)) {
+        setFormError(`Room prefix '${cleanedCode}' is already used by another OPD room.`);
+        return;
+      }
+    }
+    const payload: OpdRoomPayload = {
+      roomName: form.roomName.trim(),
+      roomCode: cleanedCode || null,
+      floorOrWing: form.floorOrWing.trim() || null,
+      notes: form.notes.trim() || null,
+      branchId: targetBranchId,
       status: form.status,
     };
 
@@ -263,18 +282,21 @@ export function ClinicOpdRoomsPanel({
         <div className="grid gap-3 p-4 sm:grid-cols-3 sm:p-5">
           <div className="rounded-xl border border-[#E2EAF7] bg-[#F7FAFF] px-3.5 py-2.5">
             <div className="text-[11px] font-bold uppercase tracking-wide text-[#5F6F86]">
-              Sequential Room Codes
+              Sequential Letter Prefixes
             </div>
             <p className="mt-1 text-xs text-[#172B4D]">
-              New rooms default to <span className="font-mono font-bold text-[#172C83]">A, B, C…</span> so tokens stay short (<span className="font-mono font-bold text-[#172C83]">A1, B1</span>).
+              New rooms default to <span className="font-mono font-bold text-[#172C83]">A–Z</span>, then{' '}
+              <span className="font-mono font-bold text-[#172C83]">AB, AC…</span> so tokens stay short (
+              <span className="font-mono font-bold text-[#172C83]">A1, B1</span>).
             </p>
           </div>
           <div className="rounded-xl border border-[#E2EAF7] bg-[#F7FAFF] px-3.5 py-2.5">
             <div className="text-[11px] font-bold uppercase tracking-wide text-[#5F6F86]">
-              Custom Codes Supported
+              Editable Letter Prefixes
             </div>
             <p className="mt-1 text-xs text-[#172B4D]">
-              Edit any room code anytime. Codes ending in a digit like <span className="font-mono font-bold text-[#172C83]">R1</span> format as <span className="font-mono font-bold text-[#172C83]">R1-1</span>.
+              Edit any room prefix to an unused 1–2 letter code (<span className="font-mono font-bold text-[#172C83]">A–Z</span> or{' '}
+              <span className="font-mono font-bold text-[#172C83]">AB–ZZ</span>). Existing tokens stay readable.
             </p>
           </div>
           <div className="rounded-xl border border-[#E2EAF7] bg-[#F7FAFF] px-3.5 py-2.5">
@@ -497,25 +519,27 @@ export function ClinicOpdRoomsPanel({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="opd-room-code" className="text-xs font-bold">
-                  Short Code (Auto-assigned)
+                  Room Prefix (Auto-assigned)
                 </Label>
                 <Input
                   id="opd-room-code"
                   value={form.roomCode}
                   onChange={(e) => {
                     setRoomCodeManuallyEdited(true);
-                    setForm((f) => ({ ...f, roomCode: e.target.value.toUpperCase().slice(0, 12) }));
+                    const sanitized = e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2);
+                    setForm((f) => ({ ...f, roomCode: sanitized }));
                   }}
-                  placeholder="e.g. A, B, C"
+                  maxLength={2}
+                  placeholder="e.g. A, B, AB"
                   className="h-10 rounded-xl font-mono uppercase"
                   data-testid="input-opd-room-code"
                 />
                 <p className="text-[11px] text-slate-500">
-                  Tokens preview:{' '}
+                  1–2 uppercase letters only (A–Z, then AB, AC…). Tokens preview:{' '}
                   <span className="font-mono font-semibold text-[#172C83]">
                     {formatRoomTokenPreview(form.roomCode, 1)}, {formatRoomTokenPreview(form.roomCode, 2)}
-                  </span>{' '}
-                  (editable anytime).
+                  </span>
+                  .
                 </p>
               </div>
             </div>

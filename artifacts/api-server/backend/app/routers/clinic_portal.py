@@ -93,6 +93,7 @@ from app.services.token_code_service import (
     generate_unique_branch_code,
     generate_unique_branch_token_prefix,
     generate_unique_doctor_token_prefix,
+    normalize_room_code,
     normalize_token_prefix,
     pick_unique_room_code,
     resolve_clinic_doctor_prefixes,
@@ -1939,6 +1940,35 @@ def _check_duplicate_room_name(
         )
 
 
+def _check_duplicate_room_code(
+    db: Session,
+    *,
+    clinic_id: uuid.UUID,
+    branch_id: uuid.UUID | None,
+    room_code: str,
+    exclude_room_id: uuid.UUID | None = None,
+) -> None:
+    normalized = room_code.strip().upper()
+    stmt = select(ClinicOpdRoom).where(
+        ClinicOpdRoom.clinic_id == clinic_id,
+        func.upper(func.trim(ClinicOpdRoom.room_code)) == normalized,
+    )
+    if branch_id is not None:
+        stmt = stmt.where(ClinicOpdRoom.branch_id == branch_id)
+    else:
+        stmt = stmt.where(ClinicOpdRoom.branch_id.is_(None))
+    if exclude_room_id is not None:
+        stmt = stmt.where(ClinicOpdRoom.id != exclude_room_id)
+    if db.scalar(stmt) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": f"Room prefix '{normalized}' is already used by another OPD room in this clinic.",
+                "code": "DUPLICATE_ROOM_CODE",
+            },
+        )
+
+
 @router.get("/rooms")
 def list_clinic_opd_rooms(
     branchId: str | None = Query(default=None, max_length=64),
@@ -1988,9 +2018,21 @@ def create_clinic_opd_room(
         branch_id=branch_id,
         room_name=room_name,
     )
-    room_code = _clean_optional_str(payload.roomCode)
+    try:
+        room_code = normalize_room_code(payload.roomCode)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_ROOM_CODE"},
+        ) from exc
+
     if room_code:
-        room_code = room_code.upper()[:24]
+        _check_duplicate_room_code(
+            db,
+            clinic_id=ctx.clinic.id,
+            branch_id=branch_id,
+            room_code=room_code,
+        )
     else:
         room_code = _generate_unique_room_code(
             db,
@@ -2061,9 +2103,22 @@ def update_clinic_opd_room(
         room_name=room_name,
         exclude_room_id=room.id,
     )
-    room_code = _clean_optional_str(payload.roomCode)
+    try:
+        room_code = normalize_room_code(payload.roomCode)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": str(exc), "code": "INVALID_ROOM_CODE"},
+        ) from exc
+
     if room_code:
-        room_code = room_code.upper()[:24]
+        _check_duplicate_room_code(
+            db,
+            clinic_id=ctx.clinic.id,
+            branch_id=target_branch_id,
+            room_code=room_code,
+            exclude_room_id=room.id,
+        )
     else:
         room_code = _generate_unique_room_code(
             db,

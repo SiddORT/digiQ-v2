@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.models import ClinicBranch, ClinicDoctor, ClinicOpdRoom, ClinicRegistration, QueueBooking
 
 TOKEN_PREFIX_RE = re.compile(r"^[A-Z0-9]{2,6}$")
+ROOM_CODE_RE = re.compile(r"^[A-Z]{1,2}$")
 MAX_AUTO_ROOM_CODE_LEN = 12
 GENERIC_CLINIC_WORDS = {
     "CLINIC",
@@ -398,10 +399,27 @@ def generate_token_code(
     return format_room_token_code(room, token_number)
 
 
+def normalize_room_code(raw: str | None) -> str | None:
+    """Validate and normalize an optional OPD room prefix (1-2 uppercase ASCII letters: A-Z or AB-ZZ)."""
+    if raw is None:
+        return None
+    cleaned = raw.strip().upper()
+    if not cleaned:
+        return None
+    if not ROOM_CODE_RE.match(cleaned):
+        raise ValueError(
+            "Room prefix must be 1 to 2 uppercase letters (A-Z or AB-ZZ). Digits and symbols are not allowed."
+        )
+    return cleaned
+
+
 def index_to_room_letter_code(index: int) -> str:
-    """Convert a 0-based index into sequential uppercase letters: 0->A, 25->Z, 26->AA, ..."""
+    """Convert a 0-based index into sequential uppercase letters: 0->A, 25->Z, 26->AB, 27->AC, ... (skipping AA)."""
+    if index < 0:
+        raise ValueError("index must be non-negative")
     chars: list[str] = []
-    n = index + 1
+    # Skip index 26 ("AA") so rollover after Z starts at AB, AC, AD, ...
+    n = index + 2 if index >= 26 else index + 1
     while n > 0:
         n, rem = divmod(n - 1, 26)
         chars.append(chr(ord("A") + rem))
@@ -414,7 +432,7 @@ def derive_base_room_code(room_name: str) -> str:
 
 
 def pick_unique_room_code(room_name: str, existing_codes: set[str]) -> str:
-    """Pick the next available sequential uppercase letter room code (A, B, ..., Z, AA, ...)
+    """Pick the next available sequential uppercase letter room code (A, B, ..., Z, AB, AC, ...)
     avoiding case-insensitive collisions with existing_codes.
     """
     normalized_existing = {

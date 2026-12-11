@@ -44,11 +44,6 @@ def isolate_and_cleanup(monkeypatch):
     )
     monkeypatch.setattr(
         clinic_queue_service,
-        "dispatch_template_notifications",
-        lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
-        clinic_queue_service,
         "enqueue_template_notifications",
         lambda notifications: len(notifications),
     )
@@ -103,12 +98,12 @@ def test_opd_rooms_crud_and_slot_conflict_validation():
     # 1. Create two OPD rooms
     r1_res = client.post(
         "/api/clinic-portal/rooms",
-        json={"roomName": "Room 101", "roomCode": "R101", "floorOrWing": "Ground Floor"},
+        json={"roomName": "Room 101", "roomCode": "RA", "floorOrWing": "Ground Floor"},
     )
     assert r1_res.status_code == 201, r1_res.text
     r1 = r1_res.json()["room"]
     assert r1["roomName"] == "Room 101"
-    assert r1["roomCode"] == "R101"
+    assert r1["roomCode"] == "RA"
     assert r1["status"] == "active"
 
     r2_res = client.post(
@@ -129,10 +124,11 @@ def test_opd_rooms_crud_and_slot_conflict_validation():
     # Update room
     upd_res = client.put(
         f"/api/clinic-portal/rooms/{r2['id']}",
-        json={"roomName": "Cabin B1", "roomCode": "CB1", "floorOrWing": "1st Floor", "status": "active"},
+        json={"roomName": "Cabin B1", "roomCode": "CC", "floorOrWing": "1st Floor", "status": "active"},
     )
     assert upd_res.status_code == 200, upd_res.text
     assert upd_res.json()["room"]["roomName"] == "Cabin B1"
+    assert upd_res.json()["room"]["roomCode"] == "CC"
 
     # 2. Create Doctor 1 assigned to Room 101 today 09:00-13:00
     d1_res = client.post(
@@ -222,8 +218,8 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     tomorrow = today + timedelta(days=1)
     tomorrow_dow = VALID_DAYS[tomorrow.weekday()]
 
-    r1 = client.post("/api/clinic-portal/rooms", json={"roomName": "Room 101", "roomCode": "R101"}).json()["room"]
-    r2 = client.post("/api/clinic-portal/rooms", json={"roomName": "Room 102", "roomCode": "R102"}).json()["room"]
+    r1 = client.post("/api/clinic-portal/rooms", json={"roomName": "Room 101", "roomCode": "RA"}).json()["room"]
+    r2 = client.post("/api/clinic-portal/rooms", json={"roomName": "Room 102", "roomCode": "RB"}).json()["room"]
 
     # Create two doctors with same initials and no custom prefix -> must auto-derive distinct prefixes
     d1 = client.post(
@@ -275,7 +271,7 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     )
     assert t1_res.status_code == 201, t1_res.text
     t1 = t1_res.json()["token"]
-    assert t1["tokenCode"] == "R101-1"
+    assert t1["tokenCode"] == "RA1"
     assert t1["roomName"] == "Room 101"
 
     t2_res = client.post(
@@ -292,7 +288,7 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     )
     assert t2_res.status_code == 201, t2_res.text
     t2 = t2_res.json()["token"]
-    assert t2["tokenCode"] == "R102-1"
+    assert t2["tokenCode"] == "RB1"
     assert t2["tokenCode"] != t1["tokenCode"]
     assert t2["roomName"] == "Room 102"
 
@@ -338,7 +334,7 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     )
     assert t3_res.status_code == 201
     t3 = t3_res.json()["token"]
-    assert t3["tokenCode"] == "R101-2"
+    assert t3["tokenCode"] == "RA2"
 
     resched_res = client.post(
         f"/api/clinic-portal/queue/tokens/{t3['id']}/reschedule",
@@ -350,7 +346,7 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     )
     assert resched_res.status_code == 200, resched_res.text
     moved = resched_res.json()["token"]
-    assert moved["tokenCode"] == "R101-1"
+    assert moved["tokenCode"] == "RA1"
     assert moved["roomName"] == "Room 101"
 
     # Public availability API returns room info on slots
@@ -535,26 +531,27 @@ def test_opd_room_short_code_auto_generation_and_deduplication():
         assert room["roomCode"] == expected_code, f"{name}: got {room['roomCode']}, expected {expected_code}"
         created_by_name[name] = room
 
-    # Sequential letter roll-over past Z -> AA, AB
+    # Sequential letter roll-over past Z -> AB, AC, AD (skipping AA)
     all_single_letters = {chr(ord("A") + i) for i in range(26)}
-    assert pick_unique_room_code("Overflow 1", all_single_letters) == "AA"
-    assert pick_unique_room_code("Overflow 2", all_single_letters | {"AA"}) == "AB"
+    assert pick_unique_room_code("Overflow 1", all_single_letters) == "AB"
+    assert pick_unique_room_code("Overflow 2", all_single_letters | {"AB"}) == "AC"
+    assert pick_unique_room_code("Overflow 3", all_single_letters | {"AB", "AC"}) == "AD"
 
-    # 2. Custom roomCode is preserved on create and update; blank on update picks next available letter
+    # 2. Custom alphabetical roomCode (1-2 letters) is preserved on create and update; blank on update picks next available letter
     custom_res = client.post(
         "/api/clinic-portal/rooms",
-        json={"roomName": "Room 5", "roomCode": "vip-5"},
+        json={"roomName": "Room 5", "roomCode": "vp"},
     )
     assert custom_res.status_code == 201, custom_res.text
     custom_room = custom_res.json()["room"]
-    assert custom_room["roomCode"] == "VIP-5"
+    assert custom_room["roomCode"] == "VP"
 
     upd_custom = client.put(
         f"/api/clinic-portal/rooms/{custom_room['id']}",
-        json={"roomName": "VIP Room 5", "roomCode": "cust5", "status": "active"},
+        json={"roomName": "VIP Room 5", "roomCode": "xy", "status": "active"},
     )
     assert upd_custom.status_code == 200, upd_custom.text
-    assert upd_custom.json()["room"]["roomCode"] == "CUST5"
+    assert upd_custom.json()["room"]["roomCode"] == "XY"
 
     upd_blank = client.put(
         f"/api/clinic-portal/rooms/{custom_room['id']}",
@@ -571,6 +568,37 @@ def test_opd_room_short_code_auto_generation_and_deduplication():
     )
     assert upd_self.status_code == 200, upd_self.text
     assert upd_self.json()["room"]["roomCode"] == "A"
+
+    # 3. Invalid characters (digits, symbols, spaces, >2 letters) rejected on create and update -> 400 INVALID_ROOM_CODE
+    for bad_code in ("R1", "R101", "1", "A-1", "A!", "A B", "ABC"):
+        bad_create = client.post(
+            "/api/clinic-portal/rooms",
+            json={"roomName": f"Bad Room {bad_code}", "roomCode": bad_code},
+        )
+        assert bad_create.status_code == 400, f"create {bad_code}: {bad_create.text}"
+        assert bad_create.json()["code"] == "INVALID_ROOM_CODE"
+
+        bad_update = client.put(
+            f"/api/clinic-portal/rooms/{custom_room['id']}",
+            json={"roomName": "VIP Room 5", "roomCode": bad_code, "status": "active"},
+        )
+        assert bad_update.status_code == 400, f"update {bad_code}: {bad_update.text}"
+        assert bad_update.json()["code"] == "INVALID_ROOM_CODE"
+
+    # 4. Duplicate roomCode (case-insensitive) rejected on create and update -> 409 DUPLICATE_ROOM_CODE
+    dup_create = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Duplicate Prefix Room", "roomCode": "a"},
+    )
+    assert dup_create.status_code == 409, dup_create.text
+    assert dup_create.json()["code"] == "DUPLICATE_ROOM_CODE"
+
+    dup_update = client.put(
+        f"/api/clinic-portal/rooms/{custom_room['id']}",
+        json={"roomName": "VIP Room 5", "roomCode": "b", "status": "active"},
+    )
+    assert dup_update.status_code == 409, dup_update.text
+    assert dup_update.json()["code"] == "DUPLICATE_ROOM_CODE"
 
 
 def test_opd_room_short_code_branch_scope_independence():
@@ -629,6 +657,21 @@ def test_opd_room_short_code_branch_scope_independence():
     )
     assert r_b1_second.status_code == 201, r_b1_second.text
     assert r_b1_second.json()["room"]["roomCode"] == "B"
+
+    # Duplicate prefix within Branch 1 is rejected, while same prefix in Branch 2 is allowed
+    dup_b1 = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Room Duplicate", "roomCode": "B", "branchId": b1_id},
+    )
+    assert dup_b1.status_code == 409, dup_b1.text
+    assert dup_b1.json()["code"] == "DUPLICATE_ROOM_CODE"
+
+    ok_b2 = client.post(
+        "/api/clinic-portal/rooms",
+        json={"roomName": "Room 2", "roomCode": "B", "branchId": b2_id},
+    )
+    assert ok_b2.status_code == 201, ok_b2.text
+    assert ok_b2.json()["room"]["roomCode"] == "B"
 
 
 def test_backfill_missing_opd_room_codes_is_scoped_and_idempotent():
@@ -843,15 +886,15 @@ def test_room_specific_token_continuous_daily_counter_reset_custom_and_fallback(
     day1_dow = VALID_DAYS[day1.weekday()]
     day2_dow = VALID_DAYS[day2.weekday()]
 
-    # Create rooms: Room A (auto -> A), Room B (auto -> B), Room Custom (R1)
+    # Create rooms: Room A (auto -> A), Room B (auto -> B), Room Custom (PR)
     room_a = client.post("/api/clinic-portal/rooms", json={"roomName": "Consultation 1"}).json()["room"]
     room_b = client.post("/api/clinic-portal/rooms", json={"roomName": "Consultation 2"}).json()["room"]
-    room_r1 = client.post(
-        "/api/clinic-portal/rooms", json={"roomName": "Procedure Room", "roomCode": "R1"}
+    room_pr = client.post(
+        "/api/clinic-portal/rooms", json={"roomName": "Procedure Room", "roomCode": "PR"}
     ).json()["room"]
     assert room_a["roomCode"] == "A"
     assert room_b["roomCode"] == "B"
-    assert room_r1["roomCode"] == "R1"
+    assert room_pr["roomCode"] == "PR"
 
     # Doctor 1: Morning & Afternoon slots in Room A on day1, Morning in Room A on day2,
     # plus an unassigned-room slot on day1 and day2
@@ -883,7 +926,7 @@ def test_room_specific_token_continuous_daily_counter_reset_custom_and_fallback(
             "slots": [
                 {"dayOfWeek": day1_dow, "startTime": "17:00", "endTime": "19:00", "roomId": room_a["id"]},
                 {"dayOfWeek": day1_dow, "startTime": "09:00", "endTime": "11:00", "roomId": room_b["id"]},
-                {"dayOfWeek": day1_dow, "startTime": "11:30", "endTime": "13:00", "roomId": room_r1["id"]},
+                {"dayOfWeek": day1_dow, "startTime": "11:30", "endTime": "13:00", "roomId": room_pr["id"]},
                 {"dayOfWeek": day1_dow, "startTime": "15:00", "endTime": "16:00", "roomId": None},
             ],
         },
@@ -925,10 +968,10 @@ def test_room_specific_token_continuous_daily_counter_reset_custom_and_fallback(
     b2 = _issue(d2["id"], day1, _slot(d2, day1_dow, "09:00")["id"], "P7", "9800000007")
     assert [b1["tokenCode"], b2["tokenCode"]] == ["B1", "B2"]
 
-    # Digit-ending custom room code R1 inserts hyphen: R1-1, R1-2
-    r1_1 = _issue(d2["id"], day1, _slot(d2, day1_dow, "11:30")["id"], "P8", "9800000008")
-    r1_2 = _issue(d2["id"], day1, _slot(d2, day1_dow, "11:30")["id"], "P9", "9800000009")
-    assert [r1_1["tokenCode"], r1_2["tokenCode"]] == ["R1-1", "R1-2"]
+    # Custom 2-letter room code PR issues PR1, PR2
+    pr_1 = _issue(d2["id"], day1, _slot(d2, day1_dow, "11:30")["id"], "P8", "9800000008")
+    pr_2 = _issue(d2["id"], day1, _slot(d2, day1_dow, "11:30")["id"], "P9", "9800000009")
+    assert [pr_1["tokenCode"], pr_2["tokenCode"]] == ["PR1", "PR2"]
 
     # Unassigned room fallback T1, T2 continuously across different doctors/slots on day1, resets to T1 on day2
     t1 = _issue(d1["id"], day1, _slot(d1, day1_dow, "11:00")["id"], "P10", "9800000010")

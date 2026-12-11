@@ -88,11 +88,11 @@ def test_public_waiting_room_display_concurrent_opds_and_privacy():
     # Create two OPD rooms
     r1 = client.post(
         "/api/clinic-portal/rooms",
-        json={"roomName": "OPD Room 101", "roomCode": "R101", "floorOrWing": "Ground Floor"},
+        json={"roomName": "OPD Room 101", "roomCode": "RA", "floorOrWing": "Ground Floor"},
     ).json()["room"]
     r2 = client.post(
         "/api/clinic-portal/rooms",
-        json={"roomName": "OPD Room 102", "roomCode": "R102", "floorOrWing": "First Floor"},
+        json={"roomName": "OPD Room 102", "roomCode": "RB", "floorOrWing": "First Floor"},
     ).json()["room"]
 
     # Create two active doctors running concurrent OPDs today (00:01 - 23:59 so always live)
@@ -511,11 +511,11 @@ def test_public_waiting_room_display_slot_scoping_same_day_and_other_day():
 
     r1 = client.post(
         "/api/clinic-portal/rooms",
-        json={"roomName": "Morning Room 1", "roomCode": "M1"},
+        json={"roomName": "Morning Room 1", "roomCode": "MA"},
     ).json()["room"]
     r2 = client.post(
         "/api/clinic-portal/rooms",
-        json={"roomName": "Evening Room 2", "roomCode": "E2"},
+        json={"roomName": "Evening Room 2", "roomCode": "EB"},
     ).json()["room"]
 
     doc_res = client.post(

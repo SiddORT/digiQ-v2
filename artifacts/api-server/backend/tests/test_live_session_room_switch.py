@@ -456,15 +456,15 @@ def test_live_room_conflict_detection_and_doctor_portal_switch():
 
     room_1 = clinic_client.post(
         "/api/clinic-portal/rooms",
-        json={"roomName": "OPD Room 1", "roomCode": "R1", "floorOrWing": "1st Floor"},
+        json={"roomName": "OPD Room 1", "roomCode": "RA", "floorOrWing": "1st Floor"},
     ).json()["room"]
     room_2 = clinic_client.post(
         "/api/clinic-portal/rooms",
-        json={"roomName": "OPD Room 2", "roomCode": "R2", "floorOrWing": "1st Floor"},
+        json={"roomName": "OPD Room 2", "roomCode": "RB", "floorOrWing": "1st Floor"},
     ).json()["room"]
     room_3 = clinic_client.post(
         "/api/clinic-portal/rooms",
-        json={"roomName": "OPD Room 3", "roomCode": "R3", "floorOrWing": "2nd Floor"},
+        json={"roomName": "OPD Room 3", "roomCode": "RC", "floorOrWing": "2nd Floor"},
     ).json()["room"]
 
     doc1 = clinic_client.post(
@@ -544,7 +544,7 @@ def test_live_room_conflict_detection_and_doctor_portal_switch():
     assert ok_sw.status_code == 200, ok_sw.text
     assert ok_sw.json()["session"]["roomId"] == room_3["id"]
     assert ok_sw.json()["session"]["roomName"] == "OPD Room 3"
-    assert ok_sw.json()["session"]["roomCode"] == "R3"
+    assert ok_sw.json()["session"]["roomCode"] == "RC"
     assert ok_sw.json()["session"]["floorOrWing"] == "2nd Floor"
 
     # Now Doctor 2 tries to switch into OPD Room 3 (live session occupied by Dr. Kavita Rao) -> 409 conflict
