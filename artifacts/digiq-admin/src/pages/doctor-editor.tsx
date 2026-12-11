@@ -103,10 +103,6 @@ interface ClinicSchedulingContextResponse {
   };
   branches: ClinicSchedulingBranch[];
   rooms: ClinicOpdRoom[];
-  existingDoctorTokenPrefixes: Array<{
-    doctorId: string;
-    tokenPrefix: string;
-  }>;
 }
 
 interface AdminDoctorSavePayload {

@@ -623,7 +623,6 @@ def get_admin_clinic_scheduling_context(
             .order_by(ClinicOpdRoom.room_name.asc())
         ).all()
     )
-    doctor_prefixes = resolve_clinic_doctor_prefixes(db, clinic_id=clinic.id)
 
     return {
         "clinic": {
@@ -647,10 +646,6 @@ def get_admin_clinic_scheduling_context(
             for b in branches
         ],
         "rooms": [_serialize_opd_room(r) for r in active_rooms],
-        "existingDoctorTokenPrefixes": [
-            {"doctorId": str(doc_id), "tokenPrefix": prefix}
-            for doc_id, prefix in doctor_prefixes.items()
-        ],
     }
 
 

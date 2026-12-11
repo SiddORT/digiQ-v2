@@ -302,6 +302,7 @@ def test_single_clinic_context_opd_rooms_and_conflicts():
     assert ctx_data["clinic"]["effectiveTokenPrefix"] == "SGL"
     assert len(ctx_data["rooms"]) == 1
     assert ctx_data["rooms"][0]["id"] == active_room_id
+    assert "existingDoctorTokenPrefixes" not in ctx_data
 
     # Doctor 1 takes OPD Room 1 on Mon 09:00-13:00 with prefix KSH
     res1 = client.post(
