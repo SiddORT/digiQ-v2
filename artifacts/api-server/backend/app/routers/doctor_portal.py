@@ -40,10 +40,14 @@ from app.routers.clinic_portal import (
 from app.routers.doctor_auth import DoctorAuthContext, require_doctor_session
 from app.services.clinic_queue_service import (
     ACTIVE_QUEUE_STATUSES,
+    STAFF_MAX_ADVANCE_BOOKING_DAYS,
     WAITING_STATUSES,
     ClinicQueueError,
+    create_manual_queue_token,
+    get_clinic_doctor_availability_calendar,
     get_clinic_slot_queue,
     list_queue_tokens,
+    lookup_doctor_patient_by_phone,
     select_next_up_waiting_token,
     update_queue_session_online_booking,
     update_queue_session_room,
@@ -125,6 +129,23 @@ class DoctorQueueSessionOnlineBookingInput(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class DoctorManualTokenCreateInput(BaseModel):
+    clinicDoctorId: str = Field(..., min_length=1, max_length=64)
+    branchId: str | None = Field(default=None, max_length=64)
+    bookingDate: str = Field(..., min_length=10, max_length=10)
+    slotId: str = Field(..., min_length=1, max_length=64)
+    bookingSource: Literal["phone", "walk_in"] = "phone"
+    patientName: str = Field(..., min_length=2, max_length=160)
+    patientPhone: str = Field(..., min_length=10, max_length=24)
+    patientEmail: str | None = Field(default=None, max_length=255)
+    patientAge: int | None = Field(default=None, ge=0, le=120)
+    patientGender: str | None = Field(default=None, max_length=24)
+    notes: str | None = Field(default=None, max_length=500)
+    markArrived: bool = False
+    confirmOverbook: bool = False
+    overbookReason: str | None = Field(default=None, max_length=255)
+
+
 def _iso(dt: datetime | None) -> str | None:
     if dt is None:
         return None
@@ -183,6 +204,108 @@ def _load_accepted_clinic_doctor(
             detail={"error": "Accepted clinic link not found.", "code": "CLINIC_LINK_NOT_FOUND"},
         )
     return doctor
+
+
+def _ensure_active_doctor_booking_scope(
+    doctor: ClinicDoctor,
+    branch_id_raw: str | None = None,
+) -> str | None:
+    """Validate that the doctor, clinic, and (for group clinics) branch mapping are active for booking."""
+    clinic = doctor.clinic
+    assert clinic is not None
+    if clinic.status != "active":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "This clinic is currently inactive and cannot accept new bookings.",
+                "code": "CLINIC_INACTIVE",
+            },
+        )
+    if doctor.status != "active":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "Your doctor profile is currently inactive at this clinic.",
+                "code": "DOCTOR_INACTIVE",
+            },
+        )
+
+    if clinic.clinic_type == "group":
+        mappings = [m for m in (doctor.branch_mappings or []) if m.branch is not None]
+        if mappings:
+            if branch_id_raw and branch_id_raw.strip():
+                b_uuid = _parse_uuid(branch_id_raw, "branch")
+                mapping = next((m for m in mappings if m.branch_id == b_uuid), None)
+                if mapping is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail={
+                            "error": "You are not mapped to the selected clinic branch.",
+                            "code": "BRANCH_NOT_MAPPED",
+                        },
+                    )
+                if mapping.status != "active":
+                    raise HTTPException(
+                        status_code=403,
+                        detail={
+                            "error": "Your mapping to this clinic branch is currently inactive.",
+                            "code": "BRANCH_MAPPING_INACTIVE",
+                        },
+                    )
+                if mapping.branch is not None and mapping.branch.status != "active":
+                    raise HTTPException(
+                        status_code=403,
+                        detail={
+                            "error": "The selected clinic branch is currently inactive.",
+                            "code": "BRANCH_INACTIVE",
+                        },
+                    )
+                return str(mapping.branch_id)
+
+            active_mappings = [
+                m
+                for m in mappings
+                if m.status == "active" and (m.branch is None or m.branch.status == "active")
+            ]
+            if not active_mappings:
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "error": "You do not have an active branch mapping at this clinic.",
+                        "code": "BRANCH_MAPPING_INACTIVE",
+                    },
+                )
+            preferred = next(
+                (m for m in active_mappings if m.branch is not None and m.branch.is_primary),
+                active_mappings[0],
+            )
+            return str(preferred.branch_id)
+
+        # Legacy single-branch assignments are valid only for that exact branch.
+        branch = doctor.branch
+        if branch is None or branch.clinic_id != clinic.id:
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "You do not have an active branch assignment.", "code": "BRANCH_NOT_MAPPED"},
+            )
+        if branch_id_raw and _parse_uuid(branch_id_raw, "branch") != branch.id:
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "You are not assigned to this branch.", "code": "BRANCH_NOT_MAPPED"},
+            )
+        if branch.status != "active":
+            raise HTTPException(
+                status_code=403,
+                detail={"error": "This clinic branch is inactive.", "code": "BRANCH_INACTIVE"},
+            )
+        return str(branch.id)
+
+    if branch_id_raw and branch_id_raw.strip():
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Individual clinics do not accept a branch selection.", "code": "BRANCH_NOT_MAPPED"},
+        )
+    return None
 
 
 def _compute_live_opd_summary(
@@ -347,6 +470,7 @@ def get_doctor_portal_overview(
                         "branchCode": b.branch_code,
                         "city": b.city,
                         "status": m.status,
+                        "branchStatus": b.status,
                         "slots": [_serialize_slot(s) for s in b_slots],
                         "upcomingUnavailabilities": [_serialize_unavailability(u) for u in b_unavails],
                         "todayAvailability": _compute_today_availability(
@@ -927,6 +1051,103 @@ def delete_doctor_portal_unavailability(
     return {"deleted": True, "id": str(u_uuid), "message": "Unavailability removed."}
 
 
+@router.get("/queue/availability")
+def doctor_get_availability_calendar(
+    clinicDoctorId: str = Query(..., min_length=1, max_length=64),
+    branchId: str | None = Query(default=None, max_length=64),
+    days: int = Query(default=STAFF_MAX_ADVANCE_BOOKING_DAYS, ge=1, le=STAFF_MAX_ADVANCE_BOOKING_DAYS),
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+):
+    doctor = _load_accepted_clinic_doctor(
+        db, account_id=ctx.account.id, clinic_doctor_id_raw=clinicDoctorId
+    )
+    resolved_branch_id = _ensure_active_doctor_booking_scope(doctor, branchId)
+    assert doctor.clinic is not None
+    try:
+        return get_clinic_doctor_availability_calendar(
+            db,
+            clinic=doctor.clinic,
+            scoped_branch=None,
+            doctor_id=str(doctor.id),
+            branch_id_raw=resolved_branch_id,
+            days=days,
+        )
+    except ClinicQueueError as exc:
+        return _queue_error_response(exc)
+
+
+@router.get("/queue/patient-lookup")
+def doctor_lookup_patient_by_phone(
+    phone: str = Query(..., min_length=1, max_length=24),
+    clinicDoctorId: str | None = Query(default=None, max_length=64),
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+):
+    if clinicDoctorId and clinicDoctorId.strip():
+        doctor = _load_accepted_clinic_doctor(
+            db, account_id=ctx.account.id, clinic_doctor_id_raw=clinicDoctorId
+        )
+        _ensure_active_doctor_booking_scope(doctor)
+    accepted_ids = list(
+        db.scalars(
+            select(ClinicDoctor.id).join(ClinicRegistration).where(
+                ClinicDoctor.doctor_account_id == ctx.account.id,
+                ClinicDoctor.portal_link_status == "accepted",
+                ClinicDoctor.status == "active",
+                ClinicRegistration.status == "active",
+            )
+        ).all()
+    )
+    try:
+        return lookup_doctor_patient_by_phone(
+            db,
+            allowed_doctor_ids=accepted_ids,
+            phone_raw=phone,
+        )
+    except ClinicQueueError as exc:
+        return _queue_error_response(exc)
+
+
+@router.post("/queue/tokens", status_code=201)
+def doctor_create_manual_token(
+    payload: DoctorManualTokenCreateInput,
+    ctx: DoctorAuthContext = Depends(require_doctor_session),
+    db: Session = Depends(get_db),
+):
+    doctor = _load_accepted_clinic_doctor(
+        db, account_id=ctx.account.id, clinic_doctor_id_raw=payload.clinicDoctorId
+    )
+    resolved_branch_id = _ensure_active_doctor_booking_scope(doctor, payload.branchId)
+    assert doctor.clinic is not None
+    try:
+        token = create_manual_queue_token(
+            db,
+            clinic=doctor.clinic,
+            scoped_branch=None,
+            doctor_id=str(doctor.id),
+            branch_id_raw=resolved_branch_id,
+            booking_date_raw=payload.bookingDate,
+            slot_id_raw=payload.slotId,
+            booking_source=payload.bookingSource,
+            patient_name_raw=payload.patientName,
+            patient_phone_raw=payload.patientPhone,
+            patient_email_raw=payload.patientEmail,
+            patient_age=payload.patientAge,
+            patient_gender=payload.patientGender,
+            notes=payload.notes,
+            mark_arrived=payload.markArrived,
+            confirm_overbook=payload.confirmOverbook,
+            overbook_reason=payload.overbookReason,
+        )
+        return {
+            "token": token,
+            "message": f"Token {token['tokenCode']} issued for {token['patientName']}.",
+        }
+    except ClinicQueueError as exc:
+        return _queue_error_response(exc)
+
+
 @router.get("/queue/tokens")
 def doctor_list_tokens(
     clinicDoctorId: str | None = Query(default=None, max_length=64),
@@ -1198,6 +1419,12 @@ def list_doctor_patients(
         linked_patient = next((b.patient for b in p_bookings if b.patient is not None), None)
         display_name = (linked_patient.full_name if linked_patient else None) or latest.patient_name
         display_phone = (linked_patient.phone if linked_patient else None) or latest.patient_phone
+        display_email = next(
+            (b.patient_email.strip() for b in p_bookings if b.patient_email and b.patient_email.strip()),
+            None,
+        )
+        if display_email is None and linked_patient is not None and linked_patient.email and linked_patient.email.strip():
+            display_email = linked_patient.email.strip()
         display_age = next((b.patient_age for b in p_bookings if b.patient_age is not None), None)
         if display_age is None and linked_patient is not None:
             display_age = linked_patient.age
@@ -1230,6 +1457,7 @@ def list_doctor_patients(
                 "slotLabel": top.slot_label,
                 "clinicDoctorId": str(top.doctor_id),
                 "clinicName": top.clinic.clinic_name if top.clinic else "",
+                "branchId": str(top.branch_id) if top.branch_id else None,
                 "branchName": top.branch.branch_name if top.branch else None,
             }
 
@@ -1251,6 +1479,7 @@ def list_doctor_patients(
                 "slotLabel": b.slot_label,
                 "clinicDoctorId": str(b.doctor_id),
                 "clinicName": b.clinic.clinic_name if b.clinic else "",
+                "branchId": str(b.branch_id) if b.branch_id else None,
                 "branchName": b.branch.branch_name if b.branch else None,
                 "bookingSource": b.booking_source,
                 "notes": b.notes,
@@ -1266,6 +1495,7 @@ def list_doctor_patients(
                 "patientId": str(linked_patient.id) if linked_patient else None,
                 "patientName": display_name,
                 "patientPhone": display_phone,
+                "patientEmail": display_email,
                 "patientAge": display_age,
                 "patientGender": display_gender,
                 "currentActiveToken": current_active,

@@ -8,6 +8,7 @@ import {
   Building2,
   Calendar,
   CalendarOff,
+  CalendarPlus,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -104,6 +105,10 @@ import { formatEarlyQueueStartCopy, formatSlotRange, getTodayIsoIst } from '@/li
 
 import { QueueCloseCancelOptions } from '@/components/queue-close-cancel-options';
 import { PriorityCallInDialog } from '@/components/priority-call-in-dialog';
+import {
+  DoctorManualBookingDialog,
+  type DoctorBookingPrefill,
+} from '@/components/doctor-manual-booking-dialog';
 
 type SectionKey =
   | 'overview'
@@ -277,6 +282,8 @@ export default function DoctorPortalPage() {
   const [stopOnlineReason, setStopOnlineReason] = useState('');
   const [updatingOnlineBooking, setUpdatingOnlineBooking] = useState(false);
   const [onlineBookingError, setOnlineBookingError] = useState<string | null>(null);
+  const [bookingDialogOpen, setBookingDialogOpen] = useState(false);
+  const [bookingPrefill, setBookingPrefill] = useState<DoctorBookingPrefill | null>(null);
   const checkedDailyPromptRef = useRef(false);
   const navContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -493,6 +500,19 @@ export default function DoctorPortalPage() {
         description: tvDisplayUrls.fullUrl,
       });
     }
+  }
+
+  function openDoctorBookingModal(prefill?: DoctorBookingPrefill) {
+    setBookingPrefill(
+      prefill ?? {
+        mode: 'manual',
+        clinicDoctorId: selectedClinic?.clinicDoctorId ?? null,
+        branchId: selectedBranchId || null,
+        date: opdDate,
+        slotId: selectedSlotId || null,
+      },
+    );
+    setBookingDialogOpen(true);
   }
 
   // Load Patients
@@ -1316,32 +1336,52 @@ export default function DoctorPortalPage() {
                   subtitle="Select clinic, date, and slot to manage your live token queue"
                   bodyClass="p-4 sm:p-5"
                   actions={
-                    tvDisplayUrls && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={handleCopyTvLink}
-                          className="h-9 rounded-xl border-[#DCE6F7] bg-white/85 text-xs font-semibold text-[#172C83] hover:bg-white"
-                          data-testid="button-doctor-copy-tv-link"
-                        >
-                          <Copy className="mr-1.5 h-3.5 w-3.5" />
-                          Copy TV Link
-                        </Button>
-                        <a
-                          href={tvDisplayUrls.relativeHref}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#BFEAEF] bg-[#E8FAFC] px-3 text-xs font-bold text-[#0A7D8C] transition-colors hover:bg-[#D8F5F8]"
-                          data-testid="link-doctor-waiting-room-display"
-                        >
-                          <Tv className="h-3.5 w-3.5" />
-                          Waiting Room Display
-                          <ExternalLink className="h-3 w-3 opacity-80" />
-                        </a>
-                      </div>
-                    )
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() =>
+                          openDoctorBookingModal({
+                            mode: 'manual',
+                            clinicDoctorId: selectedClinic?.clinicDoctorId ?? null,
+                            branchId: selectedBranchId || null,
+                            date: opdDate,
+                            slotId: selectedSlotId || null,
+                          })
+                        }
+                        className="h-9 rounded-xl bg-[#172C83] px-3 text-xs font-semibold text-white hover:bg-[#10235D]"
+                        data-testid="button-doctor-open-book-token"
+                      >
+                        <CalendarPlus className="mr-1.5 h-3.5 w-3.5" />
+                        Book Follow-Up / Token
+                      </Button>
+                      {tvDisplayUrls && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={handleCopyTvLink}
+                            className="h-9 rounded-xl border-[#DCE6F7] bg-white/85 text-xs font-semibold text-[#172C83] hover:bg-white"
+                            data-testid="button-doctor-copy-tv-link"
+                          >
+                            <Copy className="mr-1.5 h-3.5 w-3.5" />
+                            Copy TV Link
+                          </Button>
+                          <a
+                            href={tvDisplayUrls.relativeHref}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#BFEAEF] bg-[#E8FAFC] px-3 text-xs font-bold text-[#0A7D8C] transition-colors hover:bg-[#D8F5F8]"
+                            data-testid="link-doctor-waiting-room-display"
+                          >
+                            <Tv className="h-3.5 w-3.5" />
+                            Waiting Room Display
+                            <ExternalLink className="h-3 w-3 opacity-80" />
+                          </a>
+                        </>
+                      )}
+                    </div>
                   }
                 >
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1891,23 +1931,47 @@ export default function DoctorPortalPage() {
                                         </div>
                                       )}
                                   </div>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    disabled={
-                                      mutatingTokenId === queueData.currentlyServing.id ||
-                                      isFutureOpdDate
-                                    }
-                                    title={isFutureOpdDate ? futureDateTooltip : undefined}
-                                    onClick={() =>
-                                      handleTokenAction(queueData.currentlyServing!, 'complete')
-                                    }
-                                    className="h-9 w-full shrink-0 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 sm:w-auto"
-                                    data-testid="button-complete-current"
-                                  >
-                                    <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
-                                    Out
-                                  </Button>
+                                  <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() =>
+                                        openDoctorBookingModal({
+                                          mode: 'followup',
+                                          clinicDoctorId: selectedClinic?.clinicDoctorId ?? null,
+                                          branchId: selectedBranchId || null,
+                                          patientName: queueData.currentlyServing!.patientName,
+                                          patientPhone: queueData.currentlyServing!.patientPhone,
+                                          patientEmail: queueData.currentlyServing!.patientEmail ?? null,
+                                          patientAge: queueData.currentlyServing!.patientAge ?? null,
+                                          patientGender: queueData.currentlyServing!.patientGender ?? null,
+                                        })
+                                      }
+                                      className="h-9 flex-1 rounded-xl border-[#B5CEFA] bg-white px-3 text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF] sm:flex-none"
+                                      data-testid="button-current-token-followup"
+                                    >
+                                      <CalendarPlus className="mr-1.5 h-3.5 w-3.5" />
+                                      Book Follow-Up
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      disabled={
+                                        mutatingTokenId === queueData.currentlyServing.id ||
+                                        isFutureOpdDate
+                                      }
+                                      title={isFutureOpdDate ? futureDateTooltip : undefined}
+                                      onClick={() =>
+                                        handleTokenAction(queueData.currentlyServing!, 'complete')
+                                      }
+                                      className="h-9 flex-1 rounded-xl bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700 sm:flex-none"
+                                      data-testid="button-complete-current"
+                                    >
+                                      <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
+                                      Out
+                                    </Button>
+                                  </div>
                                 </div>
                               ) : (
                                 <div className="mt-2 text-sm text-[#718096]">
@@ -2193,6 +2257,28 @@ export default function DoctorPortalPage() {
                                             {t.missCount >= 1 ? 'Missed (Cancel)' : 'Missed'}
                                           </Button>
                                         )}
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          onClick={() =>
+                                            openDoctorBookingModal({
+                                              mode: 'followup',
+                                              clinicDoctorId: selectedClinic?.clinicDoctorId ?? null,
+                                              branchId: selectedBranchId || null,
+                                              patientName: t.patientName,
+                                              patientPhone: t.patientPhone,
+                                              patientEmail: t.patientEmail ?? null,
+                                              patientAge: t.patientAge ?? null,
+                                              patientGender: t.patientGender ?? null,
+                                            })
+                                          }
+                                          className="h-8 rounded-lg border-[#DCE6F7] bg-[#F8FAFE] px-2.5 text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+                                          data-testid={`button-token-followup-${t.id}`}
+                                        >
+                                          <CalendarPlus className="mr-1 h-3.5 w-3.5" />
+                                          Book Follow-Up
+                                        </Button>
                                         {!['completed', 'cancelled', 'no_show'].includes(t.status) && (
                                           <Button
                                             type="button"
@@ -2534,6 +2620,29 @@ export default function DoctorPortalPage() {
               title="Patients & Visit History"
               subtitle="Repeat visits are grouped per patient so you can see their active token and complete visit history"
               bodyClass="p-4 sm:p-5"
+              actions={
+                overview.clinics.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() =>
+                      openDoctorBookingModal({
+                        mode: 'manual',
+                        clinicDoctorId:
+                          patientClinicFilter !== 'all'
+                            ? patientClinicFilter
+                            : (selectedClinic?.clinicDoctorId ?? null),
+                        branchId: selectedBranchId || null,
+                      })
+                    }
+                    className="h-9 rounded-xl bg-[#172C83] px-3 text-xs font-semibold text-white hover:bg-[#10235D]"
+                    data-testid="button-doctor-patients-book-token"
+                  >
+                    <CalendarPlus className="mr-1.5 h-3.5 w-3.5" />
+                    Book Follow-Up / Token
+                  </Button>
+                )
+              }
             >
               <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <div className="relative min-w-0 sm:col-span-2 lg:col-span-1">
@@ -2631,28 +2740,59 @@ export default function DoctorPortalPage() {
                             </div>
                           </div>
 
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              setExpandedPatientKey(expanded ? null : p.patientKey)
-                            }
-                            className="h-9 w-full shrink-0 rounded-lg border-[#DCE6F7] px-3 text-xs font-semibold text-[#172C83] sm:h-8 sm:w-auto"
-                            data-testid={`button-expand-patient-${p.patientKey}`}
-                          >
-                            {expanded ? (
-                              <>
-                                Hide Visits
-                                <ChevronUp className="ml-1 h-3.5 w-3.5" />
-                              </>
-                            ) : (
-                              <>
-                                View {p.visitCount} Visit{p.visitCount === 1 ? '' : 's'}
-                                <ChevronDown className="ml-1 h-3.5 w-3.5" />
-                              </>
-                            )}
-                          </Button>
+                          <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                openDoctorBookingModal({
+                                  mode: 'followup',
+                                  clinicDoctorId:
+                                    p.currentActiveToken?.clinicDoctorId ||
+                                    p.visits[0]?.clinicDoctorId ||
+                                    selectedClinic?.clinicDoctorId ||
+                                    null,
+                                  branchId:
+                                    p.currentActiveToken?.branchId ??
+                                    p.visits[0]?.branchId ??
+                                    null,
+                                  patientName: p.patientName,
+                                  patientPhone: p.patientPhone,
+                                  patientEmail: p.patientEmail ?? null,
+                                  patientAge: p.patientAge ?? null,
+                                  patientGender: p.patientGender ?? null,
+                                })
+                              }
+                              className="h-9 flex-1 rounded-lg border-[#B5CEFA] bg-[#F8FAFE] px-3 text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF] sm:h-8 sm:flex-none"
+                              data-testid={`button-patient-followup-${p.patientKey}`}
+                            >
+                              <CalendarPlus className="mr-1 h-3.5 w-3.5" />
+                              Book Follow-Up
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setExpandedPatientKey(expanded ? null : p.patientKey)
+                              }
+                              className="h-9 flex-1 rounded-lg border-[#DCE6F7] px-3 text-xs font-semibold text-[#172C83] sm:h-8 sm:flex-none"
+                              data-testid={`button-expand-patient-${p.patientKey}`}
+                            >
+                              {expanded ? (
+                                <>
+                                  Hide Visits
+                                  <ChevronUp className="ml-1 h-3.5 w-3.5" />
+                                </>
+                              ) : (
+                                <>
+                                  View {p.visitCount} Visit{p.visitCount === 1 ? '' : 's'}
+                                  <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                                </>
+                              )}
+                            </Button>
+                          </div>
                         </div>
 
                         {expanded && (
@@ -3169,6 +3309,30 @@ export default function DoctorPortalPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <DoctorManualBookingDialog
+        open={bookingDialogOpen}
+        onOpenChange={setBookingDialogOpen}
+        clinics={overview.clinics}
+        doctorName={formatDoctorName(overview.doctor)}
+        initialContext={bookingPrefill}
+        onBooked={async ({ clinicDoctorId: bookedClinicDocId, branchId: bookedBranchId, bookingDate: bookedDate, slotId: bookedSlotId }) => {
+          setTokensRefreshSignal((n) => n + 1);
+          setAnalyticsRefreshSignal((n) => n + 1);
+          await loadOverview(true);
+          if (activeSection === 'patients') {
+            await loadPatients();
+          } else if (activeSection === 'opd') {
+            const sameView =
+              bookedClinicDocId === selectedClinic?.clinicDoctorId &&
+              (bookedBranchId || '') === (selectedBranchId || '') &&
+              bookedDate === opdDate &&
+              bookedSlotId === selectedSlotId;
+            if (sameView) {
+              await loadQueue(bookedSlotId);
+            }
+          }
+        }}
+      />
       <DigiQFeedbackModal
         open={dailyFeedbackOpen}
         onOpenChange={setDailyFeedbackOpen}

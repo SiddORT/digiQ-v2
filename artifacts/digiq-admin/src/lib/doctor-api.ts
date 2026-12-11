@@ -1,8 +1,10 @@
 import type {
+  ClinicPatientLookupResponse,
   ClinicQueueSession,
   ClinicQueueToken,
   ClinicSlotQueueResponse,
   DayOfWeek,
+  DoctorAvailabilityCalendarResponse,
   DoctorSlot,
   DoctorSlotPayload,
   DoctorUnavailability,
@@ -127,6 +129,7 @@ export interface DoctorClinicBranchOverview {
   branchCode: string | null;
   city: string | null;
   status: string;
+  branchStatus?: string;
   slots: DoctorSlot[];
   upcomingUnavailabilities: DoctorUnavailability[];
   todayAvailability: TodayAvailability;
@@ -197,6 +200,7 @@ export interface DoctorPatientVisit {
   slotLabel: string | null;
   clinicDoctorId: string;
   clinicName: string;
+  branchId?: string | null;
   branchName: string | null;
   bookingSource: string;
   notes: string | null;
@@ -215,6 +219,7 @@ export interface DoctorPatientActiveToken {
   slotLabel: string | null;
   clinicDoctorId: string;
   clinicName: string;
+  branchId?: string | null;
   branchName: string | null;
 }
 
@@ -223,6 +228,7 @@ export interface DoctorPatientRecord {
   patientId: string | null;
   patientName: string;
   patientPhone: string;
+  patientEmail?: string | null;
   patientAge: number | null;
   patientGender: string | null;
   currentActiveToken: DoctorPatientActiveToken | null;
@@ -382,12 +388,14 @@ export interface DoctorApiErrorPayload {
 
 export class DoctorApiError extends Error {
   status: number;
+  code?: string;
   data: DoctorApiErrorPayload;
 
   constructor(status: number, data: DoctorApiErrorPayload) {
     super(data.error || 'Request failed. Please try again.');
     this.name = 'DoctorApiError';
     this.status = status;
+    this.code = data.code;
     this.data = data;
   }
 }
@@ -620,19 +628,76 @@ export const doctorPortalApi = {
       { method: 'DELETE' },
     ),
 
-  getSlotQueue: (params: {
-    clinicDoctorId: string;
-    date?: string;
-    slotId?: string | null;
-    branchId?: string | null;
-  }) => {
+  getSlotQueue: (
+    params: {
+      clinicDoctorId: string;
+      date?: string;
+      slotId?: string | null;
+      branchId?: string | null;
+    },
+    options?: { signal?: AbortSignal },
+  ) => {
     const qs = new URLSearchParams();
     qs.set('clinicDoctorId', params.clinicDoctorId);
     if (params.date) qs.set('date', params.date);
     if (params.slotId) qs.set('slotId', params.slotId);
     if (params.branchId) qs.set('branchId', params.branchId);
-    return doctorFetch<ClinicSlotQueueResponse>(`/queue/slot?${qs.toString()}`);
+    return doctorFetch<ClinicSlotQueueResponse>(`/queue/slot?${qs.toString()}`, {
+      signal: options?.signal,
+    });
   },
+
+  getDoctorAvailability: (
+    params: {
+      clinicDoctorId: string;
+      branchId?: string | null;
+      days?: number;
+    },
+    options?: { signal?: AbortSignal },
+  ) => {
+    const qs = new URLSearchParams();
+    qs.set('clinicDoctorId', params.clinicDoctorId);
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.days != null) qs.set('days', String(params.days));
+    return doctorFetch<DoctorAvailabilityCalendarResponse>(
+      `/queue/availability?${qs.toString()}`,
+      { signal: options?.signal },
+    );
+  },
+
+  lookupQueuePatient: (
+    phone: string,
+    options?: { clinicDoctorId?: string | null; signal?: AbortSignal },
+  ) => {
+    const qs = new URLSearchParams();
+    qs.set('phone', phone);
+    if (options?.clinicDoctorId) qs.set('clinicDoctorId', options.clinicDoctorId);
+    return doctorFetch<ClinicPatientLookupResponse>(
+      `/queue/patient-lookup?${qs.toString()}`,
+      { signal: options?.signal },
+    );
+  },
+
+  createManualToken: (payload: {
+    clinicDoctorId: string;
+    branchId?: string | null;
+    bookingDate: string;
+    slotId: string;
+    bookingSource: 'walk_in' | 'phone';
+    patientName: string;
+    patientPhone: string;
+    patientEmail?: string | null;
+    patientAge?: number | null;
+    patientGender?: string | null;
+    notes?: string | null;
+    markArrived?: boolean;
+    confirmOverbook?: boolean;
+    overbookReason?: string | null;
+  }) =>
+    doctorFetch<{ token: ClinicQueueToken; message: string }>('/queue/tokens', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   listQueueTokens: (
     params?: Omit<QueueTokensQueryParams, 'doctorId'> & { clinicDoctorId?: string | null },

@@ -1494,6 +1494,94 @@ def lookup_clinic_patient_by_phone(
     }
 
 
+def lookup_doctor_patient_by_phone(
+    db: Session,
+    *,
+    allowed_doctor_ids: list[uuid.UUID],
+    phone_raw: str,
+) -> dict:
+    """Look up a returning patient by exact normalized mobile number strictly within a doctor's own bookings."""
+    try:
+        clean_phone = normalize_phone(phone_raw)
+    except Exception as exc:
+        raise ClinicQueueError(
+            getattr(exc, "detail", {}).get("error", "Please enter a valid mobile number.")
+            if hasattr(exc, "detail") and isinstance(exc.detail, dict)
+            else "Please enter a valid mobile number.",
+            code="INVALID_PHONE",
+            status_code=400,
+        )
+
+    if not allowed_doctor_ids:
+        return {
+            "found": False,
+            "phone": clean_phone,
+            "patient": None,
+        }
+
+    stmt = (
+        select(QueueBooking)
+        .where(
+            QueueBooking.doctor_id.in_(allowed_doctor_ids),
+            QueueBooking.patient_phone == clean_phone,
+        )
+        .order_by(QueueBooking.booking_date.desc(), QueueBooking.created_at.desc())
+    )
+    bookings = list(db.scalars(stmt).all())
+    if not bookings:
+        return {
+            "found": False,
+            "phone": clean_phone,
+            "patient": None,
+        }
+
+    full_name: str | None = None
+    email: str | None = None
+    age: int | None = None
+    gender: str | None = None
+
+    for b in bookings:
+        if full_name is None and b.patient_name and b.patient_name.strip():
+            full_name = b.patient_name.strip()
+        if email is None and b.patient_email and b.patient_email.strip():
+            email = b.patient_email.strip()
+        if age is None and b.patient_age is not None:
+            age = b.patient_age
+        if gender is None and b.patient_gender and b.patient_gender.strip():
+            gender = b.patient_gender.strip()
+        if full_name is not None and email is not None and age is not None and gender is not None:
+            break
+
+    if full_name is None or email is None or age is None or gender is None:
+        patient_account = db.scalar(
+            select(PatientAccount).where(PatientAccount.phone == clean_phone)
+        )
+        if patient_account is not None:
+            if full_name is None and patient_account.full_name and patient_account.full_name.strip():
+                full_name = patient_account.full_name.strip()
+            if email is None and patient_account.email and patient_account.email.strip():
+                email = patient_account.email.strip()
+            if age is None and patient_account.age is not None:
+                age = patient_account.age
+            if gender is None and patient_account.gender and patient_account.gender.strip():
+                gender = patient_account.gender.strip()
+
+    latest_booking = bookings[0]
+    return {
+        "found": True,
+        "phone": clean_phone,
+        "patient": {
+            "fullName": full_name or "",
+            "phone": clean_phone,
+            "email": email,
+            "age": age,
+            "gender": gender,
+            "visitCount": len(bookings),
+            "lastVisitDate": latest_booking.booking_date.isoformat() if latest_booking.booking_date else None,
+        },
+    }
+
+
 def create_manual_queue_token(
     db: Session,
     *,
