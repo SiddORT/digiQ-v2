@@ -39,8 +39,8 @@ export function PortalSplitLayout({
   subtitle,
   photoHighlight,
   mobileHeroBadge,
-  backHref = '/portals',
-  backLabel = 'All portals',
+  backHref,
+  backLabel = 'Back',
   backTestId = 'link-back-portals',
   cardClassName,
   children,
@@ -92,22 +92,24 @@ export function PortalSplitLayout({
         isRoyal ? 'portal-glass-canvas' : 'portal-glass-canvas-teal',
       )}
     >
-      {/* Back navigation pill — single accessible link positioned cleanly across mobile hero and desktop split */}
-      <div className="absolute left-4 top-4 z-30 sm:left-6 sm:top-6 lg:left-8 lg:top-7">
-        <Link
-          href={backHref}
-          data-testid={backTestId}
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] font-semibold backdrop-blur-md transition-colors',
-            isFormLeft
-              ? 'border-white/25 bg-[#0B1B4D]/45 text-white hover:bg-[#0B1B4D]/65 lg:border-white/85 lg:bg-white/75 lg:text-[#172B4D] lg:shadow-xs lg:hover:bg-white'
-              : 'border-white/30 bg-[#063647]/40 text-white hover:bg-[#063647]/60',
-          )}
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          {backLabel}
-        </Link>
-      </div>
+      {/* Optional back navigation pill — only rendered when backHref is explicitly provided */}
+      {backHref && (
+        <div className="absolute left-4 top-4 z-30 sm:left-6 sm:top-6 lg:left-8 lg:top-7">
+          <Link
+            href={backHref}
+            data-testid={backTestId}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[12px] font-semibold backdrop-blur-md transition-colors',
+              isFormLeft
+                ? 'border-white/25 bg-[#0B1B4D]/45 text-white hover:bg-[#0B1B4D]/65 lg:border-white/85 lg:bg-white/75 lg:text-[#172B4D] lg:shadow-xs lg:hover:bg-white'
+                : 'border-white/30 bg-[#063647]/40 text-white hover:bg-[#063647]/60',
+            )}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {backLabel}
+          </Link>
+        </div>
+      )}
 
       {/* Photography panel — curved top hero banner on mobile, sticky full-viewport 50% column on desktop */}
       <aside

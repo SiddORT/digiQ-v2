@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useLocation } from 'wouter';
+import { useLocation } from 'wouter';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   useLoginAdmin, useGetCurrentAdmin, getGetCurrentAdminQueryKey,
@@ -148,16 +148,6 @@ export default function LoginPage() {
 
         {/* Right sign-in card column (centered on mobile/tablet, anchored right on desktop) */}
         <div className="mx-auto w-full max-w-[440px] shrink-0 lg:mx-0 rise">
-          <div className="mb-3">
-            <Link
-              href="/portals"
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-[12px] font-semibold text-white/90 backdrop-blur-md transition-colors hover:bg-white/20"
-              data-testid="link-back-portals"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              All portals
-            </Link>
-          </div>
           <div className="rounded-2xl border border-white/40 bg-white/[0.95] p-6 shadow-[0_24px_60px_-15px_rgba(7,18,56,0.55)] backdrop-blur-md sm:p-8">
             {/* Official DigiQ Logo prominently displayed on clean white surface */}
             <div className="mb-6 flex flex-col items-center text-center">

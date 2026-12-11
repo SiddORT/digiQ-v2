@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useLocation } from 'wouter';
+import { useLocation } from 'wouter';
 import {
   Activity,
   ArrowLeft,
@@ -334,11 +334,8 @@ export default function DoctorLoginPage() {
         </div>
       }
       footer={
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#718096]">
-          <span>Invited by a clinic? Open your setup link first.</span>
-          <Link href="/portals" className="font-semibold text-[#315CEB] hover:underline">
-            All Portals
-          </Link>
+        <div className="text-center text-xs text-[#718096] lg:text-left">
+          Invited by a clinic? Open your setup link first.
         </div>
       }
     >
