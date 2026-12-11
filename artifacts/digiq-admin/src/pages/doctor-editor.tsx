@@ -802,8 +802,8 @@ export default function DoctorEditorPage() {
         title={isEditMode ? 'Edit Doctor' : 'Add Doctor'}
         description={
           isEditMode
-            ? `Update profile details, token short code, OPD room assignments, and weekly schedule for ${editingDoctor ? formatDoctorName(editingDoctor) : 'this doctor'}.`
-            : 'Register a doctor with full credentials, token short code, clinic assignment, and weekly consultation slots.'
+            ? `Update profile details, OPD room assignments, and weekly schedule for ${editingDoctor ? formatDoctorName(editingDoctor) : 'this doctor'}.`
+            : 'Register a doctor with full credentials, clinic assignment, and weekly consultation slots.'
         }
         actions={
           <Button
