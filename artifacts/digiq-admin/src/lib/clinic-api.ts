@@ -610,12 +610,15 @@ export interface ClinicQueueSlotSummary {
   startTime: string;
   endTime: string;
   label: string | null;
+  windowState?: 'live' | 'upcoming' | 'ended';
+  isOvertime?: boolean;
   roomId?: string | null;
   roomName?: string | null;
   roomCode?: string | null;
   room?: ClinicOpdRoomBrief | null;
   totalSpots: number;
   bookedCount: number;
+  inConsultationCount?: number;
   waitingCount: number;
   completedCount: number;
   queueStatus: QueueSessionStatus;
@@ -644,6 +647,7 @@ export interface ActiveOpdItem {
   timeRangeDisplay: string;
   label: string | null;
   windowState: 'live' | 'upcoming' | 'ended';
+  isOvertime?: boolean;
   room: ClinicOpdRoomBrief | null;
   roomId: string | null;
   roomName: string | null;

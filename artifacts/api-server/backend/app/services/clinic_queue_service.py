@@ -921,34 +921,49 @@ def get_clinic_slot_queue(
         bookings_by_slot_key.setdefault((b.slot_start_time, b.slot_end_time), []).append(b)
 
     today = today_ist()
-    current_hhmm = now_ist_hhmm() if target_date == today else None
+    current_hhmm = now_ist_hhmm()
 
     available_slots_out: list[dict] = []
+    slot_by_id: dict[str, ClinicDoctorSlot] = {}
     for s in day_slots:
         key = (s.start_time, s.end_time)
         slot_b = bookings_by_slot_key.get(key, [])
         active_b = [b for b in slot_b if b.status not in ACTIVE_CAPACITY_EXCLUDED_STATUSES]
+        in_consult_b = [b for b in slot_b if b.status == "in_consultation"]
         waiting_b = [b for b in slot_b if b.status in WAITING_STATUSES]
         completed_b = [b for b in slot_b if b.status == "completed"]
         qs = sessions_by_key.get(key)
         slot_u = slot_unavail_map.get(s.id)
         total_spots = compute_slot_capacity(s.start_time, s.end_time, avg_mins)
         effective_room = _resolve_effective_session_room(s, qs)
+        win_state = _slot_window_state_for_date(
+            s.start_time,
+            s.end_time,
+            target_date=target_date,
+            today=today,
+            current_hhmm=current_hhmm,
+        )
         is_past = _is_slot_past(target_date, s.end_time, today=today, current_hhmm=current_hhmm)
+        is_overtime = bool(win_state == "ended" and (in_consult_b or waiting_b))
         ob_state = resolve_slot_online_booking_state(s, qs)
+        slot_id_str = str(s.id)
+        slot_by_id[slot_id_str] = s
         available_slots_out.append(
             {
-                "id": str(s.id),
+                "id": slot_id_str,
                 "dayOfWeek": s.day_of_week,
                 "startTime": s.start_time,
                 "endTime": s.end_time,
                 "label": s.label,
+                "windowState": win_state,
+                "isOvertime": is_overtime,
                 "roomId": str(effective_room.id) if effective_room else None,
                 "roomName": effective_room.room_name if effective_room else None,
                 "roomCode": effective_room.room_code if effective_room else None,
                 "room": _serialize_room_brief(effective_room),
                 "totalSpots": total_spots,
                 "bookedCount": len(active_b),
+                "inConsultationCount": len(in_consult_b),
                 "waitingCount": len(waiting_b),
                 "completedCount": len(completed_b),
                 "queueStatus": qs.status if qs else "active",
@@ -967,7 +982,21 @@ def get_clinic_slot_queue(
         s_uuid = _parse_uuid(slot_id_raw, "slot")
         selected_slot = next((s for s in day_slots if s.id == s_uuid), None)
     elif day_slots:
-        selected_slot = day_slots[0]
+        def _is_operational(item: dict) -> bool:
+            return (
+                not item["isUnavailable"]
+                and item["queueStatus"] not in ("stopped", "ended")
+            )
+
+        preferred_summary = (
+            next((item for item in available_slots_out if item["windowState"] == "live" and _is_operational(item)), None)
+            or next((item for item in available_slots_out if item["windowState"] == "live"), None)
+            or next((item for item in available_slots_out if item["windowState"] == "upcoming" and _is_operational(item)), None)
+            or next((item for item in available_slots_out if item["windowState"] == "upcoming"), None)
+            or next((item for item in available_slots_out if item["isOvertime"] and item["inConsultationCount"] > 0), None)
+            or next((item for item in available_slots_out if item["isOvertime"]), None)
+        )
+        selected_slot = slot_by_id[preferred_summary["id"]] if preferred_summary else day_slots[0]
 
     if selected_slot is None:
         return {
@@ -3300,9 +3329,12 @@ def _slot_window_state_for_date(
         return "upcoming"
     if target_date < today:
         return "ended"
-    if current_hhmm < start_time:
+    now_mins = parse_hhmm_to_minutes(current_hhmm)
+    start_mins = parse_hhmm_to_minutes(start_time)
+    end_mins = parse_hhmm_to_minutes(end_time)
+    if now_mins < start_mins:
         return "upcoming"
-    if current_hhmm <= end_time:
+    if now_mins < end_mins:
         return "live"
     return "ended"
 
@@ -3316,10 +3348,10 @@ def list_clinic_active_opds(
     branch_id_raw: str | None = None,
     allowed_doctor_ids: set[uuid.UUID] | None = None,
 ) -> dict:
-    """Return every scheduled OPD slot for the given date across all active doctors in scope.
+    """Return live, upcoming, and overtime OPD slots for the given date across active doctors in scope.
 
-    Used by Queue Management's persistent one-click Active OPDs switcher so staff can
-    switch between concurrent OPDs across rooms without re-picking dropdowns.
+    Excludes slots whose IST window has ended, or whose session is stopped/ended or unavailable,
+    unless a patient is still in consultation or waiting.
     """
     target_date = _parse_date(date_raw)
     target_dow = VALID_DAYS[target_date.weekday()]
@@ -3441,6 +3473,11 @@ def list_clinic_active_opds(
             today=today,
             current_hhmm=current_hhmm,
         )
+        has_active_patients = bool(in_consult or waiting)
+        is_session_closed = sess_status in ("stopped", "ended")
+        if (win_state == "ended" or is_session_closed or is_unavail) and not has_active_patients:
+            return
+        is_overtime = bool(win_state == "ended" and has_active_patients)
         cur = in_consult[0] if in_consult else None
         nxt = select_next_up_waiting_token(waiting)
         room_obj = _resolve_effective_session_room(slot, sess)
@@ -3461,6 +3498,7 @@ def list_clinic_active_opds(
                 "timeRangeDisplay": f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}",
                 "label": slot.label,
                 "windowState": win_state,
+                "isOvertime": is_overtime,
                 "room": _serialize_room_brief(room_obj),
                 "roomId": str(room_obj.id) if room_obj else None,
                 "roomName": room_obj.room_name if room_obj else None,
@@ -3492,7 +3530,7 @@ def list_clinic_active_opds(
                 "totalSpots": total_spots,
                 "_sortScore": (
                     1 if cur else 0,
-                    1 if (win_state == "live" and not is_unavail and sess_status != "ended") else 0,
+                    1 if (win_state == "live" and not is_unavail and not is_session_closed) else 0,
                     1 if len(waiting) > 0 else 0,
                     1 if (win_state == "upcoming" and not is_unavail) else 0,
                 ),

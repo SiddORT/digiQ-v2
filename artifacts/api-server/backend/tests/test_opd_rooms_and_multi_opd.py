@@ -211,9 +211,11 @@ def test_opd_rooms_crud_and_slot_conflict_validation():
     assert deact_res.json()["room"]["status"] == "inactive"
 
 
-def test_clinic_doctor_token_codes_and_multi_opd_switching():
+def test_clinic_doctor_token_codes_and_multi_opd_switching(monkeypatch):
     client, clinic_meta = _create_logged_in_clinic(token_prefix="SUN")
     today = today_ist()
+    monkeypatch.setattr(clinic_queue_service, "today_ist", lambda: today)
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "10:00")
     today_dow = VALID_DAYS[today.weekday()]
     tomorrow = today + timedelta(days=1)
     tomorrow_dow = VALID_DAYS[tomorrow.weekday()]
@@ -292,12 +294,23 @@ def test_clinic_doctor_token_codes_and_multi_opd_switching():
     assert t2["tokenCode"] != t1["tokenCode"]
     assert t2["roomName"] == "Room 102"
 
-    # Put Patient One IN consultation in Room 101
+    # Start Room 101 session and put Patient One IN consultation
+    start_res = client.post(
+        "/api/clinic-portal/queue/session/status",
+        json={
+            "doctorId": d1["id"],
+            "bookingDate": today.isoformat(),
+            "slotId": d1_today_am["id"],
+            "action": "start",
+        },
+    )
+    assert start_res.status_code == 200, start_res.text
+
     in_res = client.post(
         f"/api/clinic-portal/queue/tokens/{t1['id']}/action",
         json={"action": "start_consultation"},
     )
-    assert in_res.status_code == 200
+    assert in_res.status_code == 200, in_res.text
 
     # Active OPDs endpoint must return ALL 3 today slots (2 for d1, 1 for d2) with room & live token data
     active_res = client.get(f"/api/clinic-portal/queue/active-opds?date={today.isoformat()}")

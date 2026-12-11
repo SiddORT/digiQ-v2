@@ -444,3 +444,191 @@ def test_reschedule_rejects_past_same_day_slots_and_existing_ended_slot_actions_
     )
     assert complete_res.status_code == 200, complete_res.text
     assert complete_res.json()["token"]["status"] == "completed"
+
+
+def test_active_opds_ist_filtering_boundary_and_overtime_retention(monkeypatch):
+    clinic_client, _admin_client, _clinic_id, doctor = _seed_clinic_and_doctor()
+    fixed_today = today_ist()
+    monkeypatch.setattr(clinic_queue_service, "today_ist", lambda: fixed_today)
+
+    # Book a patient in Morning OPD (09:00-11:00) while morning is live
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "09:30")
+    morning_slot_id = _slot_id(doctor, fixed_today, "Morning OPD")
+    midday_slot_id = _slot_id(doctor, fixed_today, "Midday OPD")
+    afternoon_slot_id = _slot_id(doctor, fixed_today, "Afternoon OPD")
+    evening_slot_id = _slot_id(doctor, fixed_today, "Evening OPD")
+
+    tok_res = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doctor["id"],
+            "bookingDate": fixed_today.isoformat(),
+            "slotId": morning_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Overtime Patient",
+            "patientPhone": "9830000001",
+            "markArrived": True,
+        },
+    )
+    assert tok_res.status_code == 201, tok_res.text
+    tok = tok_res.json()["token"]
+
+    # Advance IST time to exact Midday end boundary 13:00:
+    # - Morning OPD (09:00-11:00): ended, HAS waiting patient -> retained as overtime
+    # - Midday OPD (11:00-13:00): exact end-time boundary, NO active patients -> excluded
+    # - Afternoon OPD (13:00-16:00): live -> included
+    # - Evening OPD (18:00-20:00): upcoming -> included
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "13:00")
+    active_res = clinic_client.get(
+        "/api/clinic-portal/queue/active-opds",
+        params={"date": fixed_today.isoformat()},
+    )
+    assert active_res.status_code == 200, active_res.text
+    opds = active_res.json()["opds"]
+    by_slot = {o["slotId"]: o for o in opds}
+    assert set(by_slot.keys()) == {morning_slot_id, afternoon_slot_id, evening_slot_id}
+    assert midday_slot_id not in by_slot
+    assert by_slot[morning_slot_id]["windowState"] == "ended"
+    assert by_slot[morning_slot_id]["isOvertime"] is True
+    assert by_slot[afternoon_slot_id]["windowState"] == "live"
+    assert by_slot[afternoon_slot_id]["isOvertime"] is False
+    assert by_slot[evening_slot_id]["windowState"] == "upcoming"
+    assert by_slot[evening_slot_id]["isOvertime"] is False
+
+    # Stop the Afternoon OPD (no active patients) -> excluded from active OPDs
+    stop_res = clinic_client.post(
+        "/api/clinic-portal/queue/session/status",
+        json={
+            "doctorId": doctor["id"],
+            "bookingDate": fixed_today.isoformat(),
+            "slotId": afternoon_slot_id,
+            "action": "stop",
+            "reason": "Doctor finished early",
+        },
+    )
+    assert stop_res.status_code == 200, stop_res.text
+
+    after_stop_res = clinic_client.get(
+        "/api/clinic-portal/queue/active-opds",
+        params={"date": fixed_today.isoformat()},
+    )
+    assert after_stop_res.status_code == 200, after_stop_res.text
+    assert afternoon_slot_id not in {o["slotId"] for o in after_stop_res.json()["opds"]}
+
+    # Complete the overtime patient in Morning OPD -> Morning OPD is now excluded
+    start_morning = clinic_client.post(
+        "/api/clinic-portal/queue/session/status",
+        json={
+            "doctorId": doctor["id"],
+            "bookingDate": fixed_today.isoformat(),
+            "slotId": morning_slot_id,
+            "action": "start",
+        },
+    )
+    assert start_morning.status_code == 200, start_morning.text
+    complete_res = clinic_client.post(
+        f"/api/clinic-portal/queue/tokens/{tok['id']}/action",
+        json={"action": "complete"},
+    )
+    assert complete_res.status_code == 200, complete_res.text
+
+    after_complete_res = clinic_client.get(
+        "/api/clinic-portal/queue/active-opds",
+        params={"date": fixed_today.isoformat()},
+    )
+    assert after_complete_res.status_code == 200, after_complete_res.text
+    assert [o["slotId"] for o in after_complete_res.json()["opds"]] == [evening_slot_id]
+
+    # Advance IST clock to 21:00 after all slots have ended with no active patients -> empty list
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "21:00")
+    late_res = clinic_client.get(
+        "/api/clinic-portal/queue/active-opds",
+        params={"date": fixed_today.isoformat()},
+    )
+    assert late_res.status_code == 200, late_res.text
+    assert late_res.json()["opds"] == []
+
+
+def test_slot_queue_default_selection_prioritizes_live_upcoming_overtime_ist(monkeypatch):
+    clinic_client, _admin_client, _clinic_id, doctor = _seed_clinic_and_doctor()
+    fixed_today = today_ist()
+    yesterday = fixed_today - timedelta(days=1)
+    monkeypatch.setattr(clinic_queue_service, "today_ist", lambda: fixed_today)
+
+    morning_slot_id = _slot_id(doctor, fixed_today, "Morning OPD")
+    afternoon_slot_id = _slot_id(doctor, fixed_today, "Afternoon OPD")
+    evening_slot_id = _slot_id(doctor, fixed_today, "Evening OPD")
+
+    # 1. At 13:00 IST, Afternoon OPD (13:00-16:00) is live -> selected by default
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "13:00")
+    live_res = clinic_client.get(
+        "/api/clinic-portal/queue/slot",
+        params={"doctorId": doctor["id"], "date": fixed_today.isoformat()},
+    )
+    assert live_res.status_code == 200, live_res.text
+    live_body = live_res.json()
+    assert live_body["selectedSlot"]["id"] == afternoon_slot_id
+    assert live_body["selectedSlot"]["windowState"] == "live"
+    states_by_label = {s["label"]: s["windowState"] for s in live_body["availableSlots"]}
+    assert states_by_label == {
+        "Morning OPD": "ended",
+        "Midday OPD": "ended",
+        "Afternoon OPD": "live",
+        "Evening OPD": "upcoming",
+    }
+
+    # Explicit slotId still overrides default selection
+    explicit_res = clinic_client.get(
+        "/api/clinic-portal/queue/slot",
+        params={
+            "doctorId": doctor["id"],
+            "date": fixed_today.isoformat(),
+            "slotId": morning_slot_id,
+        },
+    )
+    assert explicit_res.status_code == 200, explicit_res.text
+    assert explicit_res.json()["selectedSlot"]["id"] == morning_slot_id
+
+    # 2. At 16:30 IST (between Afternoon and Evening), Evening OPD is next upcoming -> selected
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "16:30")
+    upcoming_res = clinic_client.get(
+        "/api/clinic-portal/queue/slot",
+        params={"doctorId": doctor["id"], "date": fixed_today.isoformat()},
+    )
+    assert upcoming_res.status_code == 200, upcoming_res.text
+    assert upcoming_res.json()["selectedSlot"]["id"] == evening_slot_id
+    assert upcoming_res.json()["selectedSlot"]["windowState"] == "upcoming"
+
+    # Book a patient into Evening OPD, then advance clock to 21:00 IST -> Evening is overtime
+    ev_tok_res = clinic_client.post(
+        "/api/clinic-portal/queue/tokens",
+        json={
+            "doctorId": doctor["id"],
+            "bookingDate": fixed_today.isoformat(),
+            "slotId": evening_slot_id,
+            "bookingSource": "walk_in",
+            "patientName": "Evening Overtime Patient",
+            "patientPhone": "9830000002",
+            "markArrived": True,
+        },
+    )
+    assert ev_tok_res.status_code == 201, ev_tok_res.text
+
+    # 3. At 21:00 IST, all slots ended, Evening has waiting patient -> Evening selected as overtime
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "21:00")
+    overtime_res = clinic_client.get(
+        "/api/clinic-portal/queue/slot",
+        params={"doctorId": doctor["id"], "date": fixed_today.isoformat()},
+    )
+    assert overtime_res.status_code == 200, overtime_res.text
+    assert overtime_res.json()["selectedSlot"]["id"] == evening_slot_id
+    assert overtime_res.json()["selectedSlot"]["isOvertime"] is True
+
+    # 4. On a past date with no active patients -> falls back to first slot
+    past_res = clinic_client.get(
+        "/api/clinic-portal/queue/slot",
+        params={"doctorId": doctor["id"], "date": yesterday.isoformat()},
+    )
+    assert past_res.status_code == 200, past_res.text
+    assert past_res.json()["selectedSlot"]["label"] == "Morning OPD"
+    assert past_res.json()["selectedSlot"]["windowState"] == "ended"

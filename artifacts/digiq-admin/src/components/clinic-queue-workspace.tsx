@@ -280,10 +280,17 @@ export function ClinicQueueWorkspace({
   const [selectedSlotId, setSelectedSlotId] = useState<string>(
     () => initialSelection?.slotId || '',
   );
+  const [showEndedSlots, setShowEndedSlots] = useState(false);
+  const hasManualSelectionRef = useRef<boolean>(
+    Boolean(initialSelection?.doctorId || initialSelection?.slotId),
+  );
 
   // Sync external deep-link selection (e.g. from Dashboard Direct Queue Access)
   useEffect(() => {
     if (!initialSelection) return;
+    if (initialSelection.doctorId || initialSelection.slotId) {
+      hasManualSelectionRef.current = true;
+    }
     if (!lockedBranchId && initialSelection.branchId) {
       setSelectedBranchId(initialSelection.branchId);
     }
@@ -297,6 +304,11 @@ export function ClinicQueueWorkspace({
       setSelectedSlotId(initialSelection.slotId || '');
     }
   }, [initialSelection, lockedBranchId]);
+
+  // Reset ended-slots toggle when changing date or doctor
+  useEffect(() => {
+    setShowEndedSlots(false);
+  }, [selectedDate, selectedDoctorId]);
 
   // Auto-select first doctor in scope
   useEffect(() => {
@@ -333,7 +345,28 @@ export function ClinicQueueWorkspace({
         date: selectedDate,
         branchId: isGroup ? (lockedBranchId || null) : null,
       });
-      setActiveOpds(res.opds || []);
+      const fetchedOpds = res.opds || [];
+      setActiveOpds(fetchedOpds);
+      if (!hasManualSelectionRef.current && fetchedOpds.length > 0) {
+        const preferred =
+          fetchedOpds.find(
+            (o) =>
+              o.windowState === 'live' &&
+              !o.isUnavailable &&
+              o.sessionStatus !== 'stopped' &&
+              o.sessionStatus !== 'ended',
+          ) ??
+          fetchedOpds.find((o) => o.windowState === 'live') ??
+          fetchedOpds[0];
+        if (preferred) {
+          hasManualSelectionRef.current = true;
+          if (!lockedBranchId && isGroup && preferred.branchId) {
+            setSelectedBranchId(preferred.branchId);
+          }
+          setSelectedDoctorId(preferred.doctorId);
+          setSelectedSlotId(preferred.slotId);
+        }
+      }
     } catch {
       // Non-fatal: keep previous switcher state
     } finally {
@@ -346,6 +379,7 @@ export function ClinicQueueWorkspace({
   }, [loadActiveOpds]);
 
   function handleSelectActiveOpd(opd: ActiveOpdItem) {
+    hasManualSelectionRef.current = true;
     if (!lockedBranchId && isGroup && opd.branchId && opd.branchId !== selectedBranchId) {
       setSelectedBranchId(opd.branchId);
     }
@@ -1347,100 +1381,165 @@ export function ClinicQueueWorkspace({
   return (
     <div className="space-y-5" data-testid="clinic-queue-workspace">
       {/* Persistent One-Click Active OPDs Switcher Bar */}
-      {showActiveOpdsBar && activeOpds.length > 0 && (
-        <div
-          className="portal-glass-panel rounded-2xl border border-[#DCE6F7] bg-white/85 px-4 py-3 shadow-xs backdrop-blur-md"
-          data-testid="active-opds-switcher-bar"
-        >
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#172C83]">
-                Active OPDs on {formatIsoDateShort(selectedDate)} ({activeOpds.length})
-              </span>
-              <span className="hidden text-[11px] text-[#718096] sm:inline">
-                — click any room or doctor to switch instantly
-              </span>
+      {showActiveOpdsBar && activeOpds.length > 0 && (() => {
+        const liveOpdCount = activeOpds.filter(
+          (o) =>
+            o.windowState === 'live' &&
+            !o.isUnavailable &&
+            o.sessionStatus !== 'stopped' &&
+            o.sessionStatus !== 'ended',
+        ).length;
+        const hasOvertimeOpd = activeOpds.some(
+          (o) => Boolean(o.isOvertime || (o.windowState === 'ended' && (o.currentToken || o.waitingCount > 0))),
+        );
+        const headerDotClass =
+          liveOpdCount > 0
+            ? 'bg-emerald-500'
+            : hasOvertimeOpd
+              ? 'bg-orange-500'
+              : 'bg-sky-500';
+        return (
+          <div
+            className={cn(
+              'portal-glass-panel rounded-2xl border px-4 py-3 shadow-xs backdrop-blur-md',
+              liveOpdCount > 0
+                ? 'border-emerald-200/90 bg-gradient-to-r from-emerald-50/60 via-white/90 to-white/85'
+                : 'border-[#DCE6F7] bg-white/85',
+            )}
+            data-testid="active-opds-switcher-bar"
+          >
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={cn('inline-flex h-2 w-2 rounded-full', headerDotClass)} />
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#172C83]">
+                  Active OPDs on {formatIsoDateShort(selectedDate)} ({activeOpds.length})
+                </span>
+                {liveOpdCount > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-emerald-800 ring-1 ring-emerald-300/80"
+                    data-testid="badge-live-opds-count"
+                  >
+                    {liveOpdCount} Live Now
+                  </span>
+                )}
+                <span className="hidden text-[11px] text-[#718096] sm:inline">
+                  — click any room or doctor to switch instantly
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  loadActiveOpds();
+                  loadQueue({ silent: true });
+                }}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#315CEB] hover:bg-[#EAF3FF]"
+                data-testid="button-refresh-active-opds"
+              >
+                <RefreshCw className={cn('h-3 w-3', loadingActiveOpds && 'animate-spin')} />
+                Sync OPDs
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                loadActiveOpds();
-                loadQueue({ silent: true });
-              }}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#315CEB] hover:bg-[#EAF3FF]"
-              data-testid="button-refresh-active-opds"
-            >
-              <RefreshCw className={cn('h-3 w-3', loadingActiveOpds && 'animate-spin')} />
-              Sync OPDs
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {activeOpds.map((opd) => {
-              const isSelected =
-                opd.doctorId === selectedDoctorId &&
-                opd.slotId === (queueData?.selectedSlot?.id || selectedSlotId) &&
-                (!isGroup || !opd.branchId || opd.branchId === selectedBranchId);
-              const statusDot =
-                opd.isUnavailable || opd.sessionStatus === 'stopped' || opd.sessionStatus === 'ended'
+            <div className="flex flex-wrap gap-2">
+              {activeOpds.map((opd) => {
+                const isSelected =
+                  opd.doctorId === selectedDoctorId &&
+                  opd.slotId === (queueData?.selectedSlot?.id || selectedSlotId) &&
+                  (!isGroup || !opd.branchId || opd.branchId === selectedBranchId);
+                const isClosed =
+                  opd.isUnavailable || opd.sessionStatus === 'stopped' || opd.sessionStatus === 'ended';
+                const isOvertime = Boolean(
+                  opd.isOvertime || (opd.windowState === 'ended' && (opd.currentToken || opd.waitingCount > 0)),
+                );
+                const isLive = opd.windowState === 'live' && !isClosed;
+                const isUpcoming = opd.windowState === 'upcoming' && !isClosed;
+                const statusDot = isClosed
                   ? 'bg-rose-500'
                   : opd.sessionStatus === 'paused'
                     ? 'bg-amber-500'
-                    : opd.currentToken
-                      ? 'bg-indigo-600'
-                      : 'bg-emerald-500';
-              return (
-                <button
-                  key={opd.key}
-                  type="button"
-                  onClick={() => handleSelectActiveOpd(opd)}
-                  className={cn(
-                    'flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-all',
-                    isSelected
-                      ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-sm ring-1 ring-[#315CEB]/25'
-                      : 'border-[#E2EAF7] bg-[#F8FAFE] text-[#4A5975] hover:border-[#B6CBF0] hover:bg-white',
-                  )}
-                  data-testid={`active-opd-pill-${opd.slotId}`}
-                >
-                  <span className={cn('h-2 w-2 shrink-0 rounded-full', statusDot)} />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {opd.roomName && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-0.5 text-[10px] font-extrabold text-[#172C83] ring-1 ring-[#D4E2F8]">
-                          <DoorOpen className="h-2.5 w-2.5 text-[#315CEB]" />
-                          {opd.roomName}
+                    : isOvertime
+                      ? 'bg-orange-500'
+                      : isLive
+                        ? 'bg-emerald-500'
+                        : isUpcoming
+                          ? 'bg-sky-500'
+                          : 'bg-amber-500';
+                return (
+                  <button
+                    key={opd.key}
+                    type="button"
+                    onClick={() => handleSelectActiveOpd(opd)}
+                    className={cn(
+                      'flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-all',
+                      isSelected
+                        ? isLive
+                          ? 'border-emerald-600 bg-emerald-50 text-[#172C83] shadow-sm ring-2 ring-emerald-500/30'
+                          : isOvertime
+                            ? 'border-orange-500 bg-orange-50 text-[#7C2D12] shadow-sm ring-1 ring-orange-400/35'
+                            : 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-sm ring-1 ring-[#315CEB]/25'
+                        : isLive
+                          ? 'border-emerald-300 bg-emerald-50/75 text-[#172B4D] shadow-xs hover:border-emerald-400 hover:bg-emerald-50'
+                          : isOvertime
+                            ? 'border-orange-200 bg-orange-50/60 text-[#7C2D12] hover:border-orange-300 hover:bg-orange-50'
+                            : 'border-[#E2EAF7] bg-[#F8FAFE] text-[#4A5975] hover:border-sky-300 hover:bg-sky-50/50',
+                    )}
+                    data-testid={`active-opd-pill-${opd.slotId}`}
+                    data-window-state={isOvertime ? 'overtime' : opd.windowState}
+                  >
+                    <span className={cn('h-2 w-2 shrink-0 rounded-full', statusDot)} />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {opd.roomName && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-0.5 text-[10px] font-extrabold text-[#172C83] ring-1 ring-[#D4E2F8]">
+                            <DoorOpen className="h-2.5 w-2.5 text-[#315CEB]" />
+                            {opd.roomName}
+                          </span>
+                        )}
+                        <span className="max-w-[140px] truncate font-bold text-[#172B4D]">
+                          {opd.doctorName}
                         </span>
-                      )}
-                      <span className="max-w-[140px] truncate font-bold text-[#172B4D]">
-                        {opd.doctorName}
-                      </span>
-                      {opd.currentToken && (
-                        <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-indigo-800">
-                          In: {opd.currentToken.tokenCode}
+                        {isLive && (
+                          <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide text-white">
+                            Live
+                          </span>
+                        )}
+                        {isOvertime && (
+                          <span className="rounded-full bg-orange-100 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide text-orange-800 ring-1 ring-orange-300/80">
+                            Overtime
+                          </span>
+                        )}
+                        {isUpcoming && (
+                          <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-sky-800 ring-1 ring-sky-200">
+                            Upcoming
+                          </span>
+                        )}
+                        {opd.currentToken && (
+                          <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-indigo-800">
+                            In: {opd.currentToken.tokenCode}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#5F6F86]">
+                        <span>{opd.timeRangeDisplay}</span>
+                        <span>·</span>
+                        <span>
+                          {opd.waitingCount} waiting
+                          {opd.arrivedCount > 0 ? ` (${opd.arrivedCount} arrived)` : ''}
                         </span>
-                      )}
+                        {isGroup && opd.branchName && (
+                          <>
+                            <span>·</span>
+                            <span className="font-semibold text-[#315CEB]">{opd.branchName}</span>
+                          </>
+                        )}
+                      </div>
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#5F6F86]">
-                      <span>{opd.timeRangeDisplay}</span>
-                      <span>·</span>
-                      <span>
-                        {opd.waitingCount} waiting
-                        {opd.arrivedCount > 0 ? ` (${opd.arrivedCount} arrived)` : ''}
-                      </span>
-                      {isGroup && opd.branchName && (
-                        <>
-                          <span>·</span>
-                          <span className="font-semibold text-[#315CEB]">{opd.branchName}</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Filter & Selector Panel */}
       <Panel
@@ -1522,6 +1621,7 @@ export function ClinicQueueWorkspace({
                 <Select
                   value={selectedBranchId}
                   onValueChange={(val) => {
+                    hasManualSelectionRef.current = true;
                     setSelectedBranchId(val);
                     setSelectedSlotId('');
                   }}
@@ -1552,6 +1652,7 @@ export function ClinicQueueWorkspace({
             <Select
               value={selectedDoctorId}
               onValueChange={(val) => {
+                hasManualSelectionRef.current = true;
                 setSelectedDoctorId(val);
                 setSelectedSlotId('');
               }}
@@ -1585,6 +1686,7 @@ export function ClinicQueueWorkspace({
                 value={selectedDate}
                 onChange={(e) => {
                   if (e.target.value) {
+                    hasManualSelectionRef.current = true;
                     setSelectedDate(e.target.value);
                     setSelectedSlotId('');
                   }
@@ -1597,6 +1699,7 @@ export function ClinicQueueWorkspace({
                 variant="outline"
                 size="sm"
                 onClick={() => {
+                  hasManualSelectionRef.current = true;
                   setSelectedDate(bookingMinDate);
                   setSelectedSlotId('');
                 }}
@@ -1615,6 +1718,7 @@ export function ClinicQueueWorkspace({
                 variant="outline"
                 size="sm"
                 onClick={() => {
+                  hasManualSelectionRef.current = true;
                   setSelectedDate(addDaysIso(bookingMinDate, 1));
                   setSelectedSlotId('');
                 }}
@@ -1633,6 +1737,7 @@ export function ClinicQueueWorkspace({
                 variant="outline"
                 size="sm"
                 onClick={() => {
+                  hasManualSelectionRef.current = true;
                   setSelectedDate(addDaysIso(bookingMinDate, 7));
                   setSelectedSlotId('');
                 }}
@@ -1651,6 +1756,7 @@ export function ClinicQueueWorkspace({
                 variant="outline"
                 size="sm"
                 onClick={() => {
+                  hasManualSelectionRef.current = true;
                   setSelectedDate(addDaysIso(bookingMinDate, 30));
                   setSelectedSlotId('');
                 }}
@@ -1669,63 +1775,160 @@ export function ClinicQueueWorkspace({
         </div>
 
         {/* Slot Selector Pills */}
-        {queueData && queueData.availableSlots.length > 0 && (
-          <div className="mt-4 border-t border-[#EFF3FA] pt-4">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#5F6F86]">
-                Time Slots on {formatIsoDateShort(queueData.date)} ({queueData.dayOfWeek})
-              </span>
-              <span className="text-[11px] text-[#718096]">
-                Avg. {queueData.doctor.avgConsultationMinutes} mins / patient
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {queueData.availableSlots.map((slot) => {
-                const isSelected = queueData.selectedSlot?.id === slot.id;
-                const dotColor =
-                  slot.queueStatus === 'paused'
-                    ? 'bg-amber-500'
-                    : slot.queueStatus === 'stopped' || slot.queueStatus === 'ended'
-                      ? 'bg-rose-500'
-                      : 'bg-emerald-500';
-                return (
+        {queueData && queueData.availableSlots.length > 0 && (() => {
+          const isViewingToday = queueData.date === getTodayIsoIst();
+          const isEndedIdleSlot = (slot: ClinicQueueSlotSummary) => {
+            const winState = slot.windowState ?? (slot.isPast ? 'ended' : 'upcoming');
+            const hasActive = (slot.inConsultationCount ?? 0) > 0 || slot.waitingCount > 0;
+            return winState === 'ended' && !hasActive;
+          };
+          const endedIdleSlots = queueData.availableSlots.filter(isEndedIdleSlot);
+          const visibleSlots =
+            isViewingToday && !showEndedSlots
+              ? queueData.availableSlots.filter((slot) => !isEndedIdleSlot(slot))
+              : queueData.availableSlots;
+          return (
+            <div className="mt-4 border-t border-[#EFF3FA] pt-4">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                    Time Slots on {formatIsoDateShort(queueData.date)} ({queueData.dayOfWeek})
+                  </span>
+                  {isViewingToday && endedIdleSlots.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowEndedSlots((prev) => !prev)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50/80 px-2 py-0.5 text-[11px] font-semibold text-amber-800 transition-colors hover:bg-amber-100/80"
+                      data-testid="button-toggle-ended-slots"
+                    >
+                      {showEndedSlots
+                        ? `Hide ended slots (${endedIdleSlots.length})`
+                        : `Show ended slots (${endedIdleSlots.length})`}
+                    </button>
+                  )}
+                </div>
+                <span className="text-[11px] text-[#718096]">
+                  Avg. {queueData.doctor.avgConsultationMinutes} mins / patient
+                </span>
+              </div>
+              {visibleSlots.length === 0 ? (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/50 px-3.5 py-2.5 text-xs text-amber-900"
+                  data-testid="all-today-slots-ended-notice"
+                >
+                  <span>All scheduled time slots for today have ended.</span>
                   <button
-                    key={slot.id}
                     type="button"
-                    onClick={() => setSelectedSlotId(slot.id)}
-                    className={cn(
-                      'flex items-center gap-2 rounded-xl border px-3.5 py-2 text-left text-xs transition-all',
-                      isSelected
-                        ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-xs'
-                        : 'border-[#DCE6F7] bg-white text-[#4A5975] hover:border-[#B6CBF0] hover:bg-[#F8FAFE]',
-                    )}
-                    data-testid={`button-queue-slot-${slot.id}`}
+                    onClick={() => setShowEndedSlots(true)}
+                    className="font-bold text-amber-800 underline underline-offset-2 hover:text-amber-950"
                   >
-                    <span className={cn('h-2 w-2 shrink-0 rounded-full', dotColor)} />
-                    <div>
-                      <div className="flex flex-wrap items-center gap-1.5 font-bold">
-                        <span>
-                          {formatSlotRange(slot.startTime, slot.endTime)}
-                          {slot.label ? ` · ${slot.label}` : ''}
-                        </span>
-                        {slot.roomName && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-extrabold text-[#172C83] ring-1 ring-[#D4E2F8]">
-                            <DoorOpen className="h-2.5 w-2.5 text-[#315CEB]" />
-                            {slot.roomName}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10.5px] opacity-80">
-                        {slot.bookedCount}/{slot.totalSpots} spots · {slot.waitingCount} waiting
-                        {slot.queueStatus !== 'active' ? ` · ${slot.queueStatus.toUpperCase()}` : ''}
-                      </div>
-                    </div>
+                    Show ended slots ({endedIdleSlots.length})
                   </button>
-                );
-              })}
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {visibleSlots.map((slot) => {
+                    const isSelected = queueData.selectedSlot?.id === slot.id;
+                    const slotWinState = slot.windowState ?? (slot.isPast ? 'ended' : 'upcoming');
+                    const hasActive = (slot.inConsultationCount ?? 0) > 0 || slot.waitingCount > 0;
+                    const isSlotClosed =
+                      slot.isUnavailable ||
+                      slot.queueStatus === 'stopped' ||
+                      slot.queueStatus === 'ended';
+                    const isSlotOvertime = Boolean(
+                      slot.isOvertime || (slotWinState === 'ended' && hasActive),
+                    );
+                    const isSlotEnded = slotWinState === 'ended' && !isSlotOvertime;
+                    const isSlotLive = slotWinState === 'live' && !isSlotClosed;
+                    const isSlotUpcoming = slotWinState === 'upcoming' && !isSlotClosed;
+                    const dotColor = isSlotClosed
+                      ? 'bg-rose-500'
+                      : slot.queueStatus === 'paused'
+                        ? 'bg-amber-500'
+                        : isSlotLive
+                          ? 'bg-emerald-500'
+                          : isSlotOvertime
+                            ? 'bg-orange-500'
+                            : isSlotEnded
+                              ? 'bg-amber-500'
+                              : 'bg-sky-500';
+                    const pillClasses = isSlotLive
+                      ? isSelected
+                        ? 'border-emerald-600 bg-emerald-50 text-[#172C83] shadow-sm ring-2 ring-emerald-500/30'
+                        : 'border-emerald-300 bg-emerald-50/75 text-[#172B4D] shadow-xs hover:border-emerald-400 hover:bg-emerald-50'
+                      : isSlotOvertime
+                        ? isSelected
+                          ? 'border-orange-500 bg-orange-50 text-[#7C2D12] shadow-xs ring-1 ring-orange-400/30'
+                          : 'border-orange-200 bg-orange-50/50 text-[#7C2D12] hover:border-orange-300 hover:bg-orange-50'
+                        : isSlotEnded
+                          ? isSelected
+                            ? 'border-amber-400 bg-amber-50/90 text-[#78350F] shadow-xs'
+                            : 'border-amber-200/80 bg-amber-50/40 text-[#64748B] opacity-85 hover:border-amber-300 hover:bg-amber-50/70'
+                          : isSelected
+                            ? 'border-[#315CEB] bg-[#EAF3FF] text-[#172C83] shadow-xs'
+                            : 'border-[#DCE6F7] bg-white text-[#4A5975] hover:border-sky-300 hover:bg-sky-50/50';
+                    return (
+                      <button
+                        key={slot.id}
+                        type="button"
+                        onClick={() => {
+                          hasManualSelectionRef.current = true;
+                          setSelectedSlotId(slot.id);
+                        }}
+                        className={cn(
+                          'flex items-center gap-2 rounded-xl border px-3.5 py-2 text-left text-xs transition-all',
+                          pillClasses,
+                        )}
+                        data-testid={`button-queue-slot-${slot.id}`}
+                        data-window-state={isSlotOvertime ? 'overtime' : slotWinState}
+                      >
+                        <span className={cn('h-2 w-2 shrink-0 rounded-full', dotColor)} />
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                            <span>
+                              {formatSlotRange(slot.startTime, slot.endTime)}
+                              {slot.label ? ` · ${slot.label}` : ''}
+                            </span>
+                            {isSlotLive && (
+                              <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide text-white">
+                                Live
+                              </span>
+                            )}
+                            {isSlotOvertime && (
+                              <span className="rounded-full bg-orange-100 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide text-orange-800 ring-1 ring-orange-300/80">
+                                Overtime
+                              </span>
+                            )}
+                            {isSlotEnded && (
+                              <span className="rounded-full bg-amber-100/90 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-amber-800 ring-1 ring-amber-200">
+                                Ended
+                              </span>
+                            )}
+                            {isSlotUpcoming && isViewingToday && (
+                              <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-sky-800 ring-1 ring-sky-200">
+                                Upcoming
+                              </span>
+                            )}
+                            {slot.roomName && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-extrabold text-[#172C83] ring-1 ring-[#D4E2F8]">
+                                <DoorOpen className="h-2.5 w-2.5 text-[#315CEB]" />
+                                {slot.roomName}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10.5px] opacity-80">
+                            {slot.bookedCount}/{slot.totalSpots} spots · {slot.waitingCount} waiting
+                            {slot.queueStatus !== 'active' ? ` · ${slot.queueStatus.toUpperCase()}` : ''}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
       </Panel>
 
       {/* Error State */}
@@ -1794,6 +1997,11 @@ export function ClinicQueueWorkspace({
             className={cn(
               'flex flex-col gap-3 rounded-2xl border p-4',
               sessionMeta.bannerClass,
+              queueData.selectedSlot.windowState === 'live' &&
+                !queueData.selectedSlot.isUnavailable &&
+                sessionStatus !== 'stopped' &&
+                sessionStatus !== 'ended' &&
+                'ring-2 ring-emerald-400/50 shadow-sm',
             )}
             data-testid="queue-session-banner"
           >
@@ -1813,6 +2021,44 @@ export function ClinicQueueWorkspace({
                     <span className="text-sm font-extrabold" data-testid="queue-session-status-label">
                       {sessionMeta.label}
                     </span>
+                    {queueData.selectedSlot.windowState === 'live' &&
+                      !queueData.selectedSlot.isUnavailable &&
+                      sessionStatus !== 'stopped' &&
+                      sessionStatus !== 'ended' && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white shadow-xs"
+                          data-testid="badge-selected-slot-live"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                          Live Now
+                        </span>
+                      )}
+                    {queueData.selectedSlot.isOvertime && (
+                      <span
+                        className="inline-flex items-center rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-orange-800 ring-1 ring-orange-300/80"
+                        data-testid="badge-selected-slot-overtime"
+                      >
+                        Overtime
+                      </span>
+                    )}
+                    {queueData.selectedSlot.windowState === 'ended' &&
+                      !queueData.selectedSlot.isOvertime && (
+                        <span
+                          className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-800 ring-1 ring-amber-200"
+                          data-testid="badge-selected-slot-ended"
+                        >
+                          Ended
+                        </span>
+                      )}
+                    {queueData.selectedSlot.windowState === 'upcoming' &&
+                      queueData.date === getTodayIsoIst() && (
+                        <span
+                          className="inline-flex items-center rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-800 ring-1 ring-sky-200"
+                          data-testid="badge-selected-slot-upcoming"
+                        >
+                          Upcoming
+                        </span>
+                      )}
                     <StatusPill tone={sessionMeta.badgeTone} dot={false}>
                       {formatSlotRange(
                         queueData.selectedSlot.startTime,
