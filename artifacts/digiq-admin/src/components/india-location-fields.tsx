@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Check, ChevronDown, Plus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Check, ChevronDown, Plus, Search } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
@@ -12,8 +12,10 @@ import {
 } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
 import {
+  filterAndRankLocationOptions,
   getDefaultCityForIndiaState,
   getIndiaCityOptions,
+  getIndiaStateCityFilterOptions,
   getIndiaStateOptions,
 } from '@/lib/india-locations';
 
@@ -34,23 +36,6 @@ export interface IndiaLocationFieldsProps {
   gridClassName?: string;
   labelClassName?: string;
   triggerClassName?: string;
-}
-
-function filterAndRankOptions(options: readonly string[], rawQuery: string): string[] {
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) return options as string[];
-
-  const prefixMatches: string[] = [];
-  const substringMatches: string[] = [];
-  for (const option of options) {
-    const lower = option.toLowerCase();
-    if (lower.startsWith(query)) {
-      prefixMatches.push(option);
-    } else if (lower.includes(query)) {
-      substringMatches.push(option);
-    }
-  }
-  return [...prefixMatches, ...substringMatches];
 }
 
 export function IndiaLocationFields({
@@ -80,11 +65,11 @@ export function IndiaLocationFields({
   const cityOptions = useMemo(() => getIndiaCityOptions(state, city), [state, city]);
 
   const filteredStates = useMemo(
-    () => filterAndRankOptions(stateOptions, stateSearch),
+    () => filterAndRankLocationOptions(stateOptions, stateSearch),
     [stateOptions, stateSearch],
   );
   const filteredCities = useMemo(
-    () => filterAndRankOptions(cityOptions, citySearch),
+    () => filterAndRankLocationOptions(cityOptions, citySearch),
     [cityOptions, citySearch],
   );
 
@@ -281,5 +266,223 @@ export function IndiaLocationFields({
         </Popover>
       </div>
     </div>
+  );
+}
+
+export interface IndiaCityFilterComboboxProps {
+  state: string;
+  value: string;
+  onChange: (city: string) => void;
+  submittedCities?: readonly string[];
+  disabled?: boolean;
+  className?: string;
+  testId?: string;
+}
+
+export function IndiaCityFilterCombobox({
+  state,
+  value,
+  onChange,
+  submittedCities,
+  disabled = false,
+  className = 'h-9 w-44 text-xs',
+  testId = 'select-filter-city',
+}: IndiaCityFilterComboboxProps) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+
+  const hasState = Boolean(state && state !== 'all');
+  const isDisabled = disabled || !hasState;
+
+  useEffect(() => {
+    setSearch('');
+    if (!hasState) {
+      setOpen(false);
+    }
+  }, [state, hasState]);
+
+  const { standardCities, customCities, allCities } = useMemo(
+    () =>
+      hasState
+        ? getIndiaStateCityFilterOptions(state, submittedCities, value)
+        : { standardCities: [], customCities: [], allCities: [] },
+    [hasState, state, submittedCities, value],
+  );
+
+  const filteredCustomCities = useMemo(
+    () => filterAndRankLocationOptions(customCities, search),
+    [customCities, search],
+  );
+  const filteredStandardCities = useMemo(
+    () => filterAndRankLocationOptions(standardCities, search),
+    [standardCities, search],
+  );
+
+  const trimmedSearch = search.trim();
+  const normalizedSearch = trimmedSearch.toLowerCase();
+  const showAllCitiesOption = !normalizedSearch || 'all cities'.includes(normalizedSearch);
+
+  const canFilterByTypedCity = useMemo(() => {
+    if (!trimmedSearch) return false;
+    if (normalizedSearch === 'all' || normalizedSearch === 'all cities') return false;
+    return !allCities.some((cityName) => cityName.toLowerCase() === normalizedSearch);
+  }, [trimmedSearch, normalizedSearch, allCities]);
+
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen);
+    if (!nextOpen) setSearch('');
+  }
+
+  function handleSelect(nextCity: string) {
+    setOpen(false);
+    setSearch('');
+    onChange(nextCity);
+  }
+
+  const displayLabel = value === 'all' ? 'All Cities' : value;
+  const hasAnyMatches =
+    showAllCitiesOption ||
+    filteredCustomCities.length > 0 ||
+    filteredStandardCities.length > 0 ||
+    canFilterByTypedCity;
+
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          role="combobox"
+          aria-expanded={open}
+          aria-label="Filter by city"
+          disabled={isDisabled}
+          data-testid={testId}
+          title={
+            !hasState
+              ? 'Select a state first to filter by city'
+              : 'Search and filter by city'
+          }
+          className={cn(
+            'flex items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-left shadow-sm ring-offset-background focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+            className,
+          )}
+        >
+          <span className="truncate">{displayLabel}</span>
+          <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-64 p-0" align="end">
+        <Command shouldFilter={false}>
+          <CommandInput
+            value={search}
+            onValueChange={setSearch}
+            placeholder="Search city or custom town..."
+            className="h-9 text-xs"
+            data-testid="input-search-filter-city"
+          />
+          <CommandList
+            className="max-h-60 overscroll-contain touch-pan-y"
+            onWheel={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+          >
+            {!hasAnyMatches ? (
+              <CommandEmpty>No matching city found.</CommandEmpty>
+            ) : (
+              <>
+                {showAllCitiesOption && (
+                  <CommandGroup>
+                    <CommandItem
+                      key="__all_cities__"
+                      value="__all_cities__"
+                      onSelect={() => handleSelect('all')}
+                      className="cursor-pointer text-xs"
+                      data-testid="option-filter-city-all"
+                    >
+                      <Check
+                        className={cn(
+                          'h-3.5 w-3.5 shrink-0',
+                          value === 'all' ? 'opacity-100 text-[#315CEB]' : 'opacity-0',
+                        )}
+                      />
+                      <span className="truncate font-medium">All Cities</span>
+                    </CommandItem>
+                  </CommandGroup>
+                )}
+
+                {filteredCustomCities.length > 0 && (
+                  <CommandGroup heading="Submitted custom cities">
+                    {filteredCustomCities.map((cityName) => {
+                      const selected =
+                        value !== 'all' && value.toLowerCase() === cityName.toLowerCase();
+                      return (
+                        <CommandItem
+                          key={`custom:${cityName}`}
+                          value={cityName}
+                          onSelect={() => handleSelect(cityName)}
+                          className="cursor-pointer text-xs"
+                          data-testid={`option-filter-custom-city-${cityName}`}
+                        >
+                          <Check
+                            className={cn(
+                              'h-3.5 w-3.5 shrink-0',
+                              selected ? 'opacity-100 text-[#315CEB]' : 'opacity-0',
+                            )}
+                          />
+                          <span className="truncate">{cityName}</span>
+                          <span className="ml-auto shrink-0 rounded bg-[#EAF0FE] px-1.5 py-0.5 text-[10px] font-semibold text-[#315CEB]">
+                            Custom
+                          </span>
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
+                )}
+
+                {filteredStandardCities.length > 0 && (
+                  <CommandGroup heading={filteredCustomCities.length > 0 ? 'Cities & towns' : undefined}>
+                    {filteredStandardCities.map((cityName) => {
+                      const selected =
+                        value !== 'all' && value.toLowerCase() === cityName.toLowerCase();
+                      return (
+                        <CommandItem
+                          key={cityName}
+                          value={cityName}
+                          onSelect={() => handleSelect(cityName)}
+                          className="cursor-pointer text-xs"
+                        >
+                          <Check
+                            className={cn(
+                              'h-3.5 w-3.5 shrink-0',
+                              selected ? 'opacity-100 text-[#315CEB]' : 'opacity-0',
+                            )}
+                          />
+                          <span className="truncate">{cityName}</span>
+                        </CommandItem>
+                      );
+                    })}
+                  </CommandGroup>
+                )}
+
+                {canFilterByTypedCity && (
+                  <CommandGroup>
+                    <CommandItem
+                      key={`typed:${trimmedSearch}`}
+                      value={`__custom_filter__:${trimmedSearch}`}
+                      onSelect={() => handleSelect(trimmedSearch)}
+                      data-testid="option-custom-city-filter"
+                      className="cursor-pointer text-xs text-[#315CEB]"
+                    >
+                      <Search className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        Filter by &ldquo;{trimmedSearch}&rdquo;
+                      </span>
+                    </CommandItem>
+                  </CommandGroup>
+                )}
+              </>
+            )}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }

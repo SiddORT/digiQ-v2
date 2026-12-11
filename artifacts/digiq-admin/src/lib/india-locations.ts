@@ -151,3 +151,63 @@ export function getIndiaCityOptions(state: string, currentCity?: string | null):
   }
   return [...baseCities];
 }
+
+export function filterAndRankLocationOptions(
+  options: readonly string[],
+  rawQuery: string,
+): string[] {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) return [...options];
+
+  const prefixMatches: string[] = [];
+  const substringMatches: string[] = [];
+  for (const option of options) {
+    const lower = option.toLowerCase();
+    if (lower.startsWith(query)) {
+      prefixMatches.push(option);
+    } else if (lower.includes(query)) {
+      substringMatches.push(option);
+    }
+  }
+  return [...prefixMatches, ...substringMatches];
+}
+
+export interface StateCityFilterOptions {
+  standardCities: string[];
+  customCities: string[];
+  allCities: string[];
+}
+
+export function getIndiaStateCityFilterOptions(
+  state: string,
+  submittedCities?: readonly (string | null | undefined)[],
+  selectedCity?: string | null,
+): StateCityFilterOptions {
+  const canonicalState = resolveIndiaState(state) ?? state;
+  const standardCities = [...getCitiesForIndiaState(canonicalState)];
+  const standardLower = new Set(standardCities.map((cityName) => cityName.toLowerCase()));
+
+  const customMap = new Map<string, string>();
+  const candidates: Array<string | null | undefined> = [...(submittedCities ?? [])];
+  if (selectedCity && selectedCity !== 'all') {
+    candidates.push(selectedCity);
+  }
+
+  for (const rawCity of candidates) {
+    const cleaned = rawCity?.trim();
+    if (!cleaned) continue;
+    const lower = cleaned.toLowerCase();
+    if (standardLower.has(lower) || customMap.has(lower)) continue;
+    customMap.set(lower, cleaned);
+  }
+
+  const customCities = Array.from(customMap.values()).sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' }),
+  );
+
+  return {
+    standardCities,
+    customCities,
+    allCities: [...customCities, ...standardCities],
+  };
+}

@@ -59,6 +59,7 @@ export interface EnquiryListResponse {
   page: number;
   pageSize: number;
   totalPages: number;
+  submittedCities?: string[];
   summary: {
     total: number;
     new: number;

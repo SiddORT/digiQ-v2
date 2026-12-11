@@ -596,12 +596,34 @@ def list_enquiries(
     counts = {row[0]: int(row[1]) for row in status_rows}
     total_all = sum(counts.values())
 
+    # Distinct submitted cities for the selected state (so custom city names can be filtered cleanly)
+    submitted_cities: list[str] = []
+    if state and state.strip() and state.strip().lower() != "all":
+        raw_cities = db.scalars(
+            select(WebsiteEnquiry.city)
+            .where(
+                func.lower(WebsiteEnquiry.state) == state.strip().lower(),
+                WebsiteEnquiry.city.is_not(None),
+            )
+            .distinct()
+        ).all()
+        seen_lower: dict[str, str] = {}
+        for raw_city in raw_cities:
+            cleaned = (raw_city or "").strip()
+            if not cleaned:
+                continue
+            key = cleaned.lower()
+            if key not in seen_lower:
+                seen_lower[key] = cleaned
+        submitted_cities = sorted(seen_lower.values(), key=str.lower)
+
     return {
         "items": [_serialize_enquiry(item, include_replies=False) for item in items],
         "total": total,
         "page": page,
         "pageSize": pageSize,
         "totalPages": total_pages,
+        "submittedCities": submitted_cities,
         "summary": {
             "total": total_all,
             "new": counts.get("new", 0),

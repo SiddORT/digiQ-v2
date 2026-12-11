@@ -63,7 +63,8 @@ import {
   type WebsiteEnquiry,
   exportAdminEnquiriesCsv,
 } from '@/lib/enquiries-api';
-import { INDIA_STATES, getCitiesForIndiaState } from '@/lib/india-locations';
+import { INDIA_STATES } from '@/lib/india-locations';
+import { IndiaCityFilterCombobox } from '@/components/india-location-fields';
 
 function statusTone(status: EnquiryStatus): Tone {
   if (status === 'new') return 'info';
@@ -140,7 +141,6 @@ export default function EnquiriesPage() {
   const [page, setPage] = useState(1);
   const [exportingCsv, setExportingCsv] = useState(false);
 
-  const availableCities = stateFilter !== 'all' ? getCitiesForIndiaState(stateFilter) : [];
   const dateRangeInvalid = Boolean(startDate && endDate && endDate < startDate);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -501,34 +501,17 @@ export default function EnquiriesPage() {
               </SelectContent>
             </Select>
 
-            <Select
+            <IndiaCityFilterCombobox
+              state={stateFilter}
               value={cityFilter}
-              onValueChange={(v) => {
+              submittedCities={listQuery.data?.submittedCities}
+              onChange={(v) => {
                 setCityFilter(v);
                 setPage(1);
               }}
-              disabled={stateFilter === 'all'}
-            >
-              <SelectTrigger
-                className="h-9 w-44 text-xs"
-                data-testid="select-filter-city"
-                title={
-                  stateFilter === 'all'
-                    ? 'Select a state first to filter by city'
-                    : 'Filter by city'
-                }
-              >
-                <SelectValue placeholder="All Cities" />
-              </SelectTrigger>
-              <SelectContent className="max-h-72">
-                <SelectItem value="all">All Cities</SelectItem>
-                {availableCities.map((cityName) => (
-                  <SelectItem key={cityName} value={cityName}>
-                    {cityName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              className="h-9 w-44 text-xs"
+              testId="select-filter-city"
+            />
           </div>
         }
       >

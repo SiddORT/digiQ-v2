@@ -566,3 +566,85 @@ def test_enquiries_date_range_filtering_and_export():
     inverted_export = admin_client.get("/api/enquiries/export?startDate=2026-03-20&endDate=2026-03-10")
     assert inverted_export.status_code == 400
     assert inverted_export.json()["code"] == "INVALID_DATE_RANGE"
+
+
+def test_enquiries_submitted_cities_and_custom_city_filtering():
+    pub = TestClient(app)
+    admin_client, _csrf = _login_client()
+    tag = f"{TEST_TAG}CustomCity"
+
+    with patch(
+        "app.routers.enquiries.send_raw_email",
+        return_value=DeliveryResult(attempted=True, sent=True),
+    ):
+        custom_res_1 = pub.post(
+            "/api/public/enquiries",
+            json={
+                "fullName": f"{tag} One",
+                "email": f"{tag.lower()}.1.{secrets.token_hex(2)}@example.com",
+                "state": "Maharashtra",
+                "city": "Hinjewadi Tech Park",
+                "inquiryType": "demo",
+                "message": "Custom town enquiry in Maharashtra.",
+            },
+        )
+        assert custom_res_1.status_code == 201, custom_res_1.text
+        custom_id_1 = custom_res_1.json()["enquiry"]["id"]
+
+        custom_res_2 = pub.post(
+            "/api/public/enquiries",
+            json={
+                "fullName": f"{tag} Two",
+                "email": f"{tag.lower()}.2.{secrets.token_hex(2)}@example.com",
+                "state": "Maharashtra",
+                "city": "hinjewadi tech park",
+                "inquiryType": "pricing",
+                "message": "Duplicate-case custom town enquiry in Maharashtra.",
+            },
+        )
+        assert custom_res_2.status_code == 201, custom_res_2.text
+        custom_id_2 = custom_res_2.json()["enquiry"]["id"]
+
+        other_state_res = pub.post(
+            "/api/public/enquiries",
+            json={
+                "fullName": f"{tag} Three",
+                "email": f"{tag.lower()}.3.{secrets.token_hex(2)}@example.com",
+                "state": "Karnataka",
+                "city": "Whitefield Township",
+                "inquiryType": "demo",
+                "message": "Custom town enquiry in Karnataka.",
+            },
+        )
+        assert other_state_res.status_code == 201, other_state_res.text
+
+    # When state=all or omitted, submittedCities is empty
+    all_states_res = admin_client.get(f"/api/enquiries?search={tag}")
+    assert all_states_res.status_code == 200, all_states_res.text
+    assert all_states_res.json()["submittedCities"] == []
+
+    # When state=Maharashtra, submittedCities surfaces the custom city deduplicated case-insensitively
+    mh_res = admin_client.get(f"/api/enquiries?state=Maharashtra&search={tag}")
+    assert mh_res.status_code == 200, mh_res.text
+    mh_cities = mh_res.json()["submittedCities"]
+    mh_lower = [c.lower() for c in mh_cities]
+    assert mh_lower.count("hinjewadi tech park") == 1
+    assert "whitefield township" not in mh_lower
+
+    # Filtering by the custom city returns both case variants and keeps submittedCities populated
+    filtered_res = admin_client.get(
+        f"/api/enquiries?state=Maharashtra&city=Hinjewadi%20Tech%20Park&search={tag}"
+    )
+    assert filtered_res.status_code == 200, filtered_res.text
+    filtered_body = filtered_res.json()
+    assert {item["id"] for item in filtered_body["items"]} == {custom_id_1, custom_id_2}
+    assert any(c.lower() == "hinjewadi tech park" for c in filtered_body["submittedCities"])
+
+    # CSV export also filters cleanly by the custom city
+    csv_custom = admin_client.get(
+        f"/api/enquiries/export?state=Maharashtra&city=Hinjewadi%20Tech%20Park&search={tag}"
+    )
+    assert csv_custom.status_code == 200, csv_custom.text
+    csv_rows = list(csv.reader(io.StringIO(csv_custom.content.decode("utf-8-sig"))))
+    assert len(csv_rows) == 3
+    assert {row[1] for row in csv_rows[1:]} == {f"{tag} One", f"{tag} Two"}
