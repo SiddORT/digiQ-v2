@@ -68,6 +68,24 @@ STAFF_MAX_ADVANCE_BOOKING_DAYS = 90
 EARLY_QUEUE_START_BUFFER_MINUTES = 30
 
 
+def _earliest_arrived_waiting_token(bookings: list[QueueBooking]) -> QueueBooking | None:
+    """Return the earliest arrived (checked_in) waiting token by (queue_position, token_number)."""
+    waiting = sorted(
+        [b for b in bookings if b.status in WAITING_STATUSES],
+        key=lambda b: (b.queue_position, b.token_number),
+    )
+    return next((b for b in waiting if b.status == "checked_in"), None)
+
+
+def select_next_up_waiting_token(waiting: list[QueueBooking]) -> QueueBooking | None:
+    """Pick the earliest arrived waiting token in queue sequence, falling back to the first waiting token."""
+    if not waiting:
+        return None
+    ordered = sorted(waiting, key=lambda b: (b.queue_position, b.token_number))
+    earliest_arrived = next((b for b in ordered if b.status == "checked_in"), None)
+    return earliest_arrived if earliest_arrived is not None else ordered[0]
+
+
 def _build_staff_booking_window(base_date: date | None = None) -> dict:
     today = base_date or today_ist()
     max_date = today + timedelta(days=STAFF_MAX_ADVANCE_BOOKING_DAYS)
@@ -1006,9 +1024,13 @@ def get_clinic_slot_queue(
         if in_consult
         else None
     )
+    next_up_booking = select_next_up_waiting_token(waiting)
     next_up = (
-        serialize_clinic_queue_token(waiting[0], waiting_position=1)
-        if waiting
+        serialize_clinic_queue_token(
+            next_up_booking,
+            waiting_position=waiting_pos_map.get(next_up_booking.id),
+        )
+        if next_up_booking is not None
         else None
     )
     selected_slot_summary = next(
@@ -1612,6 +1634,13 @@ def update_queue_token_action(
                 code="CONSULTATION_ALREADY_IN_PROGRESS",
                 status_code=409,
             )
+        earliest_arrived = _earliest_arrived_waiting_token(all_bookings)
+        if earliest_arrived is not None and earliest_arrived.id != booking.id:
+            raise ClinicQueueError(
+                f"Token {earliest_arrived.token_code} ({earliest_arrived.patient_name}) is earlier in the queue and has already arrived. Call {earliest_arrived.token_code} in first.",
+                code="OUT_OF_SEQUENCE_TOKEN",
+                status_code=409,
+            )
         booking.status = "in_consultation"
         booking.checked_in_at = booking.checked_in_at or now
         booking.called_at = now
@@ -1670,6 +1699,24 @@ def update_queue_token_action(
                 code="CHECK_IN_REQUIRED",
                 status_code=400,
             )
+        if booking.status == "checked_in":
+            already_in = next(
+                (b for b in all_bookings if b.status == "in_consultation" and b.id != booking.id),
+                None,
+            )
+            if already_in is not None:
+                raise ClinicQueueError(
+                    f"Token {already_in.token_code} ({already_in.patient_name}) is currently in consultation. Complete their consultation first.",
+                    code="CONSULTATION_ALREADY_IN_PROGRESS",
+                    status_code=409,
+                )
+            earliest_arrived = _earliest_arrived_waiting_token(all_bookings)
+            if earliest_arrived is not None and earliest_arrived.id != booking.id:
+                raise ClinicQueueError(
+                    f"Token {earliest_arrived.token_code} ({earliest_arrived.patient_name}) is earlier in the queue and has already arrived. Call {earliest_arrived.token_code} in first.",
+                    code="OUT_OF_SEQUENCE_TOKEN",
+                    status_code=409,
+                )
         booking.status = "completed"
         booking.consultation_started_at = booking.consultation_started_at or booking.called_at or now
         booking.called_at = booking.called_at or now
@@ -3191,7 +3238,7 @@ def list_clinic_active_opds(
             current_hhmm=current_hhmm,
         )
         cur = in_consult[0] if in_consult else None
-        nxt = waiting[0] if waiting else None
+        nxt = select_next_up_waiting_token(waiting)
         room_obj = _resolve_effective_session_room(slot, sess)
 
         opds.append(

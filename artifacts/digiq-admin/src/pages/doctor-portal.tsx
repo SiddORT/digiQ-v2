@@ -1381,6 +1381,13 @@ export default function DoctorPortalPage() {
                         : 'Available 30 min before start';
                       const isSessionActive =
                         queueData.session.status === 'active' && isOpdStarted;
+                      const earliestArrivedToken =
+                        queueData.tokens
+                          .filter((tok) => tok.status === 'checked_in')
+                          .sort(
+                            (a, b) =>
+                              a.queuePosition - b.queuePosition || a.tokenNumber - b.tokenNumber,
+                          )[0] ?? null;
                       const inactiveSessionTooltip =
                         queueData.session.status === 'paused'
                           ? 'Queue is paused — resume the queue before progressing tokens'
@@ -1777,7 +1784,11 @@ export default function DoctorPortalPage() {
                                       Boolean(queueData.currentlyServing) ||
                                       isFutureOpdDate ||
                                       !isSessionActive ||
-                                      queueData.nextUp.status !== 'checked_in'
+                                      queueData.nextUp.status !== 'checked_in' ||
+                                      Boolean(
+                                        earliestArrivedToken &&
+                                          queueData.nextUp.id !== earliestArrivedToken.id,
+                                      )
                                     }
                                     title={
                                       isFutureOpdDate
@@ -1788,7 +1799,10 @@ export default function DoctorPortalPage() {
                                             ? 'Mark patient as Arrived before starting consultation'
                                             : queueData.currentlyServing
                                               ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
-                                              : undefined
+                                              : earliestArrivedToken &&
+                                                  queueData.nextUp.id !== earliestArrivedToken.id
+                                                ? `Call ${earliestArrivedToken.tokenCode} (${earliestArrivedToken.patientName}) in first`
+                                                : 'Start consultation (In)'
                                     }
                                     onClick={() =>
                                       handleTokenAction(queueData.nextUp!, 'start_consultation')
@@ -1826,6 +1840,12 @@ export default function DoctorPortalPage() {
                                   const busy = mutatingTokenId === t.id;
                                   const isWaiting = ['booked', 'checked_in', 'missed'].includes(t.status);
                                   const isCheckedIn = t.status === 'checked_in';
+                                  const isInConsult = t.status === 'in_consultation';
+                                  const isEarliestArrived =
+                                    isCheckedIn && earliestArrivedToken?.id === t.id;
+                                  const earlierArrivedTooltip = earliestArrivedToken
+                                    ? `Call ${earliestArrivedToken.tokenCode} (${earliestArrivedToken.patientName}) in first`
+                                    : undefined;
                                   return (
                                     <div
                                       key={t.id}
@@ -1881,7 +1901,8 @@ export default function DoctorPortalPage() {
                                               Boolean(queueData.currentlyServing) ||
                                               isFutureOpdDate ||
                                               !isSessionActive ||
-                                              !isCheckedIn
+                                              !isCheckedIn ||
+                                              !isEarliestArrived
                                             }
                                             title={
                                               isFutureOpdDate
@@ -1892,7 +1913,9 @@ export default function DoctorPortalPage() {
                                                     ? 'Mark patient as Arrived before starting consultation'
                                                     : queueData.currentlyServing
                                                       ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
-                                                      : 'Start consultation (In)'
+                                                      : !isEarliestArrived && earlierArrivedTooltip
+                                                        ? earlierArrivedTooltip
+                                                        : 'Start consultation (In)'
                                             }
                                             onClick={() => handleTokenAction(t, 'start_consultation')}
                                             className="h-8 rounded-lg bg-[#172C83] px-2.5 text-xs font-semibold text-white hover:bg-[#10235D]"
@@ -1902,21 +1925,30 @@ export default function DoctorPortalPage() {
                                             In
                                           </Button>
                                         )}
-                                        {(t.status === 'in_consultation' || t.status === 'checked_in') && (
+                                        {(isInConsult || isCheckedIn) && (
                                           <Button
                                             type="button"
                                             size="sm"
                                             disabled={
                                               busy ||
                                               isFutureOpdDate ||
-                                              (t.status !== 'in_consultation' && !isSessionActive)
+                                              (!isInConsult &&
+                                                (!isSessionActive ||
+                                                  Boolean(queueData.currentlyServing) ||
+                                                  !isEarliestArrived))
                                             }
                                             title={
                                               isFutureOpdDate
                                                 ? futureDateTooltip
-                                                : t.status !== 'in_consultation' && !isSessionActive
+                                                : !isInConsult && !isSessionActive
                                                   ? inactiveSessionTooltip
-                                                  : undefined
+                                                  : !isInConsult && queueData.currentlyServing
+                                                    ? `Complete ${queueData.currentlyServing.tokenCode} before completing another consultation`
+                                                    : !isInConsult &&
+                                                        !isEarliestArrived &&
+                                                        earlierArrivedTooltip
+                                                      ? earlierArrivedTooltip
+                                                      : 'Complete consultation (Out)'
                                             }
                                             onClick={() => handleTokenAction(t, 'complete')}
                                             className="h-8 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700"

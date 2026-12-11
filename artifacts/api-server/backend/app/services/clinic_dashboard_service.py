@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.services.clinic_queue_service import (
     WAITING_STATUSES,
+    select_next_up_waiting_token,
     serialize_clinic_queue_token,
     serialize_queue_session,
 )
@@ -440,8 +441,17 @@ def get_clinic_dashboard(
             arrived_count = sum(1 for b in waiting if b.status == "checked_in")
             completed_count = sum(1 for b in slot_bookings if b.status == "completed")
 
+            waiting_pos_map = {b.id: idx for idx, b in enumerate(waiting, start=1)}
             current_token = serialize_clinic_queue_token(in_consult[0], waiting_position=None) if in_consult else None
-            next_token = serialize_clinic_queue_token(waiting[0], waiting_position=1) if waiting else None
+            next_token_booking = select_next_up_waiting_token(waiting)
+            next_token = (
+                serialize_clinic_queue_token(
+                    next_token_booking,
+                    waiting_position=waiting_pos_map.get(next_token_booking.id),
+                )
+                if next_token_booking is not None
+                else None
+            )
             win_state = _slot_window_state(slot.start_time, slot.end_time, current_hhmm)
             room_obj = sess.room if sess is not None else slot.room
             room_brief = (

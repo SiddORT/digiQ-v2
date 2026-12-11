@@ -1212,6 +1212,11 @@ export function ClinicQueueWorkspace({
   const earlyStartHelperText = earliestStartTimeDisplay
     ? `Available from ${earliestStartTimeDisplay}`
     : 'Available 30 min before start';
+  const earliestArrivedToken =
+    queueData?.tokens
+      ?.filter((tok) => tok.status === 'checked_in')
+      .sort((a, b) => a.queuePosition - b.queuePosition || a.tokenNumber - b.tokenNumber)[0] ??
+    null;
 
   const tvBranchScope = isGroup ? (lockedBranchId || selectedBranchId || null) : null;
   const activeTvSlot = queueData?.selectedSlot ?? null;
@@ -2057,7 +2062,8 @@ export function ClinicQueueWorkspace({
                         actioningTokenId === queueData.nextUp.id ||
                         isFutureQueueDate ||
                         !isSessionActive ||
-                        queueData.nextUp.status !== 'checked_in'
+                        queueData.nextUp.status !== 'checked_in' ||
+                        Boolean(earliestArrivedToken && queueData.nextUp.id !== earliestArrivedToken.id)
                       }
                       title={
                         isFutureQueueDate
@@ -2066,7 +2072,10 @@ export function ClinicQueueWorkspace({
                             ? inactiveSessionTooltip
                             : queueData.nextUp.status !== 'checked_in'
                               ? 'Mark patient as Arrived before starting consultation'
-                              : 'Start consultation (In)'
+                              : earliestArrivedToken &&
+                                  queueData.nextUp.id !== earliestArrivedToken.id
+                                ? `Call ${earliestArrivedToken.tokenCode} (${earliestArrivedToken.patientName}) in first`
+                                : 'Start consultation (In)'
                       }
                       onClick={() => handleTokenAction(queueData.nextUp!, 'start_consultation')}
                       className="h-8 shrink-0 rounded-lg bg-[#315CEB] px-2.5 text-[11px] font-bold text-white hover:bg-[#172C83]"
@@ -2231,6 +2240,11 @@ export function ClinicQueueWorkspace({
                     token.status === 'cancelled' ||
                     token.status === 'no_show';
                   const isBusy = actioningTokenId === token.id;
+                  const isEarliestArrived =
+                    token.status === 'checked_in' && earliestArrivedToken?.id === token.id;
+                  const earlierArrivedTooltip = earliestArrivedToken
+                    ? `Call ${earliestArrivedToken.tokenCode} (${earliestArrivedToken.patientName}) in first`
+                    : undefined;
 
                   return (
                     <div
@@ -2405,7 +2419,8 @@ export function ClinicQueueWorkspace({
                               Boolean(queueData.currentlyServing) ||
                               isFutureQueueDate ||
                               !isSessionActive ||
-                              token.status !== 'checked_in'
+                              token.status !== 'checked_in' ||
+                              !isEarliestArrived
                             }
                             onClick={() => handleTokenAction(token, 'start_consultation')}
                             title={
@@ -2417,7 +2432,9 @@ export function ClinicQueueWorkspace({
                                     ? 'Mark patient as Arrived before starting consultation'
                                     : queueData.currentlyServing
                                       ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
-                                      : 'Start consultation (In)'
+                                      : !isEarliestArrived && earlierArrivedTooltip
+                                        ? earlierArrivedTooltip
+                                        : 'Start consultation (In)'
                             }
                             className="h-8 rounded-lg bg-[#315CEB] px-2.5 text-xs font-bold text-white hover:bg-[#172C83]"
                             data-testid={`button-in-${token.tokenCode}`}
@@ -2434,14 +2451,21 @@ export function ClinicQueueWorkspace({
                             disabled={
                               isBusy ||
                               isFutureQueueDate ||
-                              (!isInConsult && !isSessionActive)
+                              (!isInConsult &&
+                                (!isSessionActive ||
+                                  Boolean(queueData.currentlyServing) ||
+                                  !isEarliestArrived))
                             }
                             title={
                               isFutureQueueDate
                                 ? futureDateTooltip
                                 : !isInConsult && !isSessionActive
                                   ? inactiveSessionTooltip
-                                  : undefined
+                                  : !isInConsult && queueData.currentlyServing
+                                    ? `Complete ${queueData.currentlyServing.tokenCode} before completing another consultation`
+                                    : !isInConsult && !isEarliestArrived && earlierArrivedTooltip
+                                      ? earlierArrivedTooltip
+                                      : 'Complete consultation (Out)'
                             }
                             onClick={() => handleTokenAction(token, 'complete')}
                             className="h-8 rounded-lg bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-700"

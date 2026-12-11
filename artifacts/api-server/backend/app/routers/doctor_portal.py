@@ -43,6 +43,7 @@ from app.services.clinic_queue_service import (
     WAITING_STATUSES,
     ClinicQueueError,
     get_clinic_slot_queue,
+    select_next_up_waiting_token,
     update_queue_session_room,
     update_queue_session_status,
     update_queue_token_action,
@@ -209,11 +210,7 @@ def _compute_live_opd_summary(
             opd_reason = s_obj.status_reason
 
     current_token = in_consult[0] if in_consult else None
-    next_waiting = (
-        sorted(waiting, key=lambda b: (b.queue_position, b.token_number))[0]
-        if waiting
-        else None
-    )
+    next_waiting = select_next_up_waiting_token(waiting)
 
     return {
         "date": today.isoformat(),

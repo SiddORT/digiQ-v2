@@ -1029,7 +1029,15 @@ export function ClinicDashboardView({
                           <Button
                             type="button"
                             size="sm"
-                            disabled={actioningTokenId === activeLiveQueue.nextToken.id}
+                            disabled={
+                              actioningTokenId === activeLiveQueue.nextToken.id ||
+                              activeLiveQueue.nextToken.status !== 'checked_in'
+                            }
+                            title={
+                              activeLiveQueue.nextToken.status !== 'checked_in'
+                                ? 'Mark patient as Arrived before starting consultation'
+                                : 'Start consultation (In)'
+                            }
                             onClick={() =>
                               handleQuickTokenAction(
                                 activeLiveQueue.nextToken!.id,
@@ -1143,7 +1151,18 @@ export function ClinicDashboardView({
                             <Button
                               type="button"
                               size="sm"
-                              disabled={actioningTokenId === activeLiveQueue.nextToken.id}
+                              disabled={
+                                actioningTokenId === activeLiveQueue.nextToken.id ||
+                                Boolean(activeLiveQueue.currentToken) ||
+                                activeLiveQueue.nextToken.status !== 'checked_in'
+                              }
+                              title={
+                                activeLiveQueue.nextToken.status !== 'checked_in'
+                                  ? 'Mark patient as Arrived before starting consultation'
+                                  : activeLiveQueue.currentToken
+                                    ? `Complete ${activeLiveQueue.currentToken.tokenCode} before starting another consultation`
+                                    : 'Start consultation (In)'
+                              }
                               onClick={() =>
                                 handleQuickTokenAction(
                                   activeLiveQueue.nextToken!.id,
