@@ -637,3 +637,60 @@ def test_clinic_scoped_admin_cannot_access_out_of_scope_context_or_doctor():
     out_doc = scoped_client.get(f"/api/doctors/{out_doc_id}")
     assert out_doc.status_code == 403, out_doc.text
     assert out_doc.json()["code"] == "CLINIC_OUT_OF_SCOPE"
+
+
+def test_superadmin_doctor_phone_strips_matching_country_code():
+    """Saving a doctor with a country-code-prefixed phone strips the duplicate prefix
+    while preserving valid 10-digit local numbers that start with the country code."""
+    client, headers = _login_superadmin()
+    spec_id = _get_active_spec_id()
+
+    create_res = client.post(
+        "/api/doctors",
+        headers=headers,
+        json={
+            "fullName": f"Dr. Phone Prefix {TEST_TAG}",
+            "specializationId": spec_id,
+            "phoneCountryCode": "+91",
+            "phone": "+919372536005",
+            "status": "active",
+            "slots": [],
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    created = create_res.json()["doctor"]
+    assert created["phoneCountryCode"] == "+91"
+    assert created["phone"] == "9372536005"
+
+    # Updating with bare duplicated prefix strips it consistently
+    update_bare = client.put(
+        f"/api/doctors/{created['id']}",
+        headers=headers,
+        json={
+            "fullName": f"Dr. Phone Prefix {TEST_TAG}",
+            "specializationId": spec_id,
+            "phoneCountryCode": "+91",
+            "phone": "91 9372536005",
+            "status": "active",
+            "slots": [],
+        },
+    )
+    assert update_bare.status_code == 200, update_bare.text
+    assert update_bare.json()["doctor"]["phone"] == "9372536005"
+
+    # A valid 10-digit Indian local number starting with 91 is preserved untouched
+    update_local = client.put(
+        f"/api/doctors/{created['id']}",
+        headers=headers,
+        json={
+            "fullName": f"Dr. Phone Prefix {TEST_TAG}",
+            "specializationId": spec_id,
+            "phoneCountryCode": "+91",
+            "phone": "9123456789",
+            "status": "active",
+            "slots": [],
+        },
+    )
+    assert update_local.status_code == 200, update_local.text
+    assert update_local.json()["doctor"]["phone"] == "9123456789"
+

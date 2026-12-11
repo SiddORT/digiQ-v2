@@ -127,10 +127,31 @@ def _normalize_country_code(raw: str) -> str:
     return cleaned
 
 
-def _normalize_optional_local_phone(raw: str | None) -> str | None:
+def _normalize_optional_local_phone(
+    raw: str | None, country_code: str | None = None
+) -> str | None:
     if raw is None or not raw.strip():
         return None
-    digits = re.sub(r"[^\d]", "", raw.strip())
+    trimmed = raw.strip()
+    cc_digits = re.sub(r"[^\d]", "", country_code or "")
+    if cc_digits:
+        explicit_prefix = re.match(
+            rf"^(?:\+|00)\s*{re.escape(cc_digits)}(?=[\s\-()]*\d)[\s\-]*",
+            trimmed,
+        )
+        if explicit_prefix:
+            candidate = trimmed[explicit_prefix.end() :].strip()
+            if len(re.sub(r"[^\d]", "", candidate)) >= 6:
+                trimmed = candidate
+        else:
+            all_digits = re.sub(r"[^\d]", "", trimmed)
+            if (
+                all_digits.startswith(cc_digits)
+                and len(all_digits) > 10
+                and len(all_digits) - len(cc_digits) >= 6
+            ):
+                trimmed = all_digits[len(cc_digits) :]
+    digits = re.sub(r"[^\d]", "", trimmed)
     if len(digits) < 6 or len(digits) > 15:
         raise HTTPException(
             status_code=400,
@@ -705,7 +726,7 @@ def create_admin_doctor(
 
     email = _normalize_optional_email(payload.email)
     country_code = _normalize_country_code(payload.phoneCountryCode)
-    phone = _normalize_optional_local_phone(payload.phone)
+    phone = _normalize_optional_local_phone(payload.phone, country_code)
     spec = _resolve_specialization(db, payload.specializationId)
     clinic = _resolve_clinic(db, payload.clinicId)
     if not is_clinic_in_scope(db, ctx.user, clinic.id if clinic else None):
@@ -830,7 +851,7 @@ def update_admin_doctor(
 
     email = _normalize_optional_email(payload.email)
     country_code = _normalize_country_code(payload.phoneCountryCode)
-    phone = _normalize_optional_local_phone(payload.phone)
+    phone = _normalize_optional_local_phone(payload.phone, country_code)
     spec = _resolve_specialization(
         db,
         payload.specializationId,

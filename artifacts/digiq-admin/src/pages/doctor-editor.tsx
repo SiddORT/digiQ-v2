@@ -17,6 +17,10 @@ import {
 } from '@/components/doctor-schedule-editor';
 import { DoctorSalutationSelect } from '@/components/doctor-salutation-select';
 import { DEFAULT_DOCTOR_SALUTATION, formatDoctorName } from '@/lib/doctor-name';
+import {
+  normalizeLocalDoctorPhone,
+  stripMatchingCountryCode,
+} from '@/lib/doctor-phone';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -327,6 +331,8 @@ export default function DoctorEditorPage() {
       )?.id ??
       '';
 
+    const phoneCountryCode = editingDoctor.phoneCountryCode || '+91';
+
     setForm({
       salutation: editingDoctor.salutation ?? null,
       fullName: editingDoctor.fullName,
@@ -346,8 +352,8 @@ export default function DoctorEditorPage() {
         editingDoctor.avgConsultationMinutes != null
           ? String(editingDoctor.avgConsultationMinutes)
           : '15',
-      phoneCountryCode: editingDoctor.phoneCountryCode || '+91',
-      phone: editingDoctor.phone || '',
+      phoneCountryCode,
+      phone: stripMatchingCountryCode(editingDoctor.phone, phoneCountryCode),
       email: editingDoctor.email || '',
       bio: editingDoctor.bio || '',
       status: editingDoctor.status,
@@ -643,9 +649,16 @@ export default function DoctorEditorPage() {
       setFormError('Please enter a valid email address.');
       return;
     }
+    const normalizedPhone = normalizeLocalDoctorPhone(
+      form.phone,
+      form.phoneCountryCode,
+    );
     if (form.phone.trim()) {
-      const digits = form.phone.replace(/\D/g, '');
-      if (digits.length < 6 || digits.length > 15) {
+      if (
+        !normalizedPhone ||
+        normalizedPhone.length < 6 ||
+        normalizedPhone.length > 15
+      ) {
         setFormError('Phone number must contain between 6 and 15 digits.');
         return;
       }
@@ -706,7 +719,7 @@ export default function DoctorEditorPage() {
         ? Number(form.avgConsultationMinutes)
         : 15,
       phoneCountryCode: form.phoneCountryCode,
-      phone: form.phone.trim() || null,
+      phone: normalizedPhone,
       email: form.email.trim() || null,
       bio: form.bio.trim() || null,
       clinicId: selectedClinicId,
