@@ -5,10 +5,13 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
   BellRing,
+  Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Layers,
+  LogIn,
   Mail,
   Menu,
   MessageCircle,
@@ -19,6 +22,7 @@ import {
   ShieldCheck,
   Sparkles,
   Stethoscope,
+  UserRound,
   Users,
   X,
   RefreshCw,
@@ -85,6 +89,30 @@ const COUNTRY_CODES = [
 
 const MAX_ENQUIRY_PHONE_LENGTH = 24;
 
+const PORTAL_LOGIN_LINKS = [
+  {
+    href: '/clinic-login',
+    label: 'Clinic Login',
+    description: 'Manage OPD queue & doctors',
+    icon: Building2,
+    testIdSuffix: 'clinic-login',
+  },
+  {
+    href: '/doctor-login',
+    label: 'Doctor Login',
+    description: 'View schedule & consult patients',
+    icon: Stethoscope,
+    testIdSuffix: 'doctor-login',
+  },
+  {
+    href: '/patient-login',
+    label: 'Patient Login',
+    description: 'Check live token & bookings',
+    icon: UserRound,
+    testIdSuffix: 'patient-login',
+  },
+] as const;
+
 function formatEnquiryPhone(countryCode: string, rawPhone: string): string | null {
   const trimmed = rawPhone.trim();
   if (!trimmed || !/\d/.test(trimmed)) {
@@ -126,6 +154,33 @@ function buildPlanEnquiryMessage(plan: SubscriptionPlan): string {
 export default function WebsiteHomePage() {
   const prefersReducedMotion = useReducedMotion();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [loginMenuOpen, setLoginMenuOpen] = useState(false);
+  const loginMenuRef = useRef<HTMLDivElement | null>(null);
+  const loginButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!loginMenuOpen) return;
+
+    function handlePointerDown(event: MouseEvent) {
+      if (loginMenuRef.current && !loginMenuRef.current.contains(event.target as Node)) {
+        setLoginMenuOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setLoginMenuOpen(false);
+        loginButtonRef.current?.focus();
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [loginMenuOpen]);
 
   useEffect(() => {
     const hash = window.location.hash;
@@ -317,6 +372,69 @@ export default function WebsiteHomePage() {
           </nav>
 
           <div className="hidden shrink-0 items-center gap-2.5 lg:flex">
+            <div ref={loginMenuRef} className="relative">
+              <button
+                ref={loginButtonRef}
+                type="button"
+                onClick={() => setLoginMenuOpen((v) => !v)}
+                aria-expanded={loginMenuOpen}
+                aria-haspopup="menu"
+                aria-controls="desktop-login-menu"
+                data-testid="button-nav-login"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#C8DCFA] bg-white/85 px-3.5 py-2 text-[13px] font-semibold text-[#172C83] shadow-[0_6px_16px_-10px_rgba(23,44,131,0.35)] backdrop-blur-md transition-all hover:border-[#315CEB]/50 hover:bg-white"
+              >
+                <LogIn className="h-3.5 w-3.5 shrink-0 text-[#315CEB]" />
+                Login
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-[#5B6B8A] transition-transform duration-150 ${
+                    loginMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              <AnimatePresence>
+                {loginMenuOpen && (
+                  <motion.div
+                    id="desktop-login-menu"
+                    role="menu"
+                    aria-label="Portal login options"
+                    data-testid="menu-nav-login"
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={prefersReducedMotion ? undefined : { opacity: 0, y: -6, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute right-0 top-full z-50 mt-2 w-64 origin-top-right rounded-2xl border border-white/85 bg-white/95 p-1.5 shadow-[0_20px_45px_-16px_rgba(23,44,131,0.28)] ring-1 ring-[#D4E3FA]/80 backdrop-blur-xl"
+                  >
+                    {PORTAL_LOGIN_LINKS.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          role="menuitem"
+                          onClick={() => setLoginMenuOpen(false)}
+                          data-testid={`nav-link-${item.testIdSuffix}`}
+                          className="group flex items-center gap-3 rounded-xl px-2.5 py-2.5 transition-colors hover:bg-[#EEF5FF]"
+                        >
+                          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#EEF5FF] text-[#315CEB] transition-colors group-hover:bg-[#315CEB] group-hover:text-white">
+                            <Icon className="h-4 w-4" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[13px] font-semibold leading-tight text-[#172B4D] group-hover:text-[#172C83]">
+                              {item.label}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] font-medium leading-tight text-[#64748B]">
+                              {item.description}
+                            </span>
+                          </span>
+                        </Link>
+                      );
+                    })}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
             <Link
               href="/register-clinic"
               data-testid="nav-link-register-clinic"
@@ -362,6 +480,28 @@ export default function WebsiteHomePage() {
                 <a href="#enquire" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
                   Enquire
                 </a>
+                <div className="mt-2 border-t border-[#DCE8FA] pt-3" data-testid="mobile-nav-login-group">
+                  <p className="px-3 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+                    Login
+                  </p>
+                  <div className="flex flex-col gap-1">
+                    {PORTAL_LOGIN_LINKS.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          onClick={() => setMobileMenuOpen(false)}
+                          data-testid={`mobile-nav-link-${item.testIdSuffix}`}
+                          className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-semibold text-[#172B4D] transition-colors hover:bg-[#EEF5FF] hover:text-[#172C83]"
+                        >
+                          <Icon className="h-4 w-4 shrink-0 text-[#315CEB]" />
+                          <span>{item.label}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="mt-2">
                   <Link
                     href="/register-clinic"
@@ -1188,13 +1328,23 @@ export default function WebsiteHomePage() {
                 DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
               </p>
             </div>
-            <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-5 text-xs font-semibold text-[#4A5975]">
+            <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2.5 text-xs font-semibold text-[#4A5975] md:justify-end">
               <a href="#features" className="hover:text-[#172C83]">Features</a>
               <a href="#roadmap" data-testid="footer-link-roadmap" className="hover:text-[#172C83]">Roadmap</a>
               <a href="#pricing" className="hover:text-[#172C83]">Pricing</a>
               <a href="#enquire" className="hover:text-[#172C83]">Enquire</a>
               <Link href="/register-clinic" className="hover:text-[#172C83]">Register Clinic</Link>
               <Link href="/guest-booking" className="hover:text-[#172C83]">Guest Booking</Link>
+              {PORTAL_LOGIN_LINKS.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  data-testid={`footer-link-${item.testIdSuffix}`}
+                  className="hover:text-[#172C83]"
+                >
+                  {item.label}
+                </Link>
+              ))}
               <Link href="/privacy-policy" data-testid="footer-link-privacy-policy" className="hover:text-[#172C83]">Privacy Policy</Link>
               <Link href="/terms-and-conditions" data-testid="footer-link-terms" className="hover:text-[#172C83]">Terms &amp; Conditions</Link>
             </nav>
