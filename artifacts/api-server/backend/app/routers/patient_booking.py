@@ -37,6 +37,40 @@ from app.services.patient_booking_service import (
 router = APIRouter(prefix="/patient", tags=["patient-booking"])
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
+from app.security import SlidingWindowRateLimiter
+from app.routers.clinic_queue import ScanTokenInput
+from app.services.arrival_scan_service import resolve_kiosk, scan_arrival
+from app.services.clinic_queue_service import ClinicQueueError
+
+kiosk_scan_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60)
+
+
+@router.get("/public/{slug}/kiosk")
+def kiosk_info(slug: str, branch: str | None = Query(default=None, max_length=64),
+               db: Session = Depends(get_db)):
+    try:
+        clinic, scoped_branch = resolve_kiosk(db, slug, branch)
+        return {"clinicName": clinic.clinic_name,
+                "branchName": scoped_branch.branch_name if scoped_branch else None}
+    except ClinicQueueError as exc:
+        return JSONResponse(status_code=exc.status_code, content={"error": exc.message, "code": exc.code})
+
+
+@router.post("/public/{slug}/kiosk/scan")
+def kiosk_scan(slug: str, payload: ScanTokenInput, request: Request,
+               db: Session = Depends(get_db)):
+    metadata = extract_client_metadata(request)
+    allowed, retry = kiosk_scan_limiter.check_and_record(f"{metadata.ip_address}:{slug}")
+    if not allowed:
+        return JSONResponse(status_code=429, content={
+            "error": f"Too many scans. Try again in {retry} seconds.", "code": "RATE_LIMITED",
+        }, headers={"Retry-After": str(retry)})
+    try:
+        clinic, branch = resolve_kiosk(db, slug, payload.branchId)
+        return scan_arrival(db, clinic=clinic, scoped_branch=branch, raw_code=payload.code)
+    except ClinicQueueError as exc:
+        return JSONResponse(status_code=exc.status_code, content={"error": exc.message, "code": exc.code})
+
 
 @dataclass
 class PatientAuthContext:

@@ -14,6 +14,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { CheckInQrPass } from '@/components/checkin-qr-pass';
 import { formatDoctorName } from '@/lib/doctor-name';
 import type { QueueBookingItem } from '@/lib/patient-api';
 import { formatIsoDateLong, formatSlotRange } from '@/lib/schedule-utils';
@@ -97,6 +98,16 @@ export function BookingTokenCard({
             </div>
           </div>
         </div>
+
+        {booking.checkInQrPayload && (
+          <CheckInQrPass
+            payload={booking.checkInQrPayload}
+            tokenCode={booking.tokenCode}
+            patientName={booking.patientName}
+            subtitle={`${formatIsoDateLong(booking.bookingDate)} · ${formatDoctorName(booking.doctor)}`}
+            testIdSuffix="confirmation"
+          />
+        )}
 
         {/* Key timing tiles */}
         <div className="grid gap-3 sm:grid-cols-3">

@@ -136,6 +136,13 @@ function resolveRouteMeta(pathname: string): RouteMeta {
       indexable: false,
     };
   }
+  if (/^\/c\/[^/]+\/kiosk$/.test(cleanPath)) {
+    return {
+      title: 'Check-In Kiosk | DigiQ',
+      description: 'Scan your DigiQ token QR to check in for your OPD visit.',
+      indexable: false,
+    };
+  }
   if (/^\/c\/[^/]+\/display$/.test(cleanPath)) {
     return {
       title: 'Waiting Room Display | DigiQ',

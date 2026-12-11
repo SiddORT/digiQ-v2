@@ -48,6 +48,7 @@ from app.services.notification_service import (
 )
 from app.services.doctor_name_service import format_doctor
 from app.services.token_code_service import allocate_next_token
+from app.services.token_qr_service import qr_payload
 
 logger = logging.getLogger("digiq.patient_booking")
 
@@ -1624,6 +1625,7 @@ def serialize_booking(
         "id": str(booking.id),
         "tokenNumber": booking.token_number,
         "tokenCode": booking.token_code,
+        "checkInQrPayload": qr_payload(booking.check_in_code),
         "queuePosition": booking.queue_position,
         "bookingDate": booking.booking_date.isoformat(),
         "slotId": str(booking.slot_id) if booking.slot_id else None,
@@ -2180,7 +2182,7 @@ def create_slot_booking(
 
     slot_time_display = f"{format_hhmm_12h(slot.start_time)} – {format_hhmm_12h(slot.end_time)}"
     branch_label = selected_branch.branch_name if selected_branch else "Main Clinic"
-    patient_email = provisioned_patient.email if provisioned_patient else clean_email
+    patient_email = booking.patient_email or (provisioned_patient.email if provisioned_patient else None)
     doctor_display = format_doctor(doctor)
     clinic_notify_email = (selected_branch.email if selected_branch and selected_branch.email else None) or clinic.email
     clinic_notify_phone = (selected_branch.phone if selected_branch and selected_branch.phone else None) or clinic.phone
@@ -2208,6 +2210,7 @@ def create_slot_booking(
             "owner_name": booking.patient_name,
             "to_email": patient_email,
             "to_phone": booking.patient_phone,
+            "email_variables": {"check_in_qr_payload": qr_payload(booking.check_in_code)},
             "variables": {
                 "patient_name": booking.patient_name,
                 "token_code": booking.token_code,

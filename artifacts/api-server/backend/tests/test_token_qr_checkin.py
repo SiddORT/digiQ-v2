@@ -1,0 +1,306 @@
+"""Arrival capability, scope isolation, MIME, and issuance regression coverage."""
+
+import json
+import secrets
+import sys
+import uuid
+from datetime import timedelta
+from email import message_from_string
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.database import SessionLocal
+from app.main import app
+from app.models import (
+    ClinicBranch, ClinicDoctor, ClinicDoctorBranchMapping, ClinicDoctorSlot, ClinicRegistration,
+    CommunicationChannelSetting, QueueBooking,
+)
+from app.routers.clinic_portal import require_clinic_session
+from app.routers.frontdesk_auth import require_front_desk_session
+from app.services import clinic_queue_service as queue, patient_booking_service as patient
+from app.services import messaging_service as messaging
+from app.services.arrival_scan_service import scan_arrival
+from app.services.token_qr_service import (
+    generate_check_in_code, generate_qr_png, parse_check_in_code, qr_payload,
+)
+
+
+@pytest.fixture
+def scope(monkeypatch):
+    monkeypatch.setattr(queue, "enqueue_template_notifications", lambda *a, **kw: True)
+    monkeypatch.setattr(patient, "enqueue_template_notifications", lambda *a, **kw: True)
+    suffix = secrets.token_hex(6)
+    with SessionLocal() as db:
+        clinic = ClinicRegistration(
+            phone=f"+91{secrets.randbelow(10**10):010d}", clinic_name="QR Test Clinic",
+            slug=f"qr-test-{suffix}", clinic_type="group", status="active", password_hash="test-only",
+        )
+        db.add(clinic)
+        db.flush()
+        branch = ClinicBranch(
+            clinic_id=clinic.id, branch_name="QR Test Branch", branch_code="QR",
+            city="Test", state="Test", country="India", pincode="100001", address_line_1="Test",
+            status="active",
+        )
+        db.add(branch)
+        db.flush()
+        doctor = ClinicDoctor(clinic_id=clinic.id, branch_id=branch.id,
+                              full_name="QR Doctor", specialization="General", status="active")
+        db.add(doctor)
+        db.flush()
+        db.add(ClinicDoctorBranchMapping(doctor_id=doctor.id, branch_id=branch.id, status="active"))
+        db.flush()
+        slot = ClinicDoctorSlot(
+            doctor_id=doctor.id, branch_id=branch.id,
+            day_of_week=patient.VALID_DAYS[patient.today_ist().weekday()],
+            start_time="00:00", end_time="23:59",
+        )
+        db.add(slot)
+        db.flush()
+
+        def booking(**overrides):
+            n = secrets.randbelow(100000)
+            values = dict(
+                clinic_id=clinic.id, branch_id=branch.id, doctor_id=doctor.id, slot_id=slot.id,
+                booking_date=patient.today_ist(), slot_start_time="00:00", slot_end_time="23:59",
+                token_number=n, token_code=f"QR-{n}", queue_position=1, booking_source="qr_guest",
+                patient_name="QR Test Patient", patient_phone="+919999999999",
+                tentative_time="12:00", recommended_arrival_time="11:50", status="booked",
+            )
+            values.update(overrides)
+            token = QueueBooking(**values)
+            db.add(token)
+            db.commit()
+            return token
+
+        db.commit()
+        yield SimpleNamespace(db=db, clinic=clinic, branch=branch, doctor=doctor, slot=slot, booking=booking)
+        app.dependency_overrides.clear()
+        db.rollback()
+        db.execute(delete(ClinicRegistration).where(ClinicRegistration.id == clinic.id))
+        db.commit()
+
+
+def scan(scope, token, **kwargs):
+    return scan_arrival(scope.db, clinic=scope.clinic, scoped_branch=None,
+                        raw_code=qr_payload(token.check_in_code), **kwargs)
+
+
+def test_random_codes_and_png():
+    codes = {generate_check_in_code() for _ in range(1000)}
+    assert len(codes) == 1000
+    for code in codes:
+        assert len(code) == 43
+        assert parse_check_in_code(qr_payload(code)) == code
+    assert parse_check_in_code("QR-123") is None
+    assert parse_check_in_code("https://example.com/" + generate_check_in_code()) is None
+    assert generate_qr_png(qr_payload(next(iter(codes)))).startswith(b"\x89PNG\r\n\x1a\n")
+
+
+@pytest.mark.parametrize("status", ["booked", "missed"])
+def test_scan_arrives_idempotently_and_serializes(scope, status):
+    token = scope.booking(status=status)
+    assert patient.serialize_booking(token)["checkInQrPayload"] == qr_payload(token.check_in_code)
+    assert queue.serialize_clinic_queue_token(token)["checkInQrPayload"] == qr_payload(token.check_in_code)
+    result = scan(scope, token)
+    assert result["arrival"]["status"] == "checked_in"
+    assert not result["alreadyArrived"]
+    first_arrival = token.checked_in_at
+    assert first_arrival is not None
+    second = scan(scope, token)
+    assert second["alreadyArrived"]
+    assert token.checked_in_at == first_arrival
+    assert set(second["arrival"]) == {
+        "patientName", "tokenCode", "doctorName", "roomName", "bookingDate", "status"
+    }
+
+
+@pytest.mark.parametrize("status", ["cancelled", "completed", "no_show", "in_consultation"])
+def test_reject_terminal_or_consultation(scope, status):
+    token = scope.booking(status=status)
+    with pytest.raises(queue.ClinicQueueError, match="cannot check in") as exc:
+        scan(scope, token)
+    assert exc.value.code == "INVALID_TRANSITION"
+    assert token.status == status
+
+
+@pytest.mark.parametrize("offset", [-1, 1])
+def test_reject_wrong_ist_date(scope, offset):
+    token = scope.booking(booking_date=patient.today_ist() + timedelta(days=offset))
+    with pytest.raises(queue.ClinicQueueError) as exc:
+        scan(scope, token)
+    assert exc.value.code == "WRONG_DATE"
+    assert token.status == "booked"
+
+
+def test_scope_authorization_and_malformed_codes(scope):
+    token = scope.booking()
+    with pytest.raises(queue.ClinicQueueError) as exc:
+        scan_arrival(scope.db, clinic=SimpleNamespace(id=uuid.uuid4()), scoped_branch=None,
+                     raw_code=token.check_in_code)
+    assert exc.value.code == "TOKEN_NOT_FOUND"
+    with pytest.raises(queue.ClinicQueueError) as exc:
+        scan_arrival(scope.db, clinic=scope.clinic, scoped_branch=SimpleNamespace(id=uuid.uuid4()),
+                     raw_code=token.check_in_code)
+    assert exc.value.code == "BRANCH_FORBIDDEN"
+    with pytest.raises(queue.ClinicQueueError) as exc:
+        scan(scope, token, allowed_doctor_ids=set())
+    assert exc.value.code == "DOCTOR_NOT_ASSIGNED"
+    with pytest.raises(queue.ClinicQueueError) as exc:
+        scan(scope, token, selected_branch_id=str(uuid.uuid4()))
+    assert exc.value.code == "BRANCH_FORBIDDEN"
+    with pytest.raises(queue.ClinicQueueError) as exc:
+        scan_arrival(scope.db, clinic=scope.clinic, scoped_branch=None, raw_code="BAD")
+    assert exc.value.code == "INVALID_QR"
+    assert token.status == "booked"
+
+
+def test_endpoints_enforce_staff_scope_and_kiosk_branch(scope):
+    token = scope.booking()
+    body = {"code": qr_payload(token.check_in_code)}
+    with TestClient(app) as client:
+        assert client.post("/api/clinic-portal/queue/scan", json=body).status_code == 401
+        assert client.post("/api/frontdesk-portal/queue/scan", json=body).status_code == 401
+        ctx = SimpleNamespace(clinic=scope.clinic, branch=scope.branch, assigned_doctor_ids=set())
+        app.dependency_overrides[require_front_desk_session] = lambda: ctx
+        denied = client.post("/api/frontdesk-portal/queue/scan", json=body)
+        assert denied.status_code == 403 and denied.json()["code"] == "DOCTOR_NOT_ASSIGNED"
+        ctx.assigned_doctor_ids = {scope.doctor.id}
+        success = client.post("/api/frontdesk-portal/queue/scan", json=body)
+        assert success.status_code == 200 and success.json()["arrival"]["status"] == "checked_in"
+        ctx.branch = SimpleNamespace(id=uuid.uuid4())
+        assert client.post("/api/frontdesk-portal/queue/scan", json=body).status_code == 403
+        ctx.branch = scope.branch
+        app.dependency_overrides[require_clinic_session] = lambda: ctx
+        assert client.post("/api/clinic-portal/queue/scan", json=body).json()["alreadyArrived"]
+        base = f"/api/patient/public/{scope.clinic.slug}/kiosk"
+        assert client.get(base).json()["clinicName"] == "QR Test Clinic"
+        assert client.get(base + "?branch=invalid").status_code == 400
+        assert client.post(base + "/scan", json={**body, "branchId": str(uuid.uuid4())}).status_code == 404
+        result = client.post(base + "/scan", json={**body, "branchId": str(scope.branch.id)})
+        assert result.status_code == 200 and result.json()["alreadyArrived"]
+        assert "patientPhone" not in result.text and token.check_in_code not in result.text
+
+
+def test_manual_issuance_includes_qr_email_variables(scope, monkeypatch):
+    batches = []
+    monkeypatch.setattr(queue, "enqueue_template_notifications", lambda batch: batches.extend(batch))
+    result = queue.create_manual_queue_token(
+        scope.db, clinic=scope.clinic, scoped_branch=scope.branch,
+        doctor_id=str(scope.doctor.id), branch_id_raw=str(scope.branch.id),
+        booking_date_raw=patient.today_ist().isoformat(),
+        slot_id_raw=str(scope.slot.id), booking_source="phone",
+        patient_name_raw="QR New Patient", patient_phone_raw="+919876543211",
+        patient_email_raw="qr-test@example.com", patient_age=None, patient_gender=None,
+        notes=None, mark_arrived=False,
+    )
+    assert parse_check_in_code(result["checkInQrPayload"])
+    notification = next(n for n in batches if n["template_key"] == "appointment_booked_patient")
+    assert notification["to_email"] == "qr-test@example.com"
+    assert notification["email_variables"]["check_in_qr_payload"] == result["checkInQrPayload"]
+    assert "check_in_qr_payload" not in notification["variables"]
+
+
+def test_patient_self_booking_includes_qr_and_email_variables(scope, monkeypatch):
+    from app.models import PatientAccount
+    from app.security import ClientMetadata
+
+    batches = []
+    monkeypatch.setattr(patient, "enqueue_template_notifications", lambda batch: batches.extend(batch))
+    acct = PatientAccount(
+        phone=f"+91{secrets.randbelow(10**10):010d}",
+        full_name="Self Book Patient",
+        email="selfbook-qr@example.com",
+        status="active",
+    )
+    scope.db.add(acct)
+    scope.db.commit()
+    try:
+        serialized, *_ = patient.create_slot_booking(
+            scope.db,
+            slug=scope.clinic.slug,
+            doctor_id=str(scope.doctor.id),
+            branch_id_raw=str(scope.branch.id),
+            booking_date_raw=patient.today_ist().isoformat(),
+            slot_id_raw=str(scope.slot.id),
+            patient_name_raw="Self Book Patient",
+            patient_phone_raw=acct.phone,
+            patient_email_raw=None,
+            patient_age=32,
+            patient_gender="Female",
+            notes=None,
+            guest_verification_token=None,
+            signed_in_patient=acct,
+            booking_source_hint="qr_patient",
+            consent_accepted=True,
+            metadata=ClientMetadata(
+                ip_address="127.0.0.1",
+                user_agent="pytest",
+                device_name="Test",
+                browser="Test",
+                operating_system="Test",
+            ),
+        )
+        assert parse_check_in_code(serialized["checkInQrPayload"])
+        notification = next(n for n in batches if n["template_key"] == "appointment_booked_patient")
+        assert notification["to_email"] == "selfbook-qr@example.com"
+        assert notification["email_variables"]["check_in_qr_payload"] == serialized["checkInQrPayload"]
+        assert "check_in_qr_payload" not in notification["variables"]
+    finally:
+        scope.db.execute(delete(PatientAccount).where(PatientAccount.id == acct.id))
+        scope.db.commit()
+
+
+def test_email_mime_and_existing_custom_template(monkeypatch):
+    payload = qr_payload(generate_check_in_code())
+    captured = []
+    smtp = SimpleNamespace(
+        enabled=True, config_json=json.dumps({"host": "test.invalid", "fromEmail": "test@example.com",
+                                              "encryption": "none"}), secret_json="{}",
+    )
+    template = SimpleNamespace(is_active=True, subject="Token {{token_code}}",
+                               body="<html><body>Custom confirmation {{token_code}}</body></html>")
+    class FakeDB:
+        def get(self, *args):
+            return smtp
+        def query(self, *args):
+            return self
+        def filter(self, *args):
+            return self
+        def first(self):
+            return template
+    class FakeSMTP:
+        def __init__(self, *a, **kw):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def ehlo(self):
+            pass
+        def sendmail(self, sender, recipients, message):
+            captured.append(message_from_string(message))
+    monkeypatch.setattr(messaging, "ensure_default_templates", lambda db: None)
+    monkeypatch.setattr(messaging.smtplib, "SMTP", FakeSMTP)
+    result = messaging.send_template_email(
+        FakeDB(), template_key="appointment_booked_patient", to_email="qr-test@example.com",
+        variables={"token_code": "QR-01", "check_in_qr_payload": payload},
+    )
+    assert result.sent
+    msg = captured[0]
+    assert msg.get_content_type() == "multipart/mixed"
+    pngs = [p for p in msg.walk() if p.get_content_type() == "image/png"]
+    assert len(pngs) == 2
+    assert {p.get_content_disposition() for p in pngs} == {"inline", "attachment"}
+    assert pngs[0]["Content-ID"] == "<digiq-check-in>"
+    assert all(p.get_payload(decode=True) == generate_qr_png(payload) for p in pngs)
+    html = next(p for p in msg.walk() if p.get_content_type() == "text/html").get_payload(decode=True).decode()
+    assert "Custom confirmation QR-01" in html and "cid:digiq-check-in" in html
+    assert template.body == "<html><body>Custom confirmation {{token_code}}</body></html>"
+    assert messaging.build_email_body("No QR").get_content_type() == "multipart/alternative"

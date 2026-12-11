@@ -1,6 +1,8 @@
 import {
   ClinicApiError,
   type ActiveOpdsResponse,
+  type CheckInArrivalResponse,
+  type ScanTokenQrPayload,
   type ClinicBranch,
   type ClinicDoctor,
   type ClinicPatientLookupResponse,
@@ -246,6 +248,12 @@ export const frontDeskQueueApi = {
         body: JSON.stringify(payload),
       },
     ),
+
+  scanTokenQr: (payload: ScanTokenQrPayload) =>
+    requestJson<CheckInArrivalResponse>(`${FRONTDESK_QUEUE_API}/scan`, FRONTDESK_CSRF_COOKIE, {
+      method: 'POST',
+      body: JSON.stringify({ code: payload.code, branchId: payload.branchId || undefined }),
+    }),
 
   performTokenAction: (bookingId: string, payload: TokenActionPayload) =>
     requestJson<{ token: ClinicQueueToken; message: string }>(

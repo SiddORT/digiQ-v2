@@ -32,6 +32,7 @@ import { NotificationsBell } from '@/components/notifications-bell';
 import { PatientSupportView } from '@/components/patient-support-view';
 import { PortalFeedbackSection } from '@/components/portal-feedback-section';
 import { Button } from '@/components/ui/button';
+import { CheckInQrPass } from '@/components/checkin-qr-pass';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
@@ -1755,6 +1756,20 @@ export default function PatientTokensPage() {
                           );
                         })()}
                       </div>
+
+                      {b.checkInQrPayload &&
+                        ((isActive && (b.isToday || b.isUpcoming)) || (b.status === 'missed' && b.isToday)) && (
+                          <div className="mt-3.5">
+                            <CheckInQrPass
+                              payload={b.checkInQrPayload}
+                              tokenCode={b.tokenCode}
+                              patientName={b.patientName}
+                              subtitle={`${formatIsoDateLong(b.bookingDate)} · ${formatDoctorName(b.doctor)}`}
+                              variant="inline"
+                              testIdSuffix={b.id}
+                            />
+                          </div>
+                        )}
 
                       {/* Footer Actions */}
                       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5FB] pt-3">

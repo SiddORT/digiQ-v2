@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.services.token_qr_service import generate_check_in_code
 
 
 def utcnow() -> datetime:
@@ -1206,6 +1207,9 @@ class QueueBooking(Base):
     slot_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
     token_number: Mapped[int] = mapped_column(Integer, nullable=False)
     token_code: Mapped[str] = mapped_column(String(24), nullable=False)
+    check_in_code: Mapped[str] = mapped_column(
+        String(43), nullable=False, unique=True, index=True, default=generate_check_in_code
+    )
     queue_position: Mapped[int] = mapped_column(Integer, nullable=False)
     booking_source: Mapped[str] = mapped_column(
         String(32), nullable=False, default="qr_guest", server_default="qr_guest"

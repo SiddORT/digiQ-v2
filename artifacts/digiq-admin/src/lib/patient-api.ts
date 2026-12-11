@@ -1,3 +1,5 @@
+import type { CheckInArrivalResponse } from '@/lib/clinic-api';
+
 const PATIENT_API = `${import.meta.env.BASE_URL}api/patient`;
 const PATIENT_CSRF_COOKIE = 'digiq_patient_csrf_token';
 
@@ -203,6 +205,7 @@ export interface QueueBookingItem {
   recommendedArrivalTimeDisplay: string;
   earlyArrivalMinutes: number;
   arrivalNotice: string;
+  checkInQrPayload?: string | null;
   status: BookingStatus;
   missCount?: number;
   isLate?: boolean;
@@ -443,6 +446,17 @@ export const patientApi = {
       `/public/${encodeURIComponent(slug)}/doctors/${encodeURIComponent(doctorId)}/availability${query ? `?${query}` : ''}`,
     );
   },
+
+  getKioskInfo: (slug: string, branchId?: string | null) =>
+    patientFetch<{ clinicName: string; branchName: string | null }>(
+      `/public/${encodeURIComponent(slug)}/kiosk${branchId ? `?branch=${encodeURIComponent(branchId)}` : ''}`,
+    ),
+
+  kioskScan: (slug: string, payload: { code: string; branchId?: string | null }) =>
+    patientFetch<CheckInArrivalResponse>(`/public/${encodeURIComponent(slug)}/kiosk/scan`, {
+      method: 'POST',
+      body: JSON.stringify({ code: payload.code, branchId: payload.branchId || undefined }),
+    }),
 
   createBooking: (slug: string, doctorId: string, payload: CreateSlotBookingPayload) =>
     patientFetch<CreateSlotBookingResponse>(

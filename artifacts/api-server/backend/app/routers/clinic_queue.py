@@ -23,6 +23,25 @@ from app.services.clinic_queue_service import (
 router = APIRouter(prefix="/clinic-portal/queue", tags=["clinic-queue"])
 
 
+class ScanTokenInput(BaseModel):
+    code: str = Field(..., min_length=1, max_length=256)
+    branchId: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/scan")
+def clinic_scan_token(
+    payload: ScanTokenInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    from app.services.arrival_scan_service import scan_arrival
+    try:
+        return scan_arrival(db, clinic=ctx.clinic, scoped_branch=ctx.branch,
+                            raw_code=payload.code, selected_branch_id=payload.branchId)
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
 class ManualTokenCreateInput(BaseModel):
     doctorId: str = Field(..., min_length=1, max_length=64)
     branchId: str | None = Field(default=None, max_length=64)

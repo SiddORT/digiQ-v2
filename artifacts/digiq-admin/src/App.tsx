@@ -37,6 +37,7 @@ import FrontDeskPortalPage from '@/pages/frontdesk-portal';
 import PublicClinicPage from '@/pages/public-clinic';
 import PublicDoctorPage from '@/pages/public-doctor';
 import WaitingRoomDisplayPage from '@/pages/waiting-room-display';
+import CheckInKioskPage from '@/pages/checkin-kiosk';
 import PatientTokensPage from '@/pages/patient-tokens';
 
 import ClinicsPage from '@/pages/clinics';
@@ -149,6 +150,7 @@ function Router() {
         <Route path="/frontdesk-portal/:section" component={FrontDeskPortalPage} />
         <Route path="/frontdesk-portal" component={FrontDeskPortalPage} />
         <Route path="/c/:slug/display" component={WaitingRoomDisplayPage} />
+        <Route path="/c/:slug/kiosk" component={CheckInKioskPage} />
         <Route path="/c/:slug/doctors/:doctorId" component={PublicDoctorPage} />
         <Route path="/c/:slug" component={PublicClinicPage} />
         <Route path="/register-clinic" component={RegisterClinicPage} />

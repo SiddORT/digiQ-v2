@@ -553,6 +553,36 @@ export interface DoctorQrResponse {
   tagline: string;
 }
 
+export interface CheckInArrivalResponse {
+  alreadyArrived: boolean;
+  message: string;
+  arrival: {
+    patientName: string;
+    tokenCode: string;
+    doctorName: string;
+    roomName: string | null;
+    bookingDate: string;
+    status: string;
+  };
+}
+
+export interface ScanTokenQrPayload {
+  code: string;
+  branchId?: string | null;
+}
+
+export function buildCheckInKioskUrls(
+  slug: string,
+  branchId?: string | null,
+): { relativeHref: string; fullUrl: string; displayPath: string } {
+  const cleanBase = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
+  const qs = branchId && branchId !== 'all' ? `?branch=${encodeURIComponent(branchId)}` : '';
+  const displayPath = `/c/${encodeURIComponent(slug)}/kiosk${qs}`;
+  const relativeHref = `${cleanBase}${displayPath}`;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return { relativeHref, fullUrl: origin ? `${origin}${relativeHref}` : relativeHref, displayPath };
+}
+
 export class ClinicApiError extends Error {
   status: number;
   code?: string;
@@ -730,6 +760,7 @@ export interface ClinicQueueToken {
   recommendedArrivalTimeDisplay: string;
   earlyArrivalMinutes: number;
   arrivalNotice: string;
+  checkInQrPayload?: string | null;
   status: QueueTokenStatus;
   isOverbooked: boolean;
   overbookReason: string | null;
@@ -1370,6 +1401,12 @@ export const clinicApi = {
     clinicFetch<{ token: ClinicQueueToken; message: string }>('/queue/tokens', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  scanTokenQr: (payload: ScanTokenQrPayload) =>
+    clinicFetch<CheckInArrivalResponse>('/queue/scan', {
+      method: 'POST',
+      body: JSON.stringify({ code: payload.code, branchId: payload.branchId || undefined }),
     }),
 
   performTokenAction: (bookingId: string, payload: TokenActionPayload) =>

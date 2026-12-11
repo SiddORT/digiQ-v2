@@ -46,6 +46,7 @@ from app.services.patient_booking_service import (
 )
 from app.services.doctor_name_service import format_doctor
 from app.services.token_code_service import allocate_next_token
+from app.services.token_qr_service import qr_payload
 
 logger = logging.getLogger("digiq.clinic_queue")
 
@@ -505,6 +506,7 @@ def serialize_clinic_queue_token(
         "id": str(booking.id),
         "tokenNumber": booking.token_number,
         "tokenCode": booking.token_code,
+        "checkInQrPayload": qr_payload(booking.check_in_code),
         "queuePosition": booking.queue_position,
         "waitingPosition": waiting_position,
         "bookingDate": booking.booking_date.isoformat(),
@@ -1517,6 +1519,7 @@ def create_manual_queue_token(
         [
             dict(
                 template_key="appointment_booked_patient",
+                email_variables={"check_in_qr_payload": qr_payload(booking.check_in_code)},
                 owner_type="patient",
                 owner_name=booking.patient_name,
                 to_email=patient_email,

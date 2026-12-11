@@ -59,6 +59,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import {
+  buildCheckInKioskUrls,
   buildWaitingRoomDisplayUrls,
   clinicApi,
   ClinicApiError,
@@ -86,6 +87,7 @@ import { cn } from '@/lib/utils';
 
 import { QueueCloseCancelOptions } from '@/components/queue-close-cancel-options';
 import { PriorityCallInDialog } from '@/components/priority-call-in-dialog';
+import { ScanTokenQrDialog } from '@/components/scan-token-qr-dialog';
 
 export interface QueueWorkspaceInitialSelection {
   branchId?: string | null;
@@ -105,6 +107,7 @@ export interface ClinicQueueApiAdapter {
   updateQueueSessionStatus: typeof clinicApi.updateQueueSessionStatus;
   updateQueueSessionRoom?: typeof clinicApi.updateQueueSessionRoom;
   updateQueueSessionOnlineBooking?: typeof clinicApi.updateQueueSessionOnlineBooking;
+  scanTokenQr?: typeof clinicApi.scanTokenQr;
 }
 
 type PatientLookupStatus = 'idle' | 'loading' | 'found' | 'not_found';
@@ -1359,6 +1362,25 @@ export function ClinicQueueWorkspace({
     [me.clinic.slug, tvBranchScope, tvSlotScope],
   );
 
+  const scanTokenQrFn = queueApi.scanTokenQr;
+  const [scanModalOpen, setScanModalOpen] = useState(false);
+  const kioskUrls = useMemo(
+    () => buildCheckInKioskUrls(me.clinic.slug, tvBranchScope),
+    [me.clinic.slug, tvBranchScope],
+  );
+
+  async function handleCopyKioskLink() {
+    try {
+      await navigator.clipboard.writeText(kioskUrls.fullUrl);
+      toast({
+        title: 'Check-In Kiosk link copied',
+        description: 'Open this link on a tablet or kiosk screen at reception.',
+      });
+    } catch {
+      toast({ title: 'Kiosk link ready', description: kioskUrls.fullUrl });
+    }
+  }
+
   async function handleCopyTvLink() {
     try {
       await navigator.clipboard.writeText(tvDisplayUrls.fullUrl);
@@ -1380,6 +1402,18 @@ export function ClinicQueueWorkspace({
 
   return (
     <div className="space-y-5" data-testid="clinic-queue-workspace">
+      {scanTokenQrFn && (
+        <ScanTokenQrDialog
+          open={scanModalOpen}
+          onOpenChange={setScanModalOpen}
+          scan={scanTokenQrFn}
+          branchId={lockedBranchId || (isGroup ? selectedBranchId || null : null)}
+          onArrived={() => {
+            void loadQueue({ silent: true });
+            void loadActiveOpds();
+          }}
+        />
+      )}
       {/* Persistent One-Click Active OPDs Switcher Bar */}
       {showActiveOpdsBar && activeOpds.length > 0 && (() => {
         const liveOpdCount = activeOpds.filter(
@@ -1572,7 +1606,42 @@ export function ClinicQueueWorkspace({
                   Waiting Room Display
                   <ExternalLink className="h-3 w-3 opacity-80" />
                 </a>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCopyKioskLink}
+                  className="h-9 rounded-xl border-[#DCE6F7] bg-white/85 text-xs font-semibold text-[#172C83] hover:bg-white"
+                  data-testid="button-queue-copy-kiosk-link"
+                >
+                  <Copy className="mr-1.5 h-3.5 w-3.5" />
+                  Copy Kiosk Link
+                </Button>
+                <a
+                  href={kioskUrls.relativeHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#CBE0FA] bg-[#EFF6FF] px-3 text-xs font-bold text-[#172C83] transition-colors hover:bg-[#E2EFFF]"
+                  data-testid="link-queue-checkin-kiosk"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  Check-In Kiosk
+                  <ExternalLink className="h-3 w-3 opacity-80" />
+                </a>
               </>
+            )}
+            {canEdit && scanTokenQrFn && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setScanModalOpen(true)}
+                className="h-9 rounded-xl border-[#BFEAEF] bg-[#E8FAFC] text-xs font-bold text-[#0A7D8C] hover:bg-[#D8F5F8]"
+                data-testid="button-scan-token-qr"
+              >
+                <QrCode className="mr-1.5 h-3.5 w-3.5" />
+                Scan Token QR
+              </Button>
             )}
             <Button
               type="button"

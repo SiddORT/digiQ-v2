@@ -6,6 +6,7 @@ import ssl
 from dataclasses import dataclass
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.mime.image import MIMEImage
 from email.utils import formataddr
 
 import httpx
@@ -770,6 +771,11 @@ DEFAULT_PATIENT_WELCOME_EMAIL_HTML = _branded_email_html(
               </div>""",
 )
 
+CHECK_IN_QR_HTML = """<div style="text-align:center;padding:20px">
+<img src="cid:digiq-check-in" width="248" height="248" alt="Token check-in QR code" />
+<p>Show this QR at the front desk or scan it at the clinic Check-In Kiosk on your appointment date.</p>
+<p>Keep this pass private. A PNG copy is attached.</p></div>"""
+
 DEFAULT_APPOINTMENT_BOOKED_PATIENT_EMAIL_HTML = _branded_email_html(
     title="Appointment Confirmed — Token {{token_code}}",
     header_title="DigiQ Doctors",
@@ -789,6 +795,7 @@ DEFAULT_APPOINTMENT_BOOKED_PATIENT_EMAIL_HTML = _branded_email_html(
                 </table>
               </div>
               <div style="margin:0 0 16px;text-align:center;">
+                {{check_in_qr_html}}
                 <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Track Live Queue</a>
               </div>""",
 )
@@ -1773,6 +1780,7 @@ DEFAULT_TEMPLATES = [
         "body": DEFAULT_APPOINTMENT_BOOKED_PATIENT_EMAIL_HTML,
         "dlt_template_id": None,
         "variables": [
+            "check_in_qr_html",
             "patient_name",
             "token_code",
             "doctor_name",
@@ -2785,6 +2793,27 @@ def check_template_sms_ready(
     return ChannelReadiness(ready=True, reason=None)
 
 
+def build_email_body(html_body: str, *, qr_png: bytes | None = None) -> MIMEMultipart:
+    """Build mixed > related > alternative for reliable inline and download support."""
+    alternative = MIMEMultipart("alternative")
+    alternative.attach(MIMEText(strip_html(html_body), "plain", "utf-8"))
+    alternative.attach(MIMEText(html_body, "html", "utf-8"))
+    if qr_png is None:
+        return alternative
+    related = MIMEMultipart("related")
+    related.attach(alternative)
+    image = MIMEImage(qr_png, _subtype="png")
+    image.add_header("Content-ID", "<digiq-check-in>")
+    image.add_header("Content-Disposition", "inline", filename="token-check-in.png")
+    related.attach(image)
+    mixed = MIMEMultipart("mixed")
+    mixed.attach(related)
+    attachment = MIMEImage(qr_png, _subtype="png")
+    attachment.add_header("Content-Disposition", "attachment", filename="token-check-in.png")
+    mixed.attach(attachment)
+    return mixed
+
+
 def send_raw_email(
     db: Session,
     *,
@@ -2792,6 +2821,7 @@ def send_raw_email(
     subject: str,
     html_body: str,
     require_enabled: bool = True,
+    qr_png: bytes | None = None,
 ) -> DeliveryResult:
     smtp_row = db.get(CommunicationChannelSetting, "smtp")
     if not smtp_row:
@@ -2814,17 +2844,12 @@ def send_raw_email(
     if not host or not from_email:
         return DeliveryResult(attempted=False, sent=False, reason="SMTP host and From Email are required.")
 
-    rendered_text = strip_html(html_body)
-
-    msg = MIMEMultipart("alternative")
+    msg = build_email_body(html_body, qr_png=qr_png)
     msg["Subject"] = subject
     msg["From"] = formataddr((from_name, from_email))
     msg["To"] = to_email
     if reply_to:
         msg["Reply-To"] = reply_to
-
-    msg.attach(MIMEText(rendered_text, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
 
     try:
         if encryption == "ssl_tls":
@@ -2868,14 +2893,29 @@ def send_template_email(
     if not template or not template.is_active:
         return DeliveryResult(attempted=False, sent=False, reason="Email template is not active.")
 
-    rendered_subject = render_template_text(template.subject or "", variables)
-    rendered_html = render_template_text(template.body or "", variables)
+    qr_png = None
+    email_variables = dict(variables)
+    if template_key == "appointment_booked_patient":
+        from app.services.token_qr_service import generate_qr_png
+        payload = email_variables.pop("check_in_qr_payload", None)
+        email_variables["check_in_qr_html"] = CHECK_IN_QR_HTML if payload else ""
+        if payload:
+            qr_png = generate_qr_png(payload)
+    rendered_subject = render_template_text(template.subject or "", email_variables)
+    rendered_html = render_template_text(template.body or "", email_variables)
+    # Existing clinic-customized templates also receive the QR without overwriting them.
+    if qr_png and "cid:digiq-check-in" not in rendered_html:
+        if "</body>" in rendered_html:
+            rendered_html = rendered_html.replace("</body>", CHECK_IN_QR_HTML + "</body>")
+        else:
+            rendered_html += CHECK_IN_QR_HTML
     return send_raw_email(
         db,
         to_email=to_email,
         subject=rendered_subject,
         html_body=rendered_html,
         require_enabled=True,
+        **({"qr_png": qr_png} if qr_png is not None else {}),
     )
 
 

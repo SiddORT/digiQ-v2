@@ -14,6 +14,7 @@ from app.routers.clinic_queue import (
     QueueSessionStatusInput,
     RescheduleTokenInput,
     TokenActionInput,
+    ScanTokenInput,
 )
 from app.routers.frontdesk_auth import FrontDeskAuthContext, require_front_desk_session
 from app.services.clinic_queue_service import (
@@ -30,6 +31,22 @@ from app.services.clinic_queue_service import (
 )
 
 router = APIRouter(prefix="/frontdesk-portal/queue", tags=["frontdesk-queue"])
+
+
+@router.post("/scan")
+def front_desk_scan_token(
+    payload: ScanTokenInput,
+    ctx: FrontDeskAuthContext = Depends(require_front_desk_session),
+    db: Session = Depends(get_db),
+):
+    from app.services.arrival_scan_service import scan_arrival
+    try:
+        return scan_arrival(
+            db, clinic=ctx.clinic, scoped_branch=ctx.branch, raw_code=payload.code,
+            allowed_doctor_ids=ctx.assigned_doctor_ids, selected_branch_id=payload.branchId,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
 
 
 def _error_response(exc: ClinicQueueError) -> JSONResponse:
