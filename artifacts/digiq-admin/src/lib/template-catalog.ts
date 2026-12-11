@@ -1,4 +1,8 @@
 import { adminFetchJson } from '@/lib/auth';
+export {
+  extractTemplatePlaceholders,
+  findUnrecognizedPlaceholders,
+} from '@/lib/template-placeholders';
 
 export type AudienceRole = 'clinic' | 'doctor' | 'patient' | 'admin';
 export type AudienceFilter = 'all' | AudienceRole;

@@ -31,6 +31,7 @@ import {
   type TextareaSelection,
   COMMUNICATION_TEMPLATES_API,
   audiencePillTone,
+  findUnrecognizedPlaceholders,
   inferTemplateAudience,
   insertTokenAtSelection,
   renderTemplateWithSample,
@@ -702,6 +703,24 @@ function EmailTemplateEditorView({
   const renderedSubject = renderTemplateWithSample(form.subject);
   const renderedHtml = renderTemplateWithSample(form.htmlBody);
   const safePreviewHtml = sanitizeEmailPreviewHtml(renderedHtml);
+  const unrecognizedSubjectPlaceholders = useMemo(
+    () => findUnrecognizedPlaceholders(form.subject, template.variables),
+    [form.subject, template.variables],
+  );
+  const unrecognizedBodyPlaceholders = useMemo(
+    () => findUnrecognizedPlaceholders(form.htmlBody, template.variables),
+    [form.htmlBody, template.variables],
+  );
+  const unrecognizedPlaceholders = useMemo(
+    () => findUnrecognizedPlaceholders([form.subject, form.htmlBody], template.variables),
+    [form.subject, form.htmlBody, template.variables],
+  );
+  const unrecognizedLocationLabel =
+    unrecognizedSubjectPlaceholders.length > 0 && unrecognizedBodyPlaceholders.length > 0
+      ? 'email subject and body'
+      : unrecognizedSubjectPlaceholders.length > 0
+        ? 'email subject'
+        : 'email body';
 
   return (
     <div>
@@ -895,6 +914,36 @@ function EmailTemplateEditorView({
                     className="rounded-xl font-mono text-[12px] leading-relaxed"
                     data-testid="textarea-email-tpl-body"
                   />
+                </div>
+              )}
+
+              {unrecognizedPlaceholders.length > 0 && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-[12.5px] text-amber-900"
+                  data-testid="alert-email-unrecognized-placeholders"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <div className="space-y-1.5">
+                    <div className="font-semibold">
+                      Unrecognized variable placeholder{unrecognizedPlaceholders.length === 1 ? '' : 's'} in {unrecognizedLocationLabel}:
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {unrecognizedPlaceholders.map((key) => (
+                        <code
+                          key={key}
+                          className="rounded-md border border-amber-300 bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] font-semibold text-amber-950"
+                        >
+                          {`{{${key}}}`}
+                        </code>
+                      ))}
+                    </div>
+                    <p className="text-[11.5px] text-amber-800">
+                      {template.variables.length > 0
+                        ? 'These placeholders will appear as raw text when emails are sent. Use one of the supported variable chips above instead.'
+                        : 'This template does not support dynamic variables, so these placeholders will appear as raw text.'}
+                    </p>
+                  </div>
                 </div>
               )}
 

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   MessageSquareText, Eye, Pencil, Save, ShieldCheck, Sparkles, ArrowLeft, Hash, Smartphone, Send, CheckCircle2,
-  Search, Building2, Stethoscope, User,
+  Search, Building2, Stethoscope, User, AlertTriangle,
 } from 'lucide-react';
 import { PageHeader, Panel, StatusPill, ErrorState, EmptyState } from '@/components/kit';
 import { Input } from '@/components/ui/input';
@@ -29,6 +29,7 @@ import {
   type TextareaSelection,
   COMMUNICATION_TEMPLATES_API,
   audiencePillTone,
+  findUnrecognizedPlaceholders,
   inferTemplateAudience,
   insertTokenAtSelection,
   renderSmsTemplateWithSample,
@@ -364,6 +365,7 @@ export default function SmsTemplatesPage() {
 
   if (editing) {
     const { chars, segments } = smsSegments(form.body);
+    const unrecognizedPlaceholders = findUnrecognizedPlaceholders(form.body, editing.variables);
 
     return (
       <div>
@@ -477,6 +479,36 @@ export default function SmsTemplatesPage() {
                     data-testid="textarea-sms-tpl-body"
                   />
                 </div>
+
+                {unrecognizedPlaceholders.length > 0 && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-[12.5px] text-amber-900"
+                    data-testid="alert-sms-unrecognized-placeholders"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <div className="space-y-1.5">
+                      <div className="font-semibold">
+                        Unrecognized variable placeholder{unrecognizedPlaceholders.length === 1 ? '' : 's'} in SMS body:
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {unrecognizedPlaceholders.map((key) => (
+                          <code
+                            key={key}
+                            className="rounded-md border border-amber-300 bg-white/80 px-1.5 py-0.5 font-mono text-[11.5px] font-semibold text-amber-950"
+                          >
+                            {`{{${key}}}`}
+                          </code>
+                        ))}
+                      </div>
+                      <p className="text-[11.5px] text-amber-800">
+                        {editing.variables.length > 0
+                          ? 'These placeholders will appear as raw text when SMS messages are sent. Use one of the supported variable chips above instead.'
+                          : 'This template does not support dynamic variables, so these placeholders will appear as raw text.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EEF2FA] pt-4">
                   <span className="flex items-center gap-1.5 text-[12px] text-[#718096]">
