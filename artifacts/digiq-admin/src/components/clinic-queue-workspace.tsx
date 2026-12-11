@@ -1203,6 +1203,15 @@ export function ClinicQueueWorkspace({
   const effectiveQueueDate = queueData?.date || selectedDate;
   const isFutureQueueDate = Boolean(effectiveQueueDate && effectiveQueueDate > todayIsoIst);
   const futureDateTooltip = 'Live queue actions are only available on the OPD date';
+  const canStartQueueNow = queueData?.session.canStartNow ?? true;
+  const earliestStartTimeDisplay = queueData?.session.earliestStartTimeDisplay ?? null;
+  const isEarlyStartBlocked = !isFutureQueueDate && !isQueueStarted && !canStartQueueNow;
+  const earlyStartTooltip = earliestStartTimeDisplay
+    ? `Queue can be started from ${earliestStartTimeDisplay} (30 min before session start)`
+    : 'Queue can only be started within 30 minutes of the scheduled start time';
+  const earlyStartHelperText = earliestStartTimeDisplay
+    ? `Available from ${earliestStartTimeDisplay}`
+    : 'Available 30 min before start';
 
   const tvBranchScope = isGroup ? (lockedBranchId || selectedBranchId || null) : null;
   const activeTvSlot = queueData?.selectedSlot ?? null;
@@ -1753,22 +1762,47 @@ export function ClinicQueueWorkspace({
 
               {sessionStatus !== 'ended' && (
                 <div
-                  className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:justify-end"
+                  className="flex flex-wrap items-start gap-2 xl:shrink-0 xl:justify-end"
                   data-testid="queue-session-actions"
                 >
                   {isNotStartedActive && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={savingSession || isFutureQueueDate}
-                      title={isFutureQueueDate ? futureDateTooltip : undefined}
-                      onClick={handleStartQueue}
-                      className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
-                      data-testid="button-queue-start"
+                    <div
+                      className="flex flex-col items-start"
+                      title={
+                        isFutureQueueDate
+                          ? futureDateTooltip
+                          : isEarlyStartBlocked
+                            ? earlyStartTooltip
+                            : undefined
+                      }
                     >
-                      <Play className="mr-1.5 h-3.5 w-3.5" />
-                      Start Queue
-                    </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={savingSession || isFutureQueueDate || isEarlyStartBlocked}
+                        title={
+                          isFutureQueueDate
+                            ? futureDateTooltip
+                            : isEarlyStartBlocked
+                              ? earlyStartTooltip
+                              : undefined
+                        }
+                        onClick={handleStartQueue}
+                        className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                        data-testid="button-queue-start"
+                      >
+                        <Play className="mr-1.5 h-3.5 w-3.5" />
+                        Start Queue
+                      </Button>
+                      {isEarlyStartBlocked && (
+                        <span
+                          className="mt-1 text-[11px] font-medium text-slate-500"
+                          data-testid="text-queue-start-available-from"
+                        >
+                          {earlyStartHelperText}
+                        </span>
+                      )}
+                    </div>
                   )}
                   {sessionStatus === 'active' && (
                     <Button
@@ -1786,18 +1820,43 @@ export function ClinicQueueWorkspace({
                     </Button>
                   )}
                   {(sessionStatus === 'paused' || sessionStatus === 'stopped') && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={savingSession || isFutureQueueDate}
-                      title={isFutureQueueDate ? futureDateTooltip : undefined}
-                      onClick={handleResumeQueue}
-                      className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
-                      data-testid="button-queue-resume"
+                    <div
+                      className="flex flex-col items-start"
+                      title={
+                        isFutureQueueDate
+                          ? futureDateTooltip
+                          : isEarlyStartBlocked
+                            ? earlyStartTooltip
+                            : undefined
+                      }
                     >
-                      <Play className="mr-1.5 h-3.5 w-3.5" />
-                      Resume Queue
-                    </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={savingSession || isFutureQueueDate || isEarlyStartBlocked}
+                        title={
+                          isFutureQueueDate
+                            ? futureDateTooltip
+                            : isEarlyStartBlocked
+                              ? earlyStartTooltip
+                              : undefined
+                        }
+                        onClick={handleResumeQueue}
+                        className="h-9 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-700"
+                        data-testid="button-queue-resume"
+                      >
+                        <Play className="mr-1.5 h-3.5 w-3.5" />
+                        Resume Queue
+                      </Button>
+                      {isEarlyStartBlocked && (
+                        <span
+                          className="mt-1 text-[11px] font-medium text-slate-500"
+                          data-testid="text-queue-resume-available-from"
+                        >
+                          {earlyStartHelperText}
+                        </span>
+                      )}
+                    </div>
                   )}
                   {sessionStatus !== 'stopped' && (
                     <Button

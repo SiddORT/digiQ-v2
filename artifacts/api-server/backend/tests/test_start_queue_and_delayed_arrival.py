@@ -172,6 +172,8 @@ def test_start_queue_clinic_doctor_and_patient_portal_e2e(monkeypatch):
         enqueued_batches.append(list(items))
 
     monkeypatch.setattr(clinic_queue_service, "enqueue_template_notifications", fake_enqueue)
+    monkeypatch.setattr(clinic_queue_service, "today_ist", lambda: today)
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "14:00")
 
     clinic_password = f"Clinic#{secrets.token_hex(3)}99!"
     doctor_password = f"Doctor#{secrets.token_hex(3)}99!"
@@ -464,4 +466,290 @@ def test_start_queue_clinic_doctor_and_patient_portal_e2e(monkeypatch):
                 db.execute(delete(DoctorAccount).where(DoctorAccount.id == doctor_account_id))
             if patient_id is not None:
                 db.execute(delete(PatientAccount).where(PatientAccount.id == patient_id))
+            db.commit()
+
+
+def test_early_queue_start_blocked_before_30_min_window_and_allowed_within_window(monkeypatch):
+    suffix = secrets.token_hex(4)
+    today = today_ist()
+    today_dow = VALID_DAYS[today.weekday()]
+    current_hhmm = {"value": "11:51"}
+
+    enqueued_batches: list[list[dict]] = []
+    monkeypatch.setattr(
+        clinic_queue_service,
+        "enqueue_template_notifications",
+        lambda items: enqueued_batches.append(list(items)),
+    )
+    monkeypatch.setattr(clinic_queue_service, "today_ist", lambda: today)
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: current_hhmm["value"])
+
+    clinic_password = f"Clinic#{secrets.token_hex(3)}99!"
+    doctor_password = f"Doctor#{secrets.token_hex(3)}99!"
+    clinic_phone = f"+9196{secrets.randbelow(90000000) + 10000000}"
+    doctor_phone = f"+9197{secrets.randbelow(90000000) + 10000000}"
+
+    clinic_id = None
+    doctor_account_id = None
+
+    with SessionLocal() as db:
+        clinic = ClinicRegistration(
+            clinic_name=f"Early Guard Clinic {suffix}",
+            slug=f"early-guard-{suffix}",
+            clinic_type="individual",
+            phone=clinic_phone,
+            email=f"clinic-eg-{suffix}@example.com",
+            city="Bengaluru",
+            state="Karnataka",
+            pincode="560001",
+            status="active",
+            password_hash=hash_password(clinic_password),
+        )
+        db.add(clinic)
+        db.flush()
+        clinic_id = clinic.id
+
+        doc_account = DoctorAccount(
+            phone=doctor_phone,
+            full_name=f"Dr. Early Guard {suffix}",
+            email=f"doc-eg-{suffix}@example.com",
+            password_hash=hash_password(doctor_password),
+            status="active",
+            phone_verified_at=utcnow(),
+            activated_at=utcnow(),
+        )
+        db.add(doc_account)
+        db.flush()
+        doctor_account_id = doc_account.id
+
+        doctor = ClinicDoctor(
+            clinic_id=clinic.id,
+            full_name=f"Dr. Early Guard {suffix}",
+            specialization="General Medicine",
+            avg_consultation_minutes=15,
+            status="active",
+            phone=doctor_phone,
+            doctor_account_id=doc_account.id,
+            portal_link_status="accepted",
+        )
+        db.add(doctor)
+        db.flush()
+
+        evening_slot_1 = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            day_of_week=today_dow,
+            start_time="19:00",
+            end_time="20:30",
+            label="Evening OPD 1",
+            display_order=0,
+        )
+        evening_slot_2 = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            day_of_week=today_dow,
+            start_time="21:00",
+            end_time="22:00",
+            label="Late Evening OPD",
+            display_order=1,
+        )
+        midnight_slot = ClinicDoctorSlot(
+            doctor_id=doctor.id,
+            day_of_week=today_dow,
+            start_time="00:15",
+            end_time="01:15",
+            label="Midnight OPD",
+            display_order=2,
+        )
+        db.add_all([evening_slot_1, evening_slot_2, midnight_slot])
+        db.commit()
+
+        doctor_id_str = str(doctor.id)
+        slot1_id_str = str(evening_slot_1.id)
+        slot2_id_str = str(evening_slot_2.id)
+        midnight_slot_id_str = str(midnight_slot.id)
+
+    try:
+        clinic_client = TestClient(app)
+        c_login = clinic_client.post(
+            "/api/clinic-portal/auth/login",
+            json={"identifier": clinic_phone, "password": clinic_password},
+        )
+        assert c_login.status_code == 200, c_login.text
+        clinic_csrf = c_login.json()["csrfToken"]
+
+        doc_client = TestClient(app)
+        d_login = doc_client.post(
+            "/api/doctor-auth/login",
+            json={"phone": doctor_phone, "password": doctor_password, "rememberMe": False},
+        )
+        assert d_login.status_code == 200, d_login.text
+        doc_csrf = d_login.json()["csrfToken"]
+
+        # 1. At 11:51 AM IST for a 7:00 PM slot -> metadata reports canStartNow=False, earliest=6:30 PM
+        q_clinic = clinic_client.get(
+            f"/api/clinic-portal/queue/slot?doctorId={doctor_id_str}&date={today.isoformat()}&slotId={slot1_id_str}"
+        )
+        assert q_clinic.status_code == 200, q_clinic.text
+        sess_meta = q_clinic.json()["session"]
+        assert sess_meta["canStartNow"] is False
+        assert sess_meta["earliestStartTime"] == "18:30"
+        assert sess_meta["earliestStartTimeDisplay"] == "6:30 PM"
+        assert sess_meta["earlyStartBufferMinutes"] == 30
+
+        q_doc = doc_client.get(
+            f"/api/doctor-portal/queue/slot?clinicDoctorId={doctor_id_str}&date={today.isoformat()}&slotId={slot1_id_str}"
+        )
+        assert q_doc.status_code == 200, q_doc.text
+        assert q_doc.json()["session"]["canStartNow"] is False
+        assert q_doc.json()["session"]["earliestStartTimeDisplay"] == "6:30 PM"
+
+        # 2. Both Clinic Portal and Doctor Portal reject starting at 11:51 AM
+        c_early = clinic_client.post(
+            "/api/clinic-portal/queue/session/status",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "doctorId": doctor_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot1_id_str,
+                "action": "start",
+            },
+        )
+        assert c_early.status_code == 400, c_early.text
+        assert c_early.json()["code"] == "QUEUE_START_TOO_EARLY"
+        assert "6:30 PM" in c_early.json()["error"]
+
+        d_early = doc_client.post(
+            "/api/doctor-portal/queue/session/status",
+            headers={"X-CSRF-Token": doc_csrf},
+            json={
+                "clinicDoctorId": doctor_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot1_id_str,
+                "action": "start",
+            },
+        )
+        assert d_early.status_code == 400, d_early.text
+        assert d_early.json()["code"] == "QUEUE_START_TOO_EARLY"
+        assert "6:30 PM" in d_early.json()["error"]
+
+        # Verify no QueueSession row was created and no notifications were enqueued
+        with SessionLocal() as db:
+            rows = db.execute(
+                select(QueueSession).where(QueueSession.clinic_id == clinic_id)
+            ).scalars().all()
+            assert rows == []
+        assert enqueued_batches == []
+
+        # 3. Boundary: at 18:29 (31 minutes before 19:00), still blocked
+        current_hhmm["value"] = "18:29"
+        c_boundary = clinic_client.post(
+            "/api/clinic-portal/queue/session/status",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "doctorId": doctor_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot1_id_str,
+                "action": "start",
+            },
+        )
+        assert c_boundary.status_code == 400
+        assert c_boundary.json()["code"] == "QUEUE_START_TOO_EARLY"
+
+        # 4. Resuming a paused session that was never started is also blocked before 18:30
+        pause_unstarted = clinic_client.post(
+            "/api/clinic-portal/queue/session/status",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "doctorId": doctor_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot1_id_str,
+                "action": "pause",
+                "reason": "Doctor delayed before OPD",
+            },
+        )
+        assert pause_unstarted.status_code == 200, pause_unstarted.text
+        assert pause_unstarted.json()["session"]["isStarted"] is False
+        assert pause_unstarted.json()["session"]["canStartNow"] is False
+
+        c_resume_early = clinic_client.post(
+            "/api/clinic-portal/queue/session/status",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "doctorId": doctor_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot1_id_str,
+                "action": "resume",
+            },
+        )
+        assert c_resume_early.status_code == 400, c_resume_early.text
+        assert c_resume_early.json()["code"] == "QUEUE_START_TOO_EARLY"
+        assert "6:30 PM" in c_resume_early.json()["error"]
+
+        d_resume_early = doc_client.post(
+            "/api/doctor-portal/queue/session/status",
+            headers={"X-CSRF-Token": doc_csrf},
+            json={
+                "clinicDoctorId": doctor_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot1_id_str,
+                "action": "resume",
+            },
+        )
+        assert d_resume_early.status_code == 400, d_resume_early.text
+        assert d_resume_early.json()["code"] == "QUEUE_START_TOO_EARLY"
+
+        # 5. At 18:30 (exactly 30 minutes before 19:00), window opens and resume succeeds
+        current_hhmm["value"] = "18:30"
+        q_open = clinic_client.get(
+            f"/api/clinic-portal/queue/slot?doctorId={doctor_id_str}&date={today.isoformat()}&slotId={slot1_id_str}"
+        )
+        assert q_open.status_code == 200
+        assert q_open.json()["session"]["canStartNow"] is True
+
+        c_resume_ok = clinic_client.post(
+            "/api/clinic-portal/queue/session/status",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "doctorId": doctor_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot1_id_str,
+                "action": "resume",
+            },
+        )
+        assert c_resume_ok.status_code == 200, c_resume_ok.text
+        assert c_resume_ok.json()["session"]["isStarted"] is True
+        assert c_resume_ok.json()["session"]["startedAt"] is not None
+
+        # 6. Doctor Portal starting slot2 (21:00) at 20:30 (30 min before) succeeds
+        current_hhmm["value"] = "20:30"
+        d_start_ok = doc_client.post(
+            "/api/doctor-portal/queue/session/status",
+            headers={"X-CSRF-Token": doc_csrf},
+            json={
+                "clinicDoctorId": doctor_id_str,
+                "bookingDate": today.isoformat(),
+                "slotId": slot2_id_str,
+                "action": "start",
+            },
+        )
+        assert d_start_ok.status_code == 200, d_start_ok.text
+        assert d_start_ok.json()["session"]["isStarted"] is True
+
+        # 7. Early morning slot (00:15) clamps earliest start time to 00:00 (12:00 AM) on same day
+        current_hhmm["value"] = "00:00"
+        q_midnight = clinic_client.get(
+            f"/api/clinic-portal/queue/slot?doctorId={doctor_id_str}&date={today.isoformat()}&slotId={midnight_slot_id_str}"
+        )
+        assert q_midnight.status_code == 200, q_midnight.text
+        m_sess = q_midnight.json()["session"]
+        assert m_sess["earliestStartTime"] == "00:00"
+        assert m_sess["earliestStartTimeDisplay"] == "12:00 AM"
+        assert m_sess["canStartNow"] is True
+    finally:
+        with SessionLocal() as db:
+            if clinic_id is not None:
+                db.execute(delete(QueueSession).where(QueueSession.clinic_id == clinic_id))
+                db.execute(delete(QueueBooking).where(QueueBooking.clinic_id == clinic_id))
+                db.execute(delete(ClinicRegistration).where(ClinicRegistration.id == clinic_id))
+            if doctor_account_id is not None:
+                db.execute(delete(DoctorAccount).where(DoctorAccount.id == doctor_account_id))
             db.commit()

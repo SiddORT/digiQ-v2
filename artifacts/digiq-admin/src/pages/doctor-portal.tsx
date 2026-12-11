@@ -1368,6 +1368,17 @@ export default function DoctorPortalPage() {
                           (queueData.capacity.inConsultationCount ?? 0) > 0 ||
                           (queueData.capacity.completedCount ?? 0) > 0,
                       );
+                      const canStartOpdNow = queueData.session.canStartNow ?? true;
+                      const earliestStartTimeDisplay =
+                        queueData.session.earliestStartTimeDisplay ?? null;
+                      const isEarlyStartBlocked =
+                        !isFutureOpdDate && !isOpdStarted && !canStartOpdNow;
+                      const earlyStartTooltip = earliestStartTimeDisplay
+                        ? `Queue can be started from ${earliestStartTimeDisplay} (30 min before session start)`
+                        : 'Queue can only be started within 30 minutes of the scheduled start time';
+                      const earlyStartHelperText = earliestStartTimeDisplay
+                        ? `Available from ${earliestStartTimeDisplay}`
+                        : 'Available 30 min before start';
                       const isSessionActive =
                         queueData.session.status === 'active' && isOpdStarted;
                       const inactiveSessionTooltip =
@@ -1526,26 +1537,50 @@ export default function DoctorPortalPage() {
                                   )}
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex flex-wrap items-start gap-2">
                                   {queueData.session.status === 'active' &&
-                                    !(
-                                      queueData.session.isStarted ||
-                                      queueData.session.startedAt ||
-                                      (queueData.capacity.inConsultationCount ?? 0) > 0 ||
-                                      (queueData.capacity.completedCount ?? 0) > 0
-                                    ) && (
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        disabled={updatingSession || isFutureOpdDate}
-                                        title={isFutureOpdDate ? futureDateTooltip : undefined}
-                                        onClick={() => handleSessionStatusAction('start')}
-                                        className="h-9 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700 sm:h-8"
-                                        data-testid="button-opd-start"
+                                    !isOpdStarted && (
+                                      <div
+                                        className="flex flex-col items-start"
+                                        title={
+                                          isFutureOpdDate
+                                            ? futureDateTooltip
+                                            : isEarlyStartBlocked
+                                              ? earlyStartTooltip
+                                              : undefined
+                                        }
                                       >
-                                        <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
-                                        Start Queue
-                                      </Button>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          disabled={
+                                            updatingSession ||
+                                            isFutureOpdDate ||
+                                            isEarlyStartBlocked
+                                          }
+                                          title={
+                                            isFutureOpdDate
+                                              ? futureDateTooltip
+                                              : isEarlyStartBlocked
+                                                ? earlyStartTooltip
+                                                : undefined
+                                          }
+                                          onClick={() => handleSessionStatusAction('start')}
+                                          className="h-9 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700 sm:h-8"
+                                          data-testid="button-opd-start"
+                                        >
+                                          <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
+                                          Start Queue
+                                        </Button>
+                                        {isEarlyStartBlocked && (
+                                          <span
+                                            className="mt-1 text-[11px] font-medium text-[#64748B]"
+                                            data-testid="text-doctor-opd-start-available-from"
+                                          >
+                                            {earlyStartHelperText}
+                                          </span>
+                                        )}
+                                      </div>
                                     )}
                                   {queueData.session.status === 'active' && (
                                     <Button
@@ -1571,18 +1606,47 @@ export default function DoctorPortalPage() {
                                   )}
                                   {(queueData.session.status === 'paused' ||
                                     queueData.session.status === 'stopped') && (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      disabled={updatingSession || isFutureOpdDate}
-                                      title={isFutureOpdDate ? futureDateTooltip : undefined}
-                                      onClick={() => handleSessionStatusAction('resume')}
-                                      className="h-9 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700 sm:h-8"
-                                      data-testid="button-opd-resume"
+                                    <div
+                                      className="flex flex-col items-start"
+                                      title={
+                                        isFutureOpdDate
+                                          ? futureDateTooltip
+                                          : isEarlyStartBlocked
+                                            ? earlyStartTooltip
+                                            : undefined
+                                      }
                                     >
-                                      <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
-                                      Resume Queue
-                                    </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={
+                                          updatingSession ||
+                                          isFutureOpdDate ||
+                                          isEarlyStartBlocked
+                                        }
+                                        title={
+                                          isFutureOpdDate
+                                            ? futureDateTooltip
+                                            : isEarlyStartBlocked
+                                              ? earlyStartTooltip
+                                              : undefined
+                                        }
+                                        onClick={() => handleSessionStatusAction('resume')}
+                                        className="h-9 rounded-lg bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700 sm:h-8"
+                                        data-testid="button-opd-resume"
+                                      >
+                                        <PlayCircle className="mr-1.5 h-3.5 w-3.5" />
+                                        Resume Queue
+                                      </Button>
+                                      {isEarlyStartBlocked && (
+                                        <span
+                                          className="mt-1 text-[11px] font-medium text-[#64748B]"
+                                          data-testid="text-doctor-opd-resume-available-from"
+                                        >
+                                          {earlyStartHelperText}
+                                        </span>
+                                      )}
+                                    </div>
                                   )}
                                   {queueData.session.status !== 'stopped' &&
                                     queueData.session.status !== 'ended' && (

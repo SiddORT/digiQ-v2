@@ -38,6 +38,7 @@ from app.services.patient_booking_service import (
     compute_slot_capacity,
     compute_tentative_and_arrival_times,
     format_hhmm_12h,
+    format_minutes_to_hhmm,
     now_ist_hhmm,
     parse_hhmm_to_minutes,
     today_ist,
@@ -64,6 +65,7 @@ BOOKING_SOURCE_LABELS = {
     "walk_in": "Walk-in",
 }
 STAFF_MAX_ADVANCE_BOOKING_DAYS = 90
+EARLY_QUEUE_START_BUFFER_MINUTES = 30
 
 
 def _build_staff_booking_window(base_date: date | None = None) -> dict:
@@ -323,14 +325,78 @@ def _compute_session_start_meta(
     return _iso(session.started_at), started_at_display, late_start_minutes
 
 
+def _compute_queue_start_window(
+    queue_date: date | None,
+    slot_start_time: str | None,
+    *,
+    today: date | None = None,
+    current_hhmm: str | None = None,
+) -> dict:
+    """Compute whether a queue session is within its allowed start window (IST)."""
+    if queue_date is None or not slot_start_time:
+        return {
+            "canStartNow": True,
+            "earliestStartTime": None,
+            "earliestStartTimeDisplay": None,
+            "earlyStartBufferMinutes": EARLY_QUEUE_START_BUFFER_MINUTES,
+        }
+    try:
+        slot_start_mins = parse_hhmm_to_minutes(slot_start_time)
+    except (ValueError, TypeError):
+        return {
+            "canStartNow": True,
+            "earliestStartTime": None,
+            "earliestStartTimeDisplay": None,
+            "earlyStartBufferMinutes": EARLY_QUEUE_START_BUFFER_MINUTES,
+        }
+
+    earliest_mins = max(0, slot_start_mins - EARLY_QUEUE_START_BUFFER_MINUTES)
+    earliest_hhmm = format_minutes_to_hhmm(earliest_mins)
+    earliest_display = format_hhmm_12h(earliest_hhmm)
+
+    resolved_today = today if today is not None else today_ist()
+    if queue_date > resolved_today:
+        can_start_now = False
+    elif queue_date < resolved_today:
+        can_start_now = True
+    else:
+        resolved_now = current_hhmm if current_hhmm is not None else now_ist_hhmm()
+        try:
+            now_mins = parse_hhmm_to_minutes(resolved_now)
+            can_start_now = now_mins >= earliest_mins
+        except (ValueError, TypeError):
+            can_start_now = True
+
+    return {
+        "canStartNow": can_start_now,
+        "earliestStartTime": earliest_hhmm,
+        "earliestStartTimeDisplay": earliest_display,
+        "earlyStartBufferMinutes": EARLY_QUEUE_START_BUFFER_MINUTES,
+    }
+
+
 def serialize_queue_session(
     session: QueueSession | None,
     *,
     default_room: ClinicOpdRoom | None = None,
     has_consultation_activity: bool = False,
+    queue_date: date | None = None,
+    slot_start_time: str | None = None,
 ) -> dict:
+    effective_queue_date = queue_date if queue_date is not None else (session.queue_date if session is not None else None)
+    effective_slot_start_time = (
+        slot_start_time if slot_start_time is not None else (session.slot_start_time if session is not None else None)
+    )
+    start_window = _compute_queue_start_window(effective_queue_date, effective_slot_start_time)
+
     if session is None:
         room = default_room
+        is_started = bool(has_consultation_activity)
+        can_start_now = (
+            (effective_queue_date is None or effective_queue_date <= today_ist())
+            if is_started
+            else start_window["canStartNow"]
+        )
         return {
             "id": None,
             "roomId": str(room.id) if room else None,
@@ -342,8 +408,12 @@ def serialize_queue_session(
             "statusReason": None,
             "startedAt": None,
             "startedAtDisplay": None,
-            "isStarted": bool(has_consultation_activity),
+            "isStarted": is_started,
             "lateStartMinutes": None,
+            "canStartNow": can_start_now,
+            "earliestStartTime": start_window["earliestStartTime"],
+            "earliestStartTimeDisplay": start_window["earliestStartTimeDisplay"],
+            "earlyStartBufferMinutes": start_window["earlyStartBufferMinutes"],
             "pausedAt": None,
             "resumedAt": None,
             "stoppedAt": None,
@@ -352,6 +422,12 @@ def serialize_queue_session(
         }
     room = getattr(session, "room", None) if session.room_id else None
     started_at_iso, started_at_display, late_start_minutes = _compute_session_start_meta(session)
+    is_started = bool(session.started_at is not None or has_consultation_activity)
+    can_start_now = (
+        (effective_queue_date is None or effective_queue_date <= today_ist())
+        if is_started
+        else start_window["canStartNow"]
+    )
     return {
         "id": str(session.id),
         "roomId": str(session.room_id) if session.room_id else None,
@@ -363,8 +439,12 @@ def serialize_queue_session(
         "statusReason": session.status_reason,
         "startedAt": started_at_iso,
         "startedAtDisplay": started_at_display,
-        "isStarted": bool(session.started_at is not None or has_consultation_activity),
+        "isStarted": is_started,
         "lateStartMinutes": late_start_minutes,
+        "canStartNow": can_start_now,
+        "earliestStartTime": start_window["earliestStartTime"],
+        "earliestStartTimeDisplay": start_window["earliestStartTimeDisplay"],
+        "earlyStartBufferMinutes": start_window["earlyStartBufferMinutes"],
         "pausedAt": _iso(session.paused_at),
         "resumedAt": _iso(session.resumed_at),
         "stoppedAt": _iso(session.stopped_at),
@@ -963,6 +1043,8 @@ def get_clinic_slot_queue(
             slot_session,
             default_room=selected_slot.room if slot_session is None else None,
             has_consultation_activity=bool(in_consult or completed),
+            queue_date=target_date,
+            slot_start_time=selected_slot.start_time,
         ),
         "capacity": {
             "totalSpots": total_spots,
@@ -2364,6 +2446,26 @@ def update_queue_session_status(
     was_started = bool(session is not None and session.started_at is not None)
     previous_status = session.status if session is not None else "active"
 
+    if session is not None and session.status == "ended" and action != "end":
+        raise ClinicQueueError(
+            "This slot queue has already ended and cannot be reopened.",
+            code="QUEUE_ALREADY_ENDED",
+            status_code=409,
+        )
+
+    if action == "start" or (action == "resume" and not was_started):
+        if not was_started:
+            start_window = _compute_queue_start_window(target_date, slot.start_time)
+            if not start_window["canStartNow"]:
+                earliest_display = start_window["earliestStartTimeDisplay"]
+                slot_start_display = format_hhmm_12h(slot.start_time)
+                raise ClinicQueueError(
+                    f"This queue can only be started from {earliest_display} "
+                    f"({EARLY_QUEUE_START_BUFFER_MINUTES} minutes before the {slot_start_display} session).",
+                    code="QUEUE_START_TOO_EARLY",
+                    status_code=400,
+                )
+
     if session is None:
         session = QueueSession(
             clinic_id=clinic.id,
@@ -2379,13 +2481,6 @@ def update_queue_session_status(
         )
         db.add(session)
         db.flush()
-
-    if session.status == "ended" and action != "end":
-        raise ClinicQueueError(
-            "This slot queue has already ended and cannot be reopened.",
-            code="QUEUE_ALREADY_ENDED",
-            status_code=409,
-        )
 
     if action == "start":
         session.status = "active"

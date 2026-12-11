@@ -154,6 +154,8 @@ def _isolate_notifications(monkeypatch):
 def test_checkin_required_before_start_or_complete_in_both_portals(monkeypatch):
     _isolate_notifications(monkeypatch)
     ids = _setup_clinic_and_doctor()
+    monkeypatch.setattr(clinic_queue_service, "today_ist", lambda: ids["today"])
+    monkeypatch.setattr(clinic_queue_service, "now_ist_hhmm", lambda: "09:30")
     try:
         clinic_client, clinic_csrf, doc_client, doc_csrf = _login_clients(ids)
         today_iso = ids["today"].isoformat()
@@ -179,6 +181,18 @@ def test_checkin_required_before_start_or_complete_in_both_portals(monkeypatch):
         t2 = _create_booked("Booked Two", "9876500002")
         t3 = _create_booked("Missed Three", "9876500003")
         t4 = _create_booked("Missing Timestamp Four", "9876500004")
+
+        start_session_res = clinic_client.post(
+            "/api/clinic-portal/queue/session/status",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "doctorId": str(ids["doctor_id"]),
+                "bookingDate": today_iso,
+                "slotId": ids["slot_today"],
+                "action": "start",
+            },
+        )
+        assert start_session_res.status_code == 200, start_session_res.text
 
         # 1. Booked token cannot be started or completed from Clinic Portal or Doctor Portal
         for act in ("start_consultation", "complete"):

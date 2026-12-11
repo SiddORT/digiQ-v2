@@ -587,6 +587,10 @@ export interface ClinicQueueSession {
   startedAtDisplay?: string | null;
   isStarted?: boolean;
   lateStartMinutes?: number | null;
+  canStartNow?: boolean;
+  earliestStartTime?: string | null;
+  earliestStartTimeDisplay?: string | null;
+  earlyStartBufferMinutes?: number;
   pausedAt: string | null;
   resumedAt: string | null;
   stoppedAt: string | null;
