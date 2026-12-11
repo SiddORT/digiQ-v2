@@ -22,6 +22,9 @@ interface PortalSplitLayoutProps {
   backHref?: string;
   backLabel?: string;
   backTestId?: string;
+  logoHref?: string;
+  logoAriaLabel?: string;
+  logoTestId?: string;
   cardClassName?: string;
   children: ReactNode;
   footer?: ReactNode;
@@ -42,12 +45,17 @@ export function PortalSplitLayout({
   backHref,
   backLabel = 'Back',
   backTestId = 'link-back-portals',
+  logoHref,
+  logoAriaLabel,
+  logoTestId = 'link-portal-logo',
   cardClassName,
   children,
   footer,
 }: PortalSplitLayoutProps) {
   const isFormLeft = orientation === 'form-left';
   const isRoyal = theme === 'royal';
+  const resolvedLogoHref =
+    logoHref !== undefined ? logoHref : backHref === '/' ? '/' : undefined;
 
   const [imgLoadState, setImgLoadState] = useState<{
     baseSrc: string;
@@ -176,7 +184,26 @@ export function PortalSplitLayout({
         >
           {/* Brand + Portal Header */}
           <div className="mb-6 flex flex-col items-center text-center lg:items-start lg:text-left">
-            <DigiQLogo imgClassName="h-28 sm:h-32" />
+            {resolvedLogoHref ? (
+              <Link
+                href={resolvedLogoHref}
+                data-testid={logoTestId}
+                aria-label={
+                  logoAriaLabel ??
+                  (resolvedLogoHref === '/' ? 'DigiQ — Go to homepage' : 'DigiQ')
+                }
+                className={cn(
+                  'group inline-flex rounded-2xl transition-all duration-200 hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-white/80',
+                  isRoyal
+                    ? 'hover:drop-shadow-[0_6px_14px_rgba(49,92,235,0.18)] focus-visible:ring-[#315CEB]'
+                    : 'hover:drop-shadow-[0_6px_14px_rgba(10,125,140,0.2)] focus-visible:ring-[#0A7D8C]',
+                )}
+              >
+                <DigiQLogo imgClassName="h-28 sm:h-32 transition-transform duration-200 motion-safe:group-hover:scale-[1.02] motion-safe:group-active:scale-[0.99]" />
+              </Link>
+            ) : (
+              <DigiQLogo imgClassName="h-28 sm:h-32" />
+            )}
             <span
               className={cn(
                 'mt-5 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10.5px] font-bold uppercase tracking-[0.13em]',
