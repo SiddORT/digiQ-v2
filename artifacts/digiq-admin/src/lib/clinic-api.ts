@@ -191,8 +191,6 @@ export interface ClinicDoctor {
   salutation?: string | null;
   fullName: string;
   displayName?: string;
-  tokenPrefix?: string | null;
-  effectiveTokenPrefix?: string | null;
   specialization: string;
   qualification: string | null;
   registrationNumber: string | null;
@@ -240,7 +238,6 @@ export interface DoctorPortalInviteResponse {
 export interface DoctorPayload {
   salutation?: string | null;
   fullName: string;
-  tokenPrefix?: string | null;
   specialization: string;
   qualification?: string | null;
   registrationNumber?: string | null;

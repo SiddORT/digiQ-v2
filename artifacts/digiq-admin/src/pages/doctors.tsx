@@ -85,8 +85,6 @@ export interface AdminDoctorItem {
   salutation?: string | null;
   fullName: string;
   displayName?: string;
-  tokenPrefix?: string | null;
-  effectiveTokenPrefix?: string | null;
   email: string | null;
   phoneCountryCode: string;
   phone: string | null;
