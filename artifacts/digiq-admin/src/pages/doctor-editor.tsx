@@ -1103,46 +1103,50 @@ export default function DoctorEditorPage() {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
+              <div className="min-w-0 space-y-1.5">
                 <Label
                   htmlFor="doc-phone"
                   className="text-xs font-semibold text-[#172B4D]"
                 >
                   Phone Number
                 </Label>
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Select
-                    value={form.phoneCountryCode}
-                    onValueChange={(v) =>
-                      setForm((f) => ({ ...f, phoneCountryCode: v }))
-                    }
-                  >
-                    <SelectTrigger
-                      className="h-10 w-full shrink-0 rounded-xl sm:w-[165px]"
-                      data-testid="select-doctor-country-code"
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[165px_minmax(0,1fr)]">
+                  <div className="min-w-0">
+                    <Select
+                      value={form.phoneCountryCode}
+                      onValueChange={(v) =>
+                        setForm((f) => ({ ...f, phoneCountryCode: v }))
+                      }
                     >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {COUNTRY_CODES.map((c) => (
-                        <SelectItem key={c.code} value={c.code}>
-                          {c.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Input
-                    id="doc-phone"
-                    type="tel"
-                    maxLength={20}
-                    value={form.phone}
-                    onChange={(e) =>
-                      setForm((f) => ({ ...f, phone: e.target.value }))
-                    }
-                    placeholder="9876543210"
-                    className="h-10 flex-1 rounded-xl"
-                    data-testid="input-doctor-phone"
-                  />
+                      <SelectTrigger
+                        className="h-10 w-full rounded-xl"
+                        data-testid="select-doctor-country-code"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {COUNTRY_CODES.map((c) => (
+                          <SelectItem key={c.code} value={c.code}>
+                            {c.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="min-w-0">
+                    <Input
+                      id="doc-phone"
+                      type="tel"
+                      maxLength={20}
+                      value={form.phone}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, phone: e.target.value }))
+                      }
+                      placeholder="9876543210"
+                      className="h-10 w-full rounded-xl"
+                      data-testid="input-doctor-phone"
+                    />
+                  </div>
                 </div>
               </div>
 
