@@ -82,80 +82,6 @@ const COUNTRY_CODES = [
   { code: '+81', label: 'Japan (+81)' },
 ];
 
-const DOCTOR_HONORIFICS = new Set([
-  'DR',
-  'PROF',
-  'MR',
-  'MRS',
-  'MS',
-  'MISS',
-  'SMT',
-  'SHRI',
-]);
-
-function extractAlnumWords(text: string): string[] {
-  return (text.toUpperCase().match(/[A-Z0-9]+/g) || []).filter(Boolean);
-}
-
-function getDoctorCandidatePrefixes(fullName: string): string[] {
-  const words = extractAlnumWords(fullName);
-  const stripped = words.filter((w) => !DOCTOR_HONORIFICS.has(w));
-  const chosen = stripped.length > 0 ? stripped : words;
-  if (chosen.length === 0) return ['DOC'];
-
-  const candidates: string[] = [];
-  if (chosen.length >= 2) {
-    const first = chosen[0];
-    const last = chosen[chosen.length - 1];
-    candidates.push((first[0] + last.slice(0, 2)).slice(0, 4));
-    candidates.push((first[0] + last[0]).slice(0, 4));
-    candidates.push((first.slice(0, 2) + last[0]).slice(0, 4));
-    candidates.push(last.slice(0, 3));
-    candidates.push(first.slice(0, 3));
-    candidates.push((first.slice(0, 2) + last.slice(0, 2)).slice(0, 4));
-  } else {
-    const word = chosen[0];
-    candidates.push(
-      word.length >= 3 ? word.slice(0, 3) : (word + 'DR').slice(0, 3),
-    );
-    candidates.push(
-      word.length >= 4 ? word.slice(0, 4) : (word + 'DOC').slice(0, 4),
-    );
-  }
-
-  const seen = new Set<string>();
-  const uniqueCandidates: string[] = [];
-  for (const c of candidates) {
-    const clean = c
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '')
-      .slice(0, 6);
-    if (clean.length >= 2 && !seen.has(clean)) {
-      seen.add(clean);
-      uniqueCandidates.push(clean);
-    }
-  }
-  return uniqueCandidates.length > 0 ? uniqueCandidates : ['DOC'];
-}
-
-function generateUniqueDoctorTokenPrefix(
-  fullName: string,
-  existingPrefixes: Set<string>,
-): string {
-  const candidates = getDoctorCandidatePrefixes(fullName);
-  for (const cand of candidates) {
-    if (!existingPrefixes.has(cand)) return cand;
-  }
-  const base = candidates[0];
-  let suffix = 2;
-  while (true) {
-    const suffixStr = String(suffix);
-    const candidate = `${base.slice(0, 6 - suffixStr.length)}${suffixStr}`;
-    if (!existingPrefixes.has(candidate)) return candidate;
-    suffix += 1;
-  }
-}
-
 interface ClinicSchedulingBranch {
   id: string;
   branchName: string;
@@ -186,7 +112,6 @@ interface ClinicSchedulingContextResponse {
 interface AdminDoctorSavePayload {
   salutation: string | null;
   fullName: string;
-  tokenPrefix: string | null;
   specializationId: string;
   qualification: string | null;
   registrationNumber: string | null;
@@ -208,7 +133,6 @@ interface AdminDoctorSavePayload {
 interface DoctorFormState {
   salutation: string | null;
   fullName: string;
-  tokenPrefix: string;
   specializationId: string;
   clinicId: string;
   qualification: string;
@@ -229,7 +153,6 @@ interface DoctorFormState {
 const EMPTY_FORM: DoctorFormState = {
   salutation: DEFAULT_DOCTOR_SALUTATION,
   fullName: '',
-  tokenPrefix: '',
   specializationId: '',
   clinicId: 'none',
   qualification: '',
@@ -312,8 +235,6 @@ export default function DoctorEditorPage() {
     : can('doctors', 'add');
 
   const [form, setForm] = useState<DoctorFormState>(EMPTY_FORM);
-  const [tokenPrefixManuallyEdited, setTokenPrefixManuallyEdited] =
-    useState(false);
   const [activeMappingBranchId, setActiveMappingBranchId] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -414,8 +335,6 @@ export default function DoctorEditorPage() {
     setForm({
       salutation: editingDoctor.salutation ?? null,
       fullName: editingDoctor.fullName,
-      tokenPrefix:
-        editingDoctor.tokenPrefix || editingDoctor.effectiveTokenPrefix || '',
       specializationId: matchedSpecId,
       clinicId: editingDoctor.clinicId ?? 'none',
       qualification: editingDoctor.qualification || '',
@@ -442,7 +361,6 @@ export default function DoctorEditorPage() {
       branchSlots,
     });
     setActiveMappingBranchId(mappedBranchIds[0] || '');
-    setTokenPrefixManuallyEdited(true);
     setFormError(null);
     initializedEditKeyRef.current = editingDoctor.id;
     autoSelectedGroupClinicRef.current = editingDoctor.clinicId ?? null;
@@ -505,34 +423,6 @@ export default function DoctorEditorPage() {
       });
     }
   }, [selectedClinicId, clinicContext]);
-
-  // Live auto-generation of Doctor Token Short Code in Add mode
-  useEffect(() => {
-    if (isEditMode || tokenPrefixManuallyEdited) return;
-
-    const existingPrefixes = new Set(
-      (clinicContext?.existingDoctorTokenPrefixes ?? [])
-        .map((p) => p.tokenPrefix.trim().toUpperCase())
-        .filter(Boolean),
-    );
-
-    const hasMeaningfulName = extractAlnumWords(form.fullName).some(
-      (w) => !DOCTOR_HONORIFICS.has(w),
-    );
-    const nextTokenPrefix = hasMeaningfulName
-      ? generateUniqueDoctorTokenPrefix(form.fullName, existingPrefixes)
-      : '';
-
-    setForm((prev) => {
-      if (prev.tokenPrefix === nextTokenPrefix) return prev;
-      return { ...prev, tokenPrefix: nextTokenPrefix };
-    });
-  }, [
-    isEditMode,
-    form.fullName,
-    tokenPrefixManuallyEdited,
-    clinicContext?.existingDoctorTokenPrefixes,
-  ]);
 
   // Specialization options: all active specializations + doctor's current inactive one if editing
   const specializationOptions = useMemo(() => {
@@ -738,14 +628,6 @@ export default function DoctorEditorPage() {
         return;
       }
     }
-    const rawTokenPrefix = form.tokenPrefix.trim().toUpperCase();
-    if (rawTokenPrefix && !/^[A-Z0-9]{2,6}$/.test(rawTokenPrefix)) {
-      setFormError(
-        'Doctor token short code must be 2 to 6 uppercase letters or numbers.',
-      );
-      return;
-    }
-
     let branchMappingsPayload: DoctorBranchMappingPayload[] | null = null;
     if (isGroupClinic) {
       branchMappingsPayload = [];
@@ -788,7 +670,6 @@ export default function DoctorEditorPage() {
     const payload: AdminDoctorSavePayload = {
       salutation: form.salutation,
       fullName: form.fullName.trim(),
-      tokenPrefix: rawTokenPrefix || null,
       specializationId: form.specializationId,
       qualification: form.qualification.trim() || null,
       registrationNumber: form.registrationNumber.trim() || null,
@@ -1067,44 +948,6 @@ export default function DoctorEditorPage() {
                     Loading clinic branches and OPD rooms…
                   </p>
                 )}
-              </div>
-
-              <div className="space-y-1.5">
-                <Label
-                  htmlFor="doc-token-prefix"
-                  className="text-xs font-semibold text-[#172B4D]"
-                >
-                  Doctor Token Short Code{' '}
-                  <span className="font-normal text-[#718096]">
-                    (
-                    {isEditMode
-                      ? '2–6 chars, editable'
-                      : 'Auto-generated, editable, 2–6 chars'}
-                    )
-                  </span>
-                </Label>
-                <Input
-                  id="doc-token-prefix"
-                  value={form.tokenPrefix}
-                  onChange={(e) => {
-                    setTokenPrefixManuallyEdited(true);
-                    setForm((f) => ({
-                      ...f,
-                      tokenPrefix: e.target.value
-                        .toUpperCase()
-                        .replace(/[^A-Z0-9]/g, '')
-                        .slice(0, 6),
-                    }));
-                  }}
-                  placeholder={
-                    editingDoctor?.effectiveTokenPrefix
-                      ? `Auto: ${editingDoctor.effectiveTokenPrefix}`
-                      : 'Auto-generated from doctor name (e.g. ASH)'
-                  }
-                  maxLength={6}
-                  className="h-10 rounded-xl font-mono uppercase tracking-wider"
-                  data-testid="input-doctor-token-prefix"
-                />
               </div>
             </div>
 
