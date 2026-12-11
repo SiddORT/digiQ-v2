@@ -1,10 +1,10 @@
 ---
 name: Radix Select inside forms on React 19
-description: Avoid SelectBubbleInput removeChild crashes when a form Select transitions from empty to an async default value.
+description: Shared Select wrapper guards against SelectBubbleInput removeChild crashes on React 19.1; keep unstable_Provider guard until upstream fixes it.
 ---
 
-Do not mount a Radix `<Select>` inside a `<form>` with an empty value (`""`) and then programmatically transition it to a non-empty value once async options load.
+The shared `<Select>` wrapper guards against the React 19.1 + `@radix-ui/react-select` 2.4.x `SelectBubbleInput` `removeChild` crash by rendering `unstable_Provider` directly, omitting `unstable_BubbleInput` unless native form attributes (`name`, `required`, `form`, `autoComplete`) are passed, and keying `unstable_BubbleInput` on empty-vs-selected state when used.
 
-**Why:** On React 19.1 with `@radix-ui/react-select` 2.4.1, transitioning a form-bound `<Select>` from `""` to a selected value causes `SelectBubbleInput` to remove its synthetic `<option value="" />`, throwing `NotFoundError: Failed to execute 'removeChild' on 'Node'`.
+**Why:** Through `@radix-ui/react-select` 2.4.4, `SelectBubbleInput` still toggles a synthetic `<option value="" />` in place on empty-to-filled transitions, which throws `NotFoundError: Failed to execute 'removeChild' on 'Node'` on React 19.1.
 
-**How to apply:** When a form `<Select>` auto-selects from an async query, wait for that query to load before mounting the form (showing a loading skeleton) and pass the resolved default value on the first render. Also pass explicit children to `<SelectValue>` when option text is dynamic.
+**How to apply:** Keep the `unstable_Provider` + keyed `unstable_BubbleInput` guard in the shared `Select` wrapper (do not revert to `SelectPrimitive.Root` unless an upstream Radix release fixes `SelectBubbleInput`). Also pass explicit children to `<SelectValue>` when option text is dynamic, and still prefer loading async defaults cleanly before showing forms where UX benefits from a loading state.

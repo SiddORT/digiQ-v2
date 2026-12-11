@@ -5,7 +5,69 @@ import * as SelectPrimitive from '@radix-ui/react-select';
 import { cn } from '@/lib/utils';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 
-const Select = SelectPrimitive.Root;
+/**
+ * Guard against a React 19.1 + @radix-ui/react-select (2.4.x) bug where
+ * SelectBubbleInput throws `NotFoundError: Failed to execute 'removeChild' on 'Node'`
+ * when a form-bound Select transitions between an empty value ("") and a selected option.
+ *
+ * By rendering `unstable_Provider` directly, we omit the hidden native `<select>`
+ * unless native form props (`name`, `required`, `form`, `autoComplete`) are actually
+ * used, and when it is needed we key it on empty-vs-selected state so React replaces
+ * the hidden `<select>` cleanly instead of removing the synthetic empty `<option>`
+ * in place — without unmounting `SelectTrigger` or losing focus.
+ */
+const Select: React.FC<
+  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Root>
+> = ({
+  children,
+  value,
+  defaultValue,
+  onValueChange,
+  name,
+  required,
+  form,
+  autoComplete,
+  ...props
+}) => {
+  const isControlled = value !== undefined;
+  const [uncontrolledValue, setUncontrolledValue] = React.useState(
+    defaultValue ?? '',
+  );
+  const currentValue = isControlled ? value : uncontrolledValue;
+  const hasValue = currentValue !== '' && currentValue !== undefined;
+  const needsBubbleInput = Boolean(name || required || form || autoComplete);
+
+  const handleValueChange = React.useCallback(
+    (nextValue: string) => {
+      if (!isControlled) {
+        setUncontrolledValue(nextValue);
+      }
+      onValueChange?.(nextValue);
+    },
+    [isControlled, onValueChange],
+  );
+
+  return (
+    <SelectPrimitive.unstable_Provider
+      value={value}
+      defaultValue={defaultValue}
+      onValueChange={handleValueChange}
+      name={name}
+      required={required}
+      form={form}
+      autoComplete={autoComplete}
+      {...props}
+    >
+      {children}
+      {needsBubbleInput ? (
+        <SelectPrimitive.unstable_BubbleInput
+          key={hasValue ? 'selected' : 'empty'}
+        />
+      ) : null}
+    </SelectPrimitive.unstable_Provider>
+  );
+};
+Select.displayName = 'Select';
 
 const SelectGroup = SelectPrimitive.Group;
 
