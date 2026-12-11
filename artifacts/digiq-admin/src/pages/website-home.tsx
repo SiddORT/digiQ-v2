@@ -1000,28 +1000,30 @@ export default function WebsiteHomePage() {
                       </div>
 
                       <div className="grid gap-4 sm:grid-cols-2">
-                        <div className="space-y-1.5">
+                        <div className="min-w-0 space-y-1.5">
                           <Label htmlFor="enq-phone" className="text-xs font-bold text-[#172B4D]">
                             Phone / WhatsApp
                           </Label>
-                          <div className="flex gap-2">
-                            <Select value={phoneCountryCode} onValueChange={setPhoneCountryCode}>
-                              <SelectTrigger
-                                aria-label="Country code"
-                                data-testid="select-enq-country-code"
-                                className="portal-glass-input w-[92px] shrink-0 rounded-xl px-2.5 text-sm font-medium"
-                              >
-                                <SelectValue>{phoneCountryCode}</SelectValue>
-                              </SelectTrigger>
-                              <SelectContent>
-                                {COUNTRY_CODES.map((c) => (
-                                  <SelectItem key={c.code} value={c.code}>
-                                    {c.label}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <div className="relative min-w-0 flex-1">
+                          <div className="grid grid-cols-[92px_minmax(0,1fr)] gap-2">
+                            <div className="min-w-0">
+                              <Select value={phoneCountryCode} onValueChange={setPhoneCountryCode}>
+                                <SelectTrigger
+                                  aria-label="Country code"
+                                  data-testid="select-enq-country-code"
+                                  className="portal-glass-input w-full rounded-xl px-2.5 text-sm font-medium"
+                                >
+                                  <SelectValue>{phoneCountryCode}</SelectValue>
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {COUNTRY_CODES.map((c) => (
+                                    <SelectItem key={c.code} value={c.code}>
+                                      {c.label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="relative min-w-0">
                               <Phone className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
                               <Input
                                 id="enq-phone"
@@ -1032,7 +1034,7 @@ export default function WebsiteHomePage() {
                                 onChange={(e) => setPhone(e.target.value)}
                                 placeholder="98765 43210"
                                 maxLength={20}
-                                className="portal-glass-input rounded-xl pl-9"
+                                className="portal-glass-input w-full rounded-xl pl-9"
                               />
                             </div>
                           </div>
