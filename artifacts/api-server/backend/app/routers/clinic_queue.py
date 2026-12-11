@@ -9,7 +9,9 @@ from app.database import get_db
 from app.routers.clinic_portal import ClinicAuthContext, require_clinic_session
 from app.services.clinic_queue_service import (
     ClinicQueueError,
+    STAFF_MAX_ADVANCE_BOOKING_DAYS,
     create_manual_queue_token,
+    get_clinic_doctor_availability_calendar,
     get_clinic_slot_queue,
     list_clinic_active_opds,
     list_queue_tokens,
@@ -127,6 +129,27 @@ def clinic_list_active_opds(
             scoped_branch=ctx.branch,
             date_raw=date,
             branch_id_raw=branchId,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.get("/availability")
+def clinic_get_doctor_availability(
+    doctorId: str = Query(..., min_length=1, max_length=64),
+    branchId: str | None = Query(default=None, max_length=64),
+    days: int = Query(default=STAFF_MAX_ADVANCE_BOOKING_DAYS, ge=1, le=STAFF_MAX_ADVANCE_BOOKING_DAYS),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        return get_clinic_doctor_availability_calendar(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            doctor_id=doctorId,
+            branch_id_raw=branchId,
+            days=days,
         )
     except ClinicQueueError as exc:
         return _error_response(exc)

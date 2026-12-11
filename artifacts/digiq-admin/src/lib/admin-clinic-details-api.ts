@@ -7,6 +7,7 @@ import {
   type ClinicQueueSession,
   type ClinicQueueToken,
   type ClinicSlotQueueResponse,
+  type DoctorAvailabilityCalendarResponse,
   type DoctorUnavailability,
   type DoctorUnavailabilityBulkDeletePayload,
   type DoctorUnavailabilityPayload,
@@ -394,6 +395,22 @@ export function createAdminClinicQueueApi(clinicId: string): ClinicQueueApiAdapt
       if (params.slotId) qs.set('slotId', params.slotId);
       if (params.branchId) qs.set('branchId', params.branchId);
       return adminRequest<ClinicSlotQueueResponse>(`${base}/slot?${qs.toString()}`);
+    },
+    getDoctorAvailability(
+      params: {
+        doctorId: string;
+        branchId?: string | null;
+        days?: number;
+      },
+      options?: { signal?: AbortSignal },
+    ): Promise<DoctorAvailabilityCalendarResponse> {
+      const qs = new URLSearchParams({ doctorId: params.doctorId });
+      if (params.branchId) qs.set('branchId', params.branchId);
+      if (params.days != null) qs.set('days', String(params.days));
+      return adminRequest<DoctorAvailabilityCalendarResponse>(
+        `${base}/availability?${qs.toString()}`,
+        { signal: options?.signal },
+      );
     },
     lookupQueuePatient(
       phone: string,

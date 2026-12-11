@@ -58,7 +58,9 @@ from app.services.clinic_patients_service import (
 from app.services.clinic_queue_service import (
     BOOKING_SOURCE_LABELS,
     ClinicQueueError,
+    STAFF_MAX_ADVANCE_BOOKING_DAYS,
     create_manual_queue_token,
+    get_clinic_doctor_availability_calendar,
     get_clinic_slot_queue,
     lookup_clinic_patient_by_phone,
     update_queue_session_online_booking,
@@ -786,6 +788,29 @@ def get_clinic_patient_360(
 # ---------------------------------------------------------------------------
 # Super Admin Live Queue Wrappers (reuses clinic_queue_service)
 # ---------------------------------------------------------------------------
+
+
+@router.get("/{clinic_id}/queue/availability")
+def admin_get_clinic_doctor_availability(
+    clinic_id: str,
+    doctorId: str = Query(..., min_length=1, max_length=64),
+    branchId: str | None = Query(default=None, max_length=64),
+    days: int = Query(default=STAFF_MAX_ADVANCE_BOOKING_DAYS, ge=1, le=STAFF_MAX_ADVANCE_BOOKING_DAYS),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
+    db: Session = Depends(get_db),
+):
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
+    try:
+        return get_clinic_doctor_availability_calendar(
+            db,
+            clinic=clinic,
+            scoped_branch=None,
+            doctor_id=doctorId,
+            branch_id_raw=branchId,
+            days=days,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
 
 
 @router.get("/{clinic_id}/queue/slot")

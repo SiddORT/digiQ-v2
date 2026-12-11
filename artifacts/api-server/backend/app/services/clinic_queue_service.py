@@ -3,7 +3,7 @@ import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import (
@@ -846,6 +846,264 @@ def _is_slot_past(
         return False
     resolved_now = current_hhmm if current_hhmm is not None else now_ist_hhmm()
     return parse_hhmm_to_minutes(slot_end_time) <= parse_hhmm_to_minutes(resolved_now)
+
+
+def get_clinic_doctor_availability_calendar(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    scoped_branch: ClinicBranch | None,
+    doctor_id: str,
+    branch_id_raw: str | None = None,
+    days: int = STAFF_MAX_ADVANCE_BOOKING_DAYS,
+) -> dict:
+    """Return a day-by-day availability summary for a doctor/branch over the advance booking window."""
+    horizon_days = max(1, min(int(days), STAFF_MAX_ADVANCE_BOOKING_DAYS))
+    today = today_ist()
+    max_date = today + timedelta(days=horizon_days)
+    current_hhmm = now_ist_hhmm()
+
+    doctor, selected_branch, scope_branch_id = _resolve_clinic_doctor_and_branch(
+        db,
+        clinic=clinic,
+        scoped_branch=scoped_branch,
+        doctor_id_raw=doctor_id,
+        branch_id_raw=branch_id_raw,
+        lock_doctor=False,
+    )
+
+    avg_mins = (
+        doctor.avg_consultation_minutes
+        if (doctor.avg_consultation_minutes and doctor.avg_consultation_minutes > 0)
+        else 15
+    )
+    all_slots = _get_doctor_slots_for_scope(doctor, scope_branch_id)
+    slots_by_dow: dict[str, list[ClinicDoctorSlot]] = {dow: [] for dow in VALID_DAYS}
+    for slot in all_slots:
+        if slot.day_of_week in slots_by_dow:
+            slots_by_dow[slot.day_of_week].append(slot)
+
+    # Pre-index unavailabilities within [today, max_date] for the resolved branch scope
+    full_day_unavail_by_date: dict[date, ClinicDoctorUnavailability] = {}
+    slot_unavail_by_date: dict[date, dict[uuid.UUID, ClinicDoctorUnavailability]] = {}
+    for u in doctor.unavailabilities or []:
+        if u.unavailable_date < today or u.unavailable_date > max_date:
+            continue
+        if scope_branch_id is not None:
+            if u.branch_id != scope_branch_id:
+                continue
+        else:
+            if u.branch_id is not None:
+                continue
+        if u.is_full_day:
+            full_day_unavail_by_date[u.unavailable_date] = u
+        elif u.slot_id is not None:
+            slot_unavail_by_date.setdefault(u.unavailable_date, {})[u.slot_id] = u
+
+    # Batch-fetch queue sessions for the 90-day window
+    sessions_stmt = select(QueueSession).where(
+        QueueSession.doctor_id == doctor.id,
+        QueueSession.queue_date >= today,
+        QueueSession.queue_date <= max_date,
+    )
+    if scope_branch_id is not None:
+        sessions_stmt = sessions_stmt.where(QueueSession.branch_id == scope_branch_id)
+    else:
+        sessions_stmt = sessions_stmt.where(QueueSession.branch_id.is_(None))
+
+    sessions_by_key: dict[tuple[date, str, str], QueueSession] = {
+        (qs.queue_date, qs.slot_start_time, qs.slot_end_time): qs
+        for qs in db.scalars(sessions_stmt).all()
+    }
+
+    # Batch-count active (capacity-consuming) bookings grouped by date + slot window
+    booking_counts_stmt = (
+        select(
+            QueueBooking.booking_date,
+            QueueBooking.slot_start_time,
+            QueueBooking.slot_end_time,
+            func.count(QueueBooking.id),
+        )
+        .where(
+            QueueBooking.doctor_id == doctor.id,
+            QueueBooking.booking_date >= today,
+            QueueBooking.booking_date <= max_date,
+            QueueBooking.status.notin_(ACTIVE_CAPACITY_EXCLUDED_STATUSES),
+        )
+        .group_by(
+            QueueBooking.booking_date,
+            QueueBooking.slot_start_time,
+            QueueBooking.slot_end_time,
+        )
+    )
+    if scope_branch_id is not None:
+        booking_counts_stmt = booking_counts_stmt.where(QueueBooking.branch_id == scope_branch_id)
+    else:
+        booking_counts_stmt = booking_counts_stmt.where(QueueBooking.branch_id.is_(None))
+
+    booking_counts_by_key: dict[tuple[date, str, str], int] = {
+        (row[0], row[1], row[2]): int(row[3] or 0)
+        for row in db.execute(booking_counts_stmt).all()
+    }
+
+    days_out: list[dict] = []
+    available_days = 0
+    full_days = 0
+    leave_days = 0
+    closed_days = 0
+    no_opd_days = 0
+    next_available_date: str | None = None
+
+    for offset in range(horizon_days + 1):
+        target_date = today + timedelta(days=offset)
+        dow = VALID_DAYS[target_date.weekday()]
+        day_slots = slots_by_dow.get(dow, [])
+        full_day_u = full_day_unavail_by_date.get(target_date)
+        slot_u_map = slot_unavail_by_date.get(target_date, {})
+
+        total_slots = len(day_slots)
+        if total_slots == 0:
+            no_opd_days += 1
+            days_out.append(
+                {
+                    "date": target_date.isoformat(),
+                    "dayOfWeek": dow,
+                    "offsetDays": offset,
+                    "status": "no_opd",
+                    "totalSlots": 0,
+                    "bookableSlots": 0,
+                    "openSlots": 0,
+                    "fullSlots": 0,
+                    "unavailableSlots": 0,
+                    "closedSlots": 0,
+                    "pastSlots": 0,
+                    "totalSpots": 0,
+                    "bookedCount": 0,
+                    "remainingSpots": 0,
+                    "unavailabilityReason": full_day_u.reason if full_day_u else None,
+                }
+            )
+            continue
+
+        open_slots = 0
+        full_slots = 0
+        unavailable_slots = 0
+        closed_slots = 0
+        past_slots = 0
+        total_spots = 0
+        booked_count = 0
+        remaining_spots = 0
+        first_slot_unavail_reason: str | None = None
+
+        for slot in day_slots:
+            slot_u = slot_u_map.get(slot.id)
+            is_unavail = bool(full_day_u or slot_u)
+            if is_unavail:
+                unavailable_slots += 1
+                if first_slot_unavail_reason is None and slot_u and slot_u.reason:
+                    first_slot_unavail_reason = slot_u.reason
+                continue
+
+            qs = sessions_by_key.get((target_date, slot.start_time, slot.end_time))
+            queue_status = qs.status if qs else "active"
+            if queue_status in ("stopped", "ended"):
+                closed_slots += 1
+                continue
+
+            is_past = _is_slot_past(
+                target_date,
+                slot.end_time,
+                today=today,
+                current_hhmm=current_hhmm if offset == 0 else None,
+            )
+            if is_past:
+                past_slots += 1
+                continue
+
+            slot_capacity = compute_slot_capacity(slot.start_time, slot.end_time, avg_mins)
+            slot_booked = booking_counts_by_key.get((target_date, slot.start_time, slot.end_time), 0)
+            slot_remaining = max(0, slot_capacity - slot_booked)
+
+            total_spots += slot_capacity
+            booked_count += slot_booked
+            remaining_spots += slot_remaining
+
+            if slot_capacity > 0 and slot_booked >= slot_capacity:
+                full_slots += 1
+            else:
+                open_slots += 1
+
+        bookable_slots = open_slots + full_slots
+        unavail_reason = full_day_u.reason if full_day_u else first_slot_unavail_reason
+
+        if open_slots > 0:
+            day_status = "available"
+            available_days += 1
+            if next_available_date is None:
+                next_available_date = target_date.isoformat()
+        elif full_slots > 0:
+            day_status = "full"
+            full_days += 1
+        elif full_day_u is not None or unavailable_slots > 0:
+            day_status = "leave"
+            leave_days += 1
+        elif closed_slots > 0:
+            day_status = "closed"
+            closed_days += 1
+        else:
+            day_status = "past"
+            closed_days += 1
+
+        days_out.append(
+            {
+                "date": target_date.isoformat(),
+                "dayOfWeek": dow,
+                "offsetDays": offset,
+                "status": day_status,
+                "totalSlots": total_slots,
+                "bookableSlots": bookable_slots,
+                "openSlots": open_slots,
+                "fullSlots": full_slots,
+                "unavailableSlots": unavailable_slots,
+                "closedSlots": closed_slots,
+                "pastSlots": past_slots,
+                "totalSpots": total_spots,
+                "bookedCount": booked_count,
+                "remainingSpots": remaining_spots,
+                "unavailabilityReason": unavail_reason,
+            }
+        )
+
+    return {
+        "doctor": {
+            "id": str(doctor.id),
+            "salutation": doctor.salutation,
+            "fullName": doctor.full_name,
+            "displayName": format_doctor(doctor),
+            "specialization": doctor.specialization,
+            "avgConsultationMinutes": avg_mins,
+            "status": doctor.status,
+        },
+        "branch": {
+            "id": str(selected_branch.id),
+            "branchName": selected_branch.branch_name,
+            "city": selected_branch.city,
+        }
+        if selected_branch
+        else None,
+        "bookingWindow": _build_staff_booking_window(today),
+        "workingDays": [d for d in VALID_DAYS if slots_by_dow.get(d)],
+        "summary": {
+            "totalDays": len(days_out),
+            "availableDays": available_days,
+            "fullDays": full_days,
+            "leaveDays": leave_days,
+            "closedDays": closed_days,
+            "noOpdDays": no_opd_days,
+            "nextAvailableDate": next_available_date,
+        },
+        "days": days_out,
+    }
 
 
 def get_clinic_slot_queue(

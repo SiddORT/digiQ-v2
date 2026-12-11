@@ -74,6 +74,7 @@ import {
   type QueueSessionStatus,
   type QueueTokenStatus,
   type QueueSessionCancelMode,
+  type DoctorAvailabilityCalendarResponse,
 } from '@/lib/clinic-api';
 import {
   formatEarlyQueueStartCopy,
@@ -89,6 +90,8 @@ import { QueueCloseCancelOptions } from '@/components/queue-close-cancel-options
 import { PriorityCallInDialog } from '@/components/priority-call-in-dialog';
 import { ScanTokenQrDialog } from '@/components/scan-token-qr-dialog';
 
+import { DoctorAvailabilityCalendar } from '@/components/doctor-availability-calendar';
+
 export interface QueueWorkspaceInitialSelection {
   branchId?: string | null;
   doctorId?: string | null;
@@ -100,6 +103,7 @@ export interface QueueWorkspaceInitialSelection {
 export interface ClinicQueueApiAdapter {
   listActiveOpds?: typeof clinicApi.listActiveOpds;
   getSlotQueue: typeof clinicApi.getSlotQueue;
+  getDoctorAvailability: typeof clinicApi.getDoctorAvailability;
   lookupQueuePatient: typeof clinicApi.lookupQueuePatient;
   createManualToken: typeof clinicApi.createManualToken;
   performTokenAction: typeof clinicApi.performTokenAction;
@@ -399,6 +403,11 @@ export function ClinicQueueWorkspace({
   const [manualSlotDayOfWeek, setManualSlotDayOfWeek] = useState<string>('');
   const [loadingManualSlots, setLoadingManualSlots] = useState(false);
   const [manualSlotsError, setManualSlotsError] = useState<string | null>(null);
+  const [manualAvailability, setManualAvailability] =
+    useState<DoctorAvailabilityCalendarResponse | null>(null);
+  const [loadingManualAvailability, setLoadingManualAvailability] = useState(false);
+  const [manualAvailabilityError, setManualAvailabilityError] = useState<string | null>(null);
+  const [manualAvailabilityRetryKey, setManualAvailabilityRetryKey] = useState(0);
   const [manualSlotId, setManualSlotId] = useState<string>('');
   const [manualSource, setManualSource] = useState<'walk_in' | 'phone'>('walk_in');
   const [manualName, setManualName] = useState('');
@@ -550,6 +559,59 @@ export function ClinicQueueWorkspace({
       setManualSlotId('');
     }
   }, [manualModalOpen, manualScopedDoctors, manualDoctorId]);
+
+  // Load 90-day doctor availability summary for the selected branch & doctor inside the booking dialog
+  useEffect(() => {
+    if (!manualModalOpen) return;
+    if (!manualDoctorId) {
+      setManualAvailability(null);
+      setManualAvailabilityError(null);
+      setLoadingManualAvailability(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setLoadingManualAvailability(true);
+    setManualAvailabilityError(null);
+
+    queueApi
+      .getDoctorAvailability(
+        {
+          doctorId: manualDoctorId,
+          branchId: isGroup ? manualBranchId || null : null,
+          days: bookingMaxAdvanceDays,
+        },
+        { signal: controller.signal },
+      )
+      .then((res) => {
+        if (cancelled) return;
+        setManualAvailability(res);
+      })
+      .catch((err) => {
+        if (cancelled || controller.signal.aborted) return;
+        setManualAvailability(null);
+        setManualAvailabilityError(
+          err instanceof Error ? err.message : 'Unable to load 90-day doctor availability.',
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingManualAvailability(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    manualModalOpen,
+    manualBranchId,
+    manualDoctorId,
+    bookingMaxAdvanceDays,
+    isGroup,
+    queueApi,
+    manualAvailabilityRetryKey,
+  ]);
 
   // Load slots for the selected branch, doctor, and date inside the booking dialog
   useEffect(() => {
@@ -743,6 +805,8 @@ export function ClinicQueueWorkspace({
     setManualSlots([]);
     setManualSlotDayOfWeek('');
     setManualSlotsError(null);
+    setManualAvailability(null);
+    setManualAvailabilityError(null);
     setManualSource(initialSource);
     setManualName('');
     setManualPhone('');
@@ -3260,66 +3324,41 @@ export function ClinicQueueWorkspace({
               </div>
             </div>
 
-            {/* Date Picker & Quick Presets (Today through +90 Days) */}
+            {/* 90-Day Doctor Availability Calendar & Filters (Today through +90 Days) */}
             <div>
-              <Label className="mb-1.5 block text-xs font-bold text-[#172B4D]">
-                Appointment Date *{' '}
-                <span className="font-normal text-[#5F6F86]">
-                  (Today – {formatIsoDateShort(bookingMaxDate)}, max {bookingMaxAdvanceDays} days)
-                </span>
-              </Label>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <Label className="text-xs font-bold text-[#172B4D]">
+                  Appointment Date *{' '}
+                  <span className="font-normal text-[#5F6F86]">
+                    (Today – {formatIsoDateShort(bookingMaxDate)}, max {bookingMaxAdvanceDays} days)
+                  </span>
+                </Label>
                 <Input
                   type="date"
                   min={bookingMinDate}
                   max={bookingMaxDate}
                   value={manualDate}
                   onChange={(e) => handleManualDateChange(e.target.value)}
-                  className="h-10 w-[172px] shrink-0 rounded-xl border-[#DCE6F7] px-3 text-xs font-semibold text-[#172B4D]"
+                  className="h-8 w-[156px] shrink-0 rounded-lg border-[#DCE6F7] px-2.5 text-xs font-semibold text-[#172B4D]"
                   required
                   data-testid="input-manual-booking-date"
                 />
-                {[
-                  { label: 'Today', date: bookingMinDate, testId: 'button-manual-date-today' },
-                  {
-                    label: 'Tomorrow',
-                    date: addDaysIso(bookingMinDate, 1),
-                    testId: 'button-manual-date-tomorrow',
-                  },
-                  {
-                    label: '+7 Days',
-                    date: addDaysIso(bookingMinDate, 7),
-                    testId: 'button-manual-date-plus7',
-                  },
-                  {
-                    label: '+1 Month',
-                    date: addDaysIso(bookingMinDate, 30),
-                    testId: 'button-manual-date-plus30',
-                  },
-                  {
-                    label: '+3 Months',
-                    date: bookingMaxDate,
-                    testId: 'button-manual-date-plus90',
-                  },
-                ].map((preset) => (
-                  <Button
-                    key={preset.label}
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleManualDateChange(preset.date)}
-                    className={cn(
-                      'h-9 rounded-xl border-[#DCE6F7] px-2.5 text-[11.5px] font-semibold',
-                      manualDate === preset.date
-                        ? 'border-[#315CEB]/40 bg-[#EAF3FF] text-[#172C83]'
-                        : 'text-[#4A5975]',
-                    )}
-                    data-testid={preset.testId}
-                  >
-                    {preset.label}
-                  </Button>
-                ))}
               </div>
+
+              <DoctorAvailabilityCalendar
+                availability={manualAvailability}
+                loading={loadingManualAvailability}
+                error={manualAvailabilityError}
+                selectedDate={manualDate}
+                minDate={bookingMinDate}
+                maxDate={bookingMaxDate}
+                maxAdvanceDays={bookingMaxAdvanceDays}
+                doctorLabel={
+                  selectedManualDoctor ? formatDoctorName(selectedManualDoctor) : undefined
+                }
+                onSelectDate={handleManualDateChange}
+                onRetry={() => setManualAvailabilityRetryKey((k) => k + 1)}
+              />
             </div>
 
             {/* OPD Time Slot Selection */}

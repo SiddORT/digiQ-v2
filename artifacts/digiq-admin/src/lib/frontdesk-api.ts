@@ -20,6 +20,7 @@ import {
   type RescheduleTokenPayload,
   type RescheduleTokenResponse,
   type TokenActionPayload,
+  type DoctorAvailabilityCalendarResponse,
 } from '@/lib/clinic-api';
 
 const CLINIC_FRONTDESK_API = `${import.meta.env.BASE_URL}api/clinic-portal/front-desk`;
@@ -227,6 +228,25 @@ export const frontDeskQueueApi = {
     return requestJson<ClinicSlotQueueResponse>(
       `${FRONTDESK_QUEUE_API}/slot?${qs.toString()}`,
       FRONTDESK_CSRF_COOKIE,
+    );
+  },
+
+  getDoctorAvailability: (
+    params: {
+      doctorId: string;
+      branchId?: string | null;
+      days?: number;
+    },
+    options?: { signal?: AbortSignal },
+  ) => {
+    const qs = new URLSearchParams();
+    qs.set('doctorId', params.doctorId);
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.days != null) qs.set('days', String(params.days));
+    return requestJson<DoctorAvailabilityCalendarResponse>(
+      `${FRONTDESK_QUEUE_API}/availability?${qs.toString()}`,
+      FRONTDESK_CSRF_COOKIE,
+      { signal: options?.signal },
     );
   },
 

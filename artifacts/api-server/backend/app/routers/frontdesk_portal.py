@@ -19,7 +19,9 @@ from app.routers.clinic_queue import (
 from app.routers.frontdesk_auth import FrontDeskAuthContext, require_front_desk_session
 from app.services.clinic_queue_service import (
     ClinicQueueError,
+    STAFF_MAX_ADVANCE_BOOKING_DAYS,
     create_manual_queue_token,
+    get_clinic_doctor_availability_calendar,
     get_clinic_slot_queue,
     list_clinic_active_opds,
     lookup_clinic_patient_by_phone,
@@ -125,6 +127,28 @@ def front_desk_list_active_opds(
             date_raw=date,
             branch_id_raw=branchId,
             allowed_doctor_ids=ctx.assigned_doctor_ids,
+        )
+    except ClinicQueueError as exc:
+        return _error_response(exc)
+
+
+@router.get("/availability")
+def front_desk_get_doctor_availability(
+    doctorId: str = Query(..., min_length=1, max_length=64),
+    branchId: str | None = Query(default=None, max_length=64),
+    days: int = Query(default=STAFF_MAX_ADVANCE_BOOKING_DAYS, ge=1, le=STAFF_MAX_ADVANCE_BOOKING_DAYS),
+    ctx: FrontDeskAuthContext = Depends(require_front_desk_session),
+    db: Session = Depends(get_db),
+):
+    _assert_doctor_assigned(ctx, doctorId)
+    try:
+        return get_clinic_doctor_availability_calendar(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            doctor_id=doctorId,
+            branch_id_raw=branchId,
+            days=days,
         )
     except ClinicQueueError as exc:
         return _error_response(exc)

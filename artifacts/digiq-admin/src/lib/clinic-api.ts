@@ -791,6 +791,61 @@ export interface ClinicQueueBookingWindow {
   maxAdvanceDays: number;
 }
 
+export type DoctorAvailabilityDayStatus =
+  | 'available'
+  | 'full'
+  | 'leave'
+  | 'closed'
+  | 'past'
+  | 'no_opd';
+
+export interface DoctorAvailabilityDay {
+  date: string;
+  dayOfWeek: DayOfWeek;
+  offsetDays: number;
+  status: DoctorAvailabilityDayStatus;
+  totalSlots: number;
+  bookableSlots: number;
+  openSlots: number;
+  fullSlots: number;
+  unavailableSlots: number;
+  closedSlots: number;
+  pastSlots: number;
+  totalSpots: number;
+  bookedCount: number;
+  remainingSpots: number;
+  unavailabilityReason: string | null;
+}
+
+export interface DoctorAvailabilityCalendarResponse {
+  doctor: {
+    id: string;
+    salutation?: string | null;
+    fullName: string;
+    displayName?: string;
+    specialization: string;
+    avgConsultationMinutes: number;
+    status: string;
+  };
+  branch: {
+    id: string;
+    branchName: string;
+    city: string;
+  } | null;
+  bookingWindow: ClinicQueueBookingWindow;
+  workingDays: DayOfWeek[];
+  summary: {
+    totalDays: number;
+    availableDays: number;
+    fullDays: number;
+    leaveDays: number;
+    closedDays: number;
+    noOpdDays: number;
+    nextAvailableDate: string | null;
+  };
+  days: DoctorAvailabilityDay[];
+}
+
 export interface ClinicSlotQueueResponse {
   doctor: {
     id: string;
@@ -1388,6 +1443,24 @@ export const clinicApi = {
     if (params.slotId) qs.set('slotId', params.slotId);
     if (params.branchId) qs.set('branchId', params.branchId);
     return clinicFetch<ClinicSlotQueueResponse>(`/queue/slot?${qs.toString()}`);
+  },
+
+  getDoctorAvailability: (
+    params: {
+      doctorId: string;
+      branchId?: string | null;
+      days?: number;
+    },
+    options?: { signal?: AbortSignal },
+  ) => {
+    const qs = new URLSearchParams();
+    qs.set('doctorId', params.doctorId);
+    if (params.branchId) qs.set('branchId', params.branchId);
+    if (params.days != null) qs.set('days', String(params.days));
+    return clinicFetch<DoctorAvailabilityCalendarResponse>(
+      `/queue/availability?${qs.toString()}`,
+      { signal: options?.signal },
+    );
   },
 
   lookupQueuePatient: (phone: string, options?: { signal?: AbortSignal }) => {
