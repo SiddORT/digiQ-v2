@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useRoute } from 'wouter';
 import {
@@ -28,9 +28,11 @@ import {
   type AudienceRole,
   type CommunicationTemplateItem,
   type StatusFilter,
+  type TextareaSelection,
   COMMUNICATION_TEMPLATES_API,
   audiencePillTone,
   inferTemplateAudience,
+  insertTokenAtSelection,
   renderTemplateWithSample,
   toggleTemplateStatusRequest,
 } from '@/lib/template-catalog';
@@ -575,6 +577,33 @@ function EmailTemplateEditorView({
     textBody: htmlToPlainText(template.body),
     isActive: template.isActive,
   });
+  const textTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const htmlTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const selectionRef = useRef<TextareaSelection | null>(null);
+  const pendingSelectionRef = useRef<{ mode: 'textual' | 'html'; pos: number } | null>(null);
+
+  useEffect(() => {
+    selectionRef.current = null;
+    pendingSelectionRef.current = null;
+  }, [template.id, editorMode]);
+
+  useLayoutEffect(() => {
+    const pending = pendingSelectionRef.current;
+    if (!pending || pending.mode !== editorMode) return;
+    const el = editorMode === 'textual' ? textTextareaRef.current : htmlTextareaRef.current;
+    if (!el) return;
+    pendingSelectionRef.current = null;
+    el.focus();
+    el.setSelectionRange(pending.pos, pending.pos);
+    selectionRef.current = { start: pending.pos, end: pending.pos };
+  }, [editorMode, form.textBody, form.htmlBody]);
+
+  const syncSelection = (el: HTMLTextAreaElement) => {
+    selectionRef.current = {
+      start: el.selectionStart ?? el.value.length,
+      end: el.selectionEnd ?? el.value.length,
+    };
+  };
 
   useEffect(() => {
     setForm({
@@ -630,10 +659,31 @@ function EmailTemplateEditorView({
 
   const insertVariable = (variable: string) => {
     const token = `{{${variable}}}`;
-    if (editorMode === 'textual') {
-      handleTextChange(form.textBody ? `${form.textBody} ${token}` : token);
+    const isTextual = editorMode === 'textual';
+    const el = isTextual ? textTextareaRef.current : htmlTextareaRef.current;
+    const currentValue = isTextual ? form.textBody : form.htmlBody;
+    const activeSelection: TextareaSelection | null =
+      el && document.activeElement === el
+        ? {
+            start: el.selectionStart ?? currentValue.length,
+            end: el.selectionEnd ?? currentValue.length,
+          }
+        : selectionRef.current;
+    const { nextValue, nextCursor } = insertTokenAtSelection(currentValue, token, activeSelection);
+    selectionRef.current = { start: nextCursor, end: nextCursor };
+    if (nextValue === currentValue) {
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+        selectionRef.current = { start: nextCursor, end: nextCursor };
+      }
+      return;
+    }
+    pendingSelectionRef.current = { mode: editorMode, pos: nextCursor };
+    if (isTextual) {
+      handleTextChange(nextValue);
     } else {
-      handleHtmlChange(form.htmlBody + token);
+      handleHtmlChange(nextValue);
     }
   };
 
@@ -788,8 +838,10 @@ function EmailTemplateEditorView({
                     <button
                       key={v}
                       type="button"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => insertVariable(v)}
-                      title={`Append {{${v}}}`}
+                      title={`Insert {{${v}}} at cursor`}
+                      data-testid={`chip-email-var-${v}`}
                       className="rounded-lg border border-[#C8DDF8] bg-white px-2 py-0.5 font-mono text-[11.5px] font-medium text-[#172C83] transition-colors hover:bg-[#EAF3FF]"
                     >
                       {`{{${v}}}`}
@@ -807,10 +859,18 @@ function EmailTemplateEditorView({
                     </span>
                   </div>
                   <Textarea
+                    ref={textTextareaRef}
                     id="email-tpl-text"
                     rows={14}
                     value={form.textBody}
-                    onChange={(e) => handleTextChange(e.target.value)}
+                    onFocus={(e) => syncSelection(e.currentTarget)}
+                    onClick={(e) => syncSelection(e.currentTarget)}
+                    onKeyUp={(e) => syncSelection(e.currentTarget)}
+                    onSelect={(e) => syncSelection(e.currentTarget)}
+                    onChange={(e) => {
+                      syncSelection(e.currentTarget);
+                      handleTextChange(e.target.value);
+                    }}
                     placeholder="Write your email copy in plain text…"
                     className="rounded-xl text-[13.5px] leading-relaxed"
                     data-testid="textarea-email-tpl-text"
@@ -820,10 +880,18 @@ function EmailTemplateEditorView({
                 <div className="space-y-1.5">
                   <Label htmlFor="email-tpl-body">HTML Email Source</Label>
                   <Textarea
+                    ref={htmlTextareaRef}
                     id="email-tpl-body"
                     rows={16}
                     value={form.htmlBody}
-                    onChange={(e) => handleHtmlChange(e.target.value)}
+                    onFocus={(e) => syncSelection(e.currentTarget)}
+                    onClick={(e) => syncSelection(e.currentTarget)}
+                    onKeyUp={(e) => syncSelection(e.currentTarget)}
+                    onSelect={(e) => syncSelection(e.currentTarget)}
+                    onChange={(e) => {
+                      syncSelection(e.currentTarget);
+                      handleHtmlChange(e.target.value);
+                    }}
                     className="rounded-xl font-mono text-[12px] leading-relaxed"
                     data-testid="textarea-email-tpl-body"
                   />

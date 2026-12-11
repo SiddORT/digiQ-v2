@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   MessageSquareText, Eye, Pencil, Save, ShieldCheck, Sparkles, ArrowLeft, Hash, Smartphone, Send, CheckCircle2,
@@ -26,9 +26,11 @@ import {
   type AudienceRole,
   type CommunicationTemplateItem,
   type StatusFilter,
+  type TextareaSelection,
   COMMUNICATION_TEMPLATES_API,
   audiencePillTone,
   inferTemplateAudience,
+  insertTokenAtSelection,
   renderSmsTemplateWithSample,
   toggleTemplateStatusRequest,
 } from '@/lib/template-catalog';
@@ -154,6 +156,31 @@ export default function SmsTemplatesPage() {
     body: '',
     isActive: true,
   });
+  const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const bodySelectionRef = useRef<TextareaSelection | null>(null);
+  const pendingSelectionRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    bodySelectionRef.current = null;
+    pendingSelectionRef.current = null;
+  }, [editing?.id]);
+
+  useLayoutEffect(() => {
+    const nextCursor = pendingSelectionRef.current;
+    const el = bodyTextareaRef.current;
+    if (nextCursor === null || !el) return;
+    pendingSelectionRef.current = null;
+    el.focus();
+    el.setSelectionRange(nextCursor, nextCursor);
+    bodySelectionRef.current = { start: nextCursor, end: nextCursor };
+  }, [form.body]);
+
+  const syncBodySelection = (el: HTMLTextAreaElement) => {
+    bodySelectionRef.current = {
+      start: el.selectionStart ?? el.value.length,
+      end: el.selectionEnd ?? el.value.length,
+    };
+  };
 
   const toggleStatusMutation = useMutation({
     mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
@@ -278,7 +305,26 @@ export default function SmsTemplatesPage() {
 
   const insertVariable = (variable: string) => {
     const token = `{{${variable}}}`;
-    setForm((prev) => ({ ...prev, body: prev.body + token }));
+    const el = bodyTextareaRef.current;
+    const activeSelection: TextareaSelection | null =
+      el && document.activeElement === el
+        ? {
+            start: el.selectionStart ?? form.body.length,
+            end: el.selectionEnd ?? form.body.length,
+          }
+        : bodySelectionRef.current;
+    const { nextValue, nextCursor } = insertTokenAtSelection(form.body, token, activeSelection);
+    bodySelectionRef.current = { start: nextCursor, end: nextCursor };
+    if (nextValue === form.body) {
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+        bodySelectionRef.current = { start: nextCursor, end: nextCursor };
+      }
+      return;
+    }
+    pendingSelectionRef.current = nextCursor;
+    setForm((prev) => ({ ...prev, body: nextValue }));
   };
 
   const audienceCounts = useMemo(() => {
@@ -394,8 +440,10 @@ export default function SmsTemplatesPage() {
                       <button
                         key={v}
                         type="button"
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => insertVariable(v)}
-                        title={`Append {{${v}}} to SMS text`}
+                        title={`Insert {{${v}}} at cursor`}
+                        data-testid={`chip-sms-var-${v}`}
                         className="rounded-lg border border-[#C8DDF8] bg-white px-2 py-0.5 font-mono text-[12px] font-medium text-[#172C83] transition-colors hover:bg-[#EAF3FF]"
                       >
                         {`{{${v}}}`}
@@ -412,10 +460,18 @@ export default function SmsTemplatesPage() {
                     </span>
                   </div>
                   <Textarea
+                    ref={bodyTextareaRef}
                     id="sms-tpl-body"
                     rows={6}
                     value={form.body}
-                    onChange={(e) => setForm((p) => ({ ...p, body: e.target.value }))}
+                    onFocus={(e) => syncBodySelection(e.currentTarget)}
+                    onClick={(e) => syncBodySelection(e.currentTarget)}
+                    onKeyUp={(e) => syncBodySelection(e.currentTarget)}
+                    onSelect={(e) => syncBodySelection(e.currentTarget)}
+                    onChange={(e) => {
+                      syncBodySelection(e.currentTarget);
+                      setForm((p) => ({ ...p, body: e.target.value }));
+                    }}
                     placeholder="Paste your DLT-approved SMS template text…"
                     className="rounded-xl text-[13.5px] leading-relaxed"
                     data-testid="textarea-sms-tpl-body"

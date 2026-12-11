@@ -145,6 +145,28 @@ export function renderSmsTemplateWithSample(text: string): string {
   return normalizeSmsText(renderTemplateWithSample(text));
 }
 
+export interface TextareaSelection {
+  start: number;
+  end: number;
+}
+
+export function insertTokenAtSelection(
+  currentValue: string,
+  token: string,
+  selection: TextareaSelection | null,
+): { nextValue: string; nextCursor: number } {
+  const len = currentValue.length;
+  const rawStart = selection ? selection.start : len;
+  const rawEnd = selection ? selection.end : len;
+  const start = Math.max(0, Math.min(len, rawStart));
+  const end = Math.max(start, Math.min(len, rawEnd));
+  const nextValue = currentValue.slice(0, start) + token + currentValue.slice(end);
+  return {
+    nextValue,
+    nextCursor: start + token.length,
+  };
+}
+
 export function inferTemplateAudience(
   t: Pick<CommunicationTemplateItem, 'templateKey' | 'name' | 'description'>,
 ): AudienceRole {
