@@ -8,7 +8,8 @@ import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 /**
  * Guard against a React 19.1 + @radix-ui/react-select (2.4.x) bug where
  * SelectBubbleInput throws `NotFoundError: Failed to execute 'removeChild' on 'Node'`
- * when a form-bound Select transitions between an empty value ("") and a selected option.
+ * when a form-bound Select transitions between an empty value ("") and a selected option,
+ * swaps option sets, or unmounts conditionally inside a mounted form.
  *
  * By rendering `unstable_Provider` directly, we omit the hidden native `<select>`
  * unless native form props (`name`, `required`, `form`, `autoComplete`) are actually
