@@ -22,10 +22,13 @@ from app.security import (
 )
 from app.services.audit_service import record_audit_log
 from app.services.communication_log_service import record_communication_log
-from app.services.messaging_service import DeliveryResult, send_template_email
+from app.services.messaging_service import DeliveryResult, check_template_email_ready
+from app.services.notification_jobs import (
+    enqueue_direct_template_deliveries,
+    enqueue_template_notifications,
+)
 from app.services.notification_service import (
     build_portal_url,
-    dispatch_template_notifications,
     format_ist_timestamp,
 )
 from app.services.rbac_service import is_superadmin
@@ -494,18 +497,21 @@ def change_password(
     )
     db.commit()
 
-    dispatch_template_notifications(
-        db,
-        template_key="admin_password_changed",
-        owner_type="admin",
-        owner_name=user.name,
-        to_email=user.email,
-        send_sms=False,
-        variables={
-            "admin_name": user.name,
-            "changed_at": format_ist_timestamp(changed_now),
-            "login_url": build_portal_url("/login"),
-        },
+    enqueue_template_notifications(
+        [
+            {
+                "template_key": "admin_password_changed",
+                "owner_type": "admin",
+                "owner_name": user.name,
+                "to_email": user.email,
+                "send_sms": False,
+                "variables": {
+                    "admin_name": user.name,
+                    "changed_at": format_ist_timestamp(changed_now),
+                    "login_url": build_portal_url("/login"),
+                },
+            }
+        ]
     )
 
 
@@ -567,12 +573,32 @@ def send_admin_invite_email(
         "setup_url": setup_url,
         "expiry_hours": str(ADMIN_INVITE_EXPIRY_HOURS),
     }
-    result = send_template_email(
-        db,
-        template_key="admin_user_invite",
-        to_email=invited_user.email,
-        variables=variables,
-    )
+    readiness = check_template_email_ready(db, template_key="admin_user_invite")
+    if readiness.ready:
+        queued = enqueue_direct_template_deliveries(
+            [
+                {
+                    "channel": "email",
+                    "template_key": "admin_user_invite",
+                    "recipient": invited_user.email,
+                    "variables": variables,
+                    "log": {
+                        "owner_name": invited_user.name,
+                        "owner_type": "admin",
+                        "subject": "You're invited to DigiQ Admin — Set your password",
+                        "message_preview": f"Admin invitation sent to {invited_user.email} for role {role_name}.",
+                        "provider": "smtp",
+                        "default_error": "SMTP delivery failed",
+                    },
+                }
+            ]
+        )
+        if queued:
+            return DeliveryResult(attempted=True, sent=True), setup_url
+        reason = "Notification queue is full."
+    else:
+        reason = readiness.reason or "SMTP delivery failed"
+
     record_communication_log(
         db,
         channel="email",
@@ -583,10 +609,10 @@ def send_admin_invite_email(
         subject="You're invited to DigiQ Admin — Set your password",
         message_preview=f"Admin invitation sent to {invited_user.email} for role {role_name}.",
         provider="smtp",
-        status="sent" if result.sent else "failed",
-        error_message=None if result.sent else (result.reason or "SMTP delivery failed"),
+        status="failed",
+        error_message=reason,
     )
-    return result, setup_url
+    return DeliveryResult(attempted=False, sent=False, reason=reason), setup_url
 
 
 def request_admin_password_reset_email(
@@ -645,34 +671,55 @@ def request_admin_password_reset_email(
         "reset_url": reset_url,
         "expiry_minutes": str(ADMIN_PASSWORD_RESET_EXPIRY_MINUTES),
     }
-    result = send_template_email(
-        db,
-        template_key="admin_password_reset",
-        to_email=user.email,
-        variables=variables,
-    )
-    record_communication_log(
-        db,
-        channel="email",
-        recipient=user.email,
-        owner_name=user.name,
-        owner_type="admin",
-        template_key="admin_password_reset",
-        subject="Reset your DigiQ Admin password",
-        message_preview=f"Admin password reset link requested for {user.email}.",
-        provider="smtp",
-        status="sent" if result.sent else "failed",
-        error_message=None if result.sent else (result.reason or "SMTP delivery failed"),
-    )
+    readiness = check_template_email_ready(db, template_key="admin_password_reset")
+    queued = False
+    if readiness.ready:
+        queued = enqueue_direct_template_deliveries(
+            [
+                {
+                    "channel": "email",
+                    "template_key": "admin_password_reset",
+                    "recipient": user.email,
+                    "variables": variables,
+                    "log": {
+                        "owner_name": user.name,
+                        "owner_type": "admin",
+                        "subject": "Reset your DigiQ Admin password",
+                        "message_preview": f"Admin password reset link requested for {user.email}.",
+                        "provider": "smtp",
+                        "default_error": "SMTP delivery failed",
+                    },
+                }
+            ]
+        )
+
+    if not queued:
+        reason = readiness.reason if not readiness.ready else "Notification queue is full."
+        record_communication_log(
+            db,
+            channel="email",
+            recipient=user.email,
+            owner_name=user.name,
+            owner_type="admin",
+            template_key="admin_password_reset",
+            subject="Reset your DigiQ Admin password",
+            message_preview=f"Admin password reset link requested for {user.email}.",
+            provider="smtp",
+            status="failed",
+            error_message=reason or "SMTP delivery failed",
+        )
+    else:
+        reason = None
+
     record_audit_log(
         db,
         action="PASSWORD_RESET_REQUESTED",
-        status="success" if result.sent else "warning",
+        status="success" if queued else "warning",
         admin_user_id=user.id,
         description=(
-            f"Password reset email sent to {user.email}."
-            if result.sent
-            else f"Password reset token generated for {user.email}, but email delivery failed: {result.reason}."
+            f"Password reset email queued for {user.email}."
+            if queued
+            else f"Password reset token generated for {user.email}, but email delivery could not be queued: {reason}."
         ),
         ip_address=metadata.ip_address,
         user_agent=metadata.user_agent,
@@ -816,18 +863,21 @@ def complete_admin_password_reset(
     )
     db.commit()
 
-    dispatch_template_notifications(
-        db,
-        template_key="admin_password_changed",
-        owner_type="admin",
-        owner_name=user.name,
-        to_email=user.email,
-        send_sms=False,
-        variables={
-            "admin_name": user.name,
-            "changed_at": format_ist_timestamp(now),
-            "login_url": build_portal_url("/login"),
-        },
+    enqueue_template_notifications(
+        [
+            {
+                "template_key": "admin_password_changed",
+                "owner_type": "admin",
+                "owner_name": user.name,
+                "to_email": user.email,
+                "send_sms": False,
+                "variables": {
+                    "admin_name": user.name,
+                    "changed_at": format_ist_timestamp(now),
+                    "login_url": build_portal_url("/login"),
+                },
+            }
+        ]
     )
     return {
         "message": "Your password has been reset successfully. All existing sessions were signed out.",

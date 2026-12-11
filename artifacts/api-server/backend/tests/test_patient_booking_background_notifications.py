@@ -182,7 +182,14 @@ def test_patient_booking_and_cancel_dispatch_notifications_in_background_without
             )
         return DeliveryResult(attempted=True, sent=True)
 
-    monkeypatch.setattr(patient_booking_service, "send_template_sms", fake_otp_sms)
+    from app.services import messaging_service
+
+    monkeypatch.setattr(
+        patient_booking_service,
+        "check_template_sms_ready",
+        lambda *args, **kwargs: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(messaging_service, "send_template_sms", fake_otp_sms)
     monkeypatch.setattr(notification_service, "send_template_email", slow_send_email)
     monkeypatch.setattr(notification_service, "send_template_sms", slow_send_sms)
 
@@ -459,7 +466,14 @@ def test_patient_booking_and_cancel_succeed_promptly_when_gateways_are_unreachab
     def failing_send_sms(db, *, template_key: str, to_phone: str, variables: dict):
         return DeliveryResult(attempted=True, sent=False, error="SMS gateway unreachable")
 
-    monkeypatch.setattr(patient_booking_service, "send_template_sms", fake_otp_sms)
+    from app.services import messaging_service
+
+    monkeypatch.setattr(
+        patient_booking_service,
+        "check_template_sms_ready",
+        lambda *args, **kwargs: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(messaging_service, "send_template_sms", fake_otp_sms)
     monkeypatch.setattr(notification_service, "send_template_email", failing_send_email)
     monkeypatch.setattr(notification_service, "send_template_sms", failing_send_sms)
 

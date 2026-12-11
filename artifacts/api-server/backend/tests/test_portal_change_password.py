@@ -152,8 +152,8 @@ def _isolate_and_cleanup(monkeypatch):
     doctor_password_change_rate_limiter.reset()
     _cleanup()
     # Isolate external messaging transports so tests never reach real SMTP/SMS gateways
-    monkeypatch.setattr(clinic_auth_service, "dispatch_template_notifications", lambda *a, **kw: None)
-    monkeypatch.setattr(doctor_auth_service, "dispatch_template_notifications", lambda *a, **kw: None)
+    monkeypatch.setattr(clinic_auth_service, "enqueue_template_notifications", lambda *a, **kw: True)
+    monkeypatch.setattr(doctor_auth_service, "enqueue_template_notifications", lambda *a, **kw: True)
     yield
     _cleanup()
     clinic_login_rate_limiter.reset()

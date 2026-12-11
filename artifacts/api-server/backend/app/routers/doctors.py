@@ -33,7 +33,8 @@ from app.routers.clinic_portal import (
 )
 from app.routers.doctor_auth import build_doctor_portal_urls
 from app.services.audit_service import record_audit_log
-from app.services.notification_service import build_portal_url, dispatch_template_notifications
+from app.services.notification_jobs import enqueue_template_notifications
+from app.services.notification_service import build_portal_url
 from app.services.doctor_auth_service import (
     DoctorAuthError,
     auto_link_doctor_if_active_account,
@@ -1020,19 +1021,22 @@ def update_admin_doctor_status(
         db.refresh(doctor)
 
         clinic_name = doctor.clinic.clinic_name if doctor.clinic else "DigiQ Clinic"
-        dispatch_template_notifications(
-            db,
-            template_key="doctor_status_changed",
-            owner_type="doctor",
-            owner_name=display_name,
-            to_email=doctor.email,
-            to_phone=doctor.phone,
-            variables={
-                "doctor_name": display_name,
-                "clinic_name": clinic_name,
-                "status_label": "Active" if doctor.status == "active" else "Inactive",
-                "login_url": build_portal_url("/doctor-login"),
-            },
+        enqueue_template_notifications(
+            [
+                {
+                    "template_key": "doctor_status_changed",
+                    "owner_type": "doctor",
+                    "owner_name": display_name,
+                    "to_email": doctor.email,
+                    "to_phone": doctor.phone,
+                    "variables": {
+                        "doctor_name": display_name,
+                        "clinic_name": clinic_name,
+                        "status_label": "Active" if doctor.status == "active" else "Inactive",
+                        "login_url": build_portal_url("/doctor-login"),
+                    },
+                }
+            ]
         )
 
     return {

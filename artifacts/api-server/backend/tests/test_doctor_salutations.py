@@ -99,21 +99,35 @@ def _cleanup() -> None:
 
 @pytest.fixture(autouse=True)
 def _isolate_and_cleanup(monkeypatch):
+    from app.services import messaging_service, notification_jobs
+    from app.services.messaging_service import ChannelReadiness
+
     clinic_login_rate_limiter.reset()
     doctor_login_rate_limiter.reset()
     login_rate_limiter.reset()
     monkeypatch.setattr(
         doctor_auth_service,
+        "check_template_sms_ready",
+        lambda *args, **kwargs: ChannelReadiness(ready=False, reason="test-isolated"),
+    )
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "check_template_email_ready",
+        lambda *args, **kwargs: ChannelReadiness(ready=False, reason="test-isolated"),
+    )
+    monkeypatch.setattr(
+        messaging_service,
         "send_template_sms",
         lambda *args, **kwargs: DeliveryResult(attempted=False, sent=False, reason="test-isolated"),
     )
     monkeypatch.setattr(
-        doctor_auth_service,
+        messaging_service,
         "send_template_email",
         lambda *args, **kwargs: DeliveryResult(attempted=False, sent=False, reason="test-isolated"),
     )
     _cleanup()
     yield
+    notification_jobs.wait_for_pending_notifications(timeout=5.0)
     _cleanup()
 
 

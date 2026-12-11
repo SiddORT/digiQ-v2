@@ -35,8 +35,11 @@ from app.security import (
     patient_otp_verify_rate_limiter,
 )
 from app.services.communication_log_service import record_communication_log
-from app.services.messaging_service import send_template_sms
-from app.services.notification_jobs import enqueue_template_notifications
+from app.services.messaging_service import check_template_sms_ready
+from app.services.notification_jobs import (
+    enqueue_direct_template_deliveries,
+    enqueue_template_notifications,
+)
 from app.services.notification_service import (
     BOOKING_SOURCE_LABELS,
     build_portal_url,
@@ -253,16 +256,6 @@ def _send_otp_challenge(
     db.flush()
 
     template_key = "patient_login_otp" if purpose == "patient_login" else "patient_guest_booking_otp"
-    sms_result = send_template_sms(
-        db,
-        template_key=template_key,
-        to_phone=phone,
-        variables={
-            "otp": otp,
-            "expiry_minutes": str(OTP_EXPIRY_MINUTES),
-        },
-    )
-
     owner_name = (
         (existing_patient.full_name if existing_patient else None)
         or (owner_name_hint.strip() if owner_name_hint and owner_name_hint.strip() else None)
@@ -273,18 +266,47 @@ def _send_otp_challenge(
         if purpose == "patient_login"
         else f"Guest booking verification OTP requested for {phone}"
     )
-    record_communication_log(
-        db,
-        channel="sms",
-        recipient=phone,
-        owner_name=owner_name,
-        owner_type="patient",
-        template_key=template_key,
-        message_preview=preview_label,
-        provider="KIT API",
-        status="sent" if sms_result.sent else "failed",
-        error_message=None if sms_result.sent else (sms_result.reason or "SMS gateway not configured."),
-    )
+
+    sms_readiness = check_template_sms_ready(db, template_key=template_key)
+    sms_queued = False
+    if sms_readiness.ready:
+        sms_queued = enqueue_direct_template_deliveries(
+            [
+                {
+                    "channel": "sms",
+                    "template_key": template_key,
+                    "recipient": phone,
+                    "variables": {
+                        "otp": otp,
+                        "expiry_minutes": str(OTP_EXPIRY_MINUTES),
+                    },
+                    "log": {
+                        "owner_name": owner_name,
+                        "owner_type": "patient",
+                        "message_preview": preview_label,
+                        "provider": "KIT API",
+                        "default_error": "SMS gateway not configured.",
+                    },
+                }
+            ]
+        )
+
+    if not sms_queued:
+        sms_reason = sms_readiness.reason if not sms_readiness.ready else "Notification queue is full."
+        record_communication_log(
+            db,
+            channel="sms",
+            recipient=phone,
+            owner_name=owner_name,
+            owner_type="patient",
+            template_key=template_key,
+            message_preview=preview_label,
+            provider="KIT API",
+            status="failed",
+            error_message=sms_reason or "SMS gateway not configured.",
+        )
+    else:
+        sms_reason = None
     db.commit()
 
     response: dict = {
@@ -293,15 +315,15 @@ def _send_otp_challenge(
         "accountExists": existing_patient is not None,
         "expiresInSeconds": OTP_EXPIRY_MINUTES * 60,
         "resendAfterSeconds": OTP_RESEND_COOLDOWN_SECONDS,
-        "smsSent": sms_result.sent,
-        "smsReason": sms_result.reason,
+        "smsSent": sms_queued,
+        "smsReason": sms_reason,
         "message": (
             f"A 6-digit OTP has been sent to {phone}."
-            if sms_result.sent
+            if sms_queued
             else f"Verification OTP generated for {phone}."
         ),
     }
-    if settings.environment != "production" and not sms_result.sent:
+    if settings.environment != "production" and not sms_queued:
         logger.info("Dev %s OTP for %s: %s", purpose, phone, otp)
         response["devOtp"] = otp
     return response

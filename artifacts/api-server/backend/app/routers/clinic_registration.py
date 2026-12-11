@@ -21,9 +21,15 @@ from app.security import (
     hash_session_token,
     validate_password_strength,
 )
-from app.services.messaging_service import send_template_email, send_template_sms
+from app.services.messaging_service import (
+    check_template_email_ready,
+    check_template_sms_ready,
+)
+from app.services.notification_jobs import (
+    enqueue_direct_template_deliveries,
+    enqueue_template_notifications,
+)
 from app.services.notification_service import (
-    dispatch_template_notifications,
     notify_super_admin_clinic_registered,
 )
 
@@ -287,26 +293,63 @@ def send_registration_otp(
         "expiry_minutes": str(OTP_EXPIRY_MINUTES),
     }
 
-    sms_result = send_template_sms(
-        db,
-        template_key="clinic_registration_otp",
-        to_phone=phone,
-        variables=template_vars,
-    )
-
-    email_result = None
-    if email:
-        email_result = send_template_email(
-            db,
-            template_key="clinic_registration_otp",
-            to_email=email,
-            variables=template_vars,
+    deliveries: list[dict] = []
+    sms_readiness = check_template_sms_ready(db, template_key="clinic_registration_otp")
+    if sms_readiness.ready:
+        deliveries.append(
+            {
+                "channel": "sms",
+                "template_key": "clinic_registration_otp",
+                "recipient": phone,
+                "variables": template_vars,
+                "log": {
+                    "owner_name": "Clinic Partner",
+                    "owner_type": "clinic",
+                    "message_preview": f"Clinic registration OTP sent to {phone}",
+                    "provider": "KIT API",
+                },
+            }
         )
+        sms_attempted, sms_sent, sms_reason = True, True, None
+    else:
+        sms_attempted, sms_sent, sms_reason = False, False, sms_readiness.reason
+
+    if email:
+        email_readiness = check_template_email_ready(db, template_key="clinic_registration_otp")
+        if email_readiness.ready:
+            deliveries.append(
+                {
+                    "channel": "email",
+                    "template_key": "clinic_registration_otp",
+                    "recipient": email,
+                    "variables": template_vars,
+                    "log": {
+                        "owner_name": "Clinic Partner",
+                        "owner_type": "clinic",
+                        "subject": "Your DigiQ Clinic Registration OTP",
+                        "message_preview": f"Clinic registration OTP sent to {email}",
+                        "provider": "smtp",
+                    },
+                }
+            )
+            email_attempted, email_sent, email_reason = True, True, None
+        else:
+            email_attempted, email_sent, email_reason = False, False, email_readiness.reason
+    else:
+        email_attempted, email_sent, email_reason = False, False, "No email provided."
+
+    if deliveries:
+        queued = enqueue_direct_template_deliveries(deliveries)
+        if not queued:
+            if sms_sent:
+                sms_attempted, sms_sent, sms_reason = False, False, "Notification queue is full."
+            if email_sent:
+                email_attempted, email_sent, email_reason = False, False, "Notification queue is full."
 
     delivered_targets: list[str] = []
-    if sms_result.sent:
+    if sms_sent:
         delivered_targets.append(phone)
-    if email and email_result and email_result.sent:
+    if email and email_sent:
         delivered_targets.append(email)
 
     if delivered_targets:
@@ -323,14 +366,14 @@ def send_registration_otp(
         "resendAfterSeconds": OTP_RESEND_COOLDOWN_SECONDS,
         "channels": {
             "sms": {
-                "attempted": sms_result.attempted,
-                "sent": sms_result.sent,
-                "reason": sms_result.reason,
+                "attempted": sms_attempted,
+                "sent": sms_sent,
+                "reason": sms_reason,
             },
             "email": {
-                "attempted": email_result.attempted if email_result else False,
-                "sent": email_result.sent if email_result else False,
-                "reason": email_result.reason if email_result else ("No email provided." if not email else None),
+                "attempted": email_attempted,
+                "sent": email_sent,
+                "reason": email_reason,
             },
         },
         "message": message,
@@ -601,32 +644,50 @@ def complete_clinic_registration(
     welcome_email_sent = False
     welcome_email_note: str | None = None
     if clinic.email:
-        email_res = send_template_email(
-            db,
-            template_key="clinic_registration_welcome",
-            to_email=clinic.email,
-            variables={
-                "clinic_name": clinic.clinic_name,
-                "clinic_slug": clinic.slug,
-                "login_url": login_url,
-            },
-        )
-        welcome_email_sent = email_res.sent
-        if not email_res.sent:
-            welcome_email_note = email_res.reason
+        email_readiness = check_template_email_ready(db, template_key="clinic_registration_welcome")
+        if email_readiness.ready:
+            queued = enqueue_direct_template_deliveries(
+                [
+                    {
+                        "channel": "email",
+                        "template_key": "clinic_registration_welcome",
+                        "recipient": clinic.email,
+                        "variables": {
+                            "clinic_name": clinic.clinic_name,
+                            "clinic_slug": clinic.slug,
+                            "login_url": login_url,
+                        },
+                        "log": {
+                            "owner_name": clinic.clinic_name,
+                            "owner_type": "clinic",
+                            "subject": f"Welcome to DigiQ, {clinic.clinic_name}!",
+                            "message_preview": f"Welcome email sent to {clinic.clinic_name} ({clinic.slug}).",
+                            "provider": "smtp",
+                        },
+                    }
+                ]
+            )
+            welcome_email_sent = queued
+            if not queued:
+                welcome_email_note = "Notification queue is full."
+        else:
+            welcome_email_note = email_readiness.reason
 
-    dispatch_template_notifications(
-        db,
-        template_key="clinic_registration_welcome",
-        owner_type="clinic",
-        owner_name=clinic.clinic_name,
-        to_phone=clinic.phone,
-        send_email=False,
-        variables={
-            "clinic_name": clinic.clinic_name,
-            "clinic_slug": clinic.slug,
-            "login_url": login_url,
-        },
+    enqueue_template_notifications(
+        [
+            {
+                "template_key": "clinic_registration_welcome",
+                "owner_type": "clinic",
+                "owner_name": clinic.clinic_name,
+                "to_phone": clinic.phone,
+                "send_email": False,
+                "variables": {
+                    "clinic_name": clinic.clinic_name,
+                    "clinic_slug": clinic.slug,
+                    "login_url": login_url,
+                },
+            }
+        ]
     )
 
     return {

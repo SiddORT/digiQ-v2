@@ -112,14 +112,32 @@ def test_shared_otp_sent_to_both_sms_and_email():
         captured_email.append({"template_key": template_key, "to_email": to_email, "variables": dict(variables)})
         return DeliveryResult(attempted=True, sent=True)
 
+    from app.services import messaging_service, notification_jobs, notification_service
+
     with (
-        patch.object(reg_router, "send_template_sms", side_effect=fake_sms),
-        patch.object(reg_router, "send_template_email", side_effect=fake_email),
+        patch.object(
+            reg_router,
+            "check_template_sms_ready",
+            return_value=messaging_service.ChannelReadiness(ready=True),
+        ),
+        patch.object(
+            reg_router,
+            "check_template_email_ready",
+            return_value=messaging_service.ChannelReadiness(ready=True),
+        ),
+        patch.object(messaging_service, "send_template_sms", side_effect=fake_sms),
+        patch.object(messaging_service, "send_template_email", side_effect=fake_email),
+        patch.object(
+            notification_service,
+            "send_template_sms",
+            return_value=DeliveryResult(attempted=True, sent=True),
+        ),
     ):
         resp = client.post(
             "/api/clinic-registration/otp/send",
             json={"phone": phone, "email": email},
         )
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
 
     assert resp.status_code == 200, resp.text
     data = resp.json()
@@ -154,8 +172,18 @@ def test_otp_verify_invalid_expired_and_valid():
         sent_otps.append(variables["otp"])
         return DeliveryResult(attempted=True, sent=True)
 
-    with patch.object(reg_router, "send_template_sms", side_effect=fake_sms):
+    from app.services import messaging_service, notification_jobs
+
+    with (
+        patch.object(
+            reg_router,
+            "check_template_sms_ready",
+            return_value=messaging_service.ChannelReadiness(ready=True),
+        ),
+        patch.object(messaging_service, "send_template_sms", side_effect=fake_sms),
+    ):
         resp = client.post("/api/clinic-registration/otp/send", json={"phone": phone})
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
     assert resp.status_code == 200
     cid = resp.json()["challengeId"]
     real_otp = sent_otps[0]
@@ -229,12 +257,30 @@ def test_individual_registration_and_welcome_email_and_slug_uniqueness():
         sent_emails.append({"template_key": template_key, "to_email": to_email, "variables": dict(variables)})
         return DeliveryResult(attempted=True, sent=True)
 
+    from app.services import messaging_service, notification_jobs, notification_service
+
     with (
-        patch.object(reg_router, "send_template_sms", side_effect=fake_sms),
-        patch.object(reg_router, "send_template_email", side_effect=fake_email),
+        patch.object(
+            reg_router,
+            "check_template_sms_ready",
+            return_value=messaging_service.ChannelReadiness(ready=True),
+        ),
+        patch.object(
+            reg_router,
+            "check_template_email_ready",
+            return_value=messaging_service.ChannelReadiness(ready=True),
+        ),
+        patch.object(messaging_service, "send_template_sms", side_effect=fake_sms),
+        patch.object(messaging_service, "send_template_email", side_effect=fake_email),
+        patch.object(
+            notification_service,
+            "send_template_sms",
+            return_value=DeliveryResult(attempted=True, sent=True),
+        ),
     ):
         send_res = client.post("/api/clinic-registration/otp/send", json={"phone": phone1, "email": email1})
         assert send_res.status_code == 200
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         cid = send_res.json()["challengeId"]
 
         verify_res = client.post(
@@ -307,6 +353,7 @@ def test_individual_registration_and_welcome_email_and_slug_uniqueness():
                 "consentAccepted": True,
             },
         )
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
 
     assert comp_res.status_code == 201, comp_res.text
     comp = comp_res.json()
@@ -363,12 +410,30 @@ def test_group_clinic_registration_without_email_or_address():
         sent_emails.append({"template_key": template_key, "to_email": to_email})
         return DeliveryResult(attempted=True, sent=True)
 
+    from app.services import messaging_service, notification_jobs, notification_service
+
     with (
-        patch.object(reg_router, "send_template_sms", side_effect=fake_sms),
-        patch.object(reg_router, "send_template_email", side_effect=fake_email),
+        patch.object(
+            reg_router,
+            "check_template_sms_ready",
+            return_value=messaging_service.ChannelReadiness(ready=True),
+        ),
+        patch.object(
+            reg_router,
+            "check_template_email_ready",
+            return_value=messaging_service.ChannelReadiness(ready=True),
+        ),
+        patch.object(messaging_service, "send_template_sms", side_effect=fake_sms),
+        patch.object(messaging_service, "send_template_email", side_effect=fake_email),
+        patch.object(
+            notification_service,
+            "send_template_sms",
+            return_value=DeliveryResult(attempted=True, sent=True),
+        ),
     ):
         send_res = client.post("/api/clinic-registration/otp/send", json={"phone": phone})
         assert send_res.status_code == 200
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         cid = send_res.json()["challengeId"]
 
         verify_res = client.post(
@@ -389,6 +454,7 @@ def test_group_clinic_registration_without_email_or_address():
                 "consentAccepted": True,
             },
         )
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
 
     assert comp_res.status_code == 201, comp_res.text
     comp = comp_res.json()

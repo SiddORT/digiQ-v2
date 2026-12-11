@@ -292,13 +292,26 @@ def test_clinic_login_otp_sends_both_sms_and_email(monkeypatch):
         captured_email.append({"template_key": template_key, "to_email": to_email, "variables": dict(variables)})
         return DeliveryResult(attempted=True, sent=True)
 
-    monkeypatch.setattr(clinic_auth_service, "send_template_sms", fake_sms)
-    monkeypatch.setattr(clinic_auth_service, "send_template_email", fake_email)
+    from app.services import messaging_service, notification_jobs
+
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "check_template_sms_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "check_template_email_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(messaging_service, "send_template_sms", fake_sms)
+    monkeypatch.setattr(messaging_service, "send_template_email", fake_email)
 
     client = TestClient(app)
     res = client.post("/api/clinic-auth/otp/send", json={"phone": "9999700010"})
     assert res.status_code == 200, res.text
     body = res.json()
+    assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
 
     assert len(captured_sms) == 1
     assert len(captured_email) == 1
@@ -334,13 +347,22 @@ def test_clinic_login_otp_email_only_hides_dev_otp(monkeypatch):
         slug="email-only-otp-test",
     )
 
+    from app.services import messaging_service, notification_jobs
+
     monkeypatch.setattr(
         clinic_auth_service,
-        "send_template_sms",
-        lambda db, **kwargs: DeliveryResult(attempted=False, sent=False, reason="SMS channel is disabled."),
+        "check_template_sms_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(
+            ready=False, reason="SMS channel is disabled."
+        ),
     )
     monkeypatch.setattr(
         clinic_auth_service,
+        "check_template_email_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(
+        messaging_service,
         "send_template_email",
         lambda db, **kwargs: DeliveryResult(attempted=True, sent=True),
     )
@@ -348,6 +370,7 @@ def test_clinic_login_otp_email_only_hides_dev_otp(monkeypatch):
     client = TestClient(app)
     res = client.post("/api/clinic-auth/otp/send", json={"phone": "+919999700011"})
     assert res.status_code == 200, res.text
+    assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
     body = res.json()
 
     assert body["channels"]["sms"]["sent"] is False
@@ -370,12 +393,16 @@ def test_clinic_login_otp_missing_email_and_both_failed_fallback(monkeypatch):
         email_called = True
         return DeliveryResult(attempted=True, sent=True)
 
+    from app.services import messaging_service
+
     monkeypatch.setattr(
         clinic_auth_service,
-        "send_template_sms",
-        lambda db, **kwargs: DeliveryResult(attempted=False, sent=False, reason="KIT SMS is not configured."),
+        "check_template_sms_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(
+            ready=False, reason="KIT SMS is not configured."
+        ),
     )
-    monkeypatch.setattr(clinic_auth_service, "send_template_email", fake_email)
+    monkeypatch.setattr(messaging_service, "send_template_email", fake_email)
 
     client = TestClient(app)
     res = client.post("/api/clinic-auth/otp/send", json={"phone": "+919999700012"})
@@ -401,8 +428,15 @@ def test_clinic_login_otp_inactive_email_template_skips_gracefully(monkeypatch):
         slug="inactive-tpl-otp-test",
     )
 
+    from app.services import messaging_service, notification_jobs
+
     monkeypatch.setattr(
         clinic_auth_service,
+        "check_template_sms_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(
+        messaging_service,
         "send_template_sms",
         lambda db, **kwargs: DeliveryResult(attempted=True, sent=True),
     )
@@ -499,8 +533,20 @@ def test_clinic_login_otp_requested_by_case_insensitive_email(monkeypatch):
         captured_email.append({"template_key": template_key, "to_email": to_email, "variables": dict(variables)})
         return DeliveryResult(attempted=True, sent=True)
 
-    monkeypatch.setattr(clinic_auth_service, "send_template_sms", fake_sms)
-    monkeypatch.setattr(clinic_auth_service, "send_template_email", fake_email)
+    from app.services import messaging_service, notification_jobs
+
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "check_template_sms_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "check_template_email_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(messaging_service, "send_template_sms", fake_sms)
+    monkeypatch.setattr(messaging_service, "send_template_email", fake_email)
 
     client = TestClient(app)
     res = client.post(
@@ -509,6 +555,7 @@ def test_clinic_login_otp_requested_by_case_insensitive_email(monkeypatch):
     )
     assert res.status_code == 200, res.text
     body = res.json()
+    assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
 
     assert len(captured_sms) == 1
     assert len(captured_email) == 1
@@ -535,13 +582,25 @@ def test_clinic_login_otp_requested_by_phone_identifier_and_validation(monkeypat
         slug="phone-id-otp-test",
     )
 
+    from app.services import messaging_service, notification_jobs
+
     monkeypatch.setattr(
         clinic_auth_service,
+        "check_template_sms_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(
+        clinic_auth_service,
+        "check_template_email_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(
+        messaging_service,
         "send_template_sms",
         lambda db, **kwargs: DeliveryResult(attempted=True, sent=True),
     )
     monkeypatch.setattr(
-        clinic_auth_service,
+        messaging_service,
         "send_template_email",
         lambda db, **kwargs: DeliveryResult(attempted=True, sent=True),
     )

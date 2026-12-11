@@ -24,7 +24,8 @@ from app.models import (
 )
 from app.services.audit_service import record_audit_log
 from app.services.communication_log_service import record_communication_log
-from app.services.messaging_service import send_raw_email
+from app.services.messaging_service import check_smtp_channel_ready
+from app.services.notification_jobs import enqueue_raw_email_delivery
 from app.services.patient_booking_service import today_ist
 
 public_router = APIRouter(prefix="/public/enquiries", tags=["public-enquiries"])
@@ -470,50 +471,60 @@ def submit_public_enquiry(
         footer_note="This is an automated acknowledgement of your website enquiry.",
     )
 
-    delivery = send_raw_email(
-        db,
-        to_email=enquiry.email,
-        subject=ack_subject,
-        html_body=full_ack_html,
-        require_enabled=True,
-    )
-    if delivery.sent:
-        enquiry.ack_email_status = "sent"
+    smtp_readiness = check_smtp_channel_ready(db, require_enabled=True)
+    ack_queued = False
+    if smtp_readiness.ready:
+        enquiry.ack_email_status = None
         enquiry.ack_email_error = None
-        record_communication_log(
-            db,
-            channel="email",
-            recipient=enquiry.email,
-            owner_name=enquiry.clinic_name or enquiry.full_name,
-            owner_type="clinic" if enquiry.clinic_name else "admin",
-            status="sent",
-            template_key="website_enquiry_ack",
-            subject=ack_subject,
-            message_preview=f"Acknowledgement sent for {enquiry.enquiry_number} ({inquiry_label}).",
-            provider="smtp",
-        )
-    elif delivery.attempted:
-        enquiry.ack_email_status = "failed"
-        enquiry.ack_email_error = delivery.reason
-        record_communication_log(
-            db,
-            channel="email",
-            recipient=enquiry.email,
-            owner_name=enquiry.clinic_name or enquiry.full_name,
-            owner_type="clinic" if enquiry.clinic_name else "admin",
-            status="failed",
-            template_key="website_enquiry_ack",
-            subject=ack_subject,
-            message_preview=f"Acknowledgement failed for {enquiry.enquiry_number}.",
-            provider="smtp",
-            error_message=delivery.reason,
-        )
     else:
         enquiry.ack_email_status = "skipped"
-        enquiry.ack_email_error = delivery.reason
+        enquiry.ack_email_error = smtp_readiness.reason
 
     db.commit()
     db.refresh(enquiry)
+
+    if smtp_readiness.ready:
+        enquiry_uuid = enquiry.id
+        owner_name = enquiry.clinic_name or enquiry.full_name
+        owner_type = "clinic" if enquiry.clinic_name else "admin"
+        enq_number = enquiry.enquiry_number
+
+        def _update_ack_status(worker_db: Session, delivery) -> None:
+            row = worker_db.get(WebsiteEnquiry, enquiry_uuid)
+            if row is None:
+                return
+            if delivery.sent:
+                row.ack_email_status = "sent"
+                row.ack_email_error = None
+            elif delivery.attempted:
+                row.ack_email_status = "failed"
+                row.ack_email_error = delivery.reason
+            else:
+                row.ack_email_status = "skipped"
+                row.ack_email_error = delivery.reason
+
+        ack_queued = enqueue_raw_email_delivery(
+            to_email=enquiry.email,
+            subject=ack_subject,
+            html_body=full_ack_html,
+            require_enabled=True,
+            on_result=_update_ack_status,
+            log={
+                "owner_name": owner_name,
+                "owner_type": owner_type,
+                "template_key": "website_enquiry_ack",
+                "message_preview": f"Acknowledgement sent for {enq_number} ({inquiry_label}).",
+                "message_preview_sent": f"Acknowledgement sent for {enq_number} ({inquiry_label}).",
+                "message_preview_failed": f"Acknowledgement failed for {enq_number}.",
+                "provider": "smtp",
+                "log_only_if_attempted": True,
+            },
+        )
+        if not ack_queued:
+            enquiry.ack_email_status = "failed"
+            enquiry.ack_email_error = "Notification queue is full."
+            db.commit()
+            db.refresh(enquiry)
 
     return {
         "enquiry": {
@@ -527,7 +538,7 @@ def submit_public_enquiry(
             "planName": enquiry.plan_name,
             "createdAt": _iso(enquiry.created_at),
         },
-        "acknowledgementEmailSent": bool(delivery.sent),
+        "acknowledgementEmailSent": bool(ack_queued),
         "message": "Thank you! Your enquiry has been received. Our team will get back to you soon.",
     }
 
@@ -799,74 +810,122 @@ def reply_to_enquiry(
         footer_note=f"Sent by {ctx.user.name} from the DigiQ Team in response to your enquiry.",
     )
 
-    delivery = send_raw_email(
-        db,
-        to_email=enquiry.email,
-        subject=subject,
-        html_body=full_html,
-        require_enabled=True,
-    )
+    smtp_readiness = check_smtp_channel_ready(db, require_enabled=True)
+    reply_queued = False
 
-    reply = WebsiteEnquiryReply(
-        enquiry_id=enquiry.id,
-        sender_admin_id=ctx.user.id,
-        sender_name=ctx.user.name,
-        sender_email=ctx.user.email,
-        to_email=enquiry.email,
-        subject=subject,
-        body=body,
-        delivery_status="sent" if delivery.sent else "failed",
-        error_message=None if delivery.sent else delivery.reason,
-    )
-    db.add(reply)
-
-    record_communication_log(
-        db,
-        channel="email",
-        recipient=enquiry.email,
-        owner_name=enquiry.clinic_name or enquiry.full_name,
-        owner_type="clinic" if enquiry.clinic_name else "admin",
-        status="sent" if delivery.sent else "failed",
-        template_key="website_enquiry_reply",
-        subject=subject,
-        message_preview=body[:500],
-        provider="smtp",
-        error_message=None if delivery.sent else delivery.reason,
-    )
-
-    if delivery.sent:
+    if smtp_readiness.ready:
+        reply = WebsiteEnquiryReply(
+            enquiry_id=enquiry.id,
+            sender_admin_id=ctx.user.id,
+            sender_name=ctx.user.name,
+            sender_email=ctx.user.email,
+            to_email=enquiry.email,
+            subject=subject,
+            body=body,
+            delivery_status="sent",
+            error_message=None,
+        )
+        db.add(reply)
         enquiry.status = "replied"
         enquiry.last_replied_at = utcnow()
         enquiry.last_replied_by_id = ctx.user.id
         enquiry.updated_at = utcnow()
+        record_audit_log(
+            db,
+            action="WEBSITE_ENQUIRY_REPLIED",
+            status="success",
+            admin_user_id=ctx.user.id,
+            description=(
+                f"Queued email reply to {enquiry.email} for enquiry {enquiry.enquiry_number} (subject: '{subject}')."
+            ),
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+        )
+        db.commit()
+        db.refresh(reply)
 
-    record_audit_log(
-        db,
-        action="WEBSITE_ENQUIRY_REPLIED",
-        status="success" if delivery.sent else "failure",
-        admin_user_id=ctx.user.id,
-        description=(
-            f"Sent email reply to {enquiry.email} for enquiry {enquiry.enquiry_number} (subject: '{subject}')."
-            if delivery.sent
-            else f"Failed to send email reply to {enquiry.email} for enquiry {enquiry.enquiry_number}: {delivery.reason}"
-        ),
-        ip_address=ctx.metadata.ip_address,
-        user_agent=ctx.metadata.user_agent,
-    )
+        reply_uuid = reply.id
+        owner_name = enquiry.clinic_name or enquiry.full_name
+        owner_type = "clinic" if enquiry.clinic_name else "admin"
 
-    db.commit()
-    db.refresh(reply)
+        def _update_reply_status(worker_db: Session, delivery) -> None:
+            row = worker_db.get(WebsiteEnquiryReply, reply_uuid)
+            if row is None:
+                return
+            row.delivery_status = "sent" if delivery.sent else "failed"
+            row.error_message = None if delivery.sent else delivery.reason
+
+        reply_queued = enqueue_raw_email_delivery(
+            to_email=enquiry.email,
+            subject=subject,
+            html_body=full_html,
+            require_enabled=True,
+            on_result=_update_reply_status,
+            log={
+                "owner_name": owner_name,
+                "owner_type": owner_type,
+                "template_key": "website_enquiry_reply",
+                "message_preview": body[:500],
+                "provider": "smtp",
+            },
+        )
+        if not reply_queued:
+            reply.delivery_status = "failed"
+            reply.error_message = "Notification queue is full."
+            db.commit()
+            db.refresh(reply)
+    else:
+        reply = WebsiteEnquiryReply(
+            enquiry_id=enquiry.id,
+            sender_admin_id=ctx.user.id,
+            sender_name=ctx.user.name,
+            sender_email=ctx.user.email,
+            to_email=enquiry.email,
+            subject=subject,
+            body=body,
+            delivery_status="failed",
+            error_message=smtp_readiness.reason,
+        )
+        db.add(reply)
+        record_communication_log(
+            db,
+            channel="email",
+            recipient=enquiry.email,
+            owner_name=enquiry.clinic_name or enquiry.full_name,
+            owner_type="clinic" if enquiry.clinic_name else "admin",
+            status="failed",
+            template_key="website_enquiry_reply",
+            subject=subject,
+            message_preview=body[:500],
+            provider="smtp",
+            error_message=smtp_readiness.reason,
+        )
+        record_audit_log(
+            db,
+            action="WEBSITE_ENQUIRY_REPLIED",
+            status="failure",
+            admin_user_id=ctx.user.id,
+            description=(
+                f"Failed to send email reply to {enquiry.email} for enquiry {enquiry.enquiry_number}: {smtp_readiness.reason}"
+            ),
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+        )
+        db.commit()
+        db.refresh(reply)
+
     db.expire_all()
     enquiry = _get_enquiry_or_404(db, enquiry_id)
+    error_reason = None if reply_queued else (reply.error_message or smtp_readiness.reason or "Failed to send email.")
 
     return {
         "enquiry": _serialize_enquiry(enquiry, include_replies=True),
         "reply": _serialize_reply(reply),
-        "delivered": bool(delivery.sent),
-        "error": None if delivery.sent else (delivery.reason or "Failed to send email."),
+        "delivered": bool(reply_queued),
+        "error": error_reason,
         "message": (
             f"Reply sent to {enquiry.email} and status updated to Replied."
-            if delivery.sent
-            else f"Email could not be delivered: {delivery.reason or 'SMTP error'}. Reply logged as failed."
+            if reply_queued
+            else f"Email could not be delivered: {error_reason or 'SMTP error'}. Reply logged as failed."
         ),
     }

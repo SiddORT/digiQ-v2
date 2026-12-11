@@ -18,6 +18,10 @@ from app.models import (
     utcnow,
 )
 from app.services.doctor_name_service import format_doctor
+from app.services.notification_jobs import (
+    enqueue_support_ticket_external_alerts,
+    enqueue_template_notifications,
+)
 from app.services.notification_service import (
     EVENT_SUPPORT_TICKET_CREATED,
     EVENT_SUPPORT_TICKET_REPLIED,
@@ -27,8 +31,6 @@ from app.services.notification_service import (
     SCOPE_SUPER_ADMIN,
     build_portal_url,
     create_notification,
-    dispatch_template_notifications,
-    send_support_ticket_external_alerts,
 )
 
 # ---------------------------------------------------------------------------
@@ -481,20 +483,23 @@ def create_patient_ticket(
         )
 
     db.commit()
-    dispatch_template_notifications(
-        db,
-        template_key="support_ticket_created",
-        owner_type="patient",
-        owner_name=patient.full_name,
-        to_email=patient.email,
-        to_phone=patient.phone,
-        variables={
-            "recipient_name": patient.full_name,
-            "ticket_number": ticket.ticket_number,
-            "ticket_subject": clean_subject,
-            "category_label": clean_cat_label,
-            "portal_url": build_portal_url("/my-tokens?tab=support"),
-        },
+    enqueue_template_notifications(
+        [
+            {
+                "template_key": "support_ticket_created",
+                "owner_type": "patient",
+                "owner_name": patient.full_name,
+                "to_email": patient.email,
+                "to_phone": patient.phone,
+                "variables": {
+                    "recipient_name": patient.full_name,
+                    "ticket_number": ticket.ticket_number,
+                    "ticket_subject": clean_subject,
+                    "category_label": clean_cat_label,
+                    "portal_url": build_portal_url("/my-tokens?tab=support"),
+                },
+            }
+        ]
     )
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)
@@ -821,20 +826,23 @@ def create_clinic_system_ticket(
     db.commit()
     recipient_email = (branch.email if branch and branch.email else None) or clinic.email
     recipient_phone = (branch.phone if branch and branch.phone else None) or clinic.phone
-    dispatch_template_notifications(
-        db,
-        template_key="support_ticket_created",
-        owner_type="clinic",
-        owner_name=actor_label,
-        to_email=recipient_email,
-        to_phone=recipient_phone,
-        variables={
-            "recipient_name": actor_label,
-            "ticket_number": ticket.ticket_number,
-            "ticket_subject": clean_subject,
-            "category_label": clean_cat_label,
-            "portal_url": build_portal_url("/clinic-portal/support"),
-        },
+    enqueue_template_notifications(
+        [
+            {
+                "template_key": "support_ticket_created",
+                "owner_type": "clinic",
+                "owner_name": actor_label,
+                "to_email": recipient_email,
+                "to_phone": recipient_phone,
+                "variables": {
+                    "recipient_name": actor_label,
+                    "ticket_number": ticket.ticket_number,
+                    "ticket_subject": clean_subject,
+                    "category_label": clean_cat_label,
+                    "portal_url": build_portal_url("/clinic-portal/support"),
+                },
+            }
+        ]
     )
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)
@@ -963,7 +971,7 @@ def reply_clinic_ticket(
 
     db.commit()
     if external_alert_kwargs is not None:
-        send_support_ticket_external_alerts(db, **external_alert_kwargs)
+        enqueue_support_ticket_external_alerts(**external_alert_kwargs)
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)
 
@@ -1035,7 +1043,7 @@ def resolve_clinic_ticket(
 
     db.commit()
     if external_alert_kwargs is not None:
-        send_support_ticket_external_alerts(db, **external_alert_kwargs)
+        enqueue_support_ticket_external_alerts(**external_alert_kwargs)
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)
 
@@ -1240,7 +1248,7 @@ def reply_admin_ticket(
 
     db.commit()
     if external_alert_kwargs is not None:
-        send_support_ticket_external_alerts(db, **external_alert_kwargs)
+        enqueue_support_ticket_external_alerts(**external_alert_kwargs)
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)
 
@@ -1330,6 +1338,6 @@ def resolve_admin_ticket(
 
     db.commit()
     if external_alert_kwargs is not None:
-        send_support_ticket_external_alerts(db, **external_alert_kwargs)
+        enqueue_support_ticket_external_alerts(**external_alert_kwargs)
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)

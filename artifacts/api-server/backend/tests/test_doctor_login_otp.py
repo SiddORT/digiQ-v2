@@ -35,8 +35,8 @@ from app.security import (  # noqa: E402
     hash_password,
     login_rate_limiter,
 )
-from app.services import doctor_auth_service, messaging_service  # noqa: E402
-from app.services.messaging_service import DeliveryResult, ensure_default_templates  # noqa: E402
+from app.services import doctor_auth_service, messaging_service, notification_jobs  # noqa: E402
+from app.services.messaging_service import ChannelReadiness, DeliveryResult, ensure_default_templates  # noqa: E402
 
 TEST_PHONE_PREFIX = "+9198887"
 STRONG_PW = "DoctorOtpTest#2026!"
@@ -160,8 +160,18 @@ def test_doctor_login_otp_send_verify_session_and_logging(monkeypatch):
         )
         return DeliveryResult(attempted=True, sent=True)
 
-    monkeypatch.setattr(doctor_auth_service, "send_template_sms", fake_send_template_sms)
-    monkeypatch.setattr(doctor_auth_service, "send_template_email", fake_send_template_email)
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "check_template_sms_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "check_template_email_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(messaging_service, "send_template_sms", fake_send_template_sms)
+    monkeypatch.setattr(messaging_service, "send_template_email", fake_send_template_email)
 
     client = TestClient(app)
 
@@ -179,6 +189,7 @@ def test_doctor_login_otp_send_verify_session_and_logging(monkeypatch):
     assert body["maskedEmail"] in body["message"]
     assert "devOtp" not in body  # Channels succeeded, so devOtp is not exposed
 
+    assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
     assert len(captured_sms) == 1
     assert captured_sms[0]["template_key"] == "doctor_login_otp"
     assert captured_sms[0]["to_phone"] == phone
@@ -260,13 +271,16 @@ def test_doctor_login_otp_email_only_hides_dev_otp(monkeypatch):
 
     monkeypatch.setattr(
         doctor_auth_service,
-        "send_template_sms",
-        lambda db, *, template_key, to_phone, variables: DeliveryResult(
-            attempted=False, sent=False, reason="SMS channel is disabled."
-        ),
+        "check_template_sms_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=False, reason="SMS channel is disabled."),
     )
     monkeypatch.setattr(
         doctor_auth_service,
+        "check_template_email_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(
+        messaging_service,
         "send_template_email",
         lambda db, *, template_key, to_email, variables: DeliveryResult(
             attempted=True, sent=True
@@ -276,6 +290,7 @@ def test_doctor_login_otp_email_only_hides_dev_otp(monkeypatch):
     client = TestClient(app)
     send_res = client.post("/api/doctor-auth/otp/send", json={"phone": phone})
     assert send_res.status_code == 200, send_res.text
+    assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
     body = send_res.json()
 
     assert body["channels"]["sms"]["sent"] is False
@@ -298,12 +313,10 @@ def test_doctor_login_otp_missing_email_and_both_failed_fallback(monkeypatch):
 
     monkeypatch.setattr(
         doctor_auth_service,
-        "send_template_sms",
-        lambda db, *, template_key, to_phone, variables: DeliveryResult(
-            attempted=False, sent=False, reason="SMS channel is disabled."
-        ),
+        "check_template_sms_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=False, reason="SMS channel is disabled."),
     )
-    monkeypatch.setattr(doctor_auth_service, "send_template_email", fake_email)
+    monkeypatch.setattr(messaging_service, "send_template_email", fake_email)
 
     client = TestClient(app)
     send_res = client.post("/api/doctor-auth/otp/send", json={"phone": phone})
@@ -327,17 +340,13 @@ def test_doctor_login_otp_dev_fallback_when_both_channels_unsent(monkeypatch):
 
     monkeypatch.setattr(
         doctor_auth_service,
-        "send_template_sms",
-        lambda db, *, template_key, to_phone, variables: DeliveryResult(
-            attempted=False, sent=False, reason="SMS channel is disabled."
-        ),
+        "check_template_sms_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=False, reason="SMS channel is disabled."),
     )
     monkeypatch.setattr(
         doctor_auth_service,
-        "send_template_email",
-        lambda db, *, template_key, to_email, variables: DeliveryResult(
-            attempted=False, sent=False, reason="SMTP channel is disabled."
-        ),
+        "check_template_email_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=False, reason="SMTP channel is disabled."),
     )
 
     client = TestClient(app)
@@ -382,17 +391,13 @@ def test_doctor_login_otp_cooldown_attempts_and_expiry(monkeypatch):
 
     monkeypatch.setattr(
         doctor_auth_service,
-        "send_template_sms",
-        lambda db, *, template_key, to_phone, variables: DeliveryResult(
-            attempted=False, sent=False, reason="SMS channel is disabled."
-        ),
+        "check_template_sms_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=False, reason="SMS channel is disabled."),
     )
     monkeypatch.setattr(
         doctor_auth_service,
-        "send_template_email",
-        lambda db, *, template_key, to_email, variables: DeliveryResult(
-            attempted=False, sent=False, reason="SMTP channel is disabled."
-        ),
+        "check_template_email_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=False, reason="SMTP channel is disabled."),
     )
 
     client = TestClient(app)
@@ -474,17 +479,13 @@ def test_doctor_login_otp_cooldown_attempts_and_expiry(monkeypatch):
 def test_doctor_login_otp_rejects_unknown_pending_suspended_and_locked_accounts(monkeypatch):
     monkeypatch.setattr(
         doctor_auth_service,
-        "send_template_sms",
-        lambda db, *, template_key, to_phone, variables: DeliveryResult(
-            attempted=False, sent=False, reason="SMS channel is disabled."
-        ),
+        "check_template_sms_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=False, reason="SMS channel is disabled."),
     )
     monkeypatch.setattr(
         doctor_auth_service,
-        "send_template_email",
-        lambda db, *, template_key, to_email, variables: DeliveryResult(
-            attempted=False, sent=False, reason="SMTP channel is disabled."
-        ),
+        "check_template_email_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=False, reason="SMTP channel is disabled."),
     )
 
     pending_phone = f"{TEST_PHONE_PREFIX}00004"
@@ -547,17 +548,13 @@ def test_doctor_login_otp_rate_limiting(monkeypatch):
 
     monkeypatch.setattr(
         doctor_auth_service,
-        "send_template_sms",
-        lambda db, *, template_key, to_phone, variables: DeliveryResult(
-            attempted=False, sent=False, reason="SMS channel is disabled."
-        ),
+        "check_template_sms_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=False, reason="SMS channel is disabled."),
     )
     monkeypatch.setattr(
         doctor_auth_service,
-        "send_template_email",
-        lambda db, *, template_key, to_email, variables: DeliveryResult(
-            attempted=False, sent=False, reason="SMTP channel is disabled."
-        ),
+        "check_template_email_ready",
+        lambda db, *, template_key: ChannelReadiness(ready=False, reason="SMTP channel is disabled."),
     )
 
     client = TestClient(app)

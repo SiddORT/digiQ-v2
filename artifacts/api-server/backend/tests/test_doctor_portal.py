@@ -124,6 +124,8 @@ def _login_clinic(client: TestClient, phone: str) -> str:
 
 @pytest.fixture(autouse=True)
 def clean_state():
+    from app.services import notification_jobs
+
     clinic_login_rate_limiter.reset()
     doctor_login_rate_limiter.reset()
     doctor_otp_send_rate_limiter.reset()
@@ -131,6 +133,7 @@ def clean_state():
     doctor_password_reset_rate_limiter.reset()
     _cleanup()
     yield
+    notification_jobs.wait_for_pending_notifications(timeout=5.0)
     _cleanup()
     clinic_login_rate_limiter.reset()
     doctor_login_rate_limiter.reset()
@@ -140,10 +143,20 @@ def clean_state():
 
 
 def test_full_doctor_invite_otp_activation_multi_clinic_opd_and_patients(monkeypatch):
-    from app.services import messaging_service
-    from app.services.messaging_service import DeliveryResult
+    from app.services import doctor_auth_service, messaging_service
+    from app.services.messaging_service import ChannelReadiness, DeliveryResult
 
     # Isolate outbound SMTP and KIT SMS transports so lifecycle tests never hit live gateways.
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "check_template_sms_ready",
+        lambda *args, **kwargs: ChannelReadiness(ready=False, reason="Test SMS transport isolated"),
+    )
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "check_template_email_ready",
+        lambda *args, **kwargs: ChannelReadiness(ready=False, reason="Test SMTP isolated"),
+    )
     monkeypatch.setattr(
         messaging_service,
         "send_raw_email",
@@ -546,8 +559,26 @@ def _setup_isolated_reset_transports(monkeypatch, *, sms_sent: bool = True, emai
             return DeliveryResult(attempted=True, sent=True)
         return DeliveryResult(attempted=True, sent=False, reason="Simulated SMS failure")
 
+    from app.services.messaging_service import ChannelReadiness
+
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "check_template_sms_ready",
+        lambda db, *, template_key: ChannelReadiness(
+            ready=bool(sms_sent),
+            reason=None if sms_sent else "Simulated SMS failure",
+        ),
+    )
+    monkeypatch.setattr(
+        doctor_auth_service,
+        "check_template_email_ready",
+        lambda db, *, template_key: ChannelReadiness(
+            ready=bool(email_sent),
+            reason=None if email_sent else "Simulated SMTP failure",
+        ),
+    )
     monkeypatch.setattr(messaging_service, "send_raw_email", fake_send_raw_email)
-    monkeypatch.setattr(doctor_auth_service, "send_template_sms", fake_send_template_sms)
+    monkeypatch.setattr(messaging_service, "send_template_sms", fake_send_template_sms)
     return sent_sms, sent_emails
 
 
@@ -1021,6 +1052,9 @@ def test_doctor_password_reset_sends_same_otp_via_sms_and_email(monkeypatch):
         assert "devOtp" not in body
         assert "SMS" in body["message"] and "email" in body["message"]
 
+        from app.services import notification_jobs
+
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert len(sent_sms) == 1
         assert len(sent_emails) == 1
         assert sent_emails[0]["to_email"] == doc_email
@@ -1141,6 +1175,9 @@ def test_doctor_password_reset_falls_back_to_clinic_doctor_email_and_sms_only(mo
         assert b1["channels"]["email"]["sent"] is True
         assert b1["maskedEmail"] is not None
         assert "devOtp" not in b1
+        from app.services import notification_jobs
+
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert len(sent_emails) == 1
         assert sent_emails[0]["to_email"] == linked_email
         assert sent_emails[0]["otp"] == sent_sms[0]["otp"]
@@ -1157,6 +1194,7 @@ def test_doctor_password_reset_falls_back_to_clinic_doctor_email_and_sms_only(mo
         assert b2["channels"]["email"]["sent"] is False
         assert b2["maskedEmail"] is None
         assert "devOtp" not in b2
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert len(sent_emails) == 1  # Still only the first doctor's email
 
         # Case 3: Neither SMS nor Email sends -> devOtp fallback is returned in non-production

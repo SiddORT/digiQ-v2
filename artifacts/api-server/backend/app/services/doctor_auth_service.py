@@ -35,10 +35,16 @@ from app.security import (
 )
 from app.services.communication_log_service import record_communication_log
 from app.services.doctor_name_service import format_doctor
-from app.services.messaging_service import send_template_email, send_template_sms
+from app.services.messaging_service import (
+    check_template_email_ready,
+    check_template_sms_ready,
+)
+from app.services.notification_jobs import (
+    enqueue_direct_template_deliveries,
+    enqueue_template_notifications,
+)
 from app.services.notification_service import (
     build_portal_url,
-    dispatch_template_notifications,
     format_ist_timestamp,
 )
 
@@ -436,18 +442,21 @@ def change_doctor_password(
     db.commit()
 
     doctor_display = format_doctor(account)
-    dispatch_template_notifications(
-        db,
-        template_key="doctor_password_changed",
-        owner_type="doctor",
-        owner_name=doctor_display,
-        to_email=_resolve_doctor_email(db, account),
-        to_phone=account.phone,
-        variables={
-            "doctor_name": doctor_display,
-            "changed_at": format_ist_timestamp(now),
-            "login_url": build_portal_url("/doctor-login"),
-        },
+    enqueue_template_notifications(
+        [
+            {
+                "template_key": "doctor_password_changed",
+                "owner_type": "doctor",
+                "owner_name": doctor_display,
+                "to_email": _resolve_doctor_email(db, account),
+                "to_phone": account.phone,
+                "variables": {
+                    "doctor_name": doctor_display,
+                    "changed_at": format_ist_timestamp(now),
+                    "login_url": build_portal_url("/doctor-login"),
+                },
+            }
+        ]
     )
 
     message = (
@@ -535,63 +544,79 @@ def invite_doctor_to_portal(
         db.flush()
 
         doctor_display = format_doctor(clinic_doctor)
-        sms_result = send_template_sms(
-            db,
-            template_key="doctor_clinic_linked_invite",
-            to_phone=norm_phone,
-            variables={
-                "doctor_name": doctor_display,
-                "clinic_name": clinic_name,
-                "login_url": login_url_base,
-            },
-        )
-        record_communication_log(
-            db,
-            channel="sms",
-            recipient=norm_phone,
-            owner_name=doctor_display,
-            owner_type="doctor",
-            template_key="doctor_clinic_linked_invite",
-            message_preview=f"Clinic invitation from {clinic_name} — sign in at {login_url_base}",
-            provider="kit_sms" if sms_result.attempted else "system",
-            status="sent" if sms_result.sent else ("failed" if sms_result.attempted else "queued"),
-            error_message=None if sms_result.sent else sms_result.reason,
-        )
+        link_vars = {
+            "doctor_name": doctor_display,
+            "clinic_name": clinic_name,
+            "login_url": login_url_base,
+        }
+        deliveries: list[dict] = []
+
+        sms_readiness = check_template_sms_ready(db, template_key="doctor_clinic_linked_invite")
+        if sms_readiness.ready:
+            deliveries.append(
+                {
+                    "channel": "sms",
+                    "template_key": "doctor_clinic_linked_invite",
+                    "recipient": norm_phone,
+                    "variables": link_vars,
+                    "log": {
+                        "owner_name": doctor_display,
+                        "owner_type": "doctor",
+                        "message_preview": f"Clinic invitation from {clinic_name} — sign in at {login_url_base}",
+                        "provider": "kit_sms",
+                        "unattempted_provider": "system",
+                        "unattempted_status": "queued",
+                    },
+                }
+            )
+            sms_status = {"attempted": True, "sent": True, "reason": None}
+        else:
+            record_communication_log(
+                db,
+                channel="sms",
+                recipient=norm_phone,
+                owner_name=doctor_display,
+                owner_type="doctor",
+                template_key="doctor_clinic_linked_invite",
+                message_preview=f"Clinic invitation from {clinic_name} — sign in at {login_url_base}",
+                provider="system",
+                status="queued",
+                error_message=sms_readiness.reason,
+            )
+            sms_status = {"attempted": False, "sent": False, "reason": sms_readiness.reason}
 
         email_result_dict = {"attempted": False, "sent": False, "reason": None}
         target_email = (clinic_doctor.email or account.email or "").strip()
         if target_email:
-            email_result = send_template_email(
-                db,
-                template_key="doctor_clinic_linked_invite",
-                to_email=target_email,
-                variables={
-                    "doctor_name": doctor_display,
-                    "clinic_name": clinic_name,
-                    "login_url": login_url_base,
-                },
-            )
-            if email_result.attempted or email_result.sent:
-                record_communication_log(
-                    db,
-                    channel="email",
-                    recipient=target_email,
-                    owner_name=doctor_display,
-                    owner_type="doctor",
-                    template_key="doctor_clinic_linked_invite",
-                    subject=f"{clinic_name} invited you to join on DigiQ",
-                    message_preview=f"Clinic invitation email from {clinic_name}",
-                    provider="smtp",
-                    status="sent" if email_result.sent else "failed",
-                    error_message=None if email_result.sent else email_result.reason,
+            email_readiness = check_template_email_ready(db, template_key="doctor_clinic_linked_invite")
+            if email_readiness.ready:
+                deliveries.append(
+                    {
+                        "channel": "email",
+                        "template_key": "doctor_clinic_linked_invite",
+                        "recipient": target_email,
+                        "variables": link_vars,
+                        "log": {
+                            "owner_name": doctor_display,
+                            "owner_type": "doctor",
+                            "subject": f"{clinic_name} invited you to join on DigiQ",
+                            "message_preview": f"Clinic invitation email from {clinic_name}",
+                            "provider": "smtp",
+                            "log_only_if_attempted": True,
+                        },
+                    }
                 )
-            email_result_dict = {
-                "attempted": email_result.attempted,
-                "sent": email_result.sent,
-                "reason": email_result.reason,
-            }
+                email_result_dict = {"attempted": True, "sent": True, "reason": None}
+            else:
+                email_result_dict = {
+                    "attempted": False,
+                    "sent": False,
+                    "reason": email_readiness.reason,
+                }
 
         db.commit()
+        if deliveries:
+            enqueue_direct_template_deliveries(deliveries)
 
         return {
             "portalLinkStatus": clinic_doctor.portal_link_status,
@@ -602,11 +627,7 @@ def invite_doctor_to_portal(
             "loginUrl": login_url_base,
             "expiresAt": None,
             "delivery": {
-                "sms": {
-                    "attempted": sms_result.attempted,
-                    "sent": sms_result.sent,
-                    "reason": sms_result.reason,
-                },
+                "sms": sms_status,
                 "email": email_result_dict,
             },
             "message": (
@@ -671,62 +692,92 @@ def invite_doctor_to_portal(
 
     setup_url = f"{setup_url_base}?token={raw_invite_token}"
     doctor_display = format_doctor(clinic_doctor)
+    invite_vars = {
+        "doctor_name": doctor_display,
+        "clinic_name": clinic_name,
+        "setup_url": setup_url,
+    }
+    deliveries = []
 
-    sms_result = send_template_sms(
-        db,
-        template_key="doctor_portal_invite",
-        to_phone=norm_phone,
-        variables={
-            "doctor_name": doctor_display,
-            "clinic_name": clinic_name,
-            "setup_url": setup_url,
-        },
-    )
-    record_communication_log(
-        db,
-        channel="sms",
-        recipient=norm_phone,
-        owner_name=doctor_display,
-        owner_type="doctor",
-        template_key="doctor_portal_invite",
-        message_preview=f"Doctor Portal activation invite from {clinic_name}",
-        provider="kit_sms" if sms_result.attempted else "system",
-        status="sent" if sms_result.sent else ("failed" if sms_result.attempted else "queued"),
-        error_message=None if sms_result.sent else sms_result.reason,
-    )
-
-    email_result_dict = {"attempted": False, "sent": False, "reason": None}
-    if clinic_doctor.email:
-        email_result = send_template_email(
-            db,
-            template_key="doctor_portal_invite",
-            to_email=clinic_doctor.email,
-            variables={
-                "doctor_name": doctor_display,
-                "clinic_name": clinic_name,
-                "setup_url": setup_url,
-            },
+    sms_readiness = check_template_sms_ready(db, template_key="doctor_portal_invite")
+    if sms_readiness.ready:
+        deliveries.append(
+            {
+                "channel": "sms",
+                "template_key": "doctor_portal_invite",
+                "recipient": norm_phone,
+                "variables": invite_vars,
+                "log": {
+                    "owner_name": doctor_display,
+                    "owner_type": "doctor",
+                    "message_preview": f"Doctor Portal activation invite from {clinic_name}",
+                    "provider": "kit_sms",
+                    "unattempted_provider": "system",
+                    "unattempted_status": "queued",
+                },
+            }
         )
+        sms_status = {"attempted": True, "sent": True, "reason": None}
+    else:
         record_communication_log(
             db,
-            channel="email",
-            recipient=clinic_doctor.email,
+            channel="sms",
+            recipient=norm_phone,
             owner_name=doctor_display,
             owner_type="doctor",
             template_key="doctor_portal_invite",
-            subject=f"{clinic_name} invited you to DigiQ Doctor Portal",
             message_preview=f"Doctor Portal activation invite from {clinic_name}",
-            provider="smtp" if email_result.attempted else "system",
-            status="sent" if email_result.sent else ("failed" if email_result.attempted else "queued"),
-            error_message=None if email_result.sent else email_result.reason,
+            provider="system",
+            status="queued",
+            error_message=sms_readiness.reason,
         )
-        email_result_dict = {
-            "attempted": email_result.attempted,
-            "sent": email_result.sent,
-            "reason": email_result.reason,
-        }
+        sms_status = {"attempted": False, "sent": False, "reason": sms_readiness.reason}
+
+    email_result_dict = {"attempted": False, "sent": False, "reason": None}
+    if clinic_doctor.email:
+        email_readiness = check_template_email_ready(db, template_key="doctor_portal_invite")
+        if email_readiness.ready:
+            deliveries.append(
+                {
+                    "channel": "email",
+                    "template_key": "doctor_portal_invite",
+                    "recipient": clinic_doctor.email,
+                    "variables": invite_vars,
+                    "log": {
+                        "owner_name": doctor_display,
+                        "owner_type": "doctor",
+                        "subject": f"{clinic_name} invited you to DigiQ Doctor Portal",
+                        "message_preview": f"Doctor Portal activation invite from {clinic_name}",
+                        "provider": "smtp",
+                        "unattempted_provider": "system",
+                        "unattempted_status": "queued",
+                    },
+                }
+            )
+            email_result_dict = {"attempted": True, "sent": True, "reason": None}
+        else:
+            record_communication_log(
+                db,
+                channel="email",
+                recipient=clinic_doctor.email,
+                owner_name=doctor_display,
+                owner_type="doctor",
+                template_key="doctor_portal_invite",
+                subject=f"{clinic_name} invited you to DigiQ Doctor Portal",
+                message_preview=f"Doctor Portal activation invite from {clinic_name}",
+                provider="system",
+                status="queued",
+                error_message=email_readiness.reason,
+            )
+            email_result_dict = {
+                "attempted": False,
+                "sent": False,
+                "reason": email_readiness.reason,
+            }
 
     db.commit()
+    if deliveries:
+        enqueue_direct_template_deliveries(deliveries)
 
     return {
         "portalLinkStatus": clinic_doctor.portal_link_status,
@@ -738,11 +789,7 @@ def invite_doctor_to_portal(
         "loginUrl": login_url_base,
         "expiresAt": _iso(expires_at),
         "delivery": {
-            "sms": {
-                "attempted": sms_result.attempted,
-                "sent": sms_result.sent,
-                "reason": sms_result.reason,
-            },
+            "sms": sms_status,
             "email": email_result_dict,
         },
         "message": f"Activation invite created for {doctor_display}. Share the setup link or wait for them to verify via mobile OTP.",
@@ -895,35 +942,51 @@ def send_doctor_invite_otp(
         "otp": otp,
         "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
     }
-    sms_result = send_template_sms(
-        db,
-        template_key=used_template_key,
-        to_phone=account.phone,
-        variables=otp_variables,
-    )
-    if not sms_result.attempted:
-        fallback_result = send_template_sms(
-            db,
-            template_key="doctor_login_otp",
-            to_phone=account.phone,
-            variables=otp_variables,
-        )
-        if fallback_result.attempted or fallback_result.sent:
-            sms_result = fallback_result
+    sms_readiness = check_template_sms_ready(db, template_key=used_template_key)
+    if not sms_readiness.ready and sms_readiness.reason == "SMS template is not active.":
+        fallback_readiness = check_template_sms_ready(db, template_key="doctor_login_otp")
+        if fallback_readiness.ready:
+            sms_readiness = fallback_readiness
             used_template_key = "doctor_login_otp"
 
-    record_communication_log(
-        db,
-        channel="sms",
-        recipient=account.phone,
-        owner_name=doctor_display,
-        owner_type="doctor",
-        template_key=used_template_key,
-        message_preview=f"Doctor activation OTP sent to {mask_phone(account.phone)}",
-        provider="kit_sms" if sms_result.attempted else "system",
-        status="sent" if sms_result.sent else ("failed" if sms_result.attempted else "queued"),
-        error_message=None if sms_result.sent else sms_result.reason,
-    )
+    sms_queued = False
+    if sms_readiness.ready:
+        sms_queued = enqueue_direct_template_deliveries(
+            [
+                {
+                    "channel": "sms",
+                    "template_key": used_template_key,
+                    "recipient": account.phone,
+                    "variables": otp_variables,
+                    "log": {
+                        "owner_name": doctor_display,
+                        "owner_type": "doctor",
+                        "message_preview": f"Doctor activation OTP sent to {mask_phone(account.phone)}",
+                        "provider": "kit_sms",
+                        "unattempted_provider": "system",
+                        "unattempted_status": "queued",
+                    },
+                }
+            ]
+        )
+
+    if not sms_queued:
+        reason = sms_readiness.reason if not sms_readiness.ready else "Notification queue is full."
+        record_communication_log(
+            db,
+            channel="sms",
+            recipient=account.phone,
+            owner_name=doctor_display,
+            owner_type="doctor",
+            template_key=used_template_key,
+            message_preview=f"Doctor activation OTP sent to {mask_phone(account.phone)}",
+            provider="system",
+            status="queued",
+            error_message=reason,
+        )
+    else:
+        reason = None
+
     db.commit()
     db.refresh(otp_challenge)
 
@@ -935,18 +998,18 @@ def send_doctor_invite_otp(
         "resendAfterSeconds": DOCTOR_OTP_RESEND_COOLDOWN_SECONDS,
         "channels": {
             "sms": {
-                "attempted": sms_result.attempted,
-                "sent": sms_result.sent,
-                "reason": sms_result.reason,
+                "attempted": sms_queued,
+                "sent": sms_queued,
+                "reason": reason,
             }
         },
         "message": (
             f"A 6-digit verification OTP has been sent to {mask_phone(account.phone)}."
-            if sms_result.sent
+            if sms_queued
             else f"Verification OTP generated for {mask_phone(account.phone)}."
         ),
     }
-    if settings.environment != "production" and not sms_result.sent:
+    if settings.environment != "production" and not sms_queued:
         logger.info("Dev doctor activation OTP for %s: %s", account.phone, otp)
         resp["devOtp"] = otp
     return resp
@@ -1148,18 +1211,21 @@ def complete_doctor_invite_activation(
     )
     target_email = account.email or (invite_challenge.clinic_doctor.email if invite_challenge.clinic_doctor else None)
     doctor_display = format_doctor(account)
-    dispatch_template_notifications(
-        db,
-        template_key="doctor_activation_welcome",
-        owner_type="doctor",
-        owner_name=doctor_display,
-        to_email=target_email,
-        to_phone=account.phone,
-        variables={
-            "doctor_name": doctor_display,
-            "clinic_name": clinic_name,
-            "login_url": build_portal_url("/doctor-login"),
-        },
+    enqueue_template_notifications(
+        [
+            {
+                "template_key": "doctor_activation_welcome",
+                "owner_type": "doctor",
+                "owner_name": doctor_display,
+                "to_email": target_email,
+                "to_phone": account.phone,
+                "variables": {
+                    "doctor_name": doctor_display,
+                    "clinic_name": clinic_name,
+                    "login_url": build_portal_url("/doctor-login"),
+                },
+            }
+        ]
     )
 
     return DoctorLoginResult(
@@ -1389,63 +1455,101 @@ def send_doctor_login_otp(
         "otp": otp,
         "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
     }
-    sms_result = send_template_sms(
-        db,
-        template_key="doctor_login_otp",
-        to_phone=norm_phone,
-        variables=otp_variables,
-    )
     masked_phone = mask_phone(norm_phone)
-    record_communication_log(
-        db,
-        channel="sms",
-        recipient=norm_phone,
-        owner_name=doctor_display,
-        owner_type="doctor",
-        template_key="doctor_login_otp",
-        message_preview=f"Doctor login OTP sent to {masked_phone}",
-        provider="kit_sms" if sms_result.attempted else "system",
-        status="sent" if sms_result.sent else ("failed" if sms_result.attempted else "queued"),
-        error_message=None if sms_result.sent else sms_result.reason,
-    )
+    deliveries: list[dict] = []
 
-    doctor_email = _resolve_doctor_email(db, account)
-    masked_email = mask_email(doctor_email) if doctor_email else None
-    email_result = None
-    if doctor_email:
-        email_result = send_template_email(
-            db,
-            template_key="doctor_login_otp",
-            to_email=doctor_email,
-            variables=otp_variables,
+    sms_readiness = check_template_sms_ready(db, template_key="doctor_login_otp")
+    if sms_readiness.ready:
+        deliveries.append(
+            {
+                "channel": "sms",
+                "template_key": "doctor_login_otp",
+                "recipient": norm_phone,
+                "variables": otp_variables,
+                "log": {
+                    "owner_name": doctor_display,
+                    "owner_type": "doctor",
+                    "message_preview": f"Doctor login OTP sent to {masked_phone}",
+                    "provider": "kit_sms",
+                    "unattempted_provider": "system",
+                    "unattempted_status": "queued",
+                },
+            }
         )
+        sms_attempted, sms_sent, sms_reason = True, True, None
+    else:
         record_communication_log(
             db,
-            channel="email",
-            recipient=doctor_email,
+            channel="sms",
+            recipient=norm_phone,
             owner_name=doctor_display,
             owner_type="doctor",
             template_key="doctor_login_otp",
-            subject="Your DigiQ Doctor Portal Login OTP",
-            message_preview=f"Doctor login OTP sent to {masked_email}",
-            provider="smtp" if email_result.attempted else "system",
-            status="sent" if email_result.sent else ("failed" if email_result.attempted else "queued"),
-            error_message=None if email_result.sent else email_result.reason,
+            message_preview=f"Doctor login OTP sent to {masked_phone}",
+            provider="system",
+            status="queued",
+            error_message=sms_readiness.reason,
         )
+        sms_attempted, sms_sent, sms_reason = False, False, sms_readiness.reason
+
+    doctor_email = _resolve_doctor_email(db, account)
+    masked_email = mask_email(doctor_email) if doctor_email else None
+    if doctor_email:
+        email_readiness = check_template_email_ready(db, template_key="doctor_login_otp")
+        if email_readiness.ready:
+            deliveries.append(
+                {
+                    "channel": "email",
+                    "template_key": "doctor_login_otp",
+                    "recipient": doctor_email,
+                    "variables": otp_variables,
+                    "log": {
+                        "owner_name": doctor_display,
+                        "owner_type": "doctor",
+                        "subject": "Your DigiQ Doctor Portal Login OTP",
+                        "message_preview": f"Doctor login OTP sent to {masked_email}",
+                        "provider": "smtp",
+                        "unattempted_provider": "system",
+                        "unattempted_status": "queued",
+                    },
+                }
+            )
+            email_attempted, email_sent, email_reason = True, True, None
+        else:
+            record_communication_log(
+                db,
+                channel="email",
+                recipient=doctor_email,
+                owner_name=doctor_display,
+                owner_type="doctor",
+                template_key="doctor_login_otp",
+                subject="Your DigiQ Doctor Portal Login OTP",
+                message_preview=f"Doctor login OTP sent to {masked_email}",
+                provider="system",
+                status="queued",
+                error_message=email_readiness.reason,
+            )
+            email_attempted, email_sent, email_reason = False, False, email_readiness.reason
+    else:
+        email_attempted, email_sent, email_reason = False, False, "No email address on file."
 
     db.commit()
     db.refresh(challenge)
 
-    email_attempted = email_result.attempted if email_result is not None else False
-    email_sent = email_result.sent if email_result is not None else False
-    email_reason = email_result.reason if email_result is not None else "No email address on file."
+    if deliveries:
+        queued = enqueue_direct_template_deliveries(deliveries)
+        if not queued:
+            if sms_sent:
+                sms_attempted, sms_sent, sms_reason = False, False, "Notification queue is full."
+            if email_sent:
+                email_attempted, email_sent, email_reason = False, False, "Notification queue is full."
 
-    if sms_result.sent and email_sent:
+    if sms_sent and email_sent:
         message = (
             f"A 6-digit login OTP has been sent via SMS to {masked_phone} "
             f"and email to {masked_email}."
         )
-    elif sms_result.sent:
+    elif sms_sent:
         message = f"A 6-digit login OTP has been sent via SMS to {masked_phone}."
     elif email_sent:
         message = f"A 6-digit login OTP has been sent via email to {masked_email}."
@@ -1461,9 +1565,9 @@ def send_doctor_login_otp(
         "resendAfterSeconds": DOCTOR_OTP_RESEND_COOLDOWN_SECONDS,
         "channels": {
             "sms": {
-                "attempted": sms_result.attempted,
-                "sent": sms_result.sent,
-                "reason": sms_result.reason,
+                "attempted": sms_attempted,
+                "sent": sms_sent,
+                "reason": sms_reason,
             },
             "email": {
                 "attempted": email_attempted,
@@ -1473,7 +1577,7 @@ def send_doctor_login_otp(
         },
         "message": message,
     }
-    if settings.environment != "production" and not (sms_result.sent or email_sent):
+    if settings.environment != "production" and not (sms_sent or email_sent):
         logger.info("Dev doctor login OTP for %s: %s", norm_phone, otp)
         resp["devOtp"] = otp
     return resp
@@ -1671,71 +1775,106 @@ def send_doctor_password_reset_otp(
     db.flush()
 
     doctor_display = format_doctor(account)
-    sms_result = send_template_sms(
-        db,
-        template_key="doctor_password_reset_otp",
-        to_phone=norm_phone,
-        variables={
-            "doctor_name": doctor_display,
-            "otp": otp,
-            "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
-        },
-    )
+    reset_vars = {
+        "doctor_name": doctor_display,
+        "otp": otp,
+        "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
+    }
     masked_phone = mask_phone(norm_phone)
-    record_communication_log(
-        db,
-        channel="sms",
-        recipient=norm_phone,
-        owner_name=doctor_display,
-        owner_type="doctor",
-        template_key="doctor_password_reset_otp",
-        message_preview=f"Doctor password reset OTP sent to {masked_phone}",
-        provider="kit_sms" if sms_result.attempted else "system",
-        status="sent" if sms_result.sent else ("failed" if sms_result.attempted else "queued"),
-        error_message=None if sms_result.sent else sms_result.reason,
-    )
+    deliveries = []
+
+    sms_readiness = check_template_sms_ready(db, template_key="doctor_password_reset_otp")
+    if sms_readiness.ready:
+        deliveries.append(
+            {
+                "channel": "sms",
+                "template_key": "doctor_password_reset_otp",
+                "recipient": norm_phone,
+                "variables": reset_vars,
+                "log": {
+                    "owner_name": doctor_display,
+                    "owner_type": "doctor",
+                    "message_preview": f"Doctor password reset OTP sent to {masked_phone}",
+                    "provider": "kit_sms",
+                    "unattempted_provider": "system",
+                    "unattempted_status": "queued",
+                },
+            }
+        )
+        sms_attempted, sms_sent, sms_reason = True, True, None
+    else:
+        record_communication_log(
+            db,
+            channel="sms",
+            recipient=norm_phone,
+            owner_name=doctor_display,
+            owner_type="doctor",
+            template_key="doctor_password_reset_otp",
+            message_preview=f"Doctor password reset OTP sent to {masked_phone}",
+            provider="system",
+            status="queued",
+            error_message=sms_readiness.reason,
+        )
+        sms_attempted, sms_sent, sms_reason = False, False, sms_readiness.reason
 
     doctor_email = _resolve_doctor_email(db, account)
     masked_email = mask_email(doctor_email) if doctor_email else None
-    email_result = None
     if doctor_email:
-        email_result = send_template_email(
-            db,
-            template_key="doctor_password_reset_link",
-            to_email=doctor_email,
-            variables={
-                "doctor_name": doctor_display,
-                "otp": otp,
-                "expiry_minutes": str(DOCTOR_OTP_EXPIRY_MINUTES),
-            },
-        )
-        record_communication_log(
-            db,
-            channel="email",
-            recipient=doctor_email,
-            owner_name=doctor_display,
-            owner_type="doctor",
-            template_key="doctor_password_reset_link",
-            subject="Your DigiQ Doctor Portal password reset OTP",
-            message_preview=f"Doctor password reset OTP sent to {masked_email}",
-            provider="smtp" if email_result.attempted else "system",
-            status="sent" if email_result.sent else ("failed" if email_result.attempted else "queued"),
-            error_message=None if email_result.sent else email_result.reason,
-        )
+        email_readiness = check_template_email_ready(db, template_key="doctor_password_reset_link")
+        if email_readiness.ready:
+            deliveries.append(
+                {
+                    "channel": "email",
+                    "template_key": "doctor_password_reset_link",
+                    "recipient": doctor_email,
+                    "variables": reset_vars,
+                    "log": {
+                        "owner_name": doctor_display,
+                        "owner_type": "doctor",
+                        "subject": "Your DigiQ Doctor Portal password reset OTP",
+                        "message_preview": f"Doctor password reset OTP sent to {masked_email}",
+                        "provider": "smtp",
+                        "unattempted_provider": "system",
+                        "unattempted_status": "queued",
+                    },
+                }
+            )
+            email_attempted, email_sent, email_reason = True, True, None
+        else:
+            record_communication_log(
+                db,
+                channel="email",
+                recipient=doctor_email,
+                owner_name=doctor_display,
+                owner_type="doctor",
+                template_key="doctor_password_reset_link",
+                subject="Your DigiQ Doctor Portal password reset OTP",
+                message_preview=f"Doctor password reset OTP sent to {masked_email}",
+                provider="system",
+                status="queued",
+                error_message=email_readiness.reason,
+            )
+            email_attempted, email_sent, email_reason = False, False, email_readiness.reason
+    else:
+        email_attempted, email_sent, email_reason = False, False, "No email address on file."
 
     db.commit()
     db.refresh(challenge)
 
-    email_attempted = email_result.attempted if email_result is not None else False
-    email_sent = email_result.sent if email_result is not None else False
-    email_reason = email_result.reason if email_result is not None else "No email address on file."
+    if deliveries:
+        queued = enqueue_direct_template_deliveries(deliveries)
+        if not queued:
+            if sms_sent:
+                sms_attempted, sms_sent, sms_reason = False, False, "Notification queue is full."
+            if email_sent:
+                email_attempted, email_sent, email_reason = False, False, "Notification queue is full."
 
-    if sms_result.sent and email_sent:
+    if sms_sent and email_sent:
         message = (
             f"A 6-digit password reset OTP has been sent via SMS to {masked_phone} "
             f"and email to {masked_email}."
         )
-    elif sms_result.sent:
+    elif sms_sent:
         message = f"A 6-digit password reset OTP has been sent via SMS to {masked_phone}."
     elif email_sent:
         message = f"A 6-digit password reset OTP has been sent via email to {masked_email}."
@@ -1751,9 +1890,9 @@ def send_doctor_password_reset_otp(
         "resendAfterSeconds": DOCTOR_OTP_RESEND_COOLDOWN_SECONDS,
         "channels": {
             "sms": {
-                "attempted": sms_result.attempted,
-                "sent": sms_result.sent,
-                "reason": sms_result.reason,
+                "attempted": sms_attempted,
+                "sent": sms_sent,
+                "reason": sms_reason,
             },
             "email": {
                 "attempted": email_attempted,
@@ -1763,7 +1902,7 @@ def send_doctor_password_reset_otp(
         },
         "message": message,
     }
-    if settings.environment != "production" and not (sms_result.sent or email_sent):
+    if settings.environment != "production" and not (sms_sent or email_sent):
         logger.info("Dev doctor reset OTP for %s: %s", norm_phone, otp)
         resp["devOtp"] = otp
     return resp
@@ -1926,18 +2065,21 @@ def complete_doctor_password_reset(
     db.commit()
 
     doctor_display = format_doctor(account)
-    dispatch_template_notifications(
-        db,
-        template_key="doctor_password_changed",
-        owner_type="doctor",
-        owner_name=doctor_display,
-        to_email=account.email,
-        to_phone=account.phone,
-        variables={
-            "doctor_name": doctor_display,
-            "changed_at": format_ist_timestamp(now),
-            "login_url": build_portal_url("/doctor-login"),
-        },
+    enqueue_template_notifications(
+        [
+            {
+                "template_key": "doctor_password_changed",
+                "owner_type": "doctor",
+                "owner_name": doctor_display,
+                "to_email": account.email,
+                "to_phone": account.phone,
+                "variables": {
+                    "doctor_name": doctor_display,
+                    "changed_at": format_ist_timestamp(now),
+                    "login_url": build_portal_url("/doctor-login"),
+                },
+            }
+        ]
     )
 
     return {

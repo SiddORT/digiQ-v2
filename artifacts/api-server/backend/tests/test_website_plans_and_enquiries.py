@@ -201,10 +201,18 @@ def test_public_enquiry_submission_and_admin_workflow():
 
     test_email = f"{TEST_TAG.lower()}.{secrets.token_hex(3)}@example.com"
 
-    with patch(
-        "app.routers.enquiries.send_raw_email",
-        return_value=DeliveryResult(attempted=True, sent=True),
-    ) as mock_ack:
+    from app.services import messaging_service, notification_jobs
+
+    with (
+        patch(
+            "app.routers.enquiries.check_smtp_channel_ready",
+            return_value=messaging_service.ChannelReadiness(ready=True),
+        ),
+        patch(
+            "app.services.messaging_service.send_raw_email",
+            return_value=DeliveryResult(attempted=True, sent=True),
+        ) as mock_ack,
+    ):
         create_res = pub.post(
             "/api/public/enquiries",
             json={
@@ -227,15 +235,22 @@ def test_public_enquiry_submission_and_admin_workflow():
         assert created["enquiry"]["state"] == "Maharashtra"
         assert created["enquiry"]["city"] == "Pune"
         assert created["enquiry"]["enquiryNumber"].startswith("ENQ-")
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert mock_ack.call_count == 1
 
     enquiry_id = created["enquiry"]["id"]
 
     # Submitting without state (backward compatibility) stores state as None
     legacy_email = f"{TEST_TAG.lower()}.legacy.{secrets.token_hex(3)}@example.com"
-    with patch(
-        "app.routers.enquiries.send_raw_email",
-        return_value=DeliveryResult(attempted=True, sent=True),
+    with (
+        patch(
+            "app.routers.enquiries.check_smtp_channel_ready",
+            return_value=messaging_service.ChannelReadiness(ready=True),
+        ),
+        patch(
+            "app.services.messaging_service.send_raw_email",
+            return_value=DeliveryResult(attempted=True, sent=True),
+        ),
     ):
         legacy_res = pub.post(
             "/api/public/enquiries",
@@ -250,6 +265,7 @@ def test_public_enquiry_submission_and_admin_workflow():
         assert legacy_res.status_code == 201, legacy_res.text
         assert legacy_res.json()["enquiry"]["state"] is None
         assert legacy_res.json()["enquiry"]["city"] == "Indore"
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
 
     # Unauthenticated admin access rejected
     assert pub.get("/api/enquiries").status_code == 401
@@ -346,8 +362,10 @@ def test_public_enquiry_submission_and_admin_workflow():
 
     # Admin sends reply when SMTP fails -> logged as failed, status remains in_review
     with patch(
-        "app.routers.enquiries.send_raw_email",
-        return_value=DeliveryResult(attempted=False, sent=False, reason="SMTP channel is disabled."),
+        "app.routers.enquiries.check_smtp_channel_ready",
+        return_value=messaging_service.ChannelReadiness(
+            ready=False, reason="SMTP channel is disabled."
+        ),
     ):
         fail_reply = admin_client.post(
             f"/api/enquiries/{enquiry_id}/reply",
@@ -363,10 +381,16 @@ def test_public_enquiry_submission_and_admin_workflow():
         assert fail_body["reply"]["deliveryStatus"] == "failed"
         assert fail_body["enquiry"]["status"] == "in_review"
 
-    # Admin sends reply when SMTP succeeds -> status updates to replied
-    with patch(
-        "app.routers.enquiries.send_raw_email",
-        return_value=DeliveryResult(attempted=True, sent=True),
+    # Admin sends reply when SMTP succeeds -> status updates to replied, background send completes
+    with (
+        patch(
+            "app.routers.enquiries.check_smtp_channel_ready",
+            return_value=messaging_service.ChannelReadiness(ready=True),
+        ),
+        patch(
+            "app.services.messaging_service.send_raw_email",
+            return_value=DeliveryResult(attempted=True, sent=True),
+        ),
     ):
         ok_reply = admin_client.post(
             f"/api/enquiries/{enquiry_id}/reply",
@@ -379,9 +403,16 @@ def test_public_enquiry_submission_and_admin_workflow():
         assert ok_reply.status_code == 200, ok_reply.text
         ok_body = ok_reply.json()
         assert ok_body["delivered"] is True
-        assert ok_body["reply"]["deliveryStatus"] == "sent"
+        assert ok_body["reply"]["deliveryStatus"] in ("queued", "sent")
         assert ok_body["enquiry"]["status"] == "replied"
         assert len(ok_body["enquiry"]["replies"]) == 2
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
+        refreshed_detail = admin_client.get(f"/api/enquiries/{enquiry_id}")
+        assert refreshed_detail.status_code == 200
+        sent_reply = next(
+            r for r in refreshed_detail.json()["enquiry"]["replies"] if r["id"] == ok_body["reply"]["id"]
+        )
+        assert sent_reply["deliveryStatus"] == "sent"
 
     # Verify communication logs captured ack + both reply attempts
     db = SessionLocal()

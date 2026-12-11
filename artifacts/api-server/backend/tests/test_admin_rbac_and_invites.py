@@ -184,7 +184,14 @@ def test_email_invite_activation_rbac_scoping_and_password_reset(
         )
         return DeliveryResult(attempted=True, sent=True)
 
-    monkeypatch.setattr(auth_service, "send_template_email", fake_send_template_email)
+    from app.services import messaging_service, notification_jobs
+
+    monkeypatch.setattr(
+        auth_service,
+        "check_template_email_ready",
+        lambda db, *, template_key: messaging_service.ChannelReadiness(ready=True),
+    )
+    monkeypatch.setattr(messaging_service, "send_template_email", fake_send_template_email)
 
     # Seed two clinics (one in-scope custom group, one out-of-scope) + doctors + support tickets
     with SessionLocal() as db:
@@ -315,6 +322,7 @@ def test_email_invite_activation_rbac_scoping_and_password_reset(
         invited_user_id = invite_body["user"]["id"]
 
         # Verify invite email captured & logged
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert len(captured_emails) == 1
         assert captured_emails[0]["template_key"] == "admin_user_invite"
         first_setup_url = captured_emails[0]["variables"]["setup_url"]

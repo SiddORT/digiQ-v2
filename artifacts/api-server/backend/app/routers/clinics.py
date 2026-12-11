@@ -63,9 +63,9 @@ from app.services.clinic_queue_service import (
     update_queue_session_status,
     update_queue_token_action,
 )
+from app.services.notification_jobs import enqueue_template_notifications
 from app.services.notification_service import (
     build_portal_url,
-    dispatch_template_notifications,
     notify_super_admin_clinic_status_changed,
 )
 from app.services.patient_booking_service import (
@@ -302,35 +302,41 @@ def update_clinic_status(
         db.refresh(clinic)
 
         if new_status == "active":
-            dispatch_template_notifications(
-                db,
-                template_key="clinic_account_activated",
-                owner_type="clinic",
-                owner_name=clinic.clinic_name,
-                to_email=clinic.email,
-                to_phone=clinic.phone,
-                variables={
-                    "clinic_name": clinic.clinic_name,
-                    "clinic_slug": clinic.slug,
-                    "reason": reason or "Your clinic account has been activated by DigiQ Super Admin.",
-                    "login_url": build_portal_url("/clinic-login"),
-                },
+            enqueue_template_notifications(
+                [
+                    {
+                        "template_key": "clinic_account_activated",
+                        "owner_type": "clinic",
+                        "owner_name": clinic.clinic_name,
+                        "to_email": clinic.email,
+                        "to_phone": clinic.phone,
+                        "variables": {
+                            "clinic_name": clinic.clinic_name,
+                            "clinic_slug": clinic.slug,
+                            "reason": reason or "Your clinic account has been activated by DigiQ Super Admin.",
+                            "login_url": build_portal_url("/clinic-login"),
+                        },
+                    }
+                ]
             )
         else:
             status_label = "Suspended" if new_status == "suspended" else "Pending Review"
-            dispatch_template_notifications(
-                db,
-                template_key="clinic_account_suspended",
-                owner_type="clinic",
-                owner_name=clinic.clinic_name,
-                to_email=clinic.email,
-                to_phone=clinic.phone,
-                variables={
-                    "clinic_name": clinic.clinic_name,
-                    "status_label": status_label,
-                    "reason": reason or f"Account status updated to {status_label} by DigiQ Super Admin.",
-                    "support_url": build_portal_url("/clinic-portal/support"),
-                },
+            enqueue_template_notifications(
+                [
+                    {
+                        "template_key": "clinic_account_suspended",
+                        "owner_type": "clinic",
+                        "owner_name": clinic.clinic_name,
+                        "to_email": clinic.email,
+                        "to_phone": clinic.phone,
+                        "variables": {
+                            "clinic_name": clinic.clinic_name,
+                            "status_label": status_label,
+                            "reason": reason or f"Account status updated to {status_label} by DigiQ Super Admin.",
+                            "support_url": build_portal_url("/clinic-portal/support"),
+                        },
+                    }
+                ]
             )
 
     return {

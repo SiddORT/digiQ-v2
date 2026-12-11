@@ -26,10 +26,16 @@ from app.security import (
     validate_password_strength,
     verify_password,
 )
-from app.services.messaging_service import send_template_email, send_template_sms
+from app.services.messaging_service import (
+    check_template_email_ready,
+    check_template_sms_ready,
+)
+from app.services.notification_jobs import (
+    enqueue_direct_template_deliveries,
+    enqueue_template_notifications,
+)
 from app.services.notification_service import (
     build_portal_url,
-    dispatch_template_notifications,
     format_ist_timestamp,
 )
 
@@ -736,18 +742,21 @@ def change_clinic_password(
     )
     db.commit()
 
-    dispatch_template_notifications(
-        db,
-        template_key="clinic_password_changed",
-        owner_type="clinic",
-        owner_name=owner_name,
-        to_email=to_email,
-        to_phone=to_phone,
-        variables={
-            "clinic_name": display_name,
-            "changed_at": format_ist_timestamp(now),
-            "login_url": build_portal_url("/clinic-login"),
-        },
+    enqueue_template_notifications(
+        [
+            {
+                "template_key": "clinic_password_changed",
+                "owner_type": "clinic",
+                "owner_name": owner_name,
+                "to_email": to_email,
+                "to_phone": to_phone,
+                "variables": {
+                    "clinic_name": display_name,
+                    "changed_at": format_ist_timestamp(now),
+                    "login_url": build_portal_url("/clinic-login"),
+                },
+            }
+        ]
     )
 
     message = (
@@ -879,32 +888,69 @@ def send_clinic_login_otp(
         "expiry_minutes": str(CLINIC_OTP_EXPIRY_MINUTES),
     }
 
-    sms_result = send_template_sms(
-        db,
-        template_key="clinic_login_otp",
-        to_phone=clinic_phone,
-        variables=otp_variables,
-    )
+    deliveries: list[dict] = []
 
-    email_result = None
+    if clinic_phone:
+        sms_readiness = check_template_sms_ready(db, template_key="clinic_login_otp")
+        if sms_readiness.ready:
+            deliveries.append(
+                {
+                    "channel": "sms",
+                    "template_key": "clinic_login_otp",
+                    "recipient": clinic_phone,
+                    "variables": otp_variables,
+                    "log": {
+                        "owner_name": clinic.clinic_name,
+                        "owner_type": "clinic",
+                        "message_preview": f"Clinic login OTP sent to {clinic_phone}",
+                        "provider": "KIT API",
+                    },
+                }
+            )
+            sms_attempted, sms_sent, sms_reason = True, True, None
+        else:
+            sms_attempted, sms_sent, sms_reason = False, False, sms_readiness.reason
+    else:
+        sms_attempted, sms_sent, sms_reason = False, False, "No mobile number on file."
+
     if clinic_email:
-        email_result = send_template_email(
-            db,
-            template_key="clinic_login_otp",
-            to_email=clinic_email,
-            variables=otp_variables,
-        )
+        email_readiness = check_template_email_ready(db, template_key="clinic_login_otp")
+        if email_readiness.ready:
+            deliveries.append(
+                {
+                    "channel": "email",
+                    "template_key": "clinic_login_otp",
+                    "recipient": clinic_email,
+                    "variables": otp_variables,
+                    "log": {
+                        "owner_name": clinic.clinic_name,
+                        "owner_type": "clinic",
+                        "subject": "Your DigiQ Clinic Portal Login OTP",
+                        "message_preview": f"Clinic login OTP sent to {masked_email}",
+                        "provider": "smtp",
+                    },
+                }
+            )
+            email_attempted, email_sent, email_reason = True, True, None
+        else:
+            email_attempted, email_sent, email_reason = False, False, email_readiness.reason
+    else:
+        email_attempted, email_sent, email_reason = False, False, "No email address on file."
 
-    email_attempted = email_result.attempted if email_result is not None else False
-    email_sent = email_result.sent if email_result is not None else False
-    email_reason = email_result.reason if email_result is not None else "No email address on file."
+    if deliveries:
+        queued = enqueue_direct_template_deliveries(deliveries)
+        if not queued:
+            if sms_sent:
+                sms_attempted, sms_sent, sms_reason = False, False, "Notification queue is full."
+            if email_sent:
+                email_attempted, email_sent, email_reason = False, False, "Notification queue is full."
 
-    if sms_result.sent and email_sent:
+    if sms_sent and email_sent:
         message = (
             f"A 6-digit login OTP has been sent via SMS to {clinic_phone} "
             f"and email to {masked_email}."
         )
-    elif sms_result.sent:
+    elif sms_sent:
         message = f"A 6-digit login OTP has been sent via SMS to {clinic_phone}."
     elif email_sent:
         message = f"A 6-digit login OTP has been sent via email to {masked_email}."
@@ -919,9 +965,9 @@ def send_clinic_login_otp(
         "resendAfterSeconds": CLINIC_OTP_RESEND_COOLDOWN_SECONDS,
         "channels": {
             "sms": {
-                "attempted": sms_result.attempted,
-                "sent": sms_result.sent,
-                "reason": sms_result.reason,
+                "attempted": sms_attempted,
+                "sent": sms_sent,
+                "reason": sms_reason,
             },
             "email": {
                 "attempted": email_attempted,
@@ -931,7 +977,7 @@ def send_clinic_login_otp(
         },
         "message": message,
     }
-    if settings.environment != "production" and not (sms_result.sent or email_sent):
+    if settings.environment != "production" and not (sms_sent or email_sent):
         logger.info("Dev clinic login OTP for %s: %s", clinic_phone, otp)
         response["devOtp"] = otp
     return response
@@ -1115,18 +1161,32 @@ def request_clinic_password_reset_email(
     db.commit()
 
     reset_url = f"{reset_url_base}?token={raw_token}"
-    email_result = send_template_email(
-        db,
-        template_key="clinic_password_reset_link",
-        to_email=normalized_email,
-        variables={
-            "clinic_name": clinic.clinic_name,
-            "reset_url": reset_url,
-            "expiry_minutes": str(PASSWORD_RESET_LINK_EXPIRY_MINUTES),
-        },
-    )
+    email_readiness = check_template_email_ready(db, template_key="clinic_password_reset_link")
+    email_queued = False
+    if email_readiness.ready:
+        email_queued = enqueue_direct_template_deliveries(
+            [
+                {
+                    "channel": "email",
+                    "template_key": "clinic_password_reset_link",
+                    "recipient": normalized_email,
+                    "variables": {
+                        "clinic_name": clinic.clinic_name,
+                        "reset_url": reset_url,
+                        "expiry_minutes": str(PASSWORD_RESET_LINK_EXPIRY_MINUTES),
+                    },
+                    "log": {
+                        "owner_name": clinic.clinic_name,
+                        "owner_type": "clinic",
+                        "subject": "Reset Your DigiQ Clinic Password",
+                        "message_preview": f"Clinic password reset link requested for {_mask_email(normalized_email)}",
+                        "provider": "smtp",
+                    },
+                }
+            ]
+        )
 
-    if settings.environment != "production" and not email_result.sent:
+    if settings.environment != "production" and not email_queued:
         logger.info("Dev clinic password reset link for %s: %s", normalized_email, reset_url)
         generic_response["devResetUrl"] = reset_url
         generic_response["devResetToken"] = raw_token
@@ -1219,20 +1279,34 @@ def send_clinic_password_reset_otp(
     db.commit()
     db.refresh(challenge)
 
-    sms_result = send_template_sms(
-        db,
-        template_key="clinic_password_reset_otp",
-        to_phone=normalized_phone,
-        variables={
-            "clinic_name": clinic.clinic_name,
-            "otp": otp,
-            "expiry_minutes": str(CLINIC_OTP_EXPIRY_MINUTES),
-        },
-    )
+    sms_readiness = check_template_sms_ready(db, template_key="clinic_password_reset_otp")
+    sms_queued = False
+    if sms_readiness.ready:
+        sms_queued = enqueue_direct_template_deliveries(
+            [
+                {
+                    "channel": "sms",
+                    "template_key": "clinic_password_reset_otp",
+                    "recipient": normalized_phone,
+                    "variables": {
+                        "clinic_name": clinic.clinic_name,
+                        "otp": otp,
+                        "expiry_minutes": str(CLINIC_OTP_EXPIRY_MINUTES),
+                    },
+                    "log": {
+                        "owner_name": clinic.clinic_name,
+                        "owner_type": "clinic",
+                        "message_preview": f"Clinic password reset OTP sent to {normalized_phone}",
+                        "provider": "KIT API",
+                    },
+                }
+            ]
+        )
+    sms_reason = None if sms_queued else (sms_readiness.reason if not sms_readiness.ready else "Notification queue is full.")
 
     message = (
         f"A 6-digit password reset OTP has been sent to {normalized_phone}."
-        if sms_result.sent
+        if sms_queued
         else f"Password reset OTP generated for {normalized_phone}."
     )
     response: dict = {
@@ -1242,14 +1316,14 @@ def send_clinic_password_reset_otp(
         "resendAfterSeconds": CLINIC_OTP_RESEND_COOLDOWN_SECONDS,
         "channels": {
             "sms": {
-                "attempted": sms_result.attempted,
-                "sent": sms_result.sent,
-                "reason": sms_result.reason,
+                "attempted": sms_queued,
+                "sent": sms_queued,
+                "reason": sms_reason,
             }
         },
         "message": message,
     }
-    if settings.environment != "production" and not sms_result.sent:
+    if settings.environment != "production" and not sms_queued:
         logger.info("Dev clinic password reset OTP for %s: %s", normalized_phone, otp)
         response["devOtp"] = otp
     return response
@@ -1481,18 +1555,21 @@ def complete_clinic_password_reset(
     revoke_all_clinic_sessions(db, clinic_id=clinic.id, now=now)
     db.commit()
 
-    dispatch_template_notifications(
-        db,
-        template_key="clinic_password_changed",
-        owner_type="clinic",
-        owner_name=clinic.clinic_name,
-        to_email=clinic.email,
-        to_phone=clinic.phone,
-        variables={
-            "clinic_name": clinic.clinic_name,
-            "changed_at": format_ist_timestamp(now),
-            "login_url": build_portal_url("/clinic-login"),
-        },
+    enqueue_template_notifications(
+        [
+            {
+                "template_key": "clinic_password_changed",
+                "owner_type": "clinic",
+                "owner_name": clinic.clinic_name,
+                "to_email": clinic.email,
+                "to_phone": clinic.phone,
+                "variables": {
+                    "clinic_name": clinic.clinic_name,
+                    "changed_at": format_ist_timestamp(now),
+                    "login_url": build_portal_url("/clinic-login"),
+                },
+            }
+        ]
     )
 
     return {

@@ -83,7 +83,8 @@ def _cleanup() -> None:
 
 @pytest.fixture(autouse=True)
 def clean_state(monkeypatch):
-    from app.services import messaging_service
+    from app.services import messaging_service, notification_jobs, patient_booking_service
+    from app.services.messaging_service import ChannelReadiness
 
     class _BlockedTransport:
         def __init__(self, *args, **kwargs):
@@ -92,10 +93,18 @@ def clean_state(monkeypatch):
     monkeypatch.setattr(messaging_service.httpx, "Client", _BlockedTransport)
     monkeypatch.setattr(messaging_service.smtplib, "SMTP", _BlockedTransport)
     monkeypatch.setattr(messaging_service.smtplib, "SMTP_SSL", _BlockedTransport)
+    monkeypatch.setattr(
+        patient_booking_service,
+        "check_template_sms_ready",
+        lambda *args, **kwargs: ChannelReadiness(
+            ready=False, reason="External messaging transport disabled in test"
+        ),
+    )
     patient_otp_send_rate_limiter.reset()
     patient_otp_verify_rate_limiter.reset()
     _cleanup()
     yield
+    notification_jobs.wait_for_pending_notifications(timeout=5.0)
     _cleanup()
     patient_otp_send_rate_limiter.reset()
     patient_otp_verify_rate_limiter.reset()

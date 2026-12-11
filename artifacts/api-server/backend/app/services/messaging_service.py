@@ -2526,6 +2526,12 @@ class DeliveryResult:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class ChannelReadiness:
+    ready: bool
+    reason: str | None = None
+
+
 _ONLY_DR_PREFIX_RE = re.compile(r"^(?:dr\.?\s*)+$", re.IGNORECASE)
 _LEADING_DR_DOTS_RE = re.compile(r"^(?:dr\.\s*)+", re.IGNORECASE)
 
@@ -2699,6 +2705,84 @@ def _load_json(raw: str | None) -> dict:
         return parsed if isinstance(parsed, dict) else {}
     except Exception:
         return {}
+
+
+def check_smtp_channel_ready(
+    db: Session,
+    *,
+    require_enabled: bool = True,
+) -> ChannelReadiness:
+    """Fast local-only check whether SMTP is configured and enabled (no network I/O)."""
+    smtp_row = db.get(CommunicationChannelSetting, "smtp")
+    if not smtp_row:
+        return ChannelReadiness(ready=False, reason="SMTP is not configured.")
+    if require_enabled and not smtp_row.enabled:
+        return ChannelReadiness(ready=False, reason="SMTP channel is disabled.")
+
+    cfg = _load_json(smtp_row.config_json)
+    host = (cfg.get("host") or "").strip()
+    username = (cfg.get("username") or "").strip()
+    from_email = (cfg.get("fromEmail") or username).strip()
+    if not host or not from_email:
+        return ChannelReadiness(ready=False, reason="SMTP host and From Email are required.")
+    return ChannelReadiness(ready=True, reason=None)
+
+
+def check_template_email_ready(
+    db: Session,
+    *,
+    template_key: str,
+) -> ChannelReadiness:
+    """Fast local-only check whether an email template is active and SMTP is ready."""
+    ensure_default_templates(db)
+    template = (
+        db.query(CommunicationTemplate)
+        .filter(
+            CommunicationTemplate.channel == "email",
+            CommunicationTemplate.template_key == template_key,
+        )
+        .first()
+    )
+    if not template or not template.is_active:
+        return ChannelReadiness(ready=False, reason="Email template is not active.")
+    return check_smtp_channel_ready(db, require_enabled=True)
+
+
+def check_template_sms_ready(
+    db: Session,
+    *,
+    template_key: str,
+) -> ChannelReadiness:
+    """Fast local-only check whether an SMS template is active and KIT SMS is configured."""
+    ensure_default_templates(db)
+    template = (
+        db.query(CommunicationTemplate)
+        .filter(
+            CommunicationTemplate.channel == "sms",
+            CommunicationTemplate.template_key == template_key,
+        )
+        .first()
+    )
+    if not template or not template.is_active:
+        return ChannelReadiness(ready=False, reason="SMS template is not active.")
+
+    sms_row = db.get(CommunicationChannelSetting, "sms")
+    if not sms_row:
+        return ChannelReadiness(ready=False, reason="SMS gateway is not configured.")
+    if not sms_row.enabled:
+        return ChannelReadiness(ready=False, reason="SMS channel is disabled.")
+
+    cfg = _load_json(sms_row.config_json)
+    sec = _load_json(sms_row.secret_json)
+    api_base_url = (cfg.get("apiBaseUrl") or "https://api.keepintouch.life/kitversion01/api/DripMaster/SendSMS").strip()
+    sender_id = (cfg.get("senderId") or "").strip()
+    bearer_token = (sec.get("bearerToken") or "").strip()
+    client_key = (sec.get("clientKey") or "").strip()
+    api_key = (sec.get("apiKey") or "").strip()
+
+    if not api_base_url or not bearer_token or not client_key or not api_key or not sender_id:
+        return ChannelReadiness(ready=False, reason="KIT API SMS settings are incomplete.")
+    return ChannelReadiness(ready=True, reason=None)
 
 
 def send_raw_email(

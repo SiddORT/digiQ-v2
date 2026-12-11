@@ -74,10 +74,13 @@ from app.services.clinic_reports_service import (
     get_wait_time_report,
 )
 from app.services.communication_log_service import record_communication_log
-from app.services.messaging_service import send_template_email
+from app.services.messaging_service import check_template_email_ready
+from app.services.notification_jobs import (
+    enqueue_direct_template_deliveries,
+    enqueue_template_notifications,
+)
 from app.services.notification_service import (
     build_portal_url,
-    dispatch_template_notifications,
     notify_super_admin_branch_added,
     notify_super_admin_doctor_added,
 )
@@ -3040,19 +3043,22 @@ def update_clinic_doctor_status(
 
     if prev_status != payload.status:
         display_name = format_doctor(doctor)
-        dispatch_template_notifications(
-            db,
-            template_key="doctor_status_changed",
-            owner_type="doctor",
-            owner_name=display_name,
-            to_email=doctor.email,
-            to_phone=doctor.phone,
-            variables={
-                "doctor_name": display_name,
-                "clinic_name": ctx.clinic.clinic_name,
-                "status_label": "Active" if doctor.status == "active" else "Inactive",
-                "login_url": build_portal_url("/doctor-login"),
-            },
+        enqueue_template_notifications(
+            [
+                {
+                    "template_key": "doctor_status_changed",
+                    "owner_type": "doctor",
+                    "owner_name": display_name,
+                    "to_email": doctor.email,
+                    "to_phone": doctor.phone,
+                    "variables": {
+                        "doctor_name": display_name,
+                        "clinic_name": ctx.clinic.clinic_name,
+                        "status_label": "Active" if doctor.status == "active" else "Inactive",
+                        "login_url": build_portal_url("/doctor-login"),
+                    },
+                }
+            ]
         )
 
     refreshed = db.scalar(
@@ -4142,6 +4148,7 @@ def configure_branch_credentials(
     email_sent = False
     email_error: str | None = None
     recipient_email: str | None = None
+    queued_credential_email: dict | None = None
 
     if payload.sendEmail:
         recipient_email = normalize_email(payload.recipientEmail) or branch.email or ctx.clinic.email
@@ -4160,40 +4167,34 @@ def configure_branch_credentials(
             f"(Clinic ID: {raw_login_id}). Password redacted."
         )
         owner_label = f"{ctx.clinic.clinic_name} — {branch.branch_name}"
-        try:
-            delivery = send_template_email(
-                db,
-                template_key="clinic_branch_login_credentials",
-                to_email=recipient_email,
-                variables={
+        email_readiness = check_template_email_ready(
+            db, template_key="clinic_branch_login_credentials"
+        )
+        if email_readiness.ready:
+            branch.credentials_sent_at = now
+            email_sent = True
+            queued_credential_email = {
+                "channel": "email",
+                "template_key": "clinic_branch_login_credentials",
+                "recipient": recipient_email,
+                "variables": {
                     "group_name": ctx.clinic.clinic_name,
                     "branch_name": branch.branch_name,
                     "clinic_login_id": raw_login_id,
                     "password": plain_password or "",
                     "login_url": login_url,
                 },
-            )
-            if delivery.sent:
-                branch.credentials_sent_at = now
-                email_sent = True
-            else:
-                email_error = delivery.reason or "Email delivery failed."
-            record_communication_log(
-                db,
-                channel="email",
-                recipient=recipient_email,
-                owner_name=owner_label,
-                owner_type="clinic",
-                status="sent" if delivery.sent else "failed",
-                template_key="clinic_branch_login_credentials",
-                subject=log_subject,
-                message_preview=redacted_preview,
-                provider="smtp",
-                error_message=None if delivery.sent else email_error,
-            )
-        except Exception as exc:
-            email_error = str(exc)
-            logger.warning("Failed to email branch credentials to %s: %s", recipient_email, exc)
+                "log": {
+                    "owner_name": owner_label,
+                    "owner_type": "clinic",
+                    "subject": log_subject,
+                    "message_preview": redacted_preview,
+                    "provider": "smtp",
+                    "default_error": "Email delivery failed.",
+                },
+            }
+        else:
+            email_error = email_readiness.reason or "Email delivery failed."
             record_communication_log(
                 db,
                 channel="email",
@@ -4211,26 +4212,34 @@ def configure_branch_credentials(
     db.commit()
     db.refresh(branch)
 
+    if queued_credential_email is not None:
+        if not enqueue_direct_template_deliveries([queued_credential_email]):
+            email_sent = False
+            email_error = "Notification queue is full."
+
     if plain_password and branch.phone:
         login_url = f"{_build_public_origin(request)}/clinic-login"
-        dispatch_template_notifications(
-            db,
-            template_key="clinic_branch_login_credentials",
-            owner_type="clinic",
-            owner_name=f"{ctx.clinic.clinic_name} — {branch.branch_name}",
-            to_phone=branch.phone,
-            send_email=False,
-            redacted_preview=(
-                f"Individual clinic login credentials SMS for {branch.branch_name} "
-                f"(Clinic ID: {raw_login_id}). Password redacted."
-            ),
-            variables={
-                "group_name": ctx.clinic.clinic_name,
-                "branch_name": branch.branch_name,
-                "clinic_login_id": raw_login_id,
-                "password": plain_password,
-                "login_url": login_url,
-            },
+        enqueue_template_notifications(
+            [
+                {
+                    "template_key": "clinic_branch_login_credentials",
+                    "owner_type": "clinic",
+                    "owner_name": f"{ctx.clinic.clinic_name} — {branch.branch_name}",
+                    "to_phone": branch.phone,
+                    "send_email": False,
+                    "redacted_preview": (
+                        f"Individual clinic login credentials SMS for {branch.branch_name} "
+                        f"(Clinic ID: {raw_login_id}). Password redacted."
+                    ),
+                    "variables": {
+                        "group_name": ctx.clinic.clinic_name,
+                        "branch_name": branch.branch_name,
+                        "clinic_login_id": raw_login_id,
+                        "password": plain_password,
+                        "login_url": login_url,
+                    },
+                }
+            ]
         )
 
     doc_count = db.scalar(

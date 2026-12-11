@@ -111,10 +111,23 @@ def _cleanup() -> None:
 
 
 @pytest.fixture(autouse=True)
-def clean_state():
+def clean_state(monkeypatch):
+    from app.services import notification_jobs
+
+    monkeypatch.setattr(
+        notification_service,
+        "send_template_email",
+        lambda *args, **kwargs: DeliveryResult(attempted=False, sent=False, reason="test-isolated"),
+    )
+    monkeypatch.setattr(
+        notification_service,
+        "send_template_sms",
+        lambda *args, **kwargs: DeliveryResult(attempted=False, sent=False, reason="test-isolated"),
+    )
     portal_router.clinic_login_rate_limiter.reset()
     _cleanup()
     yield
+    notification_jobs.wait_for_pending_notifications(timeout=5.0)
     _cleanup()
     portal_router.clinic_login_rate_limiter.reset()
 
@@ -632,6 +645,10 @@ def _set_template_active(channel: str, template_key: str, is_active: bool) -> No
 def test_support_ticket_email_and_sms_alerts_respect_settings_and_log(monkeypatch):
     prev_smtp = _set_channel_enabled("smtp", True)
     prev_sms = _set_channel_enabled("sms", True)
+    prev_sms_tpls = {
+        key: _set_template_active("sms", key, True)
+        for key in ("support_ticket_created", "support_ticket_replied", "support_ticket_resolved")
+    }
     sent_emails: list[dict] = []
     sent_sms: list[dict] = []
 
@@ -716,12 +733,15 @@ def test_support_ticket_email_and_sms_alerts_respect_settings_and_log(monkeypatc
             == 200
         )
 
+        from app.services import notification_jobs
+
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert len(sent_emails) == 3
-        assert [e["template_key"] for e in sent_emails] == [
+        assert {e["template_key"] for e in sent_emails} == {
             "support_ticket_created",
             "support_ticket_replied",
             "support_ticket_resolved",
-        ]
+        }
         assert all(e["to_email"] == "meera@digiq-test.in" for e in sent_emails)
         assert len(sent_sms) == 3
         assert all(s["to_phone"] == patient_with_email.phone for s in sent_sms)
@@ -754,6 +774,7 @@ def test_support_ticket_email_and_sms_alerts_respect_settings_and_log(monkeypatc
             == 200
         )
 
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert len(sent_emails) == 3  # No email sent for phone-only patient
         assert len(sent_sms) == 6
         assert [s["to_phone"] for s in sent_sms[3:]] == [
@@ -789,6 +810,7 @@ def test_support_ticket_email_and_sms_alerts_respect_settings_and_log(monkeypatc
             == 200
         )
 
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert len(sent_emails) == 6
         assert [e["to_email"] for e in sent_emails[3:]] == [
             "koramangala@digiq-test.in",
@@ -813,6 +835,9 @@ def test_support_ticket_email_and_sms_alerts_respect_settings_and_log(monkeypatc
         assert any(item["ownerType"] == "clinic" and item["channel"] == "email" for item in support_logs)
         assert any(item["ownerType"] == "clinic" and item["channel"] == "sms" for item in support_logs)
     finally:
+        for key, prev in prev_sms_tpls.items():
+            if prev is not None:
+                _set_template_active("sms", key, prev)
         _restore_channel("smtp", prev_smtp)
         _restore_channel("sms", prev_sms)
 
@@ -862,6 +887,9 @@ def test_support_ticket_alerts_skip_disabled_channels_and_log_failures(monkeypat
             json={"message": "Reply while channels disabled."},
         )
         assert res1.status_code == 201
+        from app.services import notification_jobs
+
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert email_calls == []
         assert sms_calls == []
 
@@ -880,6 +908,7 @@ def test_support_ticket_alerts_skip_disabled_channels_and_log_failures(monkeypat
         # SMS raises RuntimeError -> resolve still succeeds (200) and failure is logged
         _set_channel_enabled("smtp", True)
         _set_channel_enabled("sms", True)
+        prev_sms_resolved = _set_template_active("sms", "support_ticket_resolved", True)
         _set_template_active("email", "support_ticket_resolved", False)
 
         res2 = a_client.post(
@@ -888,6 +917,7 @@ def test_support_ticket_alerts_skip_disabled_channels_and_log_failures(monkeypat
         )
         assert res2.status_code == 200
         assert res2.json()["ticket"]["status"] == "resolved"
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert email_calls == []  # Skipped because email template is inactive
         assert sms_calls == [patient.phone]
 
@@ -905,6 +935,8 @@ def test_support_ticket_alerts_skip_disabled_channels_and_log_failures(monkeypat
         finally:
             db.close()
     finally:
+        if "prev_sms_resolved" in locals() and prev_sms_resolved is not None:
+            _set_template_active("sms", "support_ticket_resolved", prev_sms_resolved)
         _set_template_active("email", "support_ticket_resolved", True)
         _restore_channel("smtp", prev_smtp)
         _restore_channel("sms", prev_sms)

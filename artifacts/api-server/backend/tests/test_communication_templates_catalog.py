@@ -399,6 +399,9 @@ def test_event_dispatch_respects_active_toggle(superadmin_client, monkeypatch):
             json={"status": "suspended", "reason": "Routine compliance check"},
         )
         assert res1.status_code == 200, res1.text
+        from app.services import notification_jobs
+
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert len(sent_emails) == 0
         assert len(sent_sms) == 0
 
@@ -418,6 +421,7 @@ def test_event_dispatch_respects_active_toggle(superadmin_client, monkeypatch):
             f"/api/clinics/{clinic_id}/status",
             json={"status": "active", "reason": "Restored"},
         ).status_code == 200
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         sent_emails.clear()
         sent_sms.clear()
 
@@ -437,6 +441,7 @@ def test_event_dispatch_respects_active_toggle(superadmin_client, monkeypatch):
             json={"status": "suspended", "reason": "Policy review"},
         )
         assert res2.status_code == 200, res2.text
+        assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
         assert len(sent_emails) == 1
         assert sent_emails[0]["template_key"] == "clinic_account_suspended"
         assert sent_emails[0]["to_email"] == test_email
