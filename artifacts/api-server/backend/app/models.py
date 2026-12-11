@@ -1230,6 +1230,12 @@ class QueueBooking(Base):
     reschedule_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     previous_schedule_summary: Mapped[str | None] = mapped_column(String(255), nullable=True)
     reschedule_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_priority_override: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    priority_override_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    priority_override_by: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    priority_override_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reminder_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     turn_alerts_sent: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

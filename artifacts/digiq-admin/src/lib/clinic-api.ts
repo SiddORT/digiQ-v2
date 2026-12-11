@@ -722,6 +722,10 @@ export interface ClinicQueueToken {
   rescheduleCount?: number;
   previousScheduleSummary?: string | null;
   rescheduleReason?: string | null;
+  isPriorityOverride?: boolean;
+  priorityOverrideReason?: string | null;
+  priorityOverrideBy?: string | null;
+  priorityOverrideAt?: string | null;
   checkedInAt: string | null;
   consultationStartedAt: string | null;
   completedAt: string | null;
@@ -801,6 +805,7 @@ export interface TokenActionPayload {
   action: 'arrived' | 'start_consultation' | 'complete' | 'missed' | 'late_insert' | 'cancel';
   targetPosition?: number | null;
   reason?: string | null;
+  priorityOverride?: boolean;
 }
 
 export interface RescheduleTokenPayload {
@@ -1532,6 +1537,10 @@ export interface ClinicPatientAppointment {
   rescheduleCount: number;
   previousScheduleSummary: string | null;
   rescheduleReason: string | null;
+  isPriorityOverride?: boolean;
+  priorityOverrideReason?: string | null;
+  priorityOverrideBy?: string | null;
+  priorityOverrideAt?: string | null;
   tentativeTime: string | null;
   tentativeTimeDisplay: string | null;
   recommendedArrivalTime: string | null;

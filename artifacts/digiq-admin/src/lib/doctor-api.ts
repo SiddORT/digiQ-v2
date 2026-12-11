@@ -638,6 +638,7 @@ export const doctorPortalApi = {
       action: 'arrived' | 'start_consultation' | 'complete' | 'missed' | 'late_insert' | 'cancel';
       targetPosition?: number | null;
       reason?: string | null;
+      priorityOverride?: boolean;
     },
   ) =>
     doctorFetch<{ token: ClinicQueueToken; message: string }>(

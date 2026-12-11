@@ -23,6 +23,7 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  ShieldAlert,
   Square,
   Stethoscope,
   StopCircle,
@@ -81,6 +82,7 @@ import {
 import { cn } from '@/lib/utils';
 
 import { QueueCloseCancelOptions } from '@/components/queue-close-cancel-options';
+import { PriorityCallInDialog } from '@/components/priority-call-in-dialog';
 
 export interface QueueWorkspaceInitialSelection {
   branchId?: string | null;
@@ -386,6 +388,11 @@ export function ClinicQueueWorkspace({
   const [lateTargetPos, setLateTargetPos] = useState<string>('1');
   const [savingLate, setSavingLate] = useState(false);
   const [lateError, setLateError] = useState<string | null>(null);
+
+  // Priority Call In (out-of-sequence override) modal state
+  const [priorityToken, setPriorityToken] = useState<ClinicQueueToken | null>(null);
+  const [savingPriority, setSavingPriority] = useState(false);
+  const [priorityError, setPriorityError] = useState<string | null>(null);
 
   // Reschedule Appointment modal state
   const [rescheduleToken, setRescheduleToken] = useState<ClinicQueueToken | null>(null);
@@ -843,6 +850,38 @@ export function ClinicQueueWorkspace({
     setLateToken(token);
     setLateTargetPos(String(token.waitingPosition ?? 1));
     setLateError(null);
+  }
+
+  function openPriorityCallInDialog(token: ClinicQueueToken) {
+    setPriorityToken(token);
+    setPriorityError(null);
+  }
+
+  async function handleConfirmPriorityCallIn(reason: string) {
+    if (!priorityToken) return;
+    setSavingPriority(true);
+    setPriorityError(null);
+    setActioningTokenId(priorityToken.id);
+    try {
+      const res = await queueApi.performTokenAction(priorityToken.id, {
+        action: 'start_consultation',
+        priorityOverride: true,
+        reason,
+      });
+      toast({
+        title: res.message,
+        description: `Reason logged: ${reason}`,
+      });
+      setPriorityToken(null);
+      await Promise.all([loadQueue({ silent: true }), loadActiveOpds()]);
+    } catch (err) {
+      setPriorityError(
+        err instanceof Error ? err.message : 'Unable to call patient in via priority override.',
+      );
+    } finally {
+      setSavingPriority(false);
+      setActioningTokenId(null);
+    }
   }
 
   function isSameScheduleSlot(
@@ -1998,13 +2037,22 @@ export function ClinicQueueWorkspace({
               {queueData.currentlyServing ? (
                 <div className="mt-2 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-lg font-black text-[#172C83]">
                         {queueData.currentlyServing.tokenCode}
                       </span>
                       <span className="truncate text-xs font-bold text-[#172B4D]">
                         {queueData.currentlyServing.patientName}
                       </span>
+                      {queueData.currentlyServing.isPriorityOverride && (
+                        <span
+                          className="inline-flex items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-800"
+                          title={queueData.currentlyServing.priorityOverrideReason || 'Priority override'}
+                        >
+                          <ShieldAlert className="h-2.5 w-2.5" />
+                          Priority
+                        </span>
+                      )}
                     </div>
                     <div className="truncate text-[11px] text-[#718096]">
                       {queueData.currentlyServing.patientPhone}
@@ -2012,6 +2060,12 @@ export function ClinicQueueWorkspace({
                         ? ` · ${queueData.currentlyServing.patientEmail}`
                         : ''}
                     </div>
+                    {queueData.currentlyServing.isPriorityOverride &&
+                      queueData.currentlyServing.priorityOverrideReason && (
+                        <div className="truncate text-[10.5px] font-medium text-amber-800">
+                          Override: {queueData.currentlyServing.priorityOverrideReason}
+                        </div>
+                      )}
                   </div>
                   <Button
                     type="button"
@@ -2329,6 +2383,15 @@ export function ClinicQueueWorkspace({
                                 Rescheduled
                               </span>
                             )}
+                            {token.isPriorityOverride && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900"
+                                data-testid={`token-priority-badge-${token.tokenCode}`}
+                              >
+                                <ShieldAlert className="h-2.5 w-2.5 text-amber-700" />
+                                Priority Override
+                              </span>
+                            )}
                             {token.missCount > 0 && (
                               <span
                                 className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900"
@@ -2384,6 +2447,21 @@ export function ClinicQueueWorkspace({
                                 {token.rescheduleReason ? ` · Reason: ${token.rescheduleReason}` : ''}
                               </p>
                             )}
+                          {token.isPriorityOverride && (
+                            <p
+                              className="flex flex-wrap items-center gap-1 text-[11.5px] font-medium text-amber-900"
+                              data-testid={`token-priority-meta-${token.tokenCode}`}
+                            >
+                              <ShieldAlert className="h-3 w-3 shrink-0 text-amber-700" />
+                              <span>
+                                Priority call-in:{' '}
+                                {token.priorityOverrideReason || 'Clinical priority'}
+                                {token.priorityOverrideBy
+                                  ? ` · by ${token.priorityOverrideBy}`
+                                  : ''}
+                              </span>
+                            </p>
+                          )}
                           {token.cancelReason && token.status === 'cancelled' && (
                             <p className="text-[11.5px] font-semibold text-rose-700">
                               {token.cancelReason}
@@ -2441,6 +2519,35 @@ export function ClinicQueueWorkspace({
                           >
                             <ArrowRight className="mr-1 h-3.5 w-3.5" />
                             In
+                          </Button>
+                        )}
+
+                        {canEdit && token.status === 'checked_in' && !isEarliestArrived && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={
+                              isBusy ||
+                              Boolean(queueData.currentlyServing) ||
+                              isFutureQueueDate ||
+                              !isSessionActive
+                            }
+                            onClick={() => openPriorityCallInDialog(token)}
+                            title={
+                              isFutureQueueDate
+                                ? futureDateTooltip
+                                : !isSessionActive
+                                  ? inactiveSessionTooltip
+                                  : queueData.currentlyServing
+                                    ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
+                                    : 'Call this urgent arrived patient ahead of earlier arrived tokens (reason required)'
+                            }
+                            className="h-8 rounded-lg border-amber-300 bg-amber-50 px-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                            data-testid={`button-priority-in-${token.tokenCode}`}
+                          >
+                            <ShieldAlert className="mr-1 h-3.5 w-3.5 text-amber-700" />
+                            Priority Call In
                           </Button>
                         )}
 
@@ -3568,6 +3675,21 @@ export function ClinicQueueWorkspace({
           )}
         </DialogContent>
       </Dialog>
+
+      <PriorityCallInDialog
+        open={Boolean(priorityToken)}
+        token={priorityToken}
+        earlierArrivedToken={earliestArrivedToken}
+        submitting={savingPriority}
+        error={priorityError}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPriorityToken(null);
+            setPriorityError(null);
+          }
+        }}
+        onConfirm={handleConfirmPriorityCallIn}
+      />
     </div>
   );
 }

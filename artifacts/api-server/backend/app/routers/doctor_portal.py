@@ -81,6 +81,7 @@ class DoctorTokenActionInput(BaseModel):
     action: Literal["arrived", "start_consultation", "complete", "missed", "late_insert", "cancel"]
     targetPosition: int | None = Field(default=None, ge=1, le=500)
     reason: str | None = Field(default=None, max_length=255)
+    priorityOverride: bool = False
 
 
 class DoctorQueueSessionStatusInput(BaseModel):
@@ -968,6 +969,7 @@ def doctor_token_action(
             status_code=403,
             detail={"error": "You do not have permission to manage this token.", "code": "TOKEN_FORBIDDEN"},
         )
+    actor_label = f"{format_doctor(booking.doctor)} (Doctor Portal)"
     try:
         return update_queue_token_action(
             db,
@@ -977,6 +979,8 @@ def doctor_token_action(
             action=payload.action,
             target_position=payload.targetPosition,
             reason=payload.reason,
+            priority_override=payload.priorityOverride,
+            actor_label=actor_label,
         )
     except ClinicQueueError as exc:
         return _queue_error_response(exc)

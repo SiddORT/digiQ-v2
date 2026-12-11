@@ -43,6 +43,7 @@ class TokenActionInput(BaseModel):
     action: Literal["arrived", "start_consultation", "complete", "missed", "late_insert", "cancel"]
     targetPosition: int | None = Field(default=None, ge=1, le=500)
     reason: str | None = Field(default=None, max_length=255)
+    priorityOverride: bool = False
 
 
 class RescheduleTokenInput(BaseModel):
@@ -182,6 +183,11 @@ def clinic_token_action(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ):
+    actor_label = (
+        f"{ctx.branch.branch_name} (Clinic Portal)"
+        if ctx.branch is not None
+        else f"{ctx.clinic.clinic_name} (Clinic Portal)"
+    )
     try:
         return update_queue_token_action(
             db,
@@ -191,6 +197,8 @@ def clinic_token_action(
             action=payload.action,
             target_position=payload.targetPosition,
             reason=payload.reason,
+            priority_override=payload.priorityOverride,
+            actor_label=actor_label,
         )
     except ClinicQueueError as exc:
         return _error_response(exc)

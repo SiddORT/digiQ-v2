@@ -28,6 +28,7 @@ import {
   PlayCircle,
   RefreshCw,
   Search,
+  ShieldAlert,
   Square,
   Stethoscope,
   StopCircle,
@@ -98,6 +99,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { formatSlotRange, getTodayIsoIst } from '@/lib/schedule-utils';
 
 import { QueueCloseCancelOptions } from '@/components/queue-close-cancel-options';
+import { PriorityCallInDialog } from '@/components/priority-call-in-dialog';
 
 type SectionKey =
   | 'overview'
@@ -224,6 +226,9 @@ export default function DoctorPortalPage() {
   const [queueData, setQueueData] = useState<ClinicSlotQueueResponse | null>(null);
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [mutatingTokenId, setMutatingTokenId] = useState<string | null>(null);
+  const [priorityToken, setPriorityToken] = useState<ClinicQueueToken | null>(null);
+  const [savingPriority, setSavingPriority] = useState(false);
+  const [priorityError, setPriorityError] = useState<string | null>(null);
   const [sessionDialog, setSessionDialog] = useState<{
     action: 'pause' | 'stop' | 'end';
     title: string;
@@ -542,12 +547,45 @@ export default function DoctorPortalPage() {
     }
   }
 
+  async function handleConfirmPriorityCallIn(reason: string) {
+    if (!priorityToken) return;
+    setSavingPriority(true);
+    setPriorityError(null);
+    setMutatingTokenId(priorityToken.id);
+    setBanner(null);
+    try {
+      const res = await doctorPortalApi.performTokenAction(priorityToken.id, {
+        action: 'start_consultation',
+        priorityOverride: true,
+        reason,
+      });
+      setBanner({ type: 'success', text: `${res.message} Reason logged: ${reason}` });
+      setPriorityToken(null);
+      await loadQueue(selectedSlotId || null);
+      await loadOverview(true);
+    } catch (err) {
+      setPriorityError(
+        err instanceof DoctorApiError
+          ? err.message
+          : 'Could not call patient in via priority override.',
+      );
+    } finally {
+      setSavingPriority(false);
+      setMutatingTokenId(null);
+    }
+  }
+
   const waitingQueueTokens = useMemo(
     () =>
       (queueData?.tokens ?? []).filter(
         (t) => t.status === 'booked' || t.status === 'checked_in' || t.status === 'missed',
       ),
     [queueData],
+  );
+
+  const earliestArrivedQueueToken = useMemo(
+    () => waitingQueueTokens.find((t) => t.status === 'checked_in') ?? null,
+    [waitingQueueTokens],
   );
 
   function openDoctorSessionDialog(dialog: {
@@ -1724,8 +1762,16 @@ export default function DoctorPortalPage() {
                               {queueData.currentlyServing ? (
                                 <div className="mt-2.5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                                   <div className="min-w-0 flex-1">
-                                    <div className="break-all font-mono text-xl font-extrabold text-[#10235D] sm:text-2xl">
-                                      {queueData.currentlyServing.tokenCode}
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="break-all font-mono text-xl font-extrabold text-[#10235D] sm:text-2xl">
+                                        {queueData.currentlyServing.tokenCode}
+                                      </span>
+                                      {queueData.currentlyServing.isPriorityOverride && (
+                                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                          <ShieldAlert className="h-3 w-3 text-amber-700" />
+                                          Priority Override
+                                        </span>
+                                      )}
                                     </div>
                                     <div className="break-words text-sm font-bold text-[#172B4D]">
                                       {queueData.currentlyServing.patientName}
@@ -1733,6 +1779,12 @@ export default function DoctorPortalPage() {
                                     <div className="font-mono text-xs text-[#526B94]">
                                       {queueData.currentlyServing.patientPhone}
                                     </div>
+                                    {queueData.currentlyServing.isPriorityOverride &&
+                                      queueData.currentlyServing.priorityOverrideReason && (
+                                        <div className="mt-0.5 text-xs font-medium text-amber-900">
+                                          Reason: {queueData.currentlyServing.priorityOverrideReason}
+                                        </div>
+                                      )}
                                   </div>
                                   <Button
                                     type="button"
@@ -1867,12 +1919,36 @@ export default function DoctorPortalPage() {
                                             <span className="rounded-md bg-[#F4F7FC] px-2 py-0.5 text-[10.5px] font-medium text-[#526B94]">
                                               {t.bookingSourceLabel}
                                             </span>
+                                            {t.isPriorityOverride && (
+                                              <span
+                                                className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900"
+                                                data-testid={`doctor-token-priority-badge-${t.id}`}
+                                              >
+                                                <ShieldAlert className="h-2.5 w-2.5 text-amber-700" />
+                                                Priority Override
+                                              </span>
+                                            )}
                                           </div>
                                           <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#718096]">
                                             <span className="font-mono">{t.patientPhone}</span>
                                             <span>Est. {t.tentativeTimeDisplay}</span>
                                             {t.patientAge != null && <span>{t.patientAge}y</span>}
                                           </div>
+                                          {t.isPriorityOverride && (
+                                            <p
+                                              className="mt-1 flex flex-wrap items-center gap-1 text-[11.5px] font-medium text-amber-900"
+                                              data-testid={`doctor-token-priority-meta-${t.id}`}
+                                            >
+                                              <ShieldAlert className="h-3 w-3 shrink-0 text-amber-700" />
+                                              <span>
+                                                Priority call-in:{' '}
+                                                {t.priorityOverrideReason || 'Clinical priority'}
+                                                {t.priorityOverrideBy
+                                                  ? ` · by ${t.priorityOverrideBy}`
+                                                  : ''}
+                                              </span>
+                                            </p>
+                                          )}
                                         </div>
                                       </div>
 
@@ -1923,6 +1999,37 @@ export default function DoctorPortalPage() {
                                           >
                                             <ArrowRight className="mr-1 h-3.5 w-3.5" />
                                             In
+                                          </Button>
+                                        )}
+                                        {isCheckedIn && !isEarliestArrived && (
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={
+                                              busy ||
+                                              Boolean(queueData.currentlyServing) ||
+                                              isFutureOpdDate ||
+                                              !isSessionActive
+                                            }
+                                            title={
+                                              isFutureOpdDate
+                                                ? futureDateTooltip
+                                                : !isSessionActive
+                                                  ? inactiveSessionTooltip
+                                                  : queueData.currentlyServing
+                                                    ? `Complete ${queueData.currentlyServing.tokenCode} before starting another consultation`
+                                                    : 'Call this urgent arrived patient ahead of earlier arrived tokens (reason required)'
+                                            }
+                                            onClick={() => {
+                                              setPriorityToken(t);
+                                              setPriorityError(null);
+                                            }}
+                                            className="h-8 rounded-lg border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                                            data-testid={`button-token-priority-${t.id}`}
+                                          >
+                                            <ShieldAlert className="mr-1 h-3.5 w-3.5 text-amber-700" />
+                                            Priority Call In
                                           </Button>
                                         )}
                                         {(isInConsult || isCheckedIn) && (
@@ -2864,6 +2971,21 @@ export default function DoctorPortalPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <PriorityCallInDialog
+        open={Boolean(priorityToken)}
+        token={priorityToken}
+        earlierArrivedToken={earliestArrivedQueueToken}
+        submitting={savingPriority}
+        error={priorityError}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPriorityToken(null);
+            setPriorityError(null);
+          }
+        }}
+        onConfirm={handleConfirmPriorityCallIn}
+      />
 
       <DigiQFeedbackModal
         open={dailyFeedbackOpen}

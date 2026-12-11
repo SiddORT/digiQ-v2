@@ -526,6 +526,10 @@ def serialize_clinic_queue_token(
         "rescheduleCount": int(booking.reschedule_count or 0),
         "previousScheduleSummary": booking.previous_schedule_summary,
         "rescheduleReason": booking.reschedule_reason,
+        "isPriorityOverride": bool(booking.is_priority_override),
+        "priorityOverrideReason": booking.priority_override_reason,
+        "priorityOverrideBy": booking.priority_override_by,
+        "priorityOverrideAt": _iso(booking.priority_override_at),
         "checkedInAt": _iso(booking.checked_in_at),
         "consultationStartedAt": _iso(booking.consultation_started_at or booking.called_at),
         "completedAt": _iso(booking.completed_at),
@@ -1509,6 +1513,8 @@ def update_queue_token_action(
     action: str,
     target_position: int | None = None,
     reason: str | None = None,
+    priority_override: bool = False,
+    actor_label: str | None = None,
 ) -> dict:
     b_uuid = _parse_uuid(booking_id, "booking")
     booking = db.scalar(
@@ -1636,16 +1642,30 @@ def update_queue_token_action(
                 status_code=409,
             )
         earliest_arrived = _earliest_arrived_waiting_token(all_bookings)
-        if earliest_arrived is not None and earliest_arrived.id != booking.id:
-            raise ClinicQueueError(
-                f"Token {earliest_arrived.token_code} ({earliest_arrived.patient_name}) is earlier in the queue and has already arrived. Call {earliest_arrived.token_code} in first.",
-                code="OUT_OF_SEQUENCE_TOKEN",
-                status_code=409,
-            )
+        is_out_of_sequence = earliest_arrived is not None and earliest_arrived.id != booking.id
+        if is_out_of_sequence:
+            if not priority_override:
+                raise ClinicQueueError(
+                    f"Token {earliest_arrived.token_code} ({earliest_arrived.patient_name}) is earlier in the queue and has already arrived. Call {earliest_arrived.token_code} in first.",
+                    code="OUT_OF_SEQUENCE_TOKEN",
+                    status_code=409,
+                )
+            if not clean_reason or len(clean_reason) < 3:
+                raise ClinicQueueError(
+                    "A brief clinical reason (at least 3 characters) is required for a priority call-in override.",
+                    code="PRIORITY_REASON_REQUIRED",
+                    status_code=400,
+                )
         booking.status = "in_consultation"
         booking.checked_in_at = booking.checked_in_at or now
         booking.called_at = now
         booking.consultation_started_at = now
+        if is_out_of_sequence and priority_override:
+            clean_actor = actor_label.strip()[:160] if actor_label and actor_label.strip() else "Clinic Staff"
+            booking.is_priority_override = True
+            booking.priority_override_reason = clean_reason
+            booking.priority_override_by = clean_actor
+            booking.priority_override_at = now
         booking.updated_at = now
         # Ensure the slot's queue session is marked as started when consultations begin
         slot_session_for_start = _fetch_queue_session(
@@ -1679,7 +1699,11 @@ def update_queue_token_action(
             key=lambda b: (b.queue_position, b.token_number),
         )
         _reindex_slot_queue(all_bookings, ordered_waiting=ordered_waiting, now=now)
-        message = f"Token {booking.token_code} is now in consultation."
+        message = (
+            f"Token {booking.token_code} called in via priority override."
+            if is_out_of_sequence and priority_override
+            else f"Token {booking.token_code} is now in consultation."
+        )
 
     elif action == "complete":
         if booking.status in ("booked", "missed"):

@@ -986,3 +986,185 @@ def test_rescheduled_prior_booked_and_past_date_tokens_checkin_and_sequence(monk
             )
     finally:
         _cleanup(ids)
+
+
+def test_priority_override_call_in_clinic_and_doctor_portals(monkeypatch):
+    """Explicit Priority Call In with a clinical reason lets Clinic/Doctor Portal bypass strict order and logs audit metadata, while ordinary out-of-sequence start_consultation stays 409."""
+    _isolate_notifications(monkeypatch)
+    ids = _setup_clinic_and_doctor()
+    try:
+        clinic_client, clinic_csrf, doc_client, doc_csrf = _login_clients(ids)
+        today_iso = ids["today"].isoformat()
+
+        def _create_token(name: str, phone: str, *, arrived: bool = True) -> dict:
+            res = clinic_client.post(
+                "/api/clinic-portal/queue/tokens",
+                headers={"X-CSRF-Token": clinic_csrf},
+                json={
+                    "doctorId": str(ids["doctor_id"]),
+                    "bookingDate": today_iso,
+                    "slotId": ids["slot_today"],
+                    "bookingSource": "walk_in",
+                    "patientName": name,
+                    "patientPhone": phone,
+                    "markArrived": arrived,
+                },
+            )
+            assert res.status_code == 201, res.text
+            return res.json()["token"]
+
+        t1 = _create_token("Routine One", "9876542001", arrived=True)
+        t2 = _create_token("Urgent Two", "9876542002", arrived=True)
+        t3 = _create_token("Urgent Three", "9876542003", arrived=True)
+        t4 = _create_token("Not Arrived Four", "9876542004", arrived=False)
+
+        # Start queue session
+        assert (
+            clinic_client.post(
+                "/api/clinic-portal/queue/session/status",
+                headers={"X-CSRF-Token": clinic_csrf},
+                json={
+                    "doctorId": str(ids["doctor_id"]),
+                    "bookingDate": today_iso,
+                    "slotId": ids["slot_today"],
+                    "action": "start",
+                },
+            ).status_code
+            == 200
+        )
+
+        # 1. Ordinary out-of-sequence start_consultation (even with a reason) stays 409
+        ordinary_skip = clinic_client.post(
+            f"/api/clinic-portal/queue/tokens/{t2['id']}/action",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"action": "start_consultation", "reason": "Acute chest pain"},
+        )
+        assert ordinary_skip.status_code == 409, ordinary_skip.text
+        assert ordinary_skip.json()["code"] == "OUT_OF_SEQUENCE_TOKEN"
+
+        # 2. Priority override without a reason or with too-short reason returns 400
+        for bad_reason in (None, "", "   ", "ok"):
+            missing_reason = clinic_client.post(
+                f"/api/clinic-portal/queue/tokens/{t2['id']}/action",
+                headers={"X-CSRF-Token": clinic_csrf},
+                json={
+                    "action": "start_consultation",
+                    "priorityOverride": True,
+                    "reason": bad_reason,
+                },
+            )
+            assert missing_reason.status_code == 400, (bad_reason, missing_reason.text)
+            assert missing_reason.json()["code"] == "PRIORITY_REASON_REQUIRED"
+
+        # 3. Priority override still requires the patient to be checked in (Arrived)
+        not_arrived_override = clinic_client.post(
+            f"/api/clinic-portal/queue/tokens/{t4['id']}/action",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "action": "start_consultation",
+                "priorityOverride": True,
+                "reason": "Severe dizziness",
+            },
+        )
+        assert not_arrived_override.status_code == 400, not_arrived_override.text
+        assert not_arrived_override.json()["code"] == "CHECK_IN_REQUIRED"
+
+        # 4. Clinic Portal priority call-in on t2 succeeds and records reason + actor
+        clinic_override = clinic_client.post(
+            f"/api/clinic-portal/queue/tokens/{t2['id']}/action",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "action": "start_consultation",
+                "priorityOverride": True,
+                "reason": "Acute chest discomfort",
+            },
+        )
+        assert clinic_override.status_code == 200, clinic_override.text
+        clinic_tok = clinic_override.json()["token"]
+        assert clinic_tok["status"] == "in_consultation"
+        assert clinic_tok["isPriorityOverride"] is True
+        assert clinic_tok["priorityOverrideReason"] == "Acute chest discomfort"
+        assert "Clinic Portal" in (clinic_tok["priorityOverrideBy"] or "")
+        assert clinic_tok["priorityOverrideAt"] is not None
+
+        # 5. While t2 is in_consultation, priority override on t3 still returns 409 CONSULTATION_ALREADY_IN_PROGRESS
+        concurrent = doc_client.post(
+            f"/api/doctor-portal/queue/tokens/{t3['id']}/action",
+            headers={"X-CSRF-Token": doc_csrf},
+            json={
+                "action": "start_consultation",
+                "priorityOverride": True,
+                "reason": "Doctor urgent review",
+            },
+        )
+        assert concurrent.status_code == 409, concurrent.text
+        assert concurrent.json()["code"] == "CONSULTATION_ALREADY_IN_PROGRESS"
+
+        # Complete t2 -> t1 remains nextUp, and t2 retains priority override metadata in queue history
+        assert (
+            clinic_client.post(
+                f"/api/clinic-portal/queue/tokens/{t2['id']}/action",
+                headers={"X-CSRF-Token": clinic_csrf},
+                json={"action": "complete"},
+            ).status_code
+            == 200
+        )
+
+        slot_after_t2 = clinic_client.get(
+            f"/api/clinic-portal/queue/slot?doctorId={ids['doctor_id']}&date={today_iso}&slotId={ids['slot_today']}"
+        )
+        assert slot_after_t2.status_code == 200, slot_after_t2.text
+        payload_after_t2 = slot_after_t2.json()
+        assert payload_after_t2["nextUp"]["id"] == t1["id"]
+        t2_history = next(tok for tok in payload_after_t2["tokens"] if tok["id"] == t2["id"])
+        assert t2_history["status"] == "completed"
+        assert t2_history["isPriorityOverride"] is True
+        assert t2_history["priorityOverrideReason"] == "Acute chest discomfort"
+        assert "Clinic Portal" in (t2_history["priorityOverrideBy"] or "")
+
+        # 6. Doctor Portal ordinary skip on t3 still returns 409, then priority override succeeds
+        doc_ordinary = doc_client.post(
+            f"/api/doctor-portal/queue/tokens/{t3['id']}/action",
+            headers={"X-CSRF-Token": doc_csrf},
+            json={"action": "start_consultation"},
+        )
+        assert doc_ordinary.status_code == 409, doc_ordinary.text
+        assert doc_ordinary.json()["code"] == "OUT_OF_SEQUENCE_TOKEN"
+
+        doc_override = doc_client.post(
+            f"/api/doctor-portal/queue/tokens/{t3['id']}/action",
+            headers={"X-CSRF-Token": doc_csrf},
+            json={
+                "action": "start_consultation",
+                "priorityOverride": True,
+                "reason": "Post-procedure bleeding check",
+            },
+        )
+        assert doc_override.status_code == 200, doc_override.text
+        doc_tok = doc_override.json()["token"]
+        assert doc_tok["status"] == "in_consultation"
+        assert doc_tok["isPriorityOverride"] is True
+        assert doc_tok["priorityOverrideReason"] == "Post-procedure bleeding check"
+        assert "Doctor Portal" in (doc_tok["priorityOverrideBy"] or "")
+        assert doc_tok["priorityOverrideAt"] is not None
+
+        # Complete t3 -> normal call-in on t1 does NOT set isPriorityOverride
+        assert (
+            doc_client.post(
+                f"/api/doctor-portal/queue/tokens/{t3['id']}/action",
+                headers={"X-CSRF-Token": doc_csrf},
+                json={"action": "complete"},
+            ).status_code
+            == 200
+        )
+        normal_t1 = doc_client.post(
+            f"/api/doctor-portal/queue/tokens/{t1['id']}/action",
+            headers={"X-CSRF-Token": doc_csrf},
+            json={"action": "start_consultation"},
+        )
+        assert normal_t1.status_code == 200, normal_t1.text
+        assert normal_t1.json()["token"]["isPriorityOverride"] is False
+        assert normal_t1.json()["token"]["priorityOverrideReason"] is None
+        assert normal_t1.json()["token"]["priorityOverrideBy"] is None
+    finally:
+        _cleanup(ids)

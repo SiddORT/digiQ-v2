@@ -882,6 +882,7 @@ def admin_token_action(
     db: Session = Depends(get_db),
 ):
     clinic = _get_clinic_or_404(db, clinic_id, ctx)
+    actor_label = f"{ctx.user.full_name or ctx.user.email} (Super Admin)"
     try:
         res = update_queue_token_action(
             db,
@@ -891,6 +892,13 @@ def admin_token_action(
             action=payload.action,
             target_position=payload.targetPosition,
             reason=payload.reason,
+            priority_override=payload.priorityOverride,
+            actor_label=actor_label,
+        )
+        override_note = (
+            f" via priority override (reason: {payload.reason.strip()})"
+            if payload.priorityOverride and payload.reason and payload.reason.strip()
+            else ""
         )
         record_audit_log(
             db,
@@ -898,7 +906,7 @@ def admin_token_action(
             status="success",
             admin_user_id=ctx.user.id,
             description=(
-                f"Executed queue action '{payload.action}' on booking {booking_id} "
+                f"Executed queue action '{payload.action}'{override_note} on booking {booking_id} "
                 f"at '{clinic.clinic_name}'."
             ),
             ip_address=ctx.metadata.ip_address,
