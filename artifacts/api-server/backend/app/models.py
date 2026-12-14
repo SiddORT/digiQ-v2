@@ -2246,6 +2246,44 @@ class ClinicTrialMilestoneDispatch(Base):
     clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
 
 
+class ClinicPlanExpiryMilestoneDispatch(Base):
+    __tablename__ = "clinic_plan_expiry_milestone_dispatches"
+    __table_args__ = (
+        CheckConstraint("milestone_days IN (5, 3, 1)", name="ck_clinic_plan_expiry_dispatches_days"),
+        UniqueConstraint(
+            "clinic_id",
+            "plan_expires_at",
+            "milestone_days",
+            name="uq_clinic_plan_expiry_dispatches_clinic_cycle_days",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("clinic_registrations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    subscription_plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("subscription_plans.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    plan_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    milestone_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    clinic_in_app_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    clinic_email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_in_app_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
+    subscription_plan: Mapped["SubscriptionPlan | None"] = relationship("SubscriptionPlan")
+
+
 class ClinicMonthlyMessagingUsage(Base):
     __tablename__ = "clinic_monthly_messaging_usage"
     __table_args__ = (

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import calendar
 import logging
 import math
+import os
 import re
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -14,12 +17,16 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.config import settings
+from app.database import SessionLocal
 from app.models import (
     ClinicBranch,
     ClinicMessagingTopupCredit,
     ClinicMonthlyMessagingUsage,
+    ClinicPlanExpiryMilestoneDispatch,
     ClinicRegistration,
     SubscriptionPlan,
     SubscriptionPlanTopupPack,
@@ -54,6 +61,9 @@ MONTH_NAMES = (
 
 DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PLAN_EXPIRING_SOON_DAYS = 5
+PLAN_EXPIRY_ALERT_MILESTONES = (5, 3, 1)
+CLINIC_PLAN_EXPIRY_TEMPLATE_KEY = "clinic_plan_expiry_reminder"
+ADMIN_PLAN_EXPIRY_TEMPLATE_KEY = "admin_clinic_plan_expiry_alert"
 
 
 def _ensure_tz(dt: datetime | None) -> datetime | None:
@@ -1515,3 +1525,229 @@ def create_clinic_topup_request(
             "DigiQ Super Admin has been notified."
         ),
     }
+
+
+def _format_billing_cycle_label(billing_cycle: str | None) -> str:
+    cycle = (billing_cycle or "monthly").strip().lower()
+    if cycle == "yearly":
+        return "Yearly"
+    if cycle == "quarterly":
+        return "Quarterly"
+    return "Monthly"
+
+
+def process_plan_expiry_alerts(
+    db: Session,
+    *,
+    now: datetime | None = None,
+) -> dict[str, int]:
+    """
+    Sweep active clinics on paid subscription plans:
+    For clinics with `plan_expires_at` at 5, 3, or 1 day remaining, dispatch
+    deduplicated in-app and email alerts to both the Clinic Admin and Super Admins,
+    recording each milestone once per billing cycle (`clinic_id`, `plan_expires_at`, `milestone_days`).
+    """
+    from app.services.clinic_trial_service import _get_active_super_admin_emails
+    from app.services.notification_service import (
+        build_portal_url,
+        dispatch_template_notifications,
+        notify_clinic_plan_expiring,
+        notify_super_admin_clinic_plan_expiring,
+    )
+
+    ref_now = _ensure_tz(now) or utcnow()
+    stats = {
+        "checked": 0,
+        "milestones_triggered": 0,
+        "clinic_emails_sent": 0,
+        "admin_emails_sent": 0,
+    }
+
+    paid_clinics = db.scalars(
+        select(ClinicRegistration)
+        .options(joinedload(ClinicRegistration.subscription_plan))
+        .where(
+            ClinicRegistration.status == "active",
+            ClinicRegistration.subscription_plan_id.isnot(None),
+            ClinicRegistration.plan_expires_at.isnot(None),
+        )
+    ).unique().all()
+
+    if not paid_clinics:
+        return stats
+
+    super_admin_recipients: list[tuple[str, str]] | None = None
+    clinic_login_url = build_portal_url("/clinic-login")
+
+    for clinic in paid_clinics:
+        plan = clinic.subscription_plan
+        if plan is None:
+            continue
+
+        stats["checked"] += 1
+        info = compute_clinic_plan_expiry_info(clinic, plan, now=ref_now)
+        if not info["hasPlan"] or info["isExpired"]:
+            continue
+
+        days_remaining = info["daysRemaining"]
+        if days_remaining not in PLAN_EXPIRY_ALERT_MILESTONES:
+            continue
+
+        cycle_expires_at = _ensure_tz(clinic.plan_expires_at)
+        if cycle_expires_at is None:
+            continue
+
+        existing = db.scalar(
+            select(ClinicPlanExpiryMilestoneDispatch).where(
+                ClinicPlanExpiryMilestoneDispatch.clinic_id == clinic.id,
+                ClinicPlanExpiryMilestoneDispatch.plan_expires_at == cycle_expires_at,
+                ClinicPlanExpiryMilestoneDispatch.milestone_days == days_remaining,
+            )
+        )
+        if existing is not None:
+            continue
+
+        dispatch = ClinicPlanExpiryMilestoneDispatch(
+            clinic_id=clinic.id,
+            subscription_plan_id=plan.id,
+            plan_expires_at=cycle_expires_at,
+            milestone_days=days_remaining,
+        )
+        db.add(dispatch)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            continue
+
+        plan_expiry_display = info["planExpiryDateDisplay"] or format_date_ist(cycle_expires_at)
+        day_label = "day" if days_remaining == 1 else "days"
+        cycle_label = _format_billing_cycle_label(plan.billing_cycle)
+        clinic_type_label = "Group Clinic" if clinic.clinic_type == "group" else "Individual Clinic"
+        admin_clinic_url = build_portal_url(f"/clinics/{clinic.id}")
+
+        clinic_notif = notify_clinic_plan_expiring(
+            db,
+            clinic,
+            plan_name=plan.name,
+            billing_cycle=plan.billing_cycle,
+            days_remaining=days_remaining,
+            plan_expiry_date_display=plan_expiry_display,
+        )
+        if clinic_notif is not None:
+            dispatch.clinic_in_app_sent_at = ref_now
+
+        admin_notif = notify_super_admin_clinic_plan_expiring(
+            db,
+            clinic,
+            plan_name=plan.name,
+            billing_cycle=plan.billing_cycle,
+            days_remaining=days_remaining,
+            plan_expiry_date_display=plan_expiry_display,
+        )
+        if admin_notif is not None:
+            dispatch.admin_in_app_sent_at = ref_now
+
+        db.commit()
+
+        if clinic.email:
+            clinic_email_result = dispatch_template_notifications(
+                db,
+                template_key=CLINIC_PLAN_EXPIRY_TEMPLATE_KEY,
+                owner_type="clinic",
+                owner_name=clinic.clinic_name,
+                to_email=clinic.email,
+                send_email=True,
+                send_sms=False,
+                variables={
+                    "clinic_name": clinic.clinic_name,
+                    "plan_name": plan.name,
+                    "billing_cycle": cycle_label,
+                    "days_remaining": str(days_remaining),
+                    "day_label": day_label,
+                    "plan_expiry_date": plan_expiry_display,
+                    "login_url": clinic_login_url,
+                },
+                clinic_id=clinic.id,
+                commit=True,
+            )
+            if clinic_email_result.get("email", {}).get("sent"):
+                dispatch.clinic_email_sent_at = ref_now
+                stats["clinic_emails_sent"] += 1
+
+        if super_admin_recipients is None:
+            super_admin_recipients = _get_active_super_admin_emails(db)
+
+        any_admin_email_sent = False
+        for admin_email, admin_name in super_admin_recipients:
+            admin_email_result = dispatch_template_notifications(
+                db,
+                template_key=ADMIN_PLAN_EXPIRY_TEMPLATE_KEY,
+                owner_type="admin",
+                owner_name=admin_name,
+                to_email=admin_email,
+                send_email=True,
+                send_sms=False,
+                variables={
+                    "clinic_name": clinic.clinic_name,
+                    "clinic_type": clinic_type_label,
+                    "clinic_phone": clinic.phone or "Not provided",
+                    "clinic_email": clinic.email or "Not provided",
+                    "plan_name": plan.name,
+                    "billing_cycle": cycle_label,
+                    "days_remaining": str(days_remaining),
+                    "day_label": day_label,
+                    "plan_expiry_date": plan_expiry_display,
+                    "admin_clinic_url": admin_clinic_url,
+                },
+                commit=True,
+            )
+            if admin_email_result.get("email", {}).get("sent"):
+                any_admin_email_sent = True
+                stats["admin_emails_sent"] += 1
+
+        if any_admin_email_sent:
+            dispatch.admin_email_sent_at = ref_now
+
+        db.commit()
+        stats["milestones_triggered"] += 1
+
+    return stats
+
+
+def run_plan_expiry_alert_sweep(*, now: datetime | None = None) -> dict[str, int]:
+    with SessionLocal() as db:
+        return process_plan_expiry_alerts(db, now=now)
+
+
+def should_run_plan_expiry_scheduler() -> bool:
+    if not settings.plan_expiry_alerts_enabled:
+        return False
+    if settings.environment.lower() == "test":
+        return False
+    if os.getenv("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
+        return False
+    return True
+
+
+async def plan_expiry_scheduler_loop(stop_event: asyncio.Event) -> None:
+    poll_seconds = settings.plan_expiry_poll_seconds
+    logger.info("Clinic paid plan expiry alert scheduler started (interval=%ss)", poll_seconds)
+    while not stop_event.is_set():
+        try:
+            stats = await asyncio.to_thread(run_plan_expiry_alert_sweep)
+            if stats.get("milestones_triggered", 0) > 0:
+                logger.info(
+                    "Clinic paid plan expiry sweep completed (checked=%s, milestones=%s, clinic_emails=%s, admin_emails=%s)",
+                    stats["checked"],
+                    stats["milestones_triggered"],
+                    stats["clinic_emails_sent"],
+                    stats["admin_emails_sent"],
+                )
+        except Exception:
+            logger.exception("Clinic paid plan expiry alert sweep failed")
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=poll_seconds)
+        except asyncio.TimeoutError:
+            continue
+    logger.info("Clinic paid plan expiry alert scheduler stopped")

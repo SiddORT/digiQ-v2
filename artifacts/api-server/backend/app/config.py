@@ -114,6 +114,12 @@ class Settings:
     trial_expiry_poll_seconds: int = field(
         default_factory=lambda: max(30, _get_int_env("DIGIQ_TRIAL_EXPIRY_POLL_SECONDS", 300))
     )
+    plan_expiry_alerts_enabled: bool = field(
+        default_factory=lambda: _get_bool_env("DIGIQ_PLAN_EXPIRY_ALERTS_ENABLED", True)
+    )
+    plan_expiry_poll_seconds: int = field(
+        default_factory=lambda: max(30, _get_int_env("DIGIQ_PLAN_EXPIRY_POLL_SECONDS", 300))
+    )
     allowed_origins: list[str] = field(default_factory=_build_allowed_origins)
 
 

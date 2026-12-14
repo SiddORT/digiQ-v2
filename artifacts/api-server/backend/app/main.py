@@ -20,6 +20,10 @@ from app.services.clinic_trial_service import (
     should_run_trial_expiry_scheduler,
     trial_expiry_scheduler_loop,
 )
+from app.services.clinic_quota_service import (
+    plan_expiry_scheduler_loop,
+    should_run_plan_expiry_scheduler,
+)
 from app.routers import (
     admin_users,
     audit,
@@ -68,6 +72,8 @@ async def lifespan(_app: FastAPI):
         scheduler_tasks.append(asyncio.create_task(daily_summary_scheduler_loop(stop_event)))
     if should_run_trial_expiry_scheduler():
         scheduler_tasks.append(asyncio.create_task(trial_expiry_scheduler_loop(stop_event)))
+    if should_run_plan_expiry_scheduler():
+        scheduler_tasks.append(asyncio.create_task(plan_expiry_scheduler_loop(stop_event)))
     try:
         yield
     finally:

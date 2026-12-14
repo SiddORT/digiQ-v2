@@ -56,6 +56,8 @@ EVENT_SUPPORT_TICKET_RESOLVED = "support_ticket_resolved"
 EVENT_DAILY_SUMMARY_FAILED = "daily_summary_failed"
 EVENT_CLINIC_TRIAL_EXPIRING = "clinic_trial_expiring"
 EVENT_ADMIN_CLINIC_TRIAL_EXPIRING = "admin_clinic_trial_expiring"
+EVENT_CLINIC_PLAN_EXPIRING = "clinic_plan_expiring"
+EVENT_ADMIN_CLINIC_PLAN_EXPIRING = "admin_clinic_plan_expiring"
 EVENT_CLINIC_QUOTA_WARNING = "clinic_quota_warning"
 EVENT_CLINIC_QUOTA_EXCEEDED = "clinic_quota_exceeded"
 EVENT_ADMIN_CLINIC_QUOTA_WARNING = "admin_clinic_quota_warning"
@@ -383,6 +385,81 @@ def notify_super_admin_clinic_trial_expiring(
             "daysRemaining": days_remaining,
             "trialEndDate": trial_end_date_display,
             "linkTarget": "/free-trials",
+        },
+    )
+
+
+def notify_clinic_plan_expiring(
+    db: Session,
+    clinic: ClinicRegistration,
+    *,
+    plan_name: str,
+    billing_cycle: str | None,
+    days_remaining: int,
+    plan_expiry_date_display: str,
+) -> InAppNotification | None:
+    day_label = "day" if days_remaining == 1 else "days"
+    cycle_label = (billing_cycle or "monthly").strip().capitalize()
+    return create_notification(
+        db,
+        recipient_scope=SCOPE_CLINIC,
+        clinic_id=clinic.id,
+        event_type=EVENT_CLINIC_PLAN_EXPIRING,
+        title=f"{plan_name} plan expires in {days_remaining} {day_label}",
+        message=(
+            f"Your {plan_name} ({cycle_label}) plan expires on {plan_expiry_date_display} "
+            f"({days_remaining} {day_label} remaining). Renew your plan with DigiQ Super Admin "
+            f"so patient bookings are not locked when the billing cycle ends."
+        ),
+        metadata={
+            "clinicId": str(clinic.id),
+            "clinicName": clinic.clinic_name,
+            "planName": plan_name,
+            "billingCycle": billing_cycle or "monthly",
+            "daysRemaining": days_remaining,
+            "planExpiryDate": plan_expiry_date_display,
+            "linkTarget": "/clinic-portal",
+        },
+    )
+
+
+def notify_super_admin_clinic_plan_expiring(
+    db: Session,
+    clinic: ClinicRegistration,
+    *,
+    plan_name: str,
+    billing_cycle: str | None,
+    days_remaining: int,
+    plan_expiry_date_display: str,
+) -> InAppNotification | None:
+    day_label = "day" if days_remaining == 1 else "days"
+    cycle_label = (billing_cycle or "monthly").strip().capitalize()
+    clinic_type_label = "Group Clinic" if clinic.clinic_type == "group" else "Individual Clinic"
+    contact_parts = [p for p in (clinic.phone, clinic.email) if p]
+    contact_suffix = f" Contact: {' · '.join(contact_parts)}." if contact_parts else ""
+    return create_notification(
+        db,
+        recipient_scope=SCOPE_SUPER_ADMIN,
+        clinic_id=clinic.id,
+        event_type=EVENT_ADMIN_CLINIC_PLAN_EXPIRING,
+        title=f"Plan expiring in {days_remaining} {day_label}: {clinic.clinic_name}",
+        message=(
+            f"{clinic.clinic_name} ({clinic_type_label}) has {days_remaining} {day_label} left on its "
+            f"{plan_name} ({cycle_label}) plan (expires {plan_expiry_date_display}). "
+            f"Please contact the clinic to renew before patient bookings lock.{contact_suffix}"
+        ),
+        metadata={
+            "clinicId": str(clinic.id),
+            "clinicName": clinic.clinic_name,
+            "clinicSlug": clinic.slug,
+            "clinicType": clinic.clinic_type,
+            "planName": plan_name,
+            "billingCycle": billing_cycle or "monthly",
+            "phone": clinic.phone,
+            "email": clinic.email,
+            "daysRemaining": days_remaining,
+            "planExpiryDate": plan_expiry_date_display,
+            "linkTarget": f"/clinics/{clinic.id}",
         },
     )
 

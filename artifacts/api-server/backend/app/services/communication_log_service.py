@@ -6,13 +6,15 @@ from app.models import CommunicationLog
 
 logger = logging.getLogger("digiq.communication_log")
 
-# System-generated quota alert emails must never count against a clinic's monthly quota.
+# System-generated quota and expiry alert emails must never count against a clinic's monthly quota.
 UNMETERED_QUOTA_TEMPLATE_KEYS: frozenset[str] = frozenset(
     {
         "clinic_quota_warning",
         "clinic_quota_exceeded",
         "admin_clinic_quota_warning",
         "admin_clinic_quota_exceeded",
+        "clinic_plan_expiry_reminder",
+        "admin_clinic_plan_expiry_alert",
     }
 )
 
