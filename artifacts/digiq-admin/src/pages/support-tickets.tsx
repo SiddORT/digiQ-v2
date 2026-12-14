@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Building2,
   CheckCircle2,
   Clock,
+  Coins,
   LifeBuoy,
   Loader2,
   MessageSquare,
@@ -10,6 +11,7 @@ import {
   RefreshCw,
   Search,
   UserRound,
+  Zap,
 } from 'lucide-react';
 import { PageHeader, Panel, StatCard } from '@/components/kit';
 import { useAdminPermission } from '@/components/app-shell';
@@ -19,7 +21,17 @@ import {
   TicketStatusBadge,
 } from '@/components/support-ticket-thread';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
@@ -27,6 +39,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { useToast } from '@/hooks/use-toast';
 import { formatRelativeTime } from '@/lib/notifications-api';
 import {
   adminSupportApi,
@@ -48,8 +62,10 @@ const EMPTY_SUMMARY: AdminTicketSummaryCounts = {
 
 export default function SupportTicketsPage() {
   const { can } = useAdminPermission();
+  const { toast } = useToast();
   const canReplyTickets = can('support_tickets', 'edit');
   const canResolveTickets = can('support_tickets', 'status');
+  const canCreditTopup = can('clinics', 'edit');
   const [meta, setMeta] = useState<AdminSupportMetaResponse | null>(null);
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [summary, setSummary] = useState<AdminTicketSummaryCounts>(EMPTY_SUMMARY);
@@ -66,6 +82,16 @@ export default function SupportTicketsPage() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
   const [resolving, setResolving] = useState(false);
+
+  // Credit Top-Up modal state
+  const [topupModalOpen, setTopupModalOpen] = useState(false);
+  const [topupQty, setTopupQty] = useState('');
+  const [topupAmount, setTopupAmount] = useState('');
+  const [topupNote, setTopupNote] = useState('');
+  const [topupReply, setTopupReply] = useState('');
+  const [topupResolve, setTopupResolve] = useState(true);
+  const [creditingTopup, setCreditingTopup] = useState(false);
+  const [topupError, setTopupError] = useState<string | null>(null);
 
   const loadTickets = useCallback(
     async (silent = false) => {
@@ -157,6 +183,70 @@ export default function SupportTicketsPage() {
       await loadTickets(true);
     } finally {
       setResolving(false);
+    }
+  }
+
+  function openCreditTopupDialog(ticket: SupportTicketItem) {
+    const req = ticket.topupRequest;
+    if (!req) return;
+    const chLabel = req.channel === 'sms' ? 'SMS' : 'Email';
+    const monthLabel = req.usageMonthLabel || req.usageMonth;
+    setTopupQty(String(req.quantity));
+    setTopupAmount(req.estimatedAmount !== null ? String(req.estimatedAmount) : '');
+    setTopupNote('');
+    setTopupReply(
+      canReplyTickets && ticket.status !== 'resolved'
+        ? `Your +${req.quantity.toLocaleString('en-IN')} ${chLabel} top-up for ${monthLabel} has been credited to your monthly allowance.`
+        : '',
+    );
+    setTopupResolve(canResolveTickets && ticket.status !== 'resolved');
+    setTopupError(null);
+    setTopupModalOpen(true);
+  }
+
+  async function handleCreditTopupSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedTicket?.topupRequest) return;
+    const parsedQty = Number.parseInt(topupQty, 10);
+    if (!Number.isFinite(parsedQty) || parsedQty < 1) {
+      setTopupError('Please enter a valid top-up quantity of at least 1.');
+      return;
+    }
+    const trimmedAmt = topupAmount.trim();
+    let parsedAmt: number | undefined;
+    if (trimmedAmt !== '') {
+      const numAmt = Number(trimmedAmt);
+      if (!Number.isFinite(numAmt) || numAmt < 0) {
+        setTopupError('Estimated amount must be 0 or greater.');
+        return;
+      }
+      parsedAmt = numAmt;
+    }
+
+    setCreditingTopup(true);
+    setTopupError(null);
+    try {
+      const res = await adminSupportApi.creditTicketTopup(selectedTicket.id, {
+        quantity: parsedQty,
+        amount: parsedAmt,
+        note: topupNote.trim() || undefined,
+        replyMessage:
+          canReplyTickets && selectedTicket.status !== 'resolved' && topupReply.trim()
+            ? topupReply.trim()
+            : undefined,
+        resolveTicket: canResolveTickets && selectedTicket.status !== 'resolved' && topupResolve,
+      });
+      setSelectedTicket(res.ticket);
+      setTopupModalOpen(false);
+      toast({
+        title: 'Top-up credited',
+        description: res.message,
+      });
+      await loadTickets(true);
+    } catch (err: any) {
+      setTopupError(err?.message || 'Unable to credit top-up.');
+    } finally {
+      setCreditingTopup(false);
     }
   }
 
@@ -372,6 +462,28 @@ export default function SupportTicketsPage() {
                       <span>·</span>
                       <span>{t.categoryLabel}</span>
                     </div>
+                    {t.topupRequest && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold',
+                            t.topupRequest.status === 'credited'
+                              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                              : 'bg-[#EAF3FF] text-[#172C83] ring-1 ring-[#C7DBFA]',
+                          )}
+                        >
+                          {t.topupRequest.status === 'credited' ? (
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                          ) : (
+                            <Zap className="h-2.5 w-2.5" />
+                          )}
+                          {t.topupRequest.status === 'credited' ? 'Credited' : 'Top-Up'} · +
+                          {t.topupRequest.quantity.toLocaleString('en-IN')}{' '}
+                          {t.topupRequest.channel === 'sms' ? 'SMS' : 'Email'}
+                          {t.topupRequest.usageMonth ? ` · ${t.topupRequest.usageMonth}` : ''}
+                        </span>
+                      </div>
+                    )}
                     <div className="mt-2 flex items-center justify-between text-[11px] text-[#718096]">
                       <span className="inline-flex items-center gap-1">
                         <MessageSquare className="h-3 w-3" />
@@ -402,12 +514,178 @@ export default function SupportTicketsPage() {
               resolving={resolving}
               canReply={canReplyTickets}
               canResolve={canResolveTickets}
+              canCreditTopup={canCreditTopup}
+              onOpenCreditTopup={() => openCreditTopupDialog(selectedTicket)}
             />
           ) : (
             <SupportEmptySelection label="Select a patient or clinic system ticket to read the full thread, reply, or mark it resolved." />
           )}
         </Panel>
       </div>
+
+      {/* Credit Top-Up Confirmation Modal */}
+      <Dialog open={topupModalOpen} onOpenChange={(open) => !creditingTopup && setTopupModalOpen(open)}>
+        <DialogContent className="sm:max-w-lg" data-testid="dialog-credit-ticket-topup">
+          {selectedTicket?.topupRequest && (
+            <form onSubmit={handleCreditTopupSubmit} className="space-y-4">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-base font-extrabold text-[#172B4D]">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#EAF3FF] text-[#172C83]">
+                    <Coins className="h-4 w-4" />
+                  </span>
+                  Credit {selectedTicket.topupRequest.channel === 'sms' ? 'SMS' : 'Email'} Top-Up
+                </DialogTitle>
+                <DialogDescription className="text-xs text-[#5F6F86]">
+                  Credit {selectedTicket.requester.name}&apos;s{' '}
+                  {selectedTicket.topupRequest.usageMonthLabel ||
+                    selectedTicket.topupRequest.usageMonth}{' '}
+                  allowance directly from ticket {selectedTicket.ticketNumber}.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-[#172B4D]">
+                    {selectedTicket.requester.name}
+                    {selectedTicket.requester.branchName
+                      ? ` · ${selectedTicket.requester.branchName}`
+                      : ''}
+                  </span>
+                  <span className="rounded-md bg-[#EAF3FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#172C83]">
+                    {selectedTicket.topupRequest.usageMonthLabel ||
+                      selectedTicket.topupRequest.usageMonth}
+                  </span>
+                </div>
+                <div className="mt-1 text-[#5F6F86]">
+                  Requested:{' '}
+                  <span className="font-semibold text-[#172B4D]">
+                    {selectedTicket.topupRequest.packLabel} (+
+                    {selectedTicket.topupRequest.quantity.toLocaleString('en-IN')}{' '}
+                    {selectedTicket.topupRequest.channel === 'sms' ? 'SMS' : 'Emails'})
+                  </span>
+                </div>
+              </div>
+
+              {topupError && (
+                <div
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
+                  data-testid="credit-topup-error"
+                >
+                  {topupError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="ticket-topup-qty" className="text-xs font-bold text-[#172B4D]">
+                    Quantity ({selectedTicket.topupRequest.channel === 'sms' ? 'SMS' : 'Emails'})
+                  </Label>
+                  <Input
+                    id="ticket-topup-qty"
+                    type="number"
+                    min={1}
+                    max={10000000}
+                    required
+                    value={topupQty}
+                    onChange={(e) => setTopupQty(e.target.value)}
+                    className="h-9 rounded-xl border-[#DCE6F7] text-sm"
+                    data-testid="input-credit-topup-quantity"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ticket-topup-amount" className="text-xs font-bold text-[#172B4D]">
+                    Amount ({selectedTicket.topupRequest.currency || 'INR'})
+                  </Label>
+                  <Input
+                    id="ticket-topup-amount"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={topupAmount}
+                    onChange={(e) => setTopupAmount(e.target.value)}
+                    placeholder="Optional"
+                    className="h-9 rounded-xl border-[#DCE6F7] text-sm"
+                    data-testid="input-credit-topup-amount"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="ticket-topup-note" className="text-xs font-bold text-[#172B4D]">
+                  Billing Note <span className="font-normal text-[#718096]">(optional)</span>
+                </Label>
+                <Input
+                  id="ticket-topup-note"
+                  value={topupNote}
+                  onChange={(e) => setTopupNote(e.target.value)}
+                  maxLength={500}
+                  placeholder={`Credited via Support Ticket ${selectedTicket.ticketNumber}`}
+                  className="h-9 rounded-xl border-[#DCE6F7] text-xs"
+                  data-testid="input-credit-topup-note"
+                />
+              </div>
+
+              {selectedTicket.status !== 'resolved' && canReplyTickets && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="ticket-topup-reply" className="text-xs font-bold text-[#172B4D]">
+                    Reply to Clinic <span className="font-normal text-[#718096]">(optional)</span>
+                  </Label>
+                  <Textarea
+                    id="ticket-topup-reply"
+                    rows={3}
+                    maxLength={4000}
+                    value={topupReply}
+                    onChange={(e) => setTopupReply(e.target.value)}
+                    placeholder="Leave blank to credit without posting a reply..."
+                    className="resize-none rounded-xl border-[#DCE6F7] text-xs"
+                    data-testid="input-credit-topup-reply"
+                  />
+                </div>
+              )}
+
+              {selectedTicket.status !== 'resolved' && canResolveTickets && (
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 py-2.5">
+                  <Checkbox
+                    checked={topupResolve}
+                    onCheckedChange={(checked) => setTopupResolve(Boolean(checked))}
+                    data-testid="checkbox-credit-topup-resolve"
+                  />
+                  <span className="text-xs font-semibold text-[#172B4D]">
+                    Mark ticket as resolved after crediting top-up
+                  </span>
+                </label>
+              )}
+
+              <DialogFooter className="gap-2 sm:gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={creditingTopup}
+                  onClick={() => setTopupModalOpen(false)}
+                  className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={creditingTopup}
+                  data-testid="button-confirm-credit-topup"
+                  className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-4 text-xs font-bold text-white hover:opacity-95"
+                >
+                  {creditingTopup ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Coins className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  {topupResolve && selectedTicket.status !== 'resolved' && canResolveTickets
+                    ? 'Credit Top-Up & Resolve'
+                    : 'Credit Top-Up'}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

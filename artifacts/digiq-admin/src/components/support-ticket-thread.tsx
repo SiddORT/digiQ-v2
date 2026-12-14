@@ -1,15 +1,20 @@
 import { useState, type FormEvent } from 'react';
 import {
   Building2,
+  Calendar,
   CheckCircle2,
   Clock,
+  Coins,
   LifeBuoy,
   Loader2,
+  Mail,
   MessageSquare,
   Send,
   ShieldCheck,
+  Smartphone,
   Ticket,
   UserRound,
+  Zap,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -69,6 +74,17 @@ interface SupportTicketThreadProps {
   resolving?: boolean;
   canReply?: boolean;
   canResolve?: boolean;
+  canCreditTopup?: boolean;
+  onOpenCreditTopup?: () => void;
+}
+
+function formatTopupCurrency(amount: number | null, currency?: string): string {
+  if (amount === null || amount === undefined || Number.isNaN(amount)) return '—';
+  const symbol = !currency || currency.toUpperCase() === 'INR' ? '₹' : `${currency.toUpperCase()} `;
+  return `${symbol}${amount.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 export function SupportTicketThread({
@@ -80,6 +96,8 @@ export function SupportTicketThread({
   resolving = false,
   canReply = true,
   canResolve = true,
+  canCreditTopup = false,
+  onOpenCreditTopup,
 }: SupportTicketThreadProps) {
   const [replyText, setReplyText] = useState('');
   const [replyError, setReplyError] = useState<string | null>(null);
@@ -183,6 +201,176 @@ export function SupportTicketThread({
 
       {/* Conversation Messages */}
       <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3.5 sm:px-5 sm:py-4">
+        {/* Structured Top-Up Request Card */}
+        {ticket.topupRequest && (
+          <div
+            data-testid="ticket-topup-request-card"
+            className={cn(
+              'rounded-2xl border p-4',
+              ticket.topupRequest.status === 'credited'
+                ? 'border-emerald-200 bg-emerald-50/60'
+                : 'border-[#C7DBFA] bg-gradient-to-br from-[#F4F8FF] to-white',
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    'inline-flex h-7 w-7 items-center justify-center rounded-xl text-white',
+                    ticket.topupRequest.status === 'credited'
+                      ? 'bg-emerald-600'
+                      : 'bg-gradient-to-br from-[#172C83] to-[#315CEB]',
+                  )}
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                </span>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#172C83]">
+                      {ticket.topupRequest.channel === 'sms' ? 'SMS' : 'Email'} Top-Up Request
+                    </span>
+                    <span
+                      data-testid="ticket-topup-status-badge"
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold',
+                        ticket.topupRequest.status === 'credited'
+                          ? 'border-emerald-200 bg-emerald-100 text-emerald-800'
+                          : 'border-amber-200 bg-amber-50 text-amber-800',
+                      )}
+                    >
+                      {ticket.topupRequest.status === 'credited' ? (
+                        <>
+                          <CheckCircle2 className="h-3 w-3" />
+                          Credited
+                        </>
+                      ) : (
+                        <>
+                          <Clock className="h-3 w-3" />
+                          Pending Fulfillment
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  {ticket.topupRequest.planName && (
+                    <p className="mt-0.5 text-[11px] font-medium text-[#5F6F86]">
+                      Plan: <span className="font-semibold text-[#172B4D]">{ticket.topupRequest.planName}</span>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {viewerRole === 'super_admin' &&
+                ticket.topupRequest.status === 'pending' &&
+                canCreditTopup &&
+                onOpenCreditTopup && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={onOpenCreditTopup}
+                    data-testid="button-open-credit-topup"
+                    className="h-9 shrink-0 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-3.5 text-xs font-bold text-white shadow-sm hover:opacity-95"
+                  >
+                    <Coins className="mr-1.5 h-3.5 w-3.5" />
+                    Credit Top-Up
+                  </Button>
+                )}
+            </div>
+
+            <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-xl border border-[#E2EAF7] bg-white px-3 py-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096]">
+                  Channel
+                </div>
+                <div
+                  className="mt-1 inline-flex items-center gap-1.5 text-xs font-extrabold text-[#172B4D]"
+                  data-testid="topup-meta-channel"
+                >
+                  {ticket.topupRequest.channel === 'sms' ? (
+                    <Smartphone className="h-3.5 w-3.5 text-[#315CEB]" />
+                  ) : (
+                    <Mail className="h-3.5 w-3.5 text-[#315CEB]" />
+                  )}
+                  {ticket.topupRequest.channel === 'sms' ? 'SMS' : 'Email'}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E2EAF7] bg-white px-3 py-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096]">
+                  {ticket.topupRequest.isCustomQuantity ? 'Custom Quantity' : 'Requested Pack'}
+                </div>
+                <div
+                  className="mt-1 text-xs font-extrabold text-[#172B4D]"
+                  data-testid="topup-meta-quantity"
+                >
+                  +{ticket.topupRequest.quantity.toLocaleString('en-IN')}{' '}
+                  {ticket.topupRequest.channel === 'sms' ? 'SMS' : 'Emails'}
+                </div>
+                {!ticket.topupRequest.isCustomQuantity && (
+                  <div className="truncate text-[10px] font-medium text-[#5F6F86]">
+                    {ticket.topupRequest.packLabel}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-[#E2EAF7] bg-white px-3 py-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096]">
+                  Usage Month
+                </div>
+                <div
+                  className="mt-1 inline-flex items-center gap-1 text-xs font-extrabold text-[#172B4D]"
+                  data-testid="topup-meta-month"
+                >
+                  <Calendar className="h-3 w-3 text-[#315CEB]" />
+                  {ticket.topupRequest.usageMonthLabel || ticket.topupRequest.usageMonth}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E2EAF7] bg-white px-3 py-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096]">
+                  Estimated Amount
+                </div>
+                <div
+                  className="mt-1 text-xs font-extrabold text-[#172B4D]"
+                  data-testid="topup-meta-amount"
+                >
+                  {formatTopupCurrency(
+                    ticket.topupRequest.estimatedAmount,
+                    ticket.topupRequest.currency,
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {ticket.topupRequest.status === 'credited' && (
+              <div
+                data-testid="ticket-topup-credited-banner"
+                className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-100/70 px-3 py-2 text-xs font-semibold text-emerald-900"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                <span>
+                  Credited +
+                  {(
+                    ticket.topupRequest.creditedQuantity ?? ticket.topupRequest.quantity
+                  ).toLocaleString('en-IN')}{' '}
+                  {ticket.topupRequest.channel === 'sms' ? 'SMS' : 'Emails'}
+                  {ticket.topupRequest.creditedAmount !== null
+                    ? ` (${formatTopupCurrency(
+                        ticket.topupRequest.creditedAmount,
+                        ticket.topupRequest.currency,
+                      )})`
+                    : ''}
+                  {ticket.topupRequest.creditedByLabel
+                    ? ` by ${ticket.topupRequest.creditedByLabel}`
+                    : ''}
+                  {ticket.topupRequest.creditedAt
+                    ? ` · ${formatRelativeTime(ticket.topupRequest.creditedAt)}`
+                    : ''}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Initial Ticket Message */}
         <div className="rounded-2xl border border-[#DCE6F7] bg-[#F8FAFE] p-3.5 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

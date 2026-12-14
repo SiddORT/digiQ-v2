@@ -14,6 +14,7 @@ from app.services.support_ticket_service import (
     SupportTicketError,
     create_clinic_system_ticket,
     create_patient_ticket,
+    credit_admin_ticket_topup,
     get_admin_ticket_detail,
     get_category_catalog,
     get_clinic_ticket_detail,
@@ -52,6 +53,14 @@ class CreateClinicSystemTicketInput(BaseModel):
 
 class TicketReplyInput(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
+
+
+class CreditTicketTopupInput(BaseModel):
+    quantity: int | None = Field(default=None, ge=1, le=10_000_000)
+    amount: float | None = Field(default=None, ge=0, le=100_000_000)
+    note: str | None = Field(default=None, max_length=500)
+    replyMessage: str | None = Field(default=None, max_length=4000)
+    resolveTicket: bool = Field(default=True)
 
 
 def _error_response(exc: SupportTicketError) -> JSONResponse:
@@ -389,5 +398,41 @@ def admin_resolve_ticket(
             scoped_clinic_ids=scoped_ids,
         )
         return {"ticket": ticket, "message": "Ticket marked as resolved."}
+    except SupportTicketError as exc:
+        return _error_response(exc)
+
+
+@router.post("/admin/support/tickets/{ticket_id}/credit-topup", status_code=201)
+def admin_credit_ticket_topup(
+    ticket_id: str,
+    payload: CreditTicketTopupInput,
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
+    db: Session = Depends(get_db),
+):
+    if not ctx.can("support_tickets", "view"):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "You do not have permission to view support tickets.",
+                "code": "FORBIDDEN",
+            },
+        )
+    try:
+        scoped_ids = get_scoped_clinic_ids(db, ctx.user)
+        return credit_admin_ticket_topup(
+            db,
+            admin_user=ctx.user,
+            ticket_id_raw=ticket_id,
+            quantity=payload.quantity,
+            amount=payload.amount,
+            note=payload.note,
+            reply_message=payload.replyMessage,
+            resolve_ticket=payload.resolveTicket,
+            can_reply=ctx.can("support_tickets", "edit"),
+            can_resolve=ctx.can("support_tickets", "status"),
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+            scoped_clinic_ids=scoped_ids,
+        )
     except SupportTicketError as exc:
         return _error_response(exc)

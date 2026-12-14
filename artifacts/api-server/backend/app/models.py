@@ -1541,6 +1541,9 @@ class SupportTicket(Base):
     booking_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("queue_bookings.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    metadata_json: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resolved_by_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
     resolved_by_label: Mapped[str | None] = mapped_column(String(180), nullable=True)

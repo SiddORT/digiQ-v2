@@ -1062,6 +1062,28 @@ def create_clinic_topup_request(
 
     from app.services.support_ticket_service import create_clinic_system_ticket
 
+    topup_request_metadata: dict[str, Any] = {
+        "channel": norm_channel,
+        "usageMonth": month,
+        "usageMonthLabel": month_label,
+        "topupPackId": str(resolved_pack.id) if resolved_pack else None,
+        "packLabel": pack_label,
+        "isCustomQuantity": resolved_pack is None,
+        "quantity": resolved_qty,
+        "estimatedAmount": resolved_price,
+        "currency": plan.currency or "INR",
+        "planId": str(plan.id),
+        "planName": plan.name,
+        "note": clean_note,
+        "status": "pending",
+        "creditedCreditId": None,
+        "creditedAt": None,
+        "creditedByAdminId": None,
+        "creditedByLabel": None,
+        "creditedQuantity": None,
+        "creditedAmount": None,
+    }
+
     ticket = create_clinic_system_ticket(
         db,
         clinic=clinic,
@@ -1069,6 +1091,7 @@ def create_clinic_topup_request(
         category_key="onboarding_billing",
         subject=subject,
         description="\n".join(description_lines),
+        metadata={"topupRequest": topup_request_metadata},
     )
 
     return {

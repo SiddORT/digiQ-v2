@@ -1,9 +1,11 @@
 import math
+import re
 import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -13,10 +15,12 @@ from app.models import (
     ClinicRegistration,
     PatientAccount,
     QueueBooking,
+    SubscriptionPlanTopupPack,
     SupportTicket,
     SupportTicketReply,
     utcnow,
 )
+from app.services.audit_service import record_audit_log
 from app.services.doctor_name_service import format_doctor
 from app.services.notification_jobs import (
     enqueue_support_ticket_external_alerts,
@@ -139,6 +143,97 @@ def _serialize_reply(reply: SupportTicketReply) -> dict[str, Any]:
     }
 
 
+_LEGACY_USAGE_MONTH_RE = re.compile(r"^Usage Month:\s*(.+?)\s*\((\d{4}-\d{2})\)\s*$", re.MULTILINE)
+_LEGACY_CHANNEL_RE = re.compile(r"^Channel:\s*(SMS|Email)\s*$", re.MULTILINE | re.IGNORECASE)
+_LEGACY_PACK_RE = re.compile(
+    r"^Requested Pack:\s*(.+?)\s*\(\+([\d,]+)\s+(?:SMS|Email)\s+messages(?:,\s*₹([\d,]+(?:\.\d+)?))?\)\s*$",
+    re.MULTILINE | re.IGNORECASE,
+)
+_LEGACY_PLAN_RE = re.compile(r"^Plan:\s*(.+?)\s*$", re.MULTILINE)
+_LEGACY_NOTE_RE = re.compile(r"^Clinic Note:\s*(.+)$", re.MULTILINE | re.DOTALL)
+
+
+def _extract_topup_request(ticket: SupportTicket) -> dict[str, Any] | None:
+    raw_meta = ticket.metadata_json if isinstance(ticket.metadata_json, dict) else {}
+    topup = raw_meta.get("topupRequest")
+    if isinstance(topup, dict) and topup.get("channel") in ("sms", "email") and topup.get("quantity"):
+        return {
+            "channel": str(topup["channel"]).lower(),
+            "usageMonth": str(topup.get("usageMonth") or ""),
+            "usageMonthLabel": str(topup.get("usageMonthLabel") or topup.get("usageMonth") or ""),
+            "topupPackId": topup.get("topupPackId"),
+            "packLabel": str(topup.get("packLabel") or "Top-Up Pack"),
+            "isCustomQuantity": bool(topup.get("isCustomQuantity", topup.get("topupPackId") is None)),
+            "quantity": int(topup["quantity"]),
+            "estimatedAmount": (
+                round(float(topup["estimatedAmount"]), 2)
+                if topup.get("estimatedAmount") is not None
+                else None
+            ),
+            "currency": str(topup.get("currency") or "INR"),
+            "planId": topup.get("planId"),
+            "planName": topup.get("planName"),
+            "note": topup.get("note"),
+            "status": "credited" if topup.get("status") == "credited" else "pending",
+            "creditedCreditId": topup.get("creditedCreditId"),
+            "creditedAt": topup.get("creditedAt"),
+            "creditedByAdminId": topup.get("creditedByAdminId"),
+            "creditedByLabel": topup.get("creditedByLabel"),
+            "creditedQuantity": (
+                int(topup["creditedQuantity"]) if topup.get("creditedQuantity") is not None else None
+            ),
+            "creditedAmount": (
+                round(float(topup["creditedAmount"]), 2)
+                if topup.get("creditedAmount") is not None
+                else None
+            ),
+        }
+
+    # Graceful fallback for legacy top-up request tickets created before metadata_json existed
+    if (
+        ticket.requester_type == "clinic"
+        and ticket.target_type == "system"
+        and ticket.category_key == "onboarding_billing"
+        and ticket.description
+    ):
+        ch_match = _LEGACY_CHANNEL_RE.search(ticket.description)
+        month_match = _LEGACY_USAGE_MONTH_RE.search(ticket.description)
+        pack_match = _LEGACY_PACK_RE.search(ticket.description)
+        if ch_match and month_match and pack_match:
+            channel = ch_match.group(1).strip().lower()
+            month_label = month_match.group(1).strip()
+            usage_month = month_match.group(2).strip()
+            pack_label = pack_match.group(1).strip()
+            qty = int(pack_match.group(2).replace(",", ""))
+            amt_raw = pack_match.group(3)
+            est_amount = round(float(amt_raw.replace(",", "")), 2) if amt_raw else None
+            plan_match = _LEGACY_PLAN_RE.search(ticket.description)
+            note_match = _LEGACY_NOTE_RE.search(ticket.description)
+            return {
+                "channel": channel,
+                "usageMonth": usage_month,
+                "usageMonthLabel": month_label,
+                "topupPackId": None,
+                "packLabel": pack_label,
+                "isCustomQuantity": pack_label.lower() == "custom quantity",
+                "quantity": qty,
+                "estimatedAmount": est_amount,
+                "currency": "INR",
+                "planId": None,
+                "planName": plan_match.group(1).strip() if plan_match else None,
+                "note": note_match.group(1).strip() if note_match else None,
+                "status": "pending",
+                "creditedCreditId": None,
+                "creditedAt": None,
+                "creditedByAdminId": None,
+                "creditedByLabel": None,
+                "creditedQuantity": None,
+                "creditedAmount": None,
+            }
+
+    return None
+
+
 def serialize_ticket(ticket: SupportTicket, *, include_replies: bool = False) -> dict[str, Any]:
     replies = list(ticket.replies or [])
     requester_name = "Unknown"
@@ -200,6 +295,7 @@ def serialize_ticket(ticket: SupportTicket, *, include_replies: bool = False) ->
             "branchName": target_branch_name,
         },
         "booking": booking_summary,
+        "topupRequest": _extract_topup_request(ticket),
         "replyCount": len(replies),
         "lastReplyAt": _iso(ticket.last_reply_at),
         "resolvedAt": _iso(ticket.resolved_at),
@@ -784,6 +880,7 @@ def create_clinic_system_ticket(
     category_key: str,
     subject: str,
     description: str,
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     clean_cat_key, clean_cat_label = _validate_category("clinic_to_system", category_key)
     clean_subject = _validate_text(subject, field_label="Subject", min_len=3, max_len=200)
@@ -800,6 +897,7 @@ def create_clinic_system_ticket(
         status="open",
         requester_clinic_id=clinic.id,
         requester_branch_id=branch.id if branch else None,
+        metadata_json=dict(metadata) if metadata else {},
     )
     db.add(ticket)
     db.flush()
@@ -1341,3 +1439,296 @@ def resolve_admin_ticket(
         enqueue_support_ticket_external_alerts(**external_alert_kwargs)
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)
+
+
+def credit_admin_ticket_topup(
+    db: Session,
+    *,
+    admin_user: AdminUser,
+    ticket_id_raw: str,
+    quantity: int | None = None,
+    amount: float | None = None,
+    note: str | None = None,
+    reply_message: str | None = None,
+    resolve_ticket: bool = True,
+    can_reply: bool = True,
+    can_resolve: bool = True,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
+    scoped_clinic_ids: set[uuid.UUID] | None = None,
+) -> dict[str, Any]:
+    """Credit a clinic's requested SMS/Email top-up directly from a Support Ticket, optionally replying and resolving."""
+    ticket = _get_admin_system_ticket_or_404(
+        db, ticket_id_raw=ticket_id_raw, scoped_clinic_ids=scoped_clinic_ids
+    )
+    topup_req = _extract_topup_request(ticket)
+    if (
+        topup_req is None
+        or ticket.requester_type != "clinic"
+        or ticket.requester_clinic_id is None
+    ):
+        raise SupportTicketError(
+            "This support ticket does not contain a clinic top-up request.",
+            status_code=400,
+            code="NOT_A_TOPUP_TICKET",
+        )
+
+    if topup_req.get("status") == "credited" or topup_req.get("creditedCreditId"):
+        raise SupportTicketError(
+            "This top-up request has already been credited.",
+            status_code=409,
+            code="TOPUP_ALREADY_CREDITED",
+        )
+
+    clean_reply = (reply_message or "").strip()
+    if clean_reply:
+        if not can_reply:
+            raise SupportTicketError(
+                "You do not have permission to reply to support tickets.",
+                status_code=403,
+                code="FORBIDDEN",
+            )
+        clean_reply = _validate_text(clean_reply, field_label="Reply", min_len=1, max_len=4000)
+
+    should_resolve = bool(resolve_ticket and ticket.status != "resolved")
+    if should_resolve and not can_resolve:
+        raise SupportTicketError(
+            "You do not have permission to resolve support tickets.",
+            status_code=403,
+            code="FORBIDDEN",
+        )
+
+    clinic = db.get(ClinicRegistration, ticket.requester_clinic_id)
+    if clinic is None:
+        raise SupportTicketError(
+            "Requesting clinic was not found.",
+            status_code=404,
+            code="CLINIC_NOT_FOUND",
+        )
+
+    from app.services.clinic_quota_service import (
+        coerce_uuid,
+        credit_clinic_topup,
+        format_usage_month_label,
+        get_clinic_quota_usage,
+        serialize_topup_credit,
+    )
+
+    req_channel = topup_req["channel"]
+    req_month = topup_req["usageMonth"]
+    req_qty = int(topup_req["quantity"])
+    effective_qty = int(quantity) if quantity is not None else req_qty
+    effective_amount = (
+        float(amount)
+        if amount is not None
+        else (
+            float(topup_req["estimatedAmount"])
+            if topup_req.get("estimatedAmount") is not None
+            else None
+        )
+    )
+
+    effective_pack_id: str | None = None
+    raw_pack_id = topup_req.get("topupPackId")
+    if raw_pack_id and effective_qty == req_qty:
+        parsed_pack_id = coerce_uuid(raw_pack_id)
+        if parsed_pack_id is not None:
+            existing_pack = db.get(SubscriptionPlanTopupPack, parsed_pack_id)
+            if existing_pack is not None and existing_pack.channel == req_channel:
+                effective_pack_id = str(existing_pack.id)
+
+    effective_note = (note or "").strip() or f"Credited via Support Ticket {ticket.ticket_number}"
+
+    try:
+        credit = credit_clinic_topup(
+            db,
+            clinic=clinic,
+            channel=req_channel,
+            usage_month=req_month,
+            topup_pack_id=effective_pack_id,
+            quantity=effective_qty,
+            amount=effective_amount,
+            label=topup_req.get("packLabel"),
+            note=effective_note,
+            admin_user_id=admin_user.id,
+        )
+    except HTTPException as exc:
+        detail = exc.detail
+        err_msg = detail.get("error") if isinstance(detail, dict) else str(detail)
+        err_code = detail.get("code") if isinstance(detail, dict) else "TOPUP_CREDIT_FAILED"
+        raise SupportTicketError(
+            err_msg or "Failed to credit top-up.",
+            status_code=exc.status_code,
+            code=err_code or "TOPUP_CREDIT_FAILED",
+        ) from exc
+
+    now = utcnow()
+    actor_label = admin_user.name or "DigiQ Support"
+    ch_label = "SMS" if credit.channel == "sms" else "Email"
+    month_label = format_usage_month_label(credit.usage_month)
+
+    record_audit_log(
+        db,
+        action="CLINIC_QUOTA_TOPUP_CREDITED",
+        status="success",
+        admin_user_id=admin_user.id,
+        description=(
+            f"Credited {credit.quantity:,} {ch_label} top-up balance to '{clinic.clinic_name}' "
+            f"for {credit.usage_month} via Support Ticket {ticket.ticket_number} "
+            f"({credit.label or 'Top-up'})."
+        ),
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+
+    updated_topup_req = dict(topup_req)
+    updated_topup_req.update(
+        {
+            "status": "credited",
+            "creditedCreditId": str(credit.id),
+            "creditedAt": _iso(now),
+            "creditedByAdminId": str(admin_user.id),
+            "creditedByLabel": actor_label,
+            "creditedQuantity": int(credit.quantity),
+            "creditedAmount": round(float(credit.amount), 2) if credit.amount is not None else None,
+        }
+    )
+    new_meta = dict(ticket.metadata_json or {})
+    new_meta["topupRequest"] = updated_topup_req
+    ticket.metadata_json = new_meta
+    ticket.updated_at = now
+
+    posted_reply = False
+    if clean_reply and ticket.status != "resolved":
+        reply = SupportTicketReply(
+            ticket_id=ticket.id,
+            sender_type="super_admin",
+            sender_label=actor_label,
+            message=clean_reply,
+            created_at=now,
+        )
+        db.add(reply)
+        ticket.last_reply_at = now
+        posted_reply = True
+        if not should_resolve:
+            ticket.status = "replied"
+
+    if should_resolve:
+        ticket.status = "resolved"
+        ticket.resolved_at = now
+        ticket.resolved_by_type = "super_admin"
+        ticket.resolved_by_label = actor_label
+
+    link_target = "/clinic-portal/support"
+    req_branch = ticket.requester_branch
+    recipient_email = (
+        req_branch.email if req_branch is not None and req_branch.email else clinic.email
+    )
+    recipient_phone = (
+        req_branch.phone if req_branch is not None and req_branch.phone else clinic.phone
+    )
+    external_alert_kwargs: dict[str, Any] | None = None
+
+    if should_resolve:
+        notif_msg = (
+            f"+{credit.quantity:,} {ch_label} messages credited for {month_label}."
+            + (f" Reply: \"{clean_reply[:140]}\"" if posted_reply else "")
+        )
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=clinic.id,
+            branch_id=ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_RESOLVED,
+            title=f"{ch_label} top-up credited & {ticket.ticket_number} resolved",
+            message=notif_msg,
+            ticket=ticket,
+            link_target=link_target,
+            extra_metadata={
+                "clinicName": clinic.clinic_name,
+                "creditedQuantity": int(credit.quantity),
+                "channel": credit.channel,
+                "usageMonth": credit.usage_month,
+            },
+        )
+        external_alert_kwargs = {
+            "event_type": EVENT_SUPPORT_TICKET_RESOLVED,
+            "owner_type": "clinic",
+            "recipient_name": _clinic_actor_label(clinic, req_branch),
+            "recipient_email": recipient_email,
+            "recipient_phone": recipient_phone,
+            "responder_name": actor_label,
+            "ticket_number": ticket.ticket_number,
+            "ticket_subject": ticket.subject,
+            "category_label": ticket.category_label,
+            "link_target": link_target,
+        }
+    elif posted_reply:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=clinic.id,
+            branch_id=ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REPLIED,
+            title=f"{ch_label} top-up credited on {ticket.ticket_number}",
+            message=(
+                f"+{credit.quantity:,} {ch_label} messages credited for {month_label}. "
+                f"Reply: \"{clean_reply[:140]}\""
+            ),
+            ticket=ticket,
+            link_target=link_target,
+            extra_metadata={
+                "clinicName": clinic.clinic_name,
+                "creditedQuantity": int(credit.quantity),
+                "channel": credit.channel,
+                "usageMonth": credit.usage_month,
+            },
+        )
+        external_alert_kwargs = {
+            "event_type": EVENT_SUPPORT_TICKET_REPLIED,
+            "owner_type": "clinic",
+            "recipient_name": _clinic_actor_label(clinic, req_branch),
+            "recipient_email": recipient_email,
+            "recipient_phone": recipient_phone,
+            "responder_name": actor_label,
+            "ticket_number": ticket.ticket_number,
+            "ticket_subject": ticket.subject,
+            "category_label": ticket.category_label,
+            "link_target": link_target,
+            "reply_message": clean_reply,
+        }
+    else:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=clinic.id,
+            branch_id=ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REPLIED,
+            title=f"{ch_label} top-up credited on {ticket.ticket_number}",
+            message=f"+{credit.quantity:,} {ch_label} messages have been credited to your {month_label} allowance.",
+            ticket=ticket,
+            link_target=link_target,
+            extra_metadata={
+                "clinicName": clinic.clinic_name,
+                "creditedQuantity": int(credit.quantity),
+                "channel": credit.channel,
+                "usageMonth": credit.usage_month,
+            },
+        )
+
+    db.commit()
+    db.refresh(credit)
+    if external_alert_kwargs is not None:
+        enqueue_support_ticket_external_alerts(**external_alert_kwargs)
+
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    action_suffix = " and ticket resolved" if should_resolve else ""
+    return {
+        "ticket": serialize_ticket(loaded, include_replies=True),
+        "credit": serialize_topup_credit(credit),
+        "quotaUsage": get_clinic_quota_usage(db, clinic, usage_month=credit.usage_month),
+        "message": (
+            f"Credited +{credit.quantity:,} {ch_label} messages to {clinic.clinic_name} "
+            f"for {month_label}{action_suffix}."
+        ),
+    }

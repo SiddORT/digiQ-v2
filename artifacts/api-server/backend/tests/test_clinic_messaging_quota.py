@@ -959,3 +959,163 @@ def test_quota_alert_email_templates_dispatch_unmetered_and_deduplicated():
             db.commit()
     finally:
         db.close()
+
+
+def test_super_admin_credit_topup_directly_from_support_ticket():
+    admin_client, admin_csrf = _login_superadmin()
+    plan = _create_fixed_monthly_plan(
+        admin_client,
+        admin_csrf,
+        name=f"{TEST_PLAN_PREFIX} TicketCredit",
+        sms_quota=10,
+        email_quota=15,
+        sms_unit_rate=0.30,
+        email_unit_rate=0.15,
+    )
+    clinic_id, clinic_client = _create_clinic_and_session("33002")
+    clinic_csrf = clinic_client.cookies.get("digiq_clinic_csrf_token")
+    assert clinic_csrf
+
+    assign_res = admin_client.put(
+        f"/api/clinics/{clinic_id}/plan",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"planId": plan["id"]},
+    )
+    assert assign_res.status_code == 200, assign_res.text
+
+    sms_pack = next(p for p in plan["topupPacks"] if p["channel"] == "sms")
+    month = current_usage_month_ist()
+
+    with (
+        patch(
+            "app.services.support_ticket_service.enqueue_template_notifications",
+            return_value=True,
+        ),
+        patch(
+            "app.services.support_ticket_service.enqueue_support_ticket_external_alerts",
+            return_value=True,
+        ),
+    ):
+        # 1. Clinic requests an SMS top-up pack
+        pack_req = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "channel": "sms",
+                "topupPackId": sms_pack["id"],
+                "usageMonth": month,
+                "note": "Please credit before morning OPD.",
+            },
+        )
+        assert pack_req.status_code == 201, pack_req.text
+        pack_ticket = pack_req.json()["ticket"]
+        ticket_id = pack_ticket["id"]
+
+        # Structured topupRequest metadata is present on creation, list, and detail
+        assert pack_ticket["topupRequest"] is not None
+        assert pack_ticket["topupRequest"]["channel"] == "sms"
+        assert pack_ticket["topupRequest"]["topupPackId"] == sms_pack["id"]
+        assert pack_ticket["topupRequest"]["quantity"] == sms_pack["quantity"]
+        assert pack_ticket["topupRequest"]["usageMonth"] == month
+        assert pack_ticket["topupRequest"]["estimatedAmount"] == float(sms_pack["price"])
+        assert pack_ticket["topupRequest"]["status"] == "pending"
+        assert pack_ticket["topupRequest"]["isCustomQuantity"] is False
+
+        detail_res = admin_client.get(f"/api/admin/support/tickets/{ticket_id}")
+        assert detail_res.status_code == 200, detail_res.text
+        detail_ticket = detail_res.json()["ticket"]
+        assert detail_ticket["topupRequest"]["status"] == "pending"
+        assert detail_ticket["topupRequest"]["planName"] == plan["name"]
+
+        # 2. Super Admin credits top-up + replies + resolves in one step
+        credit_res = admin_client.post(
+            f"/api/admin/support/tickets/{ticket_id}/credit-topup",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={
+                "replyMessage": "Your SMS top-up pack has been credited and is ready to use.",
+                "resolveTicket": True,
+            },
+        )
+        assert credit_res.status_code == 201, credit_res.text
+        credit_body = credit_res.json()
+        assert credit_body["credit"]["channel"] == "sms"
+        assert credit_body["credit"]["quantity"] == sms_pack["quantity"]
+        assert credit_body["credit"]["topupPackId"] == sms_pack["id"]
+        assert credit_body["quotaUsage"]["sms"]["topupCredited"] == sms_pack["quantity"]
+        assert credit_body["quotaUsage"]["sms"]["totalAllowance"] == 10 + sms_pack["quantity"]
+
+        updated_ticket = credit_body["ticket"]
+        assert updated_ticket["status"] == "resolved"
+        assert updated_ticket["topupRequest"]["status"] == "credited"
+        assert updated_ticket["topupRequest"]["creditedCreditId"] == credit_body["credit"]["id"]
+        assert updated_ticket["topupRequest"]["creditedQuantity"] == sms_pack["quantity"]
+        assert updated_ticket["topupRequest"]["creditedAt"] is not None
+        assert len(updated_ticket["replies"]) == 1
+        assert "credited" in updated_ticket["replies"][0]["message"].lower()
+
+        # 3. Duplicate credit attempt is rejected with 409
+        dup_res = admin_client.post(
+            f"/api/admin/support/tickets/{ticket_id}/credit-topup",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={"resolveTicket": True},
+        )
+        assert dup_res.status_code == 409, dup_res.text
+        assert dup_res.json()["code"] == "TOPUP_ALREADY_CREDITED"
+
+        # 4. Custom Email quantity request credited WITHOUT resolving (with reply)
+        custom_req = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "channel": "email",
+                "quantity": 120,
+                "usageMonth": month,
+            },
+        )
+        assert custom_req.status_code == 201, custom_req.text
+        custom_ticket = custom_req.json()["ticket"]
+        assert custom_ticket["topupRequest"]["isCustomQuantity"] is True
+        assert custom_ticket["topupRequest"]["quantity"] == 120
+        assert custom_ticket["topupRequest"]["estimatedAmount"] == 18.0
+
+        custom_credit_res = admin_client.post(
+            f"/api/admin/support/tickets/{custom_ticket['id']}/credit-topup",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={
+                "quantity": 150,
+                "amount": 22.5,
+                "note": "Bonus 30 emails included",
+                "replyMessage": "Credited 150 emails for this month.",
+                "resolveTicket": False,
+            },
+        )
+        assert custom_credit_res.status_code == 201, custom_credit_res.text
+        cb = custom_credit_res.json()
+        assert cb["credit"]["quantity"] == 150
+        assert cb["credit"]["amount"] == 22.5
+        assert cb["quotaUsage"]["email"]["topupCredited"] == 150
+        assert cb["ticket"]["status"] == "replied"
+        assert cb["ticket"]["topupRequest"]["status"] == "credited"
+        assert cb["ticket"]["topupRequest"]["creditedQuantity"] == 150
+
+        # 5. Non-top-up clinic ticket cannot be credited via this endpoint
+        regular_ticket_res = clinic_client.post(
+            "/api/clinic-portal/support/system-tickets",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "categoryKey": "onboarding_billing",
+                "subject": "Invoice copy needed",
+                "description": "Please share last month GST invoice copy.",
+            },
+        )
+        assert regular_ticket_res.status_code == 201, regular_ticket_res.text
+        reg_ticket = regular_ticket_res.json()["ticket"]
+        assert reg_ticket["topupRequest"] is None
+
+        non_topup_res = admin_client.post(
+            f"/api/admin/support/tickets/{reg_ticket['id']}/credit-topup",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={"resolveTicket": True},
+        )
+        assert non_topup_res.status_code == 400, non_topup_res.text
+        assert non_topup_res.json()["code"] == "NOT_A_TOPUP_TICKET"

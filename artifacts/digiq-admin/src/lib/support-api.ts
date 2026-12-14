@@ -16,6 +16,54 @@ export interface SupportTicketReplyItem {
   createdAt: string | null;
 }
 
+export interface SupportTicketTopupRequest {
+  channel: 'sms' | 'email';
+  usageMonth: string;
+  usageMonthLabel: string;
+  topupPackId: string | null;
+  packLabel: string;
+  isCustomQuantity: boolean;
+  quantity: number;
+  estimatedAmount: number | null;
+  currency: string;
+  planId: string | null;
+  planName: string | null;
+  note: string | null;
+  status: 'pending' | 'credited';
+  creditedCreditId: string | null;
+  creditedAt: string | null;
+  creditedByAdminId: string | null;
+  creditedByLabel: string | null;
+  creditedQuantity: number | null;
+  creditedAmount: number | null;
+}
+
+export interface CreditTicketTopupPayload {
+  quantity?: number;
+  amount?: number | null;
+  note?: string;
+  replyMessage?: string;
+  resolveTicket?: boolean;
+}
+
+export interface CreditTicketTopupResponse {
+  ticket: SupportTicketItem;
+  credit: {
+    id: string;
+    clinicId: string;
+    usageMonth: string;
+    channel: 'sms' | 'email';
+    quantity: number;
+    amount: number | null;
+    topupPackId: string | null;
+    label: string | null;
+    note: string | null;
+    creditedByAdminId: string | null;
+    createdAt: string | null;
+  };
+  message: string;
+}
+
 export interface SupportTicketItem {
   id: string;
   ticketNumber: string;
@@ -48,6 +96,7 @@ export interface SupportTicketItem {
     bookingDate: string | null;
     doctorName: string | null;
   } | null;
+  topupRequest?: SupportTicketTopupRequest | null;
   replyCount: number;
   lastReplyAt: string | null;
   resolvedAt: string | null;
@@ -318,5 +367,15 @@ export const adminSupportApi = {
       'admin',
       `/tickets/${encodeURIComponent(ticketId)}/resolve`,
       { method: 'POST' },
+    ),
+
+  creditTicketTopup: (ticketId: string, payload: CreditTicketTopupPayload) =>
+    supportFetch<CreditTicketTopupResponse>(
+      'admin',
+      `/tickets/${encodeURIComponent(ticketId)}/credit-topup`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
     ),
 };
