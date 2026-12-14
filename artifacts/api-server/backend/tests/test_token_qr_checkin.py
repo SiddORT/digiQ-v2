@@ -302,5 +302,113 @@ def test_email_mime_and_existing_custom_template(monkeypatch):
     assert all(p.get_payload(decode=True) == generate_qr_png(payload) for p in pngs)
     html = next(p for p in msg.walk() if p.get_content_type() == "text/html").get_payload(decode=True).decode()
     assert "Custom confirmation QR-01" in html and "cid:digiq-check-in" in html
+    assert html.index("cid:digiq-check-in") < html.index("</body>")
     assert template.body == "<html><body>Custom confirmation {{token_code}}</body></html>"
     assert messaging.build_email_body("No QR").get_content_type() == "multipart/alternative"
+
+
+def test_booking_email_qr_placement_for_default_and_legacy_branded_templates(monkeypatch):
+    payload = qr_payload(generate_check_in_code())
+    smtp = SimpleNamespace(
+        enabled=True,
+        config_json=json.dumps({
+            "host": "test.invalid",
+            "fromEmail": "test@example.com",
+            "encryption": "none",
+        }),
+        secret_json="{}",
+    )
+    footer_marker = "DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult."
+
+    def render_with_template(body_html: str) -> tuple[str, SimpleNamespace]:
+        captured = []
+        template = SimpleNamespace(
+            is_active=True,
+            subject="Appointment Confirmed — Token {{token_code}}",
+            body=body_html,
+        )
+
+        class FakeDB:
+            def get(self, *args):
+                return smtp
+
+            def query(self, *args):
+                return self
+
+            def filter(self, *args):
+                return self
+
+            def first(self):
+                return template
+
+        class FakeSMTP:
+            def __init__(self, *a, **kw):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+            def ehlo(self):
+                pass
+
+            def sendmail(self, sender, recipients, message):
+                captured.append(message_from_string(message))
+
+        monkeypatch.setattr(messaging, "ensure_default_templates", lambda db: None)
+        monkeypatch.setattr(messaging.smtplib, "SMTP", FakeSMTP)
+        result = messaging.send_template_email(
+            FakeDB(),
+            template_key="appointment_booked_patient",
+            to_email="qr-placement@example.com",
+            variables={
+                "patient_name": "Asha Rao",
+                "doctor_name": "Dr. Meera Nair",
+                "clinic_name": "Sunrise Clinic",
+                "branch_name": "Main Branch",
+                "token_code": "T-104",
+                "booking_date": "2026-12-14",
+                "slot_time": "10:00 AM",
+                "tentative_time": "10:15 AM",
+                "arrival_time": "10:05 AM",
+                "portal_url": "https://example.com/patient",
+                "check_in_qr_payload": payload,
+            },
+        )
+        assert result.sent
+        msg = captured[0]
+        html = next(
+            p for p in msg.walk() if p.get_content_type() == "text/html"
+        ).get_payload(decode=True).decode()
+        return html, template
+
+    # 1. Default template with {{check_in_qr_html}} placeholder
+    default_html, _ = render_with_template(messaging.DEFAULT_APPOINTMENT_BOOKED_PATIENT_EMAIL_HTML)
+    assert default_html.count("cid:digiq-check-in") == 1
+    assert "Check-In QR Pass" in default_html
+    assert default_html.index("cid:digiq-check-in") < default_html.index("Track Live Queue")
+    assert default_html.index("Track Live Queue") < default_html.index(footer_marker)
+
+    # 2. Legacy branded template predating {{check_in_qr_html}} placeholder
+    legacy_branded_body = messaging.DEFAULT_APPOINTMENT_BOOKED_PATIENT_EMAIL_HTML.replace(
+        "{{check_in_qr_html}}", ""
+    )
+    assert "{{check_in_qr_html}}" not in legacy_branded_body
+    legacy_html, legacy_template = render_with_template(legacy_branded_body)
+    assert legacy_html.count("cid:digiq-check-in") == 1
+    assert "Check-In QR Pass" in legacy_html
+    # QR must be injected inside the white card body above the footer, not after the footer.
+    qr_index = legacy_html.index("cid:digiq-check-in")
+    footer_index = legacy_html.index(footer_marker)
+    assert legacy_html.index("Track Live Queue") < qr_index < footer_index
+    assert "</td>" in legacy_html[qr_index:footer_index]
+    assert legacy_template.body == legacy_branded_body
+
+    # 3. Custom non-branded HTML fragment without </body>
+    fragment_body = "<div>Custom plain confirmation {{token_code}}</div>"
+    fragment_html, fragment_template = render_with_template(fragment_body)
+    assert fragment_html.count("cid:digiq-check-in") == 1
+    assert "Custom plain confirmation T-104" in fragment_html
+    assert fragment_template.body == fragment_body

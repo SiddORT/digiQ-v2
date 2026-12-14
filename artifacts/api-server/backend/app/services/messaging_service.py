@@ -771,10 +771,49 @@ DEFAULT_PATIENT_WELCOME_EMAIL_HTML = _branded_email_html(
               </div>""",
 )
 
-CHECK_IN_QR_HTML = """<div style="text-align:center;padding:20px">
-<img src="cid:digiq-check-in" width="248" height="248" alt="Token check-in QR code" />
-<p>Show this QR at the front desk or scan it at the clinic Check-In Kiosk on your appointment date.</p>
-<p>Keep this pass private. A PNG copy is attached.</p></div>"""
+CHECK_IN_QR_HTML = """<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 20px;background-color:#F8FAFE;border:1px solid #DCE7F7;border-radius:14px;">
+  <tr>
+    <td align="center" style="padding:20px 20px 18px;text-align:center;">
+      <div style="margin:0 0 12px;font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#315CEB;">Check-In QR Pass</div>
+      <table role="presentation" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto;background-color:#FFFFFF;border:1px solid #E2EAF6;border-radius:12px;">
+        <tr>
+          <td align="center" style="padding:12px;background-color:#FFFFFF;border-radius:12px;">
+            <img src="cid:digiq-check-in" width="208" height="208" alt="Token check-in QR code" style="display:block;width:208px;height:208px;border:0;outline:none;text-decoration:none;margin:0 auto;" />
+          </td>
+        </tr>
+      </table>
+      <p style="margin:14px 0 6px;font-size:13.5px;line-height:1.55;color:#172B4D;">Show this QR at the front desk or scan it at the clinic Check-In Kiosk on your appointment date.</p>
+      <p style="margin:0;font-size:12px;line-height:1.5;color:#64748B;">Keep this pass private. A PNG copy is attached.</p>
+    </td>
+  </tr>
+</table>"""
+
+_BRANDED_FOOTER_BOUNDARY_RE = re.compile(
+    r"(</td>\s*</tr>\s*<tr\b[^>]*>\s*<td\b[^>]*>(?:(?!</td\b).)*?DigiQ Healthcare Operations Platform)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _inject_check_in_qr_html(rendered_html: str) -> str:
+    if "cid:digiq-check-in" in rendered_html:
+        return rendered_html
+    updated_html, replacements = _BRANDED_FOOTER_BOUNDARY_RE.subn(
+        lambda match: f"{CHECK_IN_QR_HTML}\n{match.group(1)}",
+        rendered_html,
+        count=1,
+    )
+    if replacements:
+        return updated_html
+    updated_html, replacements = re.subn(
+        r"</body>",
+        lambda match: f"{CHECK_IN_QR_HTML}{match.group(0)}",
+        rendered_html,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    if replacements:
+        return updated_html
+    return rendered_html + CHECK_IN_QR_HTML
 
 DEFAULT_APPOINTMENT_BOOKED_PATIENT_EMAIL_HTML = _branded_email_html(
     title="Appointment Confirmed — Token {{token_code}}",
@@ -2904,11 +2943,8 @@ def send_template_email(
     rendered_subject = render_template_text(template.subject or "", email_variables)
     rendered_html = render_template_text(template.body or "", email_variables)
     # Existing clinic-customized templates also receive the QR without overwriting them.
-    if qr_png and "cid:digiq-check-in" not in rendered_html:
-        if "</body>" in rendered_html:
-            rendered_html = rendered_html.replace("</body>", CHECK_IN_QR_HTML + "</body>")
-        else:
-            rendered_html += CHECK_IN_QR_HTML
+    if qr_png:
+        rendered_html = _inject_check_in_qr_html(rendered_html)
     return send_raw_email(
         db,
         to_email=to_email,
