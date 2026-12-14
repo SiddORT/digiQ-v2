@@ -399,9 +399,24 @@ def notify_clinic_plan_expiring(
     billing_cycle: str | None,
     days_remaining: int,
     plan_expiry_date_display: str,
+    manual_reminder: bool = False,
+    triggered_by: str | None = None,
 ) -> InAppNotification | None:
     day_label = "day" if days_remaining == 1 else "days"
     cycle_label = (billing_cycle or "monthly").strip().capitalize()
+    metadata: dict[str, Any] = {
+        "clinicId": str(clinic.id),
+        "clinicName": clinic.clinic_name,
+        "planName": plan_name,
+        "billingCycle": billing_cycle or "monthly",
+        "daysRemaining": days_remaining,
+        "planExpiryDate": plan_expiry_date_display,
+        "linkTarget": "/clinic-portal",
+    }
+    if manual_reminder:
+        metadata["manualReminder"] = True
+        if triggered_by:
+            metadata["triggeredBy"] = triggered_by
     return create_notification(
         db,
         recipient_scope=SCOPE_CLINIC,
@@ -413,15 +428,7 @@ def notify_clinic_plan_expiring(
             f"({days_remaining} {day_label} remaining). Renew your plan with DigiQ Super Admin "
             f"so patient bookings are not locked when the billing cycle ends."
         ),
-        metadata={
-            "clinicId": str(clinic.id),
-            "clinicName": clinic.clinic_name,
-            "planName": plan_name,
-            "billingCycle": billing_cycle or "monthly",
-            "daysRemaining": days_remaining,
-            "planExpiryDate": plan_expiry_date_display,
-            "linkTarget": "/clinic-portal",
-        },
+        metadata=metadata,
     )
 
 
@@ -473,8 +480,24 @@ def notify_clinic_plan_expired(
     plan_name: str,
     billing_cycle: str | None,
     plan_expiry_date_display: str,
+    manual_reminder: bool = False,
+    triggered_by: str | None = None,
 ) -> InAppNotification | None:
     cycle_label = (billing_cycle or "monthly").strip().capitalize()
+    metadata: dict[str, Any] = {
+        "clinicId": str(clinic.id),
+        "clinicName": clinic.clinic_name,
+        "planName": plan_name,
+        "billingCycle": billing_cycle or "monthly",
+        "daysRemaining": 0,
+        "planExpiryDate": plan_expiry_date_display,
+        "bookingLocked": True,
+        "linkTarget": "/clinic-portal",
+    }
+    if manual_reminder:
+        metadata["manualReminder"] = True
+        if triggered_by:
+            metadata["triggeredBy"] = triggered_by
     return create_notification(
         db,
         recipient_scope=SCOPE_CLINIC,
@@ -486,16 +509,7 @@ def notify_clinic_plan_expired(
             f"and patient bookings are now locked across QR, online, and front-desk channels. "
             f"Contact DigiQ Super Admin to renew your plan and resume bookings."
         ),
-        metadata={
-            "clinicId": str(clinic.id),
-            "clinicName": clinic.clinic_name,
-            "planName": plan_name,
-            "billingCycle": billing_cycle or "monthly",
-            "daysRemaining": 0,
-            "planExpiryDate": plan_expiry_date_display,
-            "bookingLocked": True,
-            "linkTarget": "/clinic-portal",
-        },
+        metadata=metadata,
     )
 
 

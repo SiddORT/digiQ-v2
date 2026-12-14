@@ -28,6 +28,7 @@ from app.models import (
     ClinicMonthlyMessagingUsage,
     ClinicPlanExpiryMilestoneDispatch,
     ClinicRegistration,
+    InAppNotification,
     SubscriptionPlan,
     SubscriptionPlanTopupPack,
     SupportTicket,
@@ -63,6 +64,7 @@ DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PLAN_EXPIRING_SOON_DAYS = 5
 PLAN_EXPIRY_ALERT_MILESTONES = (5, 3, 1)
 PLAN_EXPIRED_MILESTONE_DAYS = 0
+MANUAL_RENEWAL_REMINDER_COOLDOWN_SECONDS = 3600
 CLINIC_PLAN_EXPIRY_TEMPLATE_KEY = "clinic_plan_expiry_reminder"
 ADMIN_PLAN_EXPIRY_TEMPLATE_KEY = "admin_clinic_plan_expiry_alert"
 CLINIC_PLAN_EXPIRED_TEMPLATE_KEY = "clinic_plan_expired"
@@ -1958,6 +1960,258 @@ def get_plan_expiry_milestone_dispatches_map(
             }
         result[cid] = clinic_entry
     return result
+
+
+def _format_cooldown_wait(seconds: int) -> str:
+    secs = max(1, int(seconds))
+    if secs < 60:
+        return f"{secs} second" if secs == 1 else f"{secs} seconds"
+    mins = math.ceil(secs / 60.0)
+    return f"{mins} minute" if mins == 1 else f"{mins} minutes"
+
+
+def get_manual_renewal_reminder_status_map(
+    db: Session,
+    clinic_ids: list[uuid.UUID],
+    *,
+    now: datetime | None = None,
+) -> dict[uuid.UUID, dict[str, Any]]:
+    """
+    Return the latest manual renewal reminder timestamp and cooldown status per clinic.
+    Backed by `in_app_notifications` where `metadata_json->>'manualReminder' = 'true'`.
+    """
+    from app.services.notification_service import (
+        EVENT_CLINIC_PLAN_EXPIRED,
+        EVENT_CLINIC_PLAN_EXPIRING,
+        SCOPE_CLINIC,
+    )
+
+    ref_now = _ensure_tz(now) or utcnow()
+    last_sent_by_clinic: dict[uuid.UUID, datetime] = {}
+
+    if clinic_ids:
+        rows = db.execute(
+            select(
+                InAppNotification.clinic_id,
+                func.max(InAppNotification.created_at),
+            )
+            .where(
+                InAppNotification.recipient_scope == SCOPE_CLINIC,
+                InAppNotification.clinic_id.in_(clinic_ids),
+                InAppNotification.event_type.in_(
+                    (EVENT_CLINIC_PLAN_EXPIRING, EVENT_CLINIC_PLAN_EXPIRED)
+                ),
+                InAppNotification.metadata_json["manualReminder"].astext == "true",
+            )
+            .group_by(InAppNotification.clinic_id)
+        ).all()
+        for cid, max_created_at in rows:
+            if cid is not None and max_created_at is not None:
+                aware = _ensure_tz(max_created_at)
+                if aware is not None:
+                    last_sent_by_clinic[cid] = aware
+
+    result: dict[uuid.UUID, dict[str, Any]] = {}
+    for cid in clinic_ids:
+        last_sent = last_sent_by_clinic.get(cid)
+        if last_sent is None:
+            result[cid] = {
+                "lastSentAt": None,
+                "cooldownSeconds": MANUAL_RENEWAL_REMINDER_COOLDOWN_SECONDS,
+                "nextAllowedAt": None,
+                "cooldownRemainingSeconds": 0,
+                "isOnCooldown": False,
+            }
+            continue
+
+        elapsed = max(0.0, (ref_now - last_sent).total_seconds())
+        remaining = max(0, math.ceil(MANUAL_RENEWAL_REMINDER_COOLDOWN_SECONDS - elapsed))
+        next_allowed = last_sent + timedelta(seconds=MANUAL_RENEWAL_REMINDER_COOLDOWN_SECONDS)
+        result[cid] = {
+            "lastSentAt": _iso(last_sent),
+            "cooldownSeconds": MANUAL_RENEWAL_REMINDER_COOLDOWN_SECONDS,
+            "nextAllowedAt": _iso(next_allowed) if remaining > 0 else None,
+            "cooldownRemainingSeconds": remaining,
+            "isOnCooldown": remaining > 0,
+        }
+    return result
+
+
+def send_manual_plan_renewal_reminder(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    actor_name: str | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """
+    Dispatch a manual renewal reminder (in-app notification + email) for a clinic on a paid plan.
+    Enforces a per-clinic cooldown (`MANUAL_RENEWAL_REMINDER_COOLDOWN_SECONDS`) backed by
+    `in_app_notifications` so clinics are not spammed by repeated clicks.
+    Does not commit so the caller can record an audit log in the same transaction.
+    """
+    from app.services.notification_service import (
+        build_portal_url,
+        dispatch_template_notifications,
+        notify_clinic_plan_expired,
+        notify_clinic_plan_expiring,
+    )
+
+    ref_now = _ensure_tz(now) or utcnow()
+    plan = _load_clinic_plan(db, clinic)
+    if clinic.subscription_plan_id is None or plan is None:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "This clinic does not have an assigned paid subscription plan.",
+                "code": "NO_PAID_PLAN",
+            },
+        )
+
+    plan_expiry = compute_clinic_plan_expiry_info(clinic, plan, now=ref_now)
+    cycle_expires_at = _ensure_tz(clinic.plan_expires_at)
+    if cycle_expires_at is None:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "This clinic's plan has no expiry date set, so a renewal reminder cannot be sent.",
+                "code": "NO_PLAN_EXPIRY",
+            },
+        )
+
+    status_map = get_manual_renewal_reminder_status_map(db, [clinic.id], now=ref_now)
+    current_status = status_map.get(clinic.id, {})
+    if current_status.get("isOnCooldown"):
+        retry_after = int(current_status.get("cooldownRemainingSeconds") or 1)
+        wait_label = _format_cooldown_wait(retry_after)
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": (
+                    f"A renewal reminder was recently sent to {clinic.clinic_name}. "
+                    f"Please wait {wait_label} before sending another."
+                ),
+                "code": "RENEWAL_REMINDER_COOLDOWN",
+                "retryAfterSeconds": retry_after,
+                "lastSentAt": current_status.get("lastSentAt"),
+                "nextAllowedAt": current_status.get("nextAllowedAt"),
+            },
+        )
+
+    plan_expiry_display = plan_expiry["planExpiryDateDisplay"] or format_date_ist(cycle_expires_at)
+    cycle_label = _format_billing_cycle_label(plan.billing_cycle)
+    clinic_login_url = build_portal_url("/clinic-login")
+    is_expired = bool(plan_expiry["isExpired"])
+    days_remaining = int(plan_expiry["daysRemaining"] or 0)
+
+    if is_expired:
+        clinic_notif = notify_clinic_plan_expired(
+            db,
+            clinic,
+            plan_name=plan.name,
+            billing_cycle=plan.billing_cycle,
+            plan_expiry_date_display=plan_expiry_display,
+            manual_reminder=True,
+            triggered_by=actor_name,
+        )
+        clinic_template_key = CLINIC_PLAN_EXPIRED_TEMPLATE_KEY
+        clinic_email_vars = {
+            "clinic_name": clinic.clinic_name,
+            "plan_name": plan.name,
+            "billing_cycle": cycle_label,
+            "plan_expiry_date": plan_expiry_display,
+            "login_url": clinic_login_url,
+        }
+    else:
+        effective_days = max(1, days_remaining)
+        day_label = "day" if effective_days == 1 else "days"
+        clinic_notif = notify_clinic_plan_expiring(
+            db,
+            clinic,
+            plan_name=plan.name,
+            billing_cycle=plan.billing_cycle,
+            days_remaining=effective_days,
+            plan_expiry_date_display=plan_expiry_display,
+            manual_reminder=True,
+            triggered_by=actor_name,
+        )
+        clinic_template_key = CLINIC_PLAN_EXPIRY_TEMPLATE_KEY
+        clinic_email_vars = {
+            "clinic_name": clinic.clinic_name,
+            "plan_name": plan.name,
+            "billing_cycle": cycle_label,
+            "days_remaining": str(effective_days),
+            "day_label": day_label,
+            "plan_expiry_date": plan_expiry_display,
+            "login_url": clinic_login_url,
+        }
+
+    if clinic_notif is not None:
+        clinic_notif.created_at = ref_now
+        db.flush()
+
+    email_sent = False
+    email_skipped_reason: str | None = None
+    clean_email = (clinic.email or "").strip() or None
+    if clean_email:
+        email_result = dispatch_template_notifications(
+            db,
+            template_key=clinic_template_key,
+            owner_type="clinic",
+            owner_name=clinic.clinic_name,
+            to_email=clean_email,
+            send_email=True,
+            send_sms=False,
+            variables=clinic_email_vars,
+            clinic_id=clinic.id,
+            commit=False,
+            meter_quota=False,
+        )
+        email_summary = email_result.get("email") or {}
+        email_sent = bool(email_summary.get("sent"))
+        if not email_sent:
+            email_skipped_reason = email_summary.get("reason") or "Email delivery was skipped or failed."
+    else:
+        email_skipped_reason = "Clinic has no email address on file."
+
+    next_allowed_at = ref_now + timedelta(seconds=MANUAL_RENEWAL_REMINDER_COOLDOWN_SECONDS)
+
+    if email_sent and clinic_notif is not None:
+        message = f"Renewal reminder sent to {clinic.clinic_name} via email ({clean_email}) and in-app notification."
+    elif clinic_notif is not None and not clean_email:
+        message = (
+            f"In-app renewal reminder sent to {clinic.clinic_name}. "
+            "No email address is on file for this clinic."
+        )
+    elif clinic_notif is not None:
+        message = (
+            f"In-app renewal reminder sent to {clinic.clinic_name}; "
+            f"email was not delivered ({email_skipped_reason})."
+        )
+    else:
+        message = f"Renewal reminder processed for {clinic.clinic_name}."
+
+    return {
+        "clinicId": str(clinic.id),
+        "clinicName": clinic.clinic_name,
+        "planName": plan.name,
+        "planStatus": plan_expiry["planStatus"],
+        "daysRemaining": plan_expiry["daysRemaining"],
+        "planExpiryDateDisplay": plan_expiry_display,
+        "inAppSent": clinic_notif is not None,
+        "emailSent": email_sent,
+        "emailRecipient": clean_email,
+        "emailSkippedReason": email_skipped_reason,
+        "sentAt": _iso(ref_now),
+        "manualReminder": {
+            "lastSentAt": _iso(ref_now),
+            "cooldownSeconds": MANUAL_RENEWAL_REMINDER_COOLDOWN_SECONDS,
+            "nextAllowedAt": _iso(next_allowed_at),
+            "cooldownRemainingSeconds": MANUAL_RENEWAL_REMINDER_COOLDOWN_SECONDS,
+            "isOnCooldown": True,
+        },
+        "message": message,
+    }
 
 
 def run_plan_expiry_alert_sweep(*, now: datetime | None = None) -> dict[str, int]:

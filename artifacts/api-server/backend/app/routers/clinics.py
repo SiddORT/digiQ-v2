@@ -56,8 +56,10 @@ from app.services.clinic_quota_service import (
     evaluate_clinic_quota_alerts_for_month,
     format_date_ist,
     get_clinic_quota_usage,
+    get_manual_renewal_reminder_status_map,
     get_plan_expiry_milestone_dispatches_map,
     parse_plan_datetime_input,
+    send_manual_plan_renewal_reminder,
     serialize_topup_credit,
 )
 from app.services.clinic_patients_service import (
@@ -91,9 +93,14 @@ from app.services.patient_booking_service import (
     format_hhmm_12h,
     today_ist,
 )
+from app.security import SlidingWindowRateLimiter
 from app.services.rbac_service import get_scoped_clinic_ids, is_clinic_in_scope
 
 router = APIRouter(prefix="/clinics", tags=["clinics"])
+manual_renewal_reminder_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=20,
+    window_seconds=300,
+)
 
 
 class ClinicStatusUpdatePayload(BaseModel):
@@ -537,6 +544,7 @@ def list_paid_plan_clinics(
             doctor_counts[cid] = int(cnt)
 
     dispatches_map = get_plan_expiry_milestone_dispatches_map(db, page_clinics)
+    manual_reminders_map = get_manual_renewal_reminder_status_map(db, page_ids, now=now)
 
     items_out = []
     for row, plan, p_info in page_slice:
@@ -553,6 +561,7 @@ def list_paid_plan_clinics(
             "status": plan.status,
         }
         serialized["reminderDispatches"] = dispatches_map.get(row.id, {})
+        serialized["manualReminder"] = manual_reminders_map.get(row.id)
         serialized["branchCount"] = branch_counts.get(row.id, 0)
         serialized["doctorCount"] = doctor_counts.get(row.id, 0)
         items_out.append(serialized)
@@ -569,6 +578,68 @@ def list_paid_plan_clinics(
             "expired": summary_expired,
         },
     }
+
+
+@router.post("/{clinic_id}/send-renewal-reminder")
+def admin_send_clinic_renewal_reminder(
+    clinic_id: str,
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
+    db: Session = Depends(get_db),
+) -> dict:
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
+
+    allowed, retry_after = manual_renewal_reminder_rate_limiter.check_and_record(
+        f"admin:{ctx.user.id}"
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": (
+                    f"Too many renewal reminders sent in a short time. "
+                    f"Please wait {retry_after} seconds before trying again."
+                ),
+                "code": "RATE_LIMITED",
+                "retryAfterSeconds": retry_after,
+            },
+        )
+
+    actor_name = ctx.user.name or ctx.user.email
+    result = send_manual_plan_renewal_reminder(
+        db,
+        clinic=clinic,
+        actor_name=actor_name,
+    )
+
+    channels: list[str] = []
+    if result.get("inAppSent"):
+        channels.append("in-app notification")
+    if result.get("emailSent") and result.get("emailRecipient"):
+        channels.append(f"email ({result['emailRecipient']})")
+    elif result.get("emailRecipient"):
+        channels.append(f"email not delivered ({result.get('emailSkippedReason') or 'skipped'})")
+    else:
+        channels.append("no email on file")
+
+    expiry_note = (
+        f"expired {result['planExpiryDateDisplay']}"
+        if result.get("planStatus") == "expired"
+        else f"expires {result['planExpiryDateDisplay']}"
+    )
+    record_audit_log(
+        db,
+        action="CLINIC_RENEWAL_REMINDER_SENT",
+        status="success",
+        admin_user_id=ctx.user.id,
+        description=(
+            f"Sent manual renewal reminder to '{clinic.clinic_name}' ({clinic.slug}) "
+            f"for {result['planName']} ({expiry_note}). Channels: {', '.join(channels)}."
+        ),
+        ip_address=ctx.metadata.ip_address,
+        user_agent=ctx.metadata.user_agent,
+    )
+    db.commit()
+    return result
 
 
 @router.get("/{clinic_id}")

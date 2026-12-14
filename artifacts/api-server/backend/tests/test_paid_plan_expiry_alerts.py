@@ -717,3 +717,248 @@ def test_super_admin_paid_plans_list_filters_sorting_and_dispatches():
             db.execute(delete(AdminSession).where(AdminSession.id == created_session_id))
             db.commit()
         db.close()
+
+
+def test_super_admin_manual_renewal_reminder_dispatch_cooldown_and_audit_log():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.models import AdminAuditLog, AdminRole, AdminSession, AdminUser
+    from app.routers.clinics import manual_renewal_reminder_rate_limiter
+    from app.security import ClientMetadata
+    from app.services.session_service import create_session
+
+    db = SessionLocal()
+    created_session_id = None
+    created_audit_ids: list = []
+    manual_renewal_reminder_rate_limiter.reset()
+    try:
+        now = utcnow()
+        ensure_default_templates(db, commit=True)
+
+        # Ensure SMTP channel is enabled for this test (restore in finally)
+        smtp_row = db.get(CommunicationChannelSetting, "smtp")
+        orig_email_enabled = smtp_row.enabled if smtp_row else None
+        if smtp_row is None:
+            smtp_row = CommunicationChannelSetting(channel="smtp", enabled=True, config_json="{}")
+            db.add(smtp_row)
+        else:
+            smtp_row.enabled = True
+        db.commit()
+
+        plan = _create_plan(db, name="Manual Reminder Plan", billing_cycle="monthly")
+
+        def _make_clinic(*, name: str, suffix: str, plan_id, plan_expires_at) -> ClinicRegistration:
+            row = ClinicRegistration(
+                clinic_name=name,
+                slug=f"manual-rem-{suffix}-{uuid.uuid4().hex[:6]}",
+                clinic_type="individual",
+                phone=f"{TEST_PHONE_PREFIX}{suffix}",
+                email=f"manualrem-{suffix}{TEST_EMAIL_SUFFIX}",
+                password_hash=hash_password(STRONG_PW),
+                pincode="560001",
+                country="India",
+                state="Karnataka",
+                city="Bengaluru",
+                address_line_1="100 Test Road",
+                status="active",
+                phone_verified_at=now,
+                email_verified_at=now,
+                subscription_plan_id=plan_id,
+                plan_assigned_at=now - timedelta(days=25) if plan_id else None,
+                plan_started_at=now - timedelta(days=25) if plan_id else None,
+                plan_expires_at=plan_expires_at,
+                trial_status="converted" if plan_id else "active",
+                trial_ends_at=now + timedelta(days=15) if not plan_id else None,
+            )
+            db.add(row)
+            db.flush()
+            return row
+
+        c_expiring = _make_clinic(
+            name="ManualRem Expiring Clinic",
+            suffix="81001",
+            plan_id=plan.id,
+            plan_expires_at=now + timedelta(days=2, hours=12),
+        )
+        c_expired = _make_clinic(
+            name="ManualRem Expired Clinic",
+            suffix="81002",
+            plan_id=plan.id,
+            plan_expires_at=now - timedelta(days=1),
+        )
+        c_open_ended = _make_clinic(
+            name="ManualRem OpenEnded Clinic",
+            suffix="81003",
+            plan_id=plan.id,
+            plan_expires_at=None,
+        )
+        c_trial = _make_clinic(
+            name="ManualRem Trial Clinic",
+            suffix="81004",
+            plan_id=None,
+            plan_expires_at=None,
+        )
+        db.commit()
+
+        admin = db.scalar(
+            select(AdminUser)
+            .join(AdminRole, AdminRole.id == AdminUser.role_id)
+            .where(
+                AdminUser.status == "active",
+                (AdminRole.role_name.in_(("Super Admin", "SUPER_ADMIN")))
+                | (AdminRole.is_system.is_(True)),
+            )
+        )
+        assert admin is not None, "Expected seeded Super Admin"
+
+        sess, raw_token, csrf_token = create_session(
+            db,
+            user=admin,
+            metadata=ClientMetadata(
+                ip_address="127.0.0.1",
+                user_agent="pytest",
+                device_name="pytest",
+                browser="pytest",
+                operating_system="Linux",
+            ),
+            remember_me=False,
+        )
+        created_session_id = sess.id
+        db.commit()
+
+        client = TestClient(app)
+        client.cookies.set("digiq_session", raw_token)
+        client.cookies.set("digiq_csrf_token", csrf_token)
+        headers = {"X-CSRF-Token": csrf_token}
+
+        with patch(
+            "app.services.notification_service.send_template_email",
+            return_value=DeliveryResult(attempted=True, sent=True, reason=None),
+        ):
+            # 1. Expiring paid clinic -> 200, in-app + email + audit log + cooldown
+            resp1 = client.post(
+                f"/api/clinics/{c_expiring.id}/send-renewal-reminder",
+                headers=headers,
+            )
+            assert resp1.status_code == 200, resp1.text
+            body1 = resp1.json()
+            assert body1["inAppSent"] is True
+            assert body1["emailSent"] is True
+            assert body1["emailRecipient"] == c_expiring.email
+            assert body1["manualReminder"]["isOnCooldown"] is True
+            assert body1["manualReminder"]["cooldownRemainingSeconds"] > 0
+
+            # Verify in-app notification created with manualReminder metadata
+            db.expire_all()
+            notifs = list(
+                db.scalars(
+                    select(InAppNotification).where(
+                        InAppNotification.clinic_id == c_expiring.id,
+                        InAppNotification.recipient_scope == SCOPE_CLINIC,
+                        InAppNotification.event_type == EVENT_CLINIC_PLAN_EXPIRING,
+                    )
+                ).all()
+            )
+            assert len(notifs) == 1
+            assert notifs[0].metadata_json.get("manualReminder") is True
+
+            # Verify CommunicationLog recorded for clinic_plan_expiry_reminder
+            comm_logs = list(
+                db.scalars(
+                    select(CommunicationLog).where(
+                        CommunicationLog.clinic_id == c_expiring.id,
+                        CommunicationLog.template_key == CLINIC_PLAN_EXPIRY_TEMPLATE_KEY,
+                    )
+                ).all()
+            )
+            assert len(comm_logs) == 1
+
+            # Verify audit log recorded
+            audit_rows = list(
+                db.scalars(
+                    select(AdminAuditLog).where(
+                        AdminAuditLog.action == "CLINIC_RENEWAL_REMINDER_SENT",
+                        AdminAuditLog.description.ilike(f"%{c_expiring.slug}%"),
+                    )
+                ).all()
+            )
+            assert len(audit_rows) == 1
+            created_audit_ids.extend([r.id for r in audit_rows])
+
+            # Verify GET /api/clinics/paid-plans surfaces manualReminder cooldown state
+            list_resp = client.get("/api/clinics/paid-plans?search=ManualRem")
+            assert list_resp.status_code == 200, list_resp.text
+            by_slug = {i["slug"]: i for i in list_resp.json()["items"]}
+            assert by_slug[c_expiring.slug]["manualReminder"]["isOnCooldown"] is True
+            assert by_slug[c_expiring.slug]["manualReminder"]["lastSentAt"] is not None
+            assert by_slug[c_expired.slug]["manualReminder"]["isOnCooldown"] is False
+
+            # 2. Immediate resend -> 429 cooldown protection
+            resp_dup = client.post(
+                f"/api/clinics/{c_expiring.id}/send-renewal-reminder",
+                headers=headers,
+            )
+            assert resp_dup.status_code == 429, resp_dup.text
+            dup_body = resp_dup.json()
+            assert dup_body["code"] == "RENEWAL_REMINDER_COOLDOWN"
+            assert dup_body["retryAfterSeconds"] > 0
+
+            # 3. Expired paid clinic -> uses expired template & event
+            resp_exp = client.post(
+                f"/api/clinics/{c_expired.id}/send-renewal-reminder",
+                headers=headers,
+            )
+            assert resp_exp.status_code == 200, resp_exp.text
+            assert resp_exp.json()["planStatus"] == "expired"
+            assert resp_exp.json()["inAppSent"] is True
+            assert resp_exp.json()["emailSent"] is True
+
+            db.expire_all()
+            exp_notifs = list(
+                db.scalars(
+                    select(InAppNotification).where(
+                        InAppNotification.clinic_id == c_expired.id,
+                        InAppNotification.recipient_scope == SCOPE_CLINIC,
+                        InAppNotification.event_type == EVENT_CLINIC_PLAN_EXPIRED,
+                    )
+                ).all()
+            )
+            assert len(exp_notifs) == 1
+            assert exp_notifs[0].metadata_json.get("manualReminder") is True
+
+            exp_audit_rows = list(
+                db.scalars(
+                    select(AdminAuditLog).where(
+                        AdminAuditLog.action == "CLINIC_RENEWAL_REMINDER_SENT",
+                        AdminAuditLog.description.ilike(f"%{c_expired.slug}%"),
+                    )
+                ).all()
+            )
+            assert len(exp_audit_rows) == 1
+            created_audit_ids.extend([r.id for r in exp_audit_rows])
+
+            # 4. Open-ended plan & free-trial clinic -> 400
+            resp_open = client.post(
+                f"/api/clinics/{c_open_ended.id}/send-renewal-reminder",
+                headers=headers,
+            )
+            assert resp_open.status_code == 400
+            assert resp_open.json()["code"] == "NO_PLAN_EXPIRY"
+
+            resp_trial = client.post(
+                f"/api/clinics/{c_trial.id}/send-renewal-reminder",
+                headers=headers,
+            )
+            assert resp_trial.status_code == 400
+            assert resp_trial.json()["code"] == "NO_PAID_PLAN"
+    finally:
+        if orig_email_enabled is not None:
+            ch = db.get(CommunicationChannelSetting, "smtp")
+            if ch is not None:
+                ch.enabled = orig_email_enabled
+        if created_audit_ids:
+            db.execute(delete(AdminAuditLog).where(AdminAuditLog.id.in_(created_audit_ids)))
+        if created_session_id is not None:
+            db.execute(delete(AdminSession).where(AdminSession.id == created_session_id))
+        db.commit()
+        db.close()

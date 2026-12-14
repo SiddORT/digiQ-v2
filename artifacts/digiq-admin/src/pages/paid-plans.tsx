@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useLocation } from 'wouter';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Bell,
+  BellRing,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -11,15 +12,18 @@ import {
   ChevronRight,
   Clock,
   CreditCard,
+  Loader2,
   Mail,
   MapPin,
   Phone,
   RefreshCw,
   RotateCw,
   Search,
+  Send,
   X,
   XCircle,
 } from 'lucide-react';
+import { useAdminPermission } from '@/components/app-shell';
 import {
   EmptyState,
   ErrorState,
@@ -30,6 +34,16 @@ import {
   TableSkeleton,
   type Tone,
 } from '@/components/kit';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -40,14 +54,18 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useToast } from '@/hooks/use-toast';
 import {
   adminFetchJson,
+  asApiError,
   errorMessage,
   fmtDateTime,
   isUnauthorized,
   triggerUnauthorized,
 } from '@/lib/auth';
 import type { ClinicBookingLockInfo, ClinicPlanExpiryInfo } from '@/lib/clinic-api';
+
+const CLINICS_API_BASE = `${import.meta.env.BASE_URL}api/clinics`;
 
 interface ReminderMilestoneDispatch {
   milestoneDays: number;
@@ -57,6 +75,30 @@ interface ReminderMilestoneDispatch {
   clinicEmailSentAt: string | null;
   adminInAppSentAt: string | null;
   adminEmailSentAt: string | null;
+}
+
+interface ManualReminderStatus {
+  lastSentAt: string | null;
+  cooldownSeconds: number;
+  nextAllowedAt: string | null;
+  cooldownRemainingSeconds: number;
+  isOnCooldown: boolean;
+}
+
+interface SendRenewalReminderResponse {
+  clinicId: string;
+  clinicName: string;
+  planName: string;
+  planStatus: string;
+  daysRemaining: number | null;
+  planExpiryDateDisplay: string;
+  inAppSent: boolean;
+  emailSent: boolean;
+  emailRecipient: string | null;
+  emailSkippedReason: string | null;
+  sentAt: string;
+  manualReminder: ManualReminderStatus;
+  message: string;
 }
 
 interface PaidPlanSummary {
@@ -88,6 +130,7 @@ interface PaidPlanClinicItem {
   bookingLock?: ClinicBookingLockInfo;
   plan: PaidPlanSummary;
   reminderDispatches: Record<'5' | '3' | '1', ReminderMilestoneDispatch | undefined>;
+  manualReminder?: ManualReminderStatus | null;
   branchCount: number;
   doctorCount: number;
 }
@@ -199,13 +242,26 @@ function MilestoneChip({
   );
 }
 
+function formatCooldownRemaining(seconds: number): string {
+  const secs = Math.max(1, Math.ceil(seconds));
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.ceil(secs / 60);
+  return `${mins}m`;
+}
+
 export default function PaidPlansPage() {
   const [, setLocation] = useLocation();
+  const { can } = useAdminPermission();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const canSendReminder = can('clinics', 'edit');
+
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'expiring_soon' | 'expired'>('all');
   const [billingCycleFilter, setBillingCycleFilter] = useState<'all' | 'monthly' | 'quarterly' | 'yearly'>('all');
   const [clinicTypeFilter, setClinicTypeFilter] = useState<'all' | 'individual' | 'group'>('all');
   const [page, setPage] = useState(1);
+  const [confirmTarget, setConfirmTarget] = useState<PaidPlanClinicItem | null>(null);
   const pageSize = 25;
 
   const query = useQuery<PaidPlanListResponse>({
@@ -228,10 +284,47 @@ export default function PaidPlansPage() {
       });
       if (search.trim()) params.set('search', search.trim());
       try {
-        return await adminFetchJson<PaidPlanListResponse>(`/clinics/paid-plans?${params.toString()}`);
+        return await adminFetchJson<PaidPlanListResponse>(
+          `${CLINICS_API_BASE}/paid-plans?${params.toString()}`,
+        );
       } catch (err) {
         if (isUnauthorized(err)) triggerUnauthorized();
         throw err;
+      }
+    },
+  });
+
+  const sendReminderMutation = useMutation<SendRenewalReminderResponse, unknown, PaidPlanClinicItem>({
+    mutationFn: async (clinic) => {
+      try {
+        return await adminFetchJson<SendRenewalReminderResponse>(
+          `${CLINICS_API_BASE}/${encodeURIComponent(clinic.id)}/send-renewal-reminder`,
+          { method: 'POST' },
+          'Failed to send renewal reminder.',
+        );
+      } catch (err) {
+        if (isUnauthorized(err)) triggerUnauthorized();
+        throw err;
+      }
+    },
+    onSuccess: (res) => {
+      setConfirmTarget(null);
+      toast({
+        title: 'Renewal reminder sent',
+        description: res.message,
+      });
+      void queryClient.invalidateQueries({ queryKey: ['admin-paid-plans'] });
+    },
+    onError: (err) => {
+      setConfirmTarget(null);
+      const apiErr = asApiError(err);
+      toast({
+        variant: 'destructive',
+        title: apiErr.status === 429 ? 'Reminder cooldown active' : 'Could not send reminder',
+        description: errorMessage(err, 'Failed to send renewal reminder.'),
+      });
+      if (apiErr.status === 429) {
+        void queryClient.invalidateQueries({ queryKey: ['admin-paid-plans'] });
       }
     },
   });
@@ -540,7 +633,7 @@ export default function PaidPlansPage() {
                           <StatusPill tone={meta.tone}>{meta.label}</StatusPill>
                         </td>
                         <td className="px-3 py-3">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {MILESTONE_KEYS.map((dayKey) => (
                               <MilestoneChip
                                 key={dayKey}
@@ -549,22 +642,88 @@ export default function PaidPlansPage() {
                                 clinicSlug={item.slug}
                               />
                             ))}
+                            {item.manualReminder?.lastSentAt && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span
+                                    className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700"
+                                    data-testid={`manual-reminder-badge-${item.slug}`}
+                                  >
+                                    <BellRing className="h-3 w-3" />
+                                    Manual
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent side="top" className="max-w-[260px] text-xs">
+                                  <div className="font-semibold">Manual renewal reminder sent</div>
+                                  <div className="mt-1 space-y-0.5 text-[11px] opacity-90">
+                                    <div>Last sent: {fmtDateTime(item.manualReminder.lastSentAt)}</div>
+                                    {item.manualReminder.isOnCooldown &&
+                                      item.manualReminder.nextAllowedAt && (
+                                        <div>
+                                          Next allowed: {fmtDateTime(item.manualReminder.nextAllowedAt)}
+                                        </div>
+                                      )}
+                                  </div>
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
                           </div>
                         </td>
                         <td className="px-3 py-3 text-right">
-                          <Button
-                            type="button"
-                            variant={needsRenewal ? 'default' : 'outline'}
-                            size="sm"
-                            className="h-8 gap-1.5 text-xs"
-                            onClick={() =>
-                              setLocation(`/clinics/${encodeURIComponent(item.id)}?tab=plan-quota`)
-                            }
-                            data-testid={`button-renew-paid-plan-${item.slug}`}
-                          >
-                            <RefreshCw className="h-3.5 w-3.5" />
-                            {needsRenewal ? 'Renew Plan' : 'Manage Plan'}
-                          </Button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {canSendReminder && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span className="inline-flex">
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-8 gap-1.5 text-xs"
+                                      disabled={
+                                        !exp.planExpiresAt ||
+                                        Boolean(item.manualReminder?.isOnCooldown) ||
+                                        (sendReminderMutation.isPending &&
+                                          sendReminderMutation.variables?.id === item.id)
+                                      }
+                                      onClick={() => setConfirmTarget(item)}
+                                      data-testid={`button-send-reminder-${item.slug}`}
+                                    >
+                                      {sendReminderMutation.isPending &&
+                                      sendReminderMutation.variables?.id === item.id ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <Send className="h-3.5 w-3.5" />
+                                      )}
+                                      {item.manualReminder?.isOnCooldown
+                                        ? `Cooldown (${formatCooldownRemaining(item.manualReminder.cooldownRemainingSeconds)})`
+                                        : 'Send Reminder'}
+                                    </Button>
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent side="top" className="max-w-[260px] text-xs">
+                                  {!exp.planExpiresAt
+                                    ? 'Open-ended plans have no expiry date for renewal reminders.'
+                                    : item.manualReminder?.isOnCooldown
+                                      ? `Manual reminder recently sent (${fmtDateTime(item.manualReminder.lastSentAt)}). Next reminder allowed at ${fmtDateTime(item.manualReminder.nextAllowedAt)}.`
+                                      : 'Send a manual renewal reminder email and in-app notification to this clinic.'}
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
+                            <Button
+                              type="button"
+                              variant={needsRenewal ? 'default' : 'outline'}
+                              size="sm"
+                              className="h-8 gap-1.5 text-xs"
+                              onClick={() =>
+                                setLocation(`/clinics/${encodeURIComponent(item.id)}?tab=plan-quota`)
+                              }
+                              data-testid={`button-renew-paid-plan-${item.slug}`}
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                              {needsRenewal ? 'Renew Plan' : 'Manage Plan'}
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -610,6 +769,86 @@ export default function PaidPlansPage() {
           </div>
         )}
       </Panel>
+
+      <AlertDialog
+        open={Boolean(confirmTarget)}
+        onOpenChange={(open) => {
+          if (!open && !sendReminderMutation.isPending) {
+            setConfirmTarget(null);
+          }
+        }}
+      >
+        <AlertDialogContent data-testid="dialog-confirm-send-reminder">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Send manual renewal reminder?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>
+                  This will immediately dispatch a renewal reminder to{' '}
+                  <span className="font-semibold text-foreground">
+                    {confirmTarget?.clinicName}
+                  </span>{' '}
+                  for their{' '}
+                  <span className="font-semibold text-foreground">
+                    {confirmTarget?.plan.name}
+                  </span>{' '}
+                  plan
+                  {confirmTarget?.planExpiry.planExpiryDateDisplay
+                    ? confirmTarget.planExpiry.isExpired
+                      ? ` (expired ${confirmTarget.planExpiry.planExpiryDateDisplay})`
+                      : ` (expires ${confirmTarget.planExpiry.planExpiryDateDisplay})`
+                    : ''}
+                  .
+                </p>
+                <div className="rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-foreground/90">
+                  <div>• In-app notification in Clinic Portal</div>
+                  <div>
+                    • Email:{' '}
+                    {confirmTarget?.email ? (
+                      <span className="font-medium">{confirmTarget.email}</span>
+                    ) : (
+                      <span className="text-muted-foreground">No email address on file</span>
+                    )}
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  A 1-hour cooldown applies after sending to prevent duplicate alerts, and the action is recorded in Audit Logs.
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              disabled={sendReminderMutation.isPending}
+              data-testid="button-cancel-send-reminder"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={sendReminderMutation.isPending || !confirmTarget}
+              onClick={(e) => {
+                e.preventDefault();
+                if (confirmTarget) {
+                  sendReminderMutation.mutate(confirmTarget);
+                }
+              }}
+              data-testid="button-confirm-send-reminder"
+            >
+              {sendReminderMutation.isPending ? (
+                <>
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  Sending…
+                </>
+              ) : (
+                <>
+                  <Send className="mr-1.5 h-3.5 w-3.5" />
+                  Send Reminder
+                </>
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
