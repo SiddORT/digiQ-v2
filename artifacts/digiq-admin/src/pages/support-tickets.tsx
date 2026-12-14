@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useLocation, useSearch } from 'wouter';
 import {
   Building2,
   CheckCircle2,
@@ -61,7 +62,20 @@ const EMPTY_SUMMARY: AdminTicketSummaryCounts = {
   pendingTopups: 0,
 };
 
+function parseTopupFilterParam(searchString: string): 'all' | 'pending' {
+  const params = new URLSearchParams(searchString);
+  return params.get('topup')?.trim().toLowerCase() === 'pending' ? 'pending' : 'all';
+}
+
+function parseTicketIdParam(searchString: string): string | null {
+  const params = new URLSearchParams(searchString);
+  const raw = params.get('ticket')?.trim();
+  return raw ? raw : null;
+}
+
 export default function SupportTicketsPage() {
+  const [location, setLocation] = useLocation();
+  const searchString = useSearch();
   const { can } = useAdminPermission();
   const { toast } = useToast();
   const canReplyTickets = can('support_tickets', 'edit');
@@ -71,7 +85,9 @@ export default function SupportTicketsPage() {
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [summary, setSummary] = useState<AdminTicketSummaryCounts>(EMPTY_SUMMARY);
   const [sourceFilter, setSourceFilter] = useState<'all' | 'patient' | 'clinic'>('all');
-  const [topupFilter, setTopupFilter] = useState<'all' | 'pending'>('all');
+  const [topupFilter, setTopupFilter] = useState<'all' | 'pending'>(() =>
+    parseTopupFilterParam(searchString),
+  );
   const [statusFilter, setStatusFilter] = useState<'all' | TicketStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -79,11 +95,46 @@ export default function SupportTicketsPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(() =>
+    parseTicketIdParam(searchString),
+  );
   const [selectedTicket, setSelectedTicket] = useState<SupportTicketItem | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
   const [resolving, setResolving] = useState(false);
+
+  const syncUrlParams = useCallback(
+    (nextTopup: 'all' | 'pending', nextTicketId: string | null) => {
+      const params = new URLSearchParams(searchString);
+      if (nextTopup === 'pending') {
+        params.set('topup', 'pending');
+      } else {
+        params.delete('topup');
+      }
+      if (nextTicketId) {
+        params.set('ticket', nextTicketId);
+      } else {
+        params.delete('ticket');
+      }
+      const nextSearch = params.toString();
+      if (nextSearch === searchString) return;
+      const basePath = location || '/support-tickets';
+      setLocation(nextSearch ? `${basePath}?${nextSearch}` : basePath, { replace: true });
+    },
+    [location, searchString, setLocation],
+  );
+
+  useEffect(() => {
+    const urlTopup = parseTopupFilterParam(searchString);
+    const urlTicketId = parseTicketIdParam(searchString);
+    setTopupFilter((prev) => (prev === urlTopup ? prev : urlTopup));
+    setSelectedTicketId((prev) => (prev === urlTicketId ? prev : urlTicketId));
+    if (urlTopup === 'pending') {
+      setSourceFilter('all');
+      setCategoryFilter('all');
+      setStatusFilter((prev) => (prev === 'resolved' ? 'all' : prev));
+    }
+  }, [searchString]);
 
   // Credit Top-Up modal state
   const [topupModalOpen, setTopupModalOpen] = useState(false);
@@ -324,6 +375,7 @@ export default function SupportTicketsPage() {
                     setTopupFilter('all');
                     setSourceFilter(src);
                     setCategoryFilter('all');
+                    syncUrlParams('all', selectedTicketId);
                   }}
                   data-testid={`filter-admin-source-${src}`}
                   className={cn(
@@ -346,6 +398,7 @@ export default function SupportTicketsPage() {
               onClick={() => {
                 if (topupFilter === 'pending') {
                   setTopupFilter('all');
+                  syncUrlParams('all', selectedTicketId);
                 } else {
                   setTopupFilter('pending');
                   setSourceFilter('all');
@@ -353,6 +406,7 @@ export default function SupportTicketsPage() {
                   if (statusFilter === 'resolved') {
                     setStatusFilter('all');
                   }
+                  syncUrlParams('pending', selectedTicketId);
                 }
               }}
               aria-pressed={topupFilter === 'pending'}
@@ -462,7 +516,10 @@ export default function SupportTicketsPage() {
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => setSelectedTicketId(t.id)}
+                    onClick={() => {
+                      setSelectedTicketId(t.id);
+                      syncUrlParams(topupFilter, t.id);
+                    }}
                     data-testid={`admin-ticket-row-${t.id}`}
                     className={cn(
                       'w-full px-4 py-3.5 text-left transition-colors',

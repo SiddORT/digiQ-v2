@@ -912,7 +912,7 @@ def create_clinic_system_ticket(
         title=f"New clinic support ticket {ticket.ticket_number}",
         message=f"{actor_label} raised a system ticket [{clean_cat_label}]: {clean_subject}",
         ticket=ticket,
-        link_target="/support-tickets",
+        link_target=_admin_support_ticket_link_target(ticket),
         extra_metadata={
             "clinicId": str(clinic.id),
             "clinicName": clinic.clinic_name,
@@ -1063,7 +1063,7 @@ def reply_clinic_ticket(
             title=f"{actor_label} replied on {ticket.ticket_number}",
             message=f"Follow-up on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
             ticket=ticket,
-            link_target="/support-tickets",
+            link_target=_admin_support_ticket_link_target(ticket),
             extra_metadata={"clinicName": clinic.clinic_name},
         )
 
@@ -1135,7 +1135,7 @@ def resolve_clinic_ticket(
             title=f"Ticket {ticket.ticket_number} marked resolved by {actor_label}",
             message=f"{actor_label} marked \"{ticket.subject}\" as resolved.",
             ticket=ticket,
-            link_target="/support-tickets",
+            link_target=_admin_support_ticket_link_target(ticket),
             extra_metadata={"clinicName": clinic.clinic_name},
         )
 
@@ -1165,6 +1165,14 @@ def _is_pending_topup_ticket(ticket: SupportTicket) -> bool:
         return False
     topup = _extract_topup_request(ticket)
     return topup is not None and topup.get("status") == "pending"
+
+
+def _admin_support_ticket_link_target(ticket: SupportTicket) -> str:
+    if _is_pending_topup_ticket(ticket):
+        return f"/support-tickets?topup=pending&ticket={ticket.id}"
+    if _extract_topup_request(ticket) is not None:
+        return f"/support-tickets?ticket={ticket.id}"
+    return "/support-tickets"
 
 
 def _is_credited_topup_ticket(ticket: SupportTicket) -> bool:

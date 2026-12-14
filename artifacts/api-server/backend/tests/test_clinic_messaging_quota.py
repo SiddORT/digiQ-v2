@@ -1189,6 +1189,44 @@ def test_super_admin_pending_topup_filter_and_summary_count():
         assert regular_tkt.status_code == 201, regular_tkt.text
         regular_ticket_id = regular_tkt.json()["ticket"]["id"]
 
+        # Super Admin notifications for pending top-up requests link directly to Pending Top-Ups & ticket
+        notif_res = admin_client.get("/api/admin/notifications?pageSize=50")
+        assert notif_res.status_code == 200, notif_res.text
+        notifs = notif_res.json()["items"]
+        sms_notif = next(
+            (n for n in notifs if (n.get("metadata") or {}).get("ticketId") == sms_ticket_id and n["eventType"] == "support_ticket_created"),
+            None,
+        )
+        email_notif = next(
+            (n for n in notifs if (n.get("metadata") or {}).get("ticketId") == email_ticket_id and n["eventType"] == "support_ticket_created"),
+            None,
+        )
+        regular_notif = next(
+            (n for n in notifs if (n.get("metadata") or {}).get("ticketId") == regular_ticket_id and n["eventType"] == "support_ticket_created"),
+            None,
+        )
+        assert sms_notif is not None
+        assert sms_notif["metadata"]["linkTarget"] == f"/support-tickets?topup=pending&ticket={sms_ticket_id}"
+        assert email_notif is not None
+        assert email_notif["metadata"]["linkTarget"] == f"/support-tickets?topup=pending&ticket={email_ticket_id}"
+        assert regular_notif is not None
+        assert regular_notif["metadata"]["linkTarget"] == "/support-tickets"
+
+        # Clinic follow-up reply on a pending top-up ticket also links to Pending Top-Ups & ticket
+        clinic_reply_res = clinic_client.post(
+            f"/api/clinic-portal/support/tickets/{sms_ticket_id}/replies",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"message": "Payment transfer completed, please credit urgently."},
+        )
+        assert clinic_reply_res.status_code == 201, clinic_reply_res.text
+        reply_notifs = admin_client.get("/api/admin/notifications?pageSize=50").json()["items"]
+        clinic_reply_notif = next(
+            (n for n in reply_notifs if (n.get("metadata") or {}).get("ticketId") == sms_ticket_id and n["eventType"] == "support_ticket_replied"),
+            None,
+        )
+        assert clinic_reply_notif is not None
+        assert clinic_reply_notif["metadata"]["linkTarget"] == f"/support-tickets?topup=pending&ticket={sms_ticket_id}"
+
         # Summary reports +2 pending top-ups and topup=pending isolates them from regular billing tickets
         pending_res = admin_client.get("/api/admin/support/tickets?topup=pending&pageSize=100")
         assert pending_res.status_code == 200, pending_res.text
