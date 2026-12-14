@@ -469,10 +469,22 @@ def test_system_tickets_super_admin_flow_and_notifications():
     assert c_tkt_res.status_code == 201, c_tkt_res.text
     c_tkt = c_tkt_res.json()["ticket"]
 
-    # Super Admin received notifications for both system tickets
+    # Super Admin received notifications for both system tickets, linked directly to each ticket
     a_notifs = a_client.get("/api/admin/notifications?status=unread").json()
     created_notifs = [n for n in a_notifs["items"] if n["eventType"] == "support_ticket_created"]
     assert len(created_notifs) >= 2
+    p_created_notif = next(
+        (n for n in created_notifs if (n.get("metadata") or {}).get("ticketId") == p_tkt["id"]),
+        None,
+    )
+    c_created_notif = next(
+        (n for n in created_notifs if (n.get("metadata") or {}).get("ticketId") == c_tkt["id"]),
+        None,
+    )
+    assert p_created_notif is not None
+    assert p_created_notif["metadata"]["linkTarget"] == f"/support-tickets?ticket={p_tkt['id']}"
+    assert c_created_notif is not None
+    assert c_created_notif["metadata"]["linkTarget"] == f"/support-tickets?ticket={c_tkt['id']}"
 
     # Super Admin lists & filters by source
     all_sys = a_client.get("/api/admin/support/tickets").json()
@@ -515,6 +527,105 @@ def test_system_tickets_super_admin_flow_and_notifications():
 
     c_bell = c_client.get("/api/clinic-portal/notifications?status=unread").json()
     assert any(n["eventType"] == "support_ticket_resolved" for n in c_bell["items"])
+
+
+def test_super_admin_system_ticket_notifications_link_directly_to_ticket():
+    clinic = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}0005",
+        email="support-links@digiq-test.in",
+        clinic_name="DirectLink Diagnostics",
+        slug="directlink-diagnostics",
+        clinic_type="individual",
+    )
+    _, p_tok, p_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0005", full_name="Vikram Rao"
+    )
+    p_client, p_hdr = _patient_client(p_tok, p_csrf)
+    c_client, c_hdr = _clinic_login(clinic.phone)
+    admin_tok, admin_csrf = _create_superadmin_session()
+    a_client, _a_hdr = _admin_client(admin_tok, admin_csrf)
+
+    # Patient system ticket: create -> reply -> resolve
+    p_create = p_client.post(
+        "/api/patient/support/tickets",
+        headers=p_hdr,
+        json={
+            "targetType": "system",
+            "categoryKey": "booking_token",
+            "subject": "Token PDF download issue",
+            "description": "Unable to download token slip on mobile browser.",
+        },
+    )
+    assert p_create.status_code == 201, p_create.text
+    p_tkt_id = p_create.json()["ticket"]["id"]
+
+    assert (
+        p_client.post(
+            f"/api/patient/support/tickets/{p_tkt_id}/replies",
+            headers=p_hdr,
+            json={"message": "Tested on Chrome mobile and still seeing a blank preview."},
+        ).status_code
+        == 201
+    )
+    assert (
+        p_client.post(
+            f"/api/patient/support/tickets/{p_tkt_id}/resolve",
+            headers=p_hdr,
+        ).status_code
+        == 200
+    )
+
+    # Clinic system ticket (non-top-up): create -> reply -> resolve
+    c_create = c_client.post(
+        "/api/clinic-portal/support/system-tickets",
+        headers=c_hdr,
+        json={
+            "categoryKey": "doctor_schedule_setup",
+            "subject": "Split shift schedule setup",
+            "description": "Need guidance on configuring split morning and evening shifts.",
+        },
+    )
+    assert c_create.status_code == 201, c_create.text
+    c_tkt_id = c_create.json()["ticket"]["id"]
+
+    assert (
+        c_client.post(
+            f"/api/clinic-portal/support/tickets/{c_tkt_id}/replies",
+            headers=c_hdr,
+            json={"message": "Adding that two doctors share the same OPD room."},
+        ).status_code
+        == 201
+    )
+    assert (
+        c_client.post(
+            f"/api/clinic-portal/support/tickets/{c_tkt_id}/resolve",
+            headers=c_hdr,
+        ).status_code
+        == 200
+    )
+
+    notifs_res = a_client.get("/api/admin/notifications?pageSize=50")
+    assert notifs_res.status_code == 200, notifs_res.text
+    items = notifs_res.json()["items"]
+
+    for ticket_id in (p_tkt_id, c_tkt_id):
+        expected_link = f"/support-tickets?ticket={ticket_id}"
+        for event_type in (
+            "support_ticket_created",
+            "support_ticket_replied",
+            "support_ticket_resolved",
+        ):
+            matched = next(
+                (
+                    n
+                    for n in items
+                    if n["eventType"] == event_type
+                    and (n.get("metadata") or {}).get("ticketId") == ticket_id
+                ),
+                None,
+            )
+            assert matched is not None, f"Missing {event_type} notification for ticket {ticket_id}"
+            assert matched["metadata"]["linkTarget"] == expected_link
 
 
 # ---------------------------------------------------------------------------

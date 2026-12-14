@@ -1210,7 +1210,7 @@ def test_super_admin_pending_topup_filter_and_summary_count():
         assert email_notif is not None
         assert email_notif["metadata"]["linkTarget"] == f"/support-tickets?topup=pending&ticket={email_ticket_id}"
         assert regular_notif is not None
-        assert regular_notif["metadata"]["linkTarget"] == "/support-tickets"
+        assert regular_notif["metadata"]["linkTarget"] == f"/support-tickets?ticket={regular_ticket_id}"
 
         # Clinic follow-up reply on a pending top-up ticket also links to Pending Top-Ups & ticket
         clinic_reply_res = clinic_client.post(

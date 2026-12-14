@@ -571,7 +571,7 @@ def create_patient_ticket(
                 f"[{clean_cat_label}]: {clean_subject}"
             ),
             ticket=ticket,
-            link_target="/support-tickets",
+            link_target=_admin_support_ticket_link_target(ticket),
             extra_metadata={
                 "patientName": patient.full_name,
                 "patientPhone": patient.phone,
@@ -708,7 +708,7 @@ def reply_patient_ticket(
             title=f"Patient replied on {ticket.ticket_number}",
             message=f"{patient.full_name} replied on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
             ticket=ticket,
-            link_target="/support-tickets",
+            link_target=_admin_support_ticket_link_target(ticket),
             extra_metadata={"patientName": patient.full_name},
         )
 
@@ -752,7 +752,7 @@ def resolve_patient_ticket(
             title=f"Ticket {ticket.ticket_number} marked resolved by patient",
             message=f"{patient.full_name} marked \"{ticket.subject}\" as resolved.",
             ticket=ticket,
-            link_target="/support-tickets",
+            link_target=_admin_support_ticket_link_target(ticket),
             extra_metadata={"patientName": patient.full_name},
         )
 
@@ -1170,9 +1170,7 @@ def _is_pending_topup_ticket(ticket: SupportTicket) -> bool:
 def _admin_support_ticket_link_target(ticket: SupportTicket) -> str:
     if _is_pending_topup_ticket(ticket):
         return f"/support-tickets?topup=pending&ticket={ticket.id}"
-    if _extract_topup_request(ticket) is not None:
-        return f"/support-tickets?ticket={ticket.id}"
-    return "/support-tickets"
+    return f"/support-tickets?ticket={ticket.id}"
 
 
 def _is_credited_topup_ticket(ticket: SupportTicket) -> bool:
