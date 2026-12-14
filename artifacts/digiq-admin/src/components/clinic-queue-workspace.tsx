@@ -2575,31 +2575,43 @@ export function ClinicQueueWorkspace({
           {/* Live Progress & Capacity Strip */}
           <section className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             {/* Currently Serving */}
-            <div className="flex min-h-[124px] flex-col justify-between rounded-2xl border border-indigo-200/80 bg-white p-4 shadow-xs">
-              <div className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-600">
-                In Consultation (Now)
+            <div className="flex min-h-[124px] min-w-0 flex-col justify-between rounded-2xl border border-indigo-200/80 bg-white p-4 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="truncate text-[10.5px] font-bold uppercase tracking-wider text-indigo-600">
+                  In Consultation (Now)
+                </div>
+                {queueData.currentlyServing?.isPriorityOverride && (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-800"
+                    title={queueData.currentlyServing.priorityOverrideReason || 'Priority override'}
+                  >
+                    <ShieldAlert className="h-2.5 w-2.5" />
+                    Priority
+                  </span>
+                )}
               </div>
               {queueData.currentlyServing ? (
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-lg font-black text-[#172C83]">
+                <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="shrink-0 font-mono text-lg font-black text-[#172C83]">
                         {queueData.currentlyServing.tokenCode}
                       </span>
-                      <span className="truncate text-xs font-bold text-[#172B4D]">
+                      <span
+                        className="min-w-0 flex-1 truncate text-xs font-bold text-[#172B4D]"
+                        title={queueData.currentlyServing.patientName}
+                      >
                         {queueData.currentlyServing.patientName}
                       </span>
-                      {queueData.currentlyServing.isPriorityOverride && (
-                        <span
-                          className="inline-flex items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-800"
-                          title={queueData.currentlyServing.priorityOverrideReason || 'Priority override'}
-                        >
-                          <ShieldAlert className="h-2.5 w-2.5" />
-                          Priority
-                        </span>
-                      )}
                     </div>
-                    <div className="truncate text-[11px] text-[#718096]">
+                    <div
+                      className="truncate text-[11px] text-[#718096]"
+                      title={
+                        queueData.currentlyServing.patientEmail
+                          ? `${queueData.currentlyServing.patientPhone} · ${queueData.currentlyServing.patientEmail}`
+                          : queueData.currentlyServing.patientPhone
+                      }
+                    >
                       {queueData.currentlyServing.patientPhone}
                       {queueData.currentlyServing.patientEmail
                         ? ` · ${queueData.currentlyServing.patientEmail}`
@@ -2607,7 +2619,10 @@ export function ClinicQueueWorkspace({
                     </div>
                     {queueData.currentlyServing.isPriorityOverride &&
                       queueData.currentlyServing.priorityOverrideReason && (
-                        <div className="truncate text-[10.5px] font-medium text-amber-800">
+                        <div
+                          className="truncate text-[10.5px] font-medium text-amber-800"
+                          title={queueData.currentlyServing.priorityOverrideReason}
+                        >
                           Override: {queueData.currentlyServing.priorityOverrideReason}
                         </div>
                       )}
@@ -2633,24 +2648,32 @@ export function ClinicQueueWorkspace({
             </div>
 
             {/* Next Up */}
-            <div className="flex min-h-[124px] flex-col justify-between rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
+            <div className="flex min-h-[124px] min-w-0 flex-col justify-between rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#315CEB]">
                 Next Up in Queue
               </div>
               {queueData.nextUp ? (
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-lg font-black text-[#172B4D]">
+                <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="shrink-0 font-mono text-lg font-black text-[#172B4D]">
                         {queueData.nextUp.tokenCode}
                       </span>
-                      <span className="truncate text-xs font-bold text-[#172B4D]">
+                      <span
+                        className="min-w-0 flex-1 truncate text-xs font-bold text-[#172B4D]"
+                        title={queueData.nextUp.patientName}
+                      >
                         {queueData.nextUp.patientName}
                       </span>
                     </div>
-                    <div className="text-[11px] text-[#718096]">
+                    <div
+                      className="truncate text-[11px] text-[#718096]"
+                      title={`${queueData.nextUp.status === 'checked_in' ? 'Arrived' : 'Not arrived yet'} · ${queueData.nextUp.tentativeTimeDisplay}`}
+                    >
                       {queueData.nextUp.status === 'checked_in' ? 'Arrived' : 'Not arrived yet'} ·{' '}
-                      {queueData.nextUp.tentativeTimeDisplay}
+                      <span className="whitespace-nowrap">
+                        {queueData.nextUp.tentativeTimeDisplay}
+                      </span>
                     </div>
                   </div>
                   {!queueData.currentlyServing && (
@@ -2849,7 +2872,7 @@ export function ClinicQueueWorkspace({
                     <div
                       key={token.id}
                       className={cn(
-                        'flex flex-col gap-3 rounded-2xl border p-4 transition-colors lg:flex-row lg:items-center lg:justify-between',
+                        'flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 transition-colors',
                         isInConsult
                           ? 'border-indigo-300 bg-indigo-50/40'
                           : isTerminal
@@ -2859,7 +2882,7 @@ export function ClinicQueueWorkspace({
                       data-testid={`queue-token-row-${token.tokenCode}`}
                     >
                       {/* Left: Token Code + Patient Details */}
-                      <div className="flex items-start gap-3.5 min-w-0">
+                      <div className="flex min-w-0 max-w-full flex-1 basis-full items-start gap-3.5 sm:basis-[460px]">
                         <div
                           className={cn(
                             'flex h-13 w-15 shrink-0 flex-col items-center justify-center rounded-xl font-mono shadow-xs',
@@ -2886,9 +2909,9 @@ export function ClinicQueueWorkspace({
                           </span>
                         </div>
 
-                        <div className="min-w-0 space-y-1">
+                        <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm font-extrabold text-[#172B4D]">
+                            <span className="break-words text-sm font-extrabold text-[#172B4D]">
                               {token.patientName}
                             </span>
                             <span
@@ -2947,21 +2970,22 @@ export function ClinicQueueWorkspace({
                             )}
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#5F6F86]">
-                            <span className="font-mono font-semibold text-[#172B4D]">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#5F6F86]">
+                            <span className="whitespace-nowrap font-mono font-semibold text-[#172B4D]">
                               {token.patientPhone}
                             </span>
                             {token.patientEmail && (
                               <span
-                                className="inline-flex items-center gap-1 text-[#4A5975]"
+                                className="inline-flex min-w-0 max-w-full items-center gap-1 text-[#4A5975]"
+                                title={token.patientEmail}
                                 data-testid={`token-patient-email-${token.tokenCode}`}
                               >
-                                <Mail className="h-3 w-3 text-[#315CEB]" />
-                                {token.patientEmail}
+                                <Mail className="h-3 w-3 shrink-0 text-[#315CEB]" />
+                                <span className="truncate">{token.patientEmail}</span>
                               </span>
                             )}
                             {(token.patientAge !== null || token.patientGender) && (
-                              <span>
+                              <span className="whitespace-nowrap">
                                 {[
                                   token.patientAge !== null ? `${token.patientAge} yrs` : null,
                                   token.patientGender,
@@ -2970,10 +2994,14 @@ export function ClinicQueueWorkspace({
                                   .join(' · ')}
                               </span>
                             )}
-                            <span className="inline-flex items-center gap-1">
-                              <Clock className="h-3 w-3 text-[#315CEB]" />
-                              Est. <strong>{token.tentativeTimeDisplay}</strong> (arrive{' '}
-                              {token.recommendedArrivalTimeDisplay})
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                              <Clock className="h-3 w-3 shrink-0 text-[#315CEB]" />
+                              <span>
+                                Est. <strong className="whitespace-nowrap">{token.tentativeTimeDisplay}</strong>{' '}
+                                <span className="whitespace-nowrap">
+                                  (arrive {token.recommendedArrivalTimeDisplay})
+                                </span>
+                              </span>
                             </span>
                           </div>
 
@@ -3016,7 +3044,7 @@ export function ClinicQueueWorkspace({
                       </div>
 
                       {/* Right: Action Buttons */}
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <div className="flex max-w-full flex-wrap items-center gap-1.5">
                         {(token.status === 'booked' || token.status === 'missed') && (
                           <Button
                             type="button"

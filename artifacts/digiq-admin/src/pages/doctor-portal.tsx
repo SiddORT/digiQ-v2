@@ -2071,9 +2071,9 @@ export default function DoctorPortalPage() {
                                     <div
                                       key={t.id}
                                       data-testid={`row-doctor-token-${t.id}`}
-                                      className="flex flex-col justify-between gap-3 py-3.5 sm:flex-row sm:items-center"
+                                      className="flex flex-wrap items-center justify-between gap-3 py-3.5"
                                     >
-                                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                                      <div className="flex min-w-0 max-w-full flex-1 basis-full items-start gap-3 sm:basis-[380px]">
                                         <div className="inline-flex min-h-10 min-w-12 max-w-[120px] shrink-0 items-center justify-center rounded-xl bg-[#EAF3FF] px-2.5 py-1 text-center font-mono text-xs font-extrabold break-all text-[#172C83] sm:text-sm">
                                           {t.tokenCode}
                                         </div>
@@ -2098,10 +2098,12 @@ export default function DoctorPortalPage() {
                                               </span>
                                             )}
                                           </div>
-                                          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#718096]">
-                                            <span className="font-mono">{t.patientPhone}</span>
-                                            <span>Est. {t.tentativeTimeDisplay}</span>
-                                            {t.patientAge != null && <span>{t.patientAge}y</span>}
+                                          <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#718096]">
+                                            <span className="whitespace-nowrap font-mono">{t.patientPhone}</span>
+                                            <span className="whitespace-nowrap">Est. {t.tentativeTimeDisplay}</span>
+                                            {t.patientAge != null && (
+                                              <span className="whitespace-nowrap">{t.patientAge}y</span>
+                                            )}
                                           </div>
                                           {t.isPriorityOverride && (
                                             <p
@@ -2121,7 +2123,7 @@ export default function DoctorPortalPage() {
                                         </div>
                                       </div>
 
-                                      <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
+                                      <div className="flex max-w-full flex-wrap items-center gap-1.5">
                                         {(t.status === 'booked' || t.status === 'missed') && (
                                           <Button
                                             type="button"
