@@ -55,6 +55,10 @@ import {
   DEFAULT_FEATURE_CATALOG,
   formatInr,
   formatTierRange,
+  formatTopupPackSummary,
+  formatUnitRateInr,
+  isFixedMonthlyPlan,
+  pricingModelLabel,
   splitPlanFeatures,
   targetTypeLabel,
   type PlanBillingCycle,
@@ -156,6 +160,11 @@ function formatLimit(limit: number | null, singular: string, plural: string): st
 }
 
 function buildPlanEnquiryMessage(plan: SubscriptionPlan): string {
+  if (isFixedMonthlyPlan(plan)) {
+    const sms = (plan.monthlySmsQuota ?? 0).toLocaleString('en-IN');
+    const email = (plan.monthlyEmailQuota ?? 0).toLocaleString('en-IN');
+    return `I would like to learn more about the ${plan.name} Fixed Monthly plan (${formatInr(plan.baseAmount)}/mo, including ${sms} SMS and ${email} Emails per month) for our clinic.`;
+  }
   return `I would like to learn more about the ${plan.name} plan (${formatInr(plan.baseAmount)}${billingCycleShort(plan.billingCycle)}) for our clinic.`;
 }
 
@@ -803,9 +812,20 @@ export default function WebsiteHomePage() {
                           <span className="rounded-full bg-[#EAF0FE] px-2.5 py-0.5 text-[11px] font-bold text-[#172C83]">
                             {targetTypeLabel(plan.targetType)}
                           </span>
-                          <span className="rounded-full bg-[#E3F8FA] px-2.5 py-0.5 text-[11px] font-bold text-[#0A7D8C]">
-                            {billingCycleLabel(plan.billingCycle)}
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                              isFixedMonthlyPlan(plan)
+                                ? 'bg-[#E3F8FA] text-[#0A7D8C]'
+                                : 'bg-[#F1F5FB] text-[#315CEB]'
+                            }`}
+                          >
+                            {pricingModelLabel(plan.pricingModel)}
                           </span>
+                          {!isFixedMonthlyPlan(plan) && (
+                            <span className="rounded-full bg-[#E3F8FA] px-2.5 py-0.5 text-[11px] font-bold text-[#0A7D8C]">
+                              {billingCycleLabel(plan.billingCycle)}
+                            </span>
+                          )}
                           {plan.trialDays && plan.trialDays > 0 ? (
                             <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
                               {plan.trialDays}-day trial
@@ -860,30 +880,104 @@ export default function WebsiteHomePage() {
                           </div>
                         </div>
 
-                        {/* Patient Volume Tiers */}
-                        {plan.patientTiers.length > 0 && (
-                          <div className="mt-4 rounded-2xl border border-[#DCE8FA] bg-[#F6FAFF]/90 p-3.5">
-                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#4A5975]">
-                              Monthly Patient Volume Tiers
+                        {/* Fixed Monthly Quotas & Top-Ups OR Patient Volume Tiers */}
+                        {isFixedMonthlyPlan(plan) ? (
+                          <div
+                            className="mt-4 space-y-2.5 rounded-2xl border border-[#BFEAEF] bg-[#F2FBFC]/90 p-3.5"
+                            data-testid={`public-plan-quotas-${plan.id}`}
+                          >
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#0A7D8C]">
+                              Included Monthly Quotas
                             </div>
-                            <div className="mt-2 space-y-1.5">
-                              {plan.patientTiers.map((tier, tIdx) => (
-                                <div
-                                  key={tier.id ?? tIdx}
-                                  className="flex items-center justify-between text-xs"
-                                >
-                                  <span className="font-medium text-[#4A5975]">
-                                    {formatTierRange(tier)} patients
-                                  </span>
-                                  <span className="font-mono font-bold text-[#10235D]">
-                                    {tier.pricePerPatient === 0
-                                      ? 'Included'
-                                      : `${formatInr(tier.pricePerPatient)}/pt`}
-                                  </span>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="rounded-xl border border-[#DCE8FA] bg-white/90 px-2.5 py-2">
+                                <div className="flex items-center gap-1 text-[10px] font-semibold text-[#5F6F86]">
+                                  <MessageSquare className="h-3 w-3 text-[#315CEB]" />
+                                  SMS / month
                                 </div>
-                              ))}
+                                <div className="mt-0.5 font-mono text-sm font-extrabold text-[#10235D]">
+                                  {(plan.monthlySmsQuota ?? 0).toLocaleString('en-IN')}
+                                </div>
+                              </div>
+                              <div className="rounded-xl border border-[#DCE8FA] bg-white/90 px-2.5 py-2">
+                                <div className="flex items-center gap-1 text-[10px] font-semibold text-[#5F6F86]">
+                                  <Mail className="h-3 w-3 text-[#0B8E9B]" />
+                                  Emails / month
+                                </div>
+                                <div className="mt-0.5 font-mono text-sm font-extrabold text-[#10235D]">
+                                  {(plan.monthlyEmailQuota ?? 0).toLocaleString('en-IN')}
+                                </div>
+                              </div>
                             </div>
+
+                            {((plan.topupPacks ?? []).length > 0 ||
+                              plan.smsTopupPerUnitPrice !== null ||
+                              plan.emailTopupPerUnitPrice !== null) && (
+                              <div className="border-t border-[#D7EEF2] pt-2.5">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-[#4A5975]">
+                                  SMS &amp; Email Top-Up Options
+                                </div>
+                                {(plan.smsTopupPerUnitPrice !== null ||
+                                  plan.emailTopupPerUnitPrice !== null) && (
+                                  <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
+                                    {plan.smsTopupPerUnitPrice !== null && (
+                                      <span className="rounded-md bg-white px-2 py-0.5 font-mono font-semibold text-[#10235D] ring-1 ring-[#DCE8FA]">
+                                        Extra SMS: {formatUnitRateInr(plan.smsTopupPerUnitPrice)}/SMS
+                                      </span>
+                                    )}
+                                    {plan.emailTopupPerUnitPrice !== null && (
+                                      <span className="rounded-md bg-white px-2 py-0.5 font-mono font-semibold text-[#10235D] ring-1 ring-[#DCE8FA]">
+                                        Extra Email: {formatUnitRateInr(plan.emailTopupPerUnitPrice)}/email
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                {(plan.topupPacks ?? []).length > 0 && (
+                                  <div className="mt-2 space-y-1">
+                                    {plan.topupPacks.map((pack, pIdx) => (
+                                      <div
+                                        key={pack.id ?? pIdx}
+                                        className="flex items-center justify-between text-xs"
+                                      >
+                                        <span className="font-medium text-[#4A5975]">
+                                          {pack.label ||
+                                            `+${pack.quantity.toLocaleString('en-IN')} ${pack.channel === 'sms' ? 'SMS' : 'Emails'} Pack`}
+                                        </span>
+                                        <span className="font-mono font-bold text-[#10235D]">
+                                          {formatTopupPackSummary(pack)}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
+                        ) : (
+                          plan.patientTiers.length > 0 && (
+                            <div className="mt-4 rounded-2xl border border-[#DCE8FA] bg-[#F6FAFF]/90 p-3.5">
+                              <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#4A5975]">
+                                Monthly Patient Volume Tiers
+                              </div>
+                              <div className="mt-2 space-y-1.5">
+                                {plan.patientTiers.map((tier, tIdx) => (
+                                  <div
+                                    key={tier.id ?? tIdx}
+                                    className="flex items-center justify-between text-xs"
+                                  >
+                                    <span className="font-medium text-[#4A5975]">
+                                      {formatTierRange(tier)} patients
+                                    </span>
+                                    <span className="font-mono font-bold text-[#10235D]">
+                                      {tier.pricePerPatient === 0
+                                        ? 'Included'
+                                        : `${formatInr(tier.pricePerPatient)}/pt`}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )
                         )}
 
                         {/* Included Communication Channels & Features */}

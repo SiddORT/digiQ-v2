@@ -152,10 +152,12 @@ async function requestJson<T>(
 
 export async function fetchPublicPlans(params?: {
   targetType?: string;
+  pricingModel?: string;
   billingCycle?: string;
 }): Promise<PublicPlansResponse> {
   const qs = new URLSearchParams();
   if (params?.targetType && params.targetType !== 'all') qs.set('targetType', params.targetType);
+  if (params?.pricingModel && params.pricingModel !== 'all') qs.set('pricingModel', params.pricingModel);
   if (params?.billingCycle && params.billingCycle !== 'all') qs.set('billingCycle', params.billingCycle);
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return requestJson<PublicPlansResponse>(

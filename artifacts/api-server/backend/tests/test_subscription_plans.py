@@ -418,3 +418,173 @@ def test_independent_communication_channels_and_legacy_key_expansion():
     assert "sms_notifications" in f2
     assert "waba_notifications" in f2
     assert "email_notifications" not in f2
+
+
+def test_fixed_monthly_plan_validation_crud_duplicate_and_public_catalog():
+    _cleanup_test_plans()
+    client, csrf = _login_client()
+    headers = {"X-CSRF-Token": csrf}
+
+    fixed_payload = {
+        "name": f"{TEST_PLAN_PREFIX} Fixed Monthly Plus",
+        "planCode": "T80-FIXED-MO",
+        "description": "Predictable monthly subscription with bundled SMS and Email quotas.",
+        "targetType": "both",
+        "pricingModel": "fixed_monthly_quota",
+        "billingCycle": "monthly",
+        "baseAmount": 3499,
+        "monthlySmsQuota": 1000,
+        "monthlyEmailQuota": 5000,
+        "smsTopupPerUnitPrice": 0.25,
+        "emailTopupPerUnitPrice": 0.05,
+        "trialDays": 14,
+        "setupFee": 0,
+        "maxClinics": 3,
+        "maxDoctors": 10,
+        "features": [
+            "queue_token_management",
+            "online_qr_booking",
+            "sms_notifications",
+            "email_notifications",
+        ],
+        "customHighlights": ["Predictable monthly billing"],
+        "isRecommended": True,
+        "status": "active",
+        "patientTiers": [],
+        "topupPacks": [
+            {"channel": "sms", "label": "Starter SMS Pack", "quantity": 500, "price": 120},
+            {"channel": "sms", "label": "Growth SMS Pack", "quantity": 2000, "price": 420},
+            {"channel": "email", "label": "Email Booster", "quantity": 5000, "price": 199},
+        ],
+    }
+
+    # 1. Validation: non-monthly billing cycle rejected
+    bad_cycle = client.post(
+        "/api/plans",
+        json={**fixed_payload, "billingCycle": "yearly"},
+        headers=headers,
+    )
+    assert bad_cycle.status_code == 400
+    assert bad_cycle.json()["code"] == "INVALID_BILLING_CYCLE"
+
+    # 2. Validation: missing SMS or Email quota rejected
+    missing_sms = client.post(
+        "/api/plans",
+        json={**fixed_payload, "monthlySmsQuota": None},
+        headers=headers,
+    )
+    assert missing_sms.status_code == 400
+    assert missing_sms.json()["code"] == "INVALID_QUOTA"
+
+    missing_email = client.post(
+        "/api/plans",
+        json={**fixed_payload, "monthlyEmailQuota": None},
+        headers=headers,
+    )
+    assert missing_email.status_code == 400
+    assert missing_email.json()["code"] == "INVALID_QUOTA"
+
+    # 3. Validation: invalid top-up pack quantity (<1) or negative price rejected
+    bad_pack_qty = client.post(
+        "/api/plans",
+        json={
+            **fixed_payload,
+            "topupPacks": [{"channel": "sms", "quantity": 0, "price": 100}],
+        },
+        headers=headers,
+    )
+    assert bad_pack_qty.status_code in (400, 422)
+
+    bad_pack_price = client.post(
+        "/api/plans",
+        json={
+            **fixed_payload,
+            "topupPacks": [{"channel": "email", "quantity": 1000, "price": -10}],
+        },
+        headers=headers,
+    )
+    assert bad_pack_price.status_code in (400, 422)
+
+    # 4. Create valid Fixed Monthly plan
+    create_res = client.post("/api/plans", json=fixed_payload, headers=headers)
+    assert create_res.status_code == 201, create_res.text
+    created = create_res.json()["plan"]
+    plan_id = created["id"]
+    assert created["pricingModel"] == "fixed_monthly_quota"
+    assert created["billingCycle"] == "monthly"
+    assert created["baseAmount"] == 3499.0
+    assert created["monthlySmsQuota"] == 1000
+    assert created["monthlyEmailQuota"] == 5000
+    assert created["smsTopupPerUnitPrice"] == 0.25
+    assert created["emailTopupPerUnitPrice"] == 0.05
+    assert created["patientTiers"] == []
+    assert len(created["topupPacks"]) == 3
+    assert [p["channel"] for p in created["topupPacks"]] == ["sms", "sms", "email"]
+    assert created["topupPacks"][0]["quantity"] == 500
+    assert created["topupPacks"][0]["price"] == 120.0
+
+    # 5. Admin list filter by pricingModel & summary counts
+    fixed_list = client.get("/api/plans?pricingModel=fixed_monthly_quota")
+    assert fixed_list.status_code == 200
+    fl_body = fixed_list.json()
+    assert fl_body["summary"]["fixedMonthly"] >= 1
+    assert fl_body["summary"]["perPatientTiered"] >= 3
+    assert any(p["id"] == plan_id for p in fl_body["items"])
+    assert all(p["pricingModel"] == "fixed_monthly_quota" for p in fl_body["items"])
+
+    tiered_list = client.get("/api/plans?pricingModel=per_patient_tiered")
+    assert tiered_list.status_code == 200
+    assert all(p["pricingModel"] == "per_patient_tiered" for p in tiered_list.json()["items"])
+    assert not any(p["id"] == plan_id for p in tiered_list.json()["items"])
+
+    # 6. Public catalog exposes active Fixed Monthly plan with quotas and top-ups
+    pub_res = TestClient(app).get("/api/plans/public")
+    assert pub_res.status_code == 200
+    pub_plan = next((p for p in pub_res.json()["items"] if p["id"] == plan_id), None)
+    assert pub_plan is not None
+    assert pub_plan["pricingModel"] == "fixed_monthly_quota"
+    assert pub_plan["monthlySmsQuota"] == 1000
+    assert pub_plan["monthlyEmailQuota"] == 5000
+    assert pub_plan["smsTopupPerUnitPrice"] == 0.25
+    assert pub_plan["emailTopupPerUnitPrice"] == 0.05
+    assert len(pub_plan["topupPacks"]) == 3
+
+    # 7. Update Fixed Monthly plan quotas, rates, and top-up packs
+    upd_payload = {
+        **fixed_payload,
+        "baseAmount": 3999,
+        "monthlySmsQuota": 1500,
+        "monthlyEmailQuota": 8000,
+        "smsTopupPerUnitPrice": 0.22,
+        "emailTopupPerUnitPrice": 0.04,
+        "topupPacks": [
+            {"channel": "sms", "label": "1K SMS Pack", "quantity": 1000, "price": 210},
+            {"channel": "email", "label": "10K Email Pack", "quantity": 10000, "price": 349},
+        ],
+    }
+    upd_res = client.put(f"/api/plans/{plan_id}", json=upd_payload, headers=headers)
+    assert upd_res.status_code == 200, upd_res.text
+    updated = upd_res.json()["plan"]
+    assert updated["baseAmount"] == 3999.0
+    assert updated["monthlySmsQuota"] == 1500
+    assert updated["monthlyEmailQuota"] == 8000
+    assert updated["smsTopupPerUnitPrice"] == 0.22
+    assert updated["emailTopupPerUnitPrice"] == 0.04
+    assert len(updated["topupPacks"]) == 2
+
+    # 8. Duplicate Fixed Monthly plan preserves model, quotas, rates, and top-up packs
+    dup_res = client.post(f"/api/plans/{plan_id}/duplicate", headers=headers)
+    assert dup_res.status_code == 201, dup_res.text
+    duplicated = dup_res.json()["plan"]
+    assert duplicated["id"] != plan_id
+    assert duplicated["status"] == "inactive"
+    assert duplicated["pricingModel"] == "fixed_monthly_quota"
+    assert duplicated["billingCycle"] == "monthly"
+    assert duplicated["monthlySmsQuota"] == 1500
+    assert duplicated["monthlyEmailQuota"] == 8000
+    assert duplicated["smsTopupPerUnitPrice"] == 0.22
+    assert duplicated["emailTopupPerUnitPrice"] == 0.04
+    assert duplicated["patientTiers"] == []
+    assert len(duplicated["topupPacks"]) == 2
+    assert duplicated["topupPacks"][0]["label"] == "1K SMS Pack"
+    assert duplicated["topupPacks"][1]["quantity"] == 10000

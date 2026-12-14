@@ -68,11 +68,16 @@ import {
   fetchPlans,
   formatInr,
   formatTierRange,
+  formatTopupPackSummary,
+  formatUnitRateInr,
+  isFixedMonthlyPlan,
   patchPlanStatus,
+  pricingModelLabel,
   splitCatalogByCategory,
   splitPlanFeatures,
   targetTypeLabel,
   type PlanBillingCycle,
+  type PlanPricingModel,
   type PlanStatus,
   type PlanTargetType,
   type SubscriptionPlan,
@@ -102,6 +107,7 @@ export default function PlansPage() {
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [statusFilter, setStatusFilter] = useState<'all' | PlanStatus>('all');
   const [targetFilter, setTargetFilter] = useState<'all' | PlanTargetType>('all');
+  const [pricingModelFilter, setPricingModelFilter] = useState<'all' | PlanPricingModel>('all');
   const [cycleFilter, setCycleFilter] = useState<'all' | PlanBillingCycle>('all');
   const [search, setSearch] = useState('');
 
@@ -114,6 +120,7 @@ export default function PlansPage() {
   const queryParams = {
     status: statusFilter,
     targetType: targetFilter,
+    pricingModel: pricingModelFilter,
     billingCycle: cycleFilter,
     search,
   };
@@ -188,6 +195,10 @@ export default function PlansPage() {
     setLocation('/plans/new');
   };
 
+  const openCreateFixedMonthlyPage = () => {
+    setLocation('/plans/new?model=fixed_monthly_quota');
+  };
+
   const openEditPage = (plan: SubscriptionPlan) => {
     setLocation(`/plans/${plan.id}/edit`);
   };
@@ -200,12 +211,14 @@ export default function PlansPage() {
   const hasFilters =
     statusFilter !== 'all' ||
     targetFilter !== 'all' ||
+    pricingModelFilter !== 'all' ||
     cycleFilter !== 'all' ||
     search.trim() !== '';
 
   const resetFilters = () => {
     setStatusFilter('all');
     setTargetFilter('all');
+    setPricingModelFilter('all');
     setCycleFilter('all');
     setSearch('');
   };
@@ -218,7 +231,7 @@ export default function PlansPage() {
       <PageHeader
         eyebrow="Commercial SaaS Pricing"
         title="Subscription Plans"
-        description="Define commercial plans for Individual clinics and Clinic Groups with base INR pricing, clinic and doctor limits, DigiQ module entitlements, and monthly per-patient pricing tiers."
+        description="Define commercial plans for Individual clinics and Clinic Groups — offer Per-Patient Tiered plans alongside Fixed Monthly SMS & Email quota plans with top-ups."
         actions={
           <>
             <Button
@@ -231,6 +244,16 @@ export default function PlansPage() {
             >
               <RotateCw className={`mr-1.5 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
               Refresh
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={openCreateFixedMonthlyPage}
+              className="rounded-xl border-[#0B8E9B]/40 bg-[#E8FAFC]/70 text-[#0A7D8C] hover:bg-[#D7F5F9] hover:text-[#08626E]"
+              data-testid="button-create-fixed-monthly-plan"
+            >
+              <MessageSquare className="mr-1.5 h-4 w-4" />
+              New Fixed Monthly Plan
             </Button>
             <Button
               type="button"
@@ -327,7 +350,7 @@ export default function PlansPage() {
         }
       >
         <div className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-12">
-          <div className="space-y-1.5 sm:col-span-2 xl:col-span-4">
+          <div className="space-y-1.5 sm:col-span-2 xl:col-span-3">
             <Label htmlFor="plans-search" className="text-xs font-semibold text-[#455E87]">
               Search Plans
             </Label>
@@ -337,11 +360,34 @@ export default function PlansPage() {
                 id="plans-search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search Starter, Growth, Enterprise, code…"
+                placeholder="Search Starter, Growth, Fixed, code…"
                 className="h-10 rounded-xl pl-9"
                 data-testid="input-plans-search"
               />
             </div>
+          </div>
+
+          <div className="space-y-1.5 xl:col-span-2">
+            <Label htmlFor="plans-pricing-model" className="text-xs font-semibold text-[#455E87]">
+              Pricing Model
+            </Label>
+            <Select
+              value={pricingModelFilter}
+              onValueChange={(v) => setPricingModelFilter(v as typeof pricingModelFilter)}
+            >
+              <SelectTrigger
+                id="plans-pricing-model"
+                className="h-10 rounded-xl"
+                data-testid="select-plans-pricing-model"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Models</SelectItem>
+                <SelectItem value="per_patient_tiered">Per-Patient Tiered</SelectItem>
+                <SelectItem value="fixed_monthly_quota">Fixed Monthly</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="space-y-1.5 xl:col-span-2">
@@ -363,7 +409,7 @@ export default function PlansPage() {
             </Select>
           </div>
 
-          <div className="space-y-1.5 xl:col-span-3">
+          <div className="space-y-1.5 xl:col-span-2">
             <Label htmlFor="plans-target" className="text-xs font-semibold text-[#455E87]">
               Target Clinic Type
             </Label>
@@ -500,6 +546,16 @@ export default function PlansPage() {
                         )}
                         {targetTypeLabel(plan.targetType)}
                       </StatusPill>
+                      <span
+                        data-testid={`badge-plan-model-${plan.id}`}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${
+                          isFixedMonthlyPlan(plan)
+                            ? 'bg-[#E8FAFC] text-[#0A7D8C] ring-[#0B8E9B]/30'
+                            : 'bg-[#EEF4FC] text-[#172C83] ring-[#315CEB]/20'
+                        }`}
+                      >
+                        {pricingModelLabel(plan.pricingModel)}
+                      </span>
                       {plan.isRecommended && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-300/60">
                           <Sparkles className="h-2.5 w-2.5" />
@@ -540,7 +596,11 @@ export default function PlansPage() {
                       </span>
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[#5A6B89]">
-                      <span>{billingCycleLabel(plan.billingCycle)} base fee</span>
+                      <span>
+                        {isFixedMonthlyPlan(plan)
+                          ? 'Fixed monthly subscription'
+                          : `${billingCycleLabel(plan.billingCycle)} base fee`}
+                      </span>
                       {plan.trialDays !== null && plan.trialDays > 0 && (
                         <span className="font-semibold text-emerald-700">
                           · {plan.trialDays}-day free trial
@@ -576,31 +636,98 @@ export default function PlansPage() {
                     </div>
                   </div>
 
-                  {/* Per-patient volume pricing slabs */}
-                  <div className="mt-3.5 rounded-xl border border-[#DCE6F7] bg-white p-3">
-                    <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
-                      <span>Monthly Per-Patient Pricing</span>
-                      <span className="text-[#315CEB]">{plan.patientTiers.length} tiers</span>
-                    </div>
-                    <div className="divide-y divide-[#EEF2FA]">
-                      {plan.patientTiers.map((tier, idx) => (
-                        <div
-                          key={tier.id ?? idx}
-                          className="flex items-center justify-between py-1 text-xs"
-                        >
-                          <span className="font-mono text-[#455E87]">
-                            {formatTierRange(tier)} patients
-                          </span>
-                          <span className="font-mono font-bold text-[#172C83]">
-                            {formatInr(tier.pricePerPatient, 2)}
-                            <span className="font-sans text-[10px] font-normal text-[#718096]">
-                              /pt
-                            </span>
-                          </span>
+                  {/* Pricing model breakdown: Fixed Monthly Quotas & Top-Ups OR Per-Patient Tiers */}
+                  {isFixedMonthlyPlan(plan) ? (
+                    <div
+                      className="mt-3.5 rounded-xl border border-[#BFEAEF] bg-[#F4FCFD] p-3"
+                      data-testid={`card-plan-quotas-${plan.id}`}
+                    >
+                      <div className="mb-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#0A7D8C]">
+                        <span>Monthly SMS &amp; Email Quotas</span>
+                        <span className="font-mono">
+                          {(plan.topupPacks ?? []).length} top-up pack
+                          {(plan.topupPacks ?? []).length === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-lg border border-[#DCE6F7] bg-white px-2.5 py-2">
+                          <div className="flex items-center gap-1 text-[10px] font-semibold text-[#5A6B89]">
+                            <MessageSquare className="h-3 w-3 text-[#315CEB]" />
+                            SMS / mo
+                          </div>
+                          <div className="mt-0.5 font-mono text-sm font-extrabold text-[#172C83]">
+                            {(plan.monthlySmsQuota ?? 0).toLocaleString('en-IN')}
+                          </div>
+                          {plan.smsTopupPerUnitPrice !== null && (
+                            <div className="text-[10px] font-medium text-[#5A6B89]">
+                              Extra: {formatUnitRateInr(plan.smsTopupPerUnitPrice)}/SMS
+                            </div>
+                          )}
                         </div>
-                      ))}
+                        <div className="rounded-lg border border-[#DCE6F7] bg-white px-2.5 py-2">
+                          <div className="flex items-center gap-1 text-[10px] font-semibold text-[#5A6B89]">
+                            <Mail className="h-3 w-3 text-[#0B8E9B]" />
+                            Emails / mo
+                          </div>
+                          <div className="mt-0.5 font-mono text-sm font-extrabold text-[#172C83]">
+                            {(plan.monthlyEmailQuota ?? 0).toLocaleString('en-IN')}
+                          </div>
+                          {plan.emailTopupPerUnitPrice !== null && (
+                            <div className="text-[10px] font-medium text-[#5A6B89]">
+                              Extra: {formatUnitRateInr(plan.emailTopupPerUnitPrice)}/email
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      {(plan.topupPacks ?? []).length > 0 && (
+                        <div className="mt-2.5 border-t border-[#D7EEF2] pt-2">
+                          <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
+                            Top-Up Packs
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {plan.topupPacks.slice(0, 4).map((pack, idx) => (
+                              <span
+                                key={pack.id ?? idx}
+                                className="inline-flex items-center rounded-md border border-[#DCE6F7] bg-white px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#172B4D]"
+                              >
+                                {formatTopupPackSummary(pack)}
+                              </span>
+                            ))}
+                            {plan.topupPacks.length > 4 && (
+                              <span className="inline-flex items-center px-1.5 text-[10.5px] font-semibold text-[#0B8E9B]">
+                                +{plan.topupPacks.length - 4} more
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
+                  ) : (
+                    <div className="mt-3.5 rounded-xl border border-[#DCE6F7] bg-white p-3">
+                      <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
+                        <span>Monthly Per-Patient Pricing</span>
+                        <span className="text-[#315CEB]">{plan.patientTiers.length} tiers</span>
+                      </div>
+                      <div className="divide-y divide-[#EEF2FA]">
+                        {plan.patientTiers.map((tier, idx) => (
+                          <div
+                            key={tier.id ?? idx}
+                            className="flex items-center justify-between py-1 text-xs"
+                          >
+                            <span className="font-mono text-[#455E87]">
+                              {formatTierRange(tier)} patients
+                            </span>
+                            <span className="font-mono font-bold text-[#172C83]">
+                              {formatInr(tier.pricePerPatient, 2)}
+                              <span className="font-sans text-[10px] font-normal text-[#718096]">
+                                /pt
+                              </span>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Communication Channels */}
                   {(() => {
@@ -767,9 +894,9 @@ export default function PlansPage() {
                 <tr className="border-b border-[#E6ECF7] bg-[#F8FAFE] text-[11px] font-bold uppercase tracking-wider text-[#5A6B89]">
                   <th className="px-4 py-3">Plan & Code</th>
                   <th className="px-4 py-3">Target</th>
-                  <th className="px-4 py-3">Base Price</th>
+                  <th className="px-4 py-3">Price</th>
                   <th className="px-4 py-3">Limits</th>
-                  <th className="px-4 py-3">Per-Patient Tiers</th>
+                  <th className="px-4 py-3">Tiers / Quotas &amp; Top-Ups</th>
                   <th className="px-4 py-3">Modules</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Actions</th>
@@ -783,7 +910,7 @@ export default function PlansPage() {
                     data-testid={`row-plan-${plan.id}`}
                   >
                     <td className="px-4 py-3.5">
-                      <div className="flex items-center gap-1.5 font-semibold text-[#172B4D]">
+                      <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#172B4D]">
                         <span>{plan.name}</span>
                         {plan.isRecommended && (
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
@@ -792,11 +919,22 @@ export default function PlansPage() {
                           </span>
                         )}
                       </div>
-                      {plan.planCode && (
-                        <div className="mt-0.5 font-mono text-[11px] text-[#315CEB]">
-                          {plan.planCode}
-                        </div>
-                      )}
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                            isFixedMonthlyPlan(plan)
+                              ? 'bg-[#E8FAFC] text-[#0A7D8C]'
+                              : 'bg-[#EEF4FC] text-[#172C83]'
+                          }`}
+                        >
+                          {pricingModelLabel(plan.pricingModel)}
+                        </span>
+                        {plan.planCode && (
+                          <span className="font-mono text-[11px] text-[#315CEB]">
+                            {plan.planCode}
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-3.5">
@@ -830,19 +968,51 @@ export default function PlansPage() {
                     </td>
 
                     <td className="px-4 py-3.5">
-                      <div className="flex flex-wrap gap-1">
-                        {plan.patientTiers.map((tier, idx) => (
-                          <span
-                            key={tier.id ?? idx}
-                            className="inline-flex items-center gap-1 rounded-md border border-[#DCE6F7] bg-[#F8FAFE] px-2 py-0.5 font-mono text-[11px] text-[#172B4D]"
-                          >
-                            <span className="text-[#5A6B89]">{formatTierRange(tier)}:</span>
-                            <span className="font-bold text-[#172C83]">
-                              {formatInr(tier.pricePerPatient, 2)}
+                      {isFixedMonthlyPlan(plan) ? (
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap gap-1">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-[#DCE6F7] bg-[#F8FAFE] px-2 py-0.5 font-mono text-[11px] text-[#172B4D]">
+                              <MessageSquare className="h-3 w-3 text-[#315CEB]" />
+                              {(plan.monthlySmsQuota ?? 0).toLocaleString('en-IN')} SMS/mo
                             </span>
-                          </span>
-                        ))}
-                      </div>
+                            <span className="inline-flex items-center gap-1 rounded-md border border-[#DCE6F7] bg-[#F8FAFE] px-2 py-0.5 font-mono text-[11px] text-[#172B4D]">
+                              <Mail className="h-3 w-3 text-[#0B8E9B]" />
+                              {(plan.monthlyEmailQuota ?? 0).toLocaleString('en-IN')} Email/mo
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1 text-[10.5px] text-[#5A6B89]">
+                            {plan.smsTopupPerUnitPrice !== null && (
+                              <span className="font-mono">
+                                {formatUnitRateInr(plan.smsTopupPerUnitPrice)}/SMS
+                              </span>
+                            )}
+                            {plan.emailTopupPerUnitPrice !== null && (
+                              <span className="font-mono">
+                                · {formatUnitRateInr(plan.emailTopupPerUnitPrice)}/email
+                              </span>
+                            )}
+                            {(plan.topupPacks ?? []).length > 0 && (
+                              <span className="font-semibold text-[#0B8E9B]">
+                                · {plan.topupPacks.length} pack{plan.topupPacks.length === 1 ? '' : 's'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {plan.patientTiers.map((tier, idx) => (
+                            <span
+                              key={tier.id ?? idx}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#DCE6F7] bg-[#F8FAFE] px-2 py-0.5 font-mono text-[11px] text-[#172B4D]"
+                            >
+                              <span className="text-[#5A6B89]">{formatTierRange(tier)}:</span>
+                              <span className="font-bold text-[#172C83]">
+                                {formatInr(tier.pricePerPatient, 2)}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-3.5">

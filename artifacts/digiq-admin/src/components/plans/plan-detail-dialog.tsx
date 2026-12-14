@@ -29,9 +29,14 @@ import { StatusPill } from '@/components/kit';
 import {
   billingCycleLabel,
   billingCycleShort,
+  calculateFixedMonthlyEstimate,
   calculateMonthlyEstimate,
   formatInr,
   formatTierRange,
+  formatTopupPackSummary,
+  formatUnitRateInr,
+  isFixedMonthlyPlan,
+  pricingModelLabel,
   splitCatalogByCategory,
   splitPlanFeatures,
   targetTypeLabel,
@@ -58,10 +63,18 @@ export function PlanDetailDialog({
   onDuplicate: (plan: SubscriptionPlan) => void;
 }) {
   const [patientVolume, setPatientVolume] = useState(300);
+  const [projectedSms, setProjectedSms] = useState(800);
+  const [projectedEmail, setProjectedEmail] = useState(3000);
+  const [selectedPackCounts, setSelectedPackCounts] = useState<Record<number, number>>({});
 
   useEffect(() => {
-    if (open) setPatientVolume(300);
-  }, [open, plan?.id]);
+    if (open && plan) {
+      setPatientVolume(300);
+      setProjectedSms((plan.monthlySmsQuota ?? 500) + 250);
+      setProjectedEmail((plan.monthlyEmailQuota ?? 2000) + 1000);
+      setSelectedPackCounts({});
+    }
+  }, [open, plan?.id, plan?.monthlySmsQuota, plan?.monthlyEmailQuota]);
 
   const featureMap = useMemo(
     () => new Map(featureCatalog.map((f) => [f.key, f])),
@@ -77,15 +90,32 @@ export function PlanDetailDialog({
   );
   const activeCommSet = useMemo(() => new Set(communicationKeys), [communicationKeys]);
 
+  const fixedMonthly = isFixedMonthlyPlan(plan);
+
   const estimate = useMemo(() => {
-    if (!plan) return null;
+    if (!plan || fixedMonthly) return null;
     return calculateMonthlyEstimate(
       plan.baseAmount,
       plan.billingCycle,
       plan.patientTiers,
       patientVolume,
     );
-  }, [plan, patientVolume]);
+  }, [plan, fixedMonthly, patientVolume]);
+
+  const fixedEstimate = useMemo(() => {
+    if (!plan || !fixedMonthly) return null;
+    return calculateFixedMonthlyEstimate({
+      fixedMonthlyPrice: plan.baseAmount,
+      monthlySmsQuota: plan.monthlySmsQuota ?? 0,
+      monthlyEmailQuota: plan.monthlyEmailQuota ?? 0,
+      projectedSms,
+      projectedEmail,
+      smsTopupPerUnitPrice: plan.smsTopupPerUnitPrice,
+      emailTopupPerUnitPrice: plan.emailTopupPerUnitPrice,
+      topupPacks: plan.topupPacks ?? [],
+      selectedPackCounts,
+    });
+  }, [plan, fixedMonthly, projectedSms, projectedEmail, selectedPackCounts]);
 
   if (!plan) return null;
 
@@ -108,6 +138,15 @@ export function PlanDetailDialog({
                 <StatusPill tone={plan.targetType === 'group' ? 'navy' : plan.targetType === 'both' ? 'info' : 'teal'} dot={false}>
                   {targetTypeLabel(plan.targetType)}
                 </StatusPill>
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    fixedMonthly
+                      ? 'bg-[#E8FAFC] text-[#0A7D8C] ring-1 ring-[#0B8E9B]/25'
+                      : 'bg-[#EEF4FC] text-[#172C83] ring-1 ring-[#315CEB]/20'
+                  }`}
+                >
+                  {pricingModelLabel(plan.pricingModel)}
+                </span>
                 {plan.planCode && (
                   <span className="rounded-md bg-[#EEF4FC] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#172C83]">
                     {plan.planCode}
@@ -177,7 +216,213 @@ export function PlanDetailDialog({
           </div>
 
           {/* Interactive Monthly Cost Estimator */}
-          {estimate && (
+          {fixedMonthly && fixedEstimate ? (
+            <div
+              className="rounded-2xl border border-[#BFEAEF] bg-gradient-to-br from-[#F0FBFD] to-white p-4"
+              data-testid="plan-detail-fixed-estimator"
+            >
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-[#172C83]">
+                  <Calculator className="h-4 w-4 text-[#0B8E9B]" />
+                  Interactive Monthly Cost &amp; Top-Up Estimator
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProjectedSms(plan.monthlySmsQuota ?? 0);
+                      setProjectedEmail(plan.monthlyEmailQuota ?? 0);
+                      setSelectedPackCounts({});
+                    }}
+                    className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#455E87] ring-1 ring-[#DCE6F7] hover:bg-[#EAF0FE]"
+                  >
+                    Within Quota
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProjectedSms((plan.monthlySmsQuota ?? 0) + 500);
+                      setProjectedEmail((plan.monthlyEmailQuota ?? 0) + 2000);
+                    }}
+                    className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#455E87] ring-1 ring-[#DCE6F7] hover:bg-[#EAF0FE]"
+                  >
+                    +500 SMS / +2K Email
+                  </button>
+                </div>
+              </div>
+
+              <div className="mb-3 grid gap-3 sm:grid-cols-2">
+                <label className="flex items-center justify-between gap-2 rounded-xl border border-[#DCE6F7] bg-white px-3 py-2 text-xs">
+                  <span className="font-semibold text-[#455E87]">Projected SMS / month</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={projectedSms}
+                    onChange={(e) =>
+                      setProjectedSms(Math.max(0, Number.parseInt(e.target.value || '0', 10) || 0))
+                    }
+                    className="h-7 w-24 rounded-lg bg-[#F8FAFE] px-2 font-mono text-xs"
+                    aria-label="Projected monthly SMS"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 rounded-xl border border-[#DCE6F7] bg-white px-3 py-2 text-xs">
+                  <span className="font-semibold text-[#455E87]">Projected Emails / month</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={projectedEmail}
+                    onChange={(e) =>
+                      setProjectedEmail(Math.max(0, Number.parseInt(e.target.value || '0', 10) || 0))
+                    }
+                    className="h-7 w-24 rounded-lg bg-[#F8FAFE] px-2 font-mono text-xs"
+                    aria-label="Projected monthly Emails"
+                  />
+                </label>
+              </div>
+
+              {(plan.topupPacks ?? []).length > 0 && (
+                <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-[#5A6B89]">Add Top-Up Packs:</span>
+                  {plan.topupPacks.map((pack, idx) => {
+                    const count = selectedPackCounts[idx] ?? 0;
+                    return (
+                      <div
+                        key={pack.id ?? idx}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#DCE6F7] bg-white px-2 py-1 text-[11px]"
+                      >
+                        <span className="font-semibold text-[#172B4D]">
+                          {formatTopupPackSummary(pack)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedPackCounts((prev) => ({
+                              ...prev,
+                              [idx]: Math.max(0, (prev[idx] ?? 0) - 1),
+                            }))
+                          }
+                          className="ml-1 rounded px-1 font-bold text-[#455E87] hover:bg-[#EAF0FE]"
+                        >
+                          −
+                        </button>
+                        <span className="min-w-[14px] text-center font-mono font-bold text-[#172C83]">
+                          {count}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedPackCounts((prev) => ({
+                              ...prev,
+                              [idx]: (prev[idx] ?? 0) + 1,
+                            }))
+                          }
+                          className="rounded px-1 font-bold text-[#455E87] hover:bg-[#EAF0FE]"
+                        >
+                          +
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="overflow-hidden rounded-xl border border-[#E6ECF7] bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#E6ECF7] bg-[#F8FAFE] text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
+                      <th className="px-3 py-2">Channel</th>
+                      <th className="px-3 py-2 text-right">Included</th>
+                      <th className="px-3 py-2 text-right">Projected</th>
+                      <th className="px-3 py-2 text-right">Overage / Packs</th>
+                      <th className="px-3 py-2 text-right">Extra Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EEF2FA]">
+                    <tr>
+                      <td className="px-3 py-2 font-semibold text-[#172B4D]">SMS</td>
+                      <td className="px-3 py-2 text-right font-mono">
+                        {fixedEstimate.sms.includedQuota.toLocaleString('en-IN')}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono">
+                        {fixedEstimate.sms.projectedUsage.toLocaleString('en-IN')}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono text-[11px] text-[#5A6B89]">
+                        {fixedEstimate.sms.packUnitsAdded > 0 && (
+                          <span>+{fixedEstimate.sms.packUnitsAdded.toLocaleString('en-IN')} pack </span>
+                        )}
+                        {fixedEstimate.sms.remainingOverage > 0 ? (
+                          fixedEstimate.sms.perUnitRate !== null ? (
+                            <span>
+                              {fixedEstimate.sms.remainingOverage.toLocaleString('en-IN')} @{' '}
+                              {formatUnitRateInr(fixedEstimate.sms.perUnitRate)}
+                            </span>
+                          ) : (
+                            <span className="text-amber-700">
+                              {fixedEstimate.sms.remainingOverage.toLocaleString('en-IN')} uncovered
+                            </span>
+                          )
+                        ) : fixedEstimate.sms.packUnitsAdded === 0 ? (
+                          <span>Within quota</span>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono font-semibold text-[#172B4D]">
+                        {formatInr(fixedEstimate.sms.channelExtraCost, 2)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="px-3 py-2 font-semibold text-[#172B4D]">Email</td>
+                      <td className="px-3 py-2 text-right font-mono">
+                        {fixedEstimate.email.includedQuota.toLocaleString('en-IN')}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono">
+                        {fixedEstimate.email.projectedUsage.toLocaleString('en-IN')}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono text-[11px] text-[#5A6B89]">
+                        {fixedEstimate.email.packUnitsAdded > 0 && (
+                          <span>+{fixedEstimate.email.packUnitsAdded.toLocaleString('en-IN')} pack </span>
+                        )}
+                        {fixedEstimate.email.remainingOverage > 0 ? (
+                          fixedEstimate.email.perUnitRate !== null ? (
+                            <span>
+                              {fixedEstimate.email.remainingOverage.toLocaleString('en-IN')} @{' '}
+                              {formatUnitRateInr(fixedEstimate.email.perUnitRate)}
+                            </span>
+                          ) : (
+                            <span className="text-amber-700">
+                              {fixedEstimate.email.remainingOverage.toLocaleString('en-IN')} uncovered
+                            </span>
+                          )
+                        ) : fixedEstimate.email.packUnitsAdded === 0 ? (
+                          <span>Within quota</span>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono font-semibold text-[#172B4D]">
+                        {formatInr(fixedEstimate.email.channelExtraCost, 2)}
+                      </td>
+                    </tr>
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-[#E6ECF7] bg-[#F8FAFE] text-xs">
+                      <td colSpan={4} className="px-3 py-2 font-medium text-[#455E87]">
+                        Fixed Monthly Subscription
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono font-semibold text-[#172B4D]">
+                        {formatInr(fixedEstimate.fixedMonthlyPrice, 2)}
+                      </td>
+                    </tr>
+                    <tr className="bg-[#172C83] text-white">
+                      <td colSpan={4} className="px-3 py-2.5 font-bold">
+                        Estimated Total Monthly Cost
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-sm font-extrabold">
+                        {formatInr(fixedEstimate.totalMonthlyEstimate, 2)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          ) : estimate ? (
             <div className="rounded-2xl border border-[#C9DCFA] bg-gradient-to-br from-[#F4F8FF] to-white p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-bold text-[#172C83]">
@@ -253,7 +498,7 @@ export function PlanDetailDialog({
                 </table>
               </div>
             </div>
-          )}
+          ) : null}
 
           {/* Communication Channels */}
           <div data-testid="plan-detail-communication-channels">
@@ -352,13 +597,37 @@ export function PlanDetailDialog({
             )}
           </div>
 
-          {/* Tier quick reference */}
-          <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-2.5 text-xs text-[#5A6B89]">
-            <span className="font-semibold text-[#172B4D]">Configured Slabs: </span>
-            {plan.patientTiers
-              .map((t) => `${formatTierRange(t)} pts @ ${formatInr(t.pricePerPatient, 2)}`)
-              .join('  ·  ')}
-          </div>
+          {/* Quick reference: Quotas & Top-Ups OR Tiered Slabs */}
+          {fixedMonthly ? (
+            <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-2.5 text-xs text-[#5A6B89] space-y-1">
+              <div>
+                <span className="font-semibold text-[#172B4D]">Included Monthly Quotas: </span>
+                {(plan.monthlySmsQuota ?? 0).toLocaleString('en-IN')} SMS ·{' '}
+                {(plan.monthlyEmailQuota ?? 0).toLocaleString('en-IN')} Emails
+                {plan.smsTopupPerUnitPrice !== null &&
+                  ` · Extra SMS @ ${formatUnitRateInr(plan.smsTopupPerUnitPrice)}`}
+                {plan.emailTopupPerUnitPrice !== null &&
+                  ` · Extra Email @ ${formatUnitRateInr(plan.emailTopupPerUnitPrice)}`}
+              </div>
+              {(plan.topupPacks ?? []).length > 0 && (
+                <div>
+                  <span className="font-semibold text-[#172B4D]">Top-Up Packs: </span>
+                  {plan.topupPacks
+                    .map((p) =>
+                      p.label ? `${p.label} (${formatTopupPackSummary(p)})` : formatTopupPackSummary(p),
+                    )
+                    .join('  ·  ')}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-2.5 text-xs text-[#5A6B89]">
+              <span className="font-semibold text-[#172B4D]">Configured Slabs: </span>
+              {plan.patientTiers
+                .map((t) => `${formatTierRange(t)} pts @ ${formatInr(t.pricePerPatient, 2)}`)
+                .join('  ·  ')}
+            </div>
+          )}
         </div>
 
         <DialogFooter className="border-t border-[#E6ECF7] bg-[#F8FAFE]/70 px-6 py-3.5">

@@ -1,4 +1,6 @@
 export type PlanTargetType = 'individual' | 'group' | 'both';
+export type PlanPricingModel = 'per_patient_tiered' | 'fixed_monthly_quota';
+export type TopupChannel = 'sms' | 'email';
 export type PlanBillingCycle = 'monthly' | 'quarterly' | 'yearly';
 export type PlanStatus = 'active' | 'inactive';
 
@@ -8,6 +10,15 @@ export interface PatientTier {
   minPatients: number;
   maxPatients: number | null;
   pricePerPatient: number;
+}
+
+export interface TopupPack {
+  id?: string;
+  channel: TopupChannel;
+  packOrder?: number;
+  label: string | null;
+  quantity: number;
+  price: number;
 }
 
 export type FeatureCategory = 'module' | 'communication';
@@ -25,9 +36,14 @@ export interface SubscriptionPlan {
   planCode: string | null;
   description: string | null;
   targetType: PlanTargetType;
+  pricingModel: PlanPricingModel;
   billingCycle: PlanBillingCycle;
   currency: string;
   baseAmount: number;
+  monthlySmsQuota: number | null;
+  monthlyEmailQuota: number | null;
+  smsTopupPerUnitPrice: number | null;
+  emailTopupPerUnitPrice: number | null;
   trialDays: number | null;
   setupFee: number | null;
   maxClinics: number | null;
@@ -38,6 +54,7 @@ export interface SubscriptionPlan {
   displayOrder: number;
   status: PlanStatus;
   patientTiers: PatientTier[];
+  topupPacks: TopupPack[];
   createdAt: string;
   updatedAt: string;
 }
@@ -50,6 +67,8 @@ export interface PlanListResponse {
     active: number;
     inactive: number;
     groupEligible: number;
+    fixedMonthly?: number;
+    perPatientTiered?: number;
   };
   featureCatalog: FeatureCatalogItem[];
 }
@@ -59,8 +78,13 @@ export interface PlanMutationPayload {
   planCode: string | null;
   description: string | null;
   targetType: PlanTargetType;
+  pricingModel: PlanPricingModel;
   billingCycle: PlanBillingCycle;
   baseAmount: number;
+  monthlySmsQuota: number | null;
+  monthlyEmailQuota: number | null;
+  smsTopupPerUnitPrice: number | null;
+  emailTopupPerUnitPrice: number | null;
   trialDays: number | null;
   setupFee: number | null;
   maxClinics: number | null;
@@ -74,6 +98,12 @@ export interface PlanMutationPayload {
     minPatients: number;
     maxPatients: number | null;
     pricePerPatient: number;
+  }>;
+  topupPacks: Array<{
+    channel: TopupChannel;
+    label: string | null;
+    quantity: number;
+    price: number;
   }>;
 }
 
@@ -270,12 +300,16 @@ async function requestJson<T>(
 export async function fetchPlans(params: {
   status: string;
   targetType: string;
+  pricingModel?: string;
   billingCycle: string;
   search: string;
 }): Promise<PlanListResponse> {
   const qs = new URLSearchParams();
   qs.set('status', params.status);
   qs.set('targetType', params.targetType);
+  if (params.pricingModel && params.pricingModel !== 'all') {
+    qs.set('pricingModel', params.pricingModel);
+  }
   qs.set('billingCycle', params.billingCycle);
   if (params.search.trim()) qs.set('search', params.search.trim());
 
@@ -365,6 +399,34 @@ export function formatInr(amount: number, decimals?: number): string {
   }).format(amount);
 }
 
+export function formatUnitRateInr(amount: number): string {
+  const rounded4 = Math.round(amount * 10000) / 10000;
+  const hasSubPaise = Math.abs((rounded4 * 100) % 1) > 0.0001;
+  const maxFrac = hasSubPaise ? 4 : 2;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: maxFrac,
+  }).format(rounded4);
+}
+
+export function isFixedMonthlyPlan(
+  plan: Pick<SubscriptionPlan, 'pricingModel'> | null | undefined,
+): boolean {
+  return plan?.pricingModel === 'fixed_monthly_quota';
+}
+
+export function pricingModelLabel(model: PlanPricingModel): string {
+  return model === 'fixed_monthly_quota' ? 'Fixed Monthly' : 'Per-Patient Tiered';
+}
+
+export function formatTopupPackSummary(pack: Pick<TopupPack, 'channel' | 'label' | 'quantity' | 'price'>): string {
+  const unit = pack.channel === 'sms' ? 'SMS' : 'Emails';
+  const qtyText = `+${pack.quantity.toLocaleString('en-IN')} ${unit}`;
+  return `${qtyText} · ${formatInr(pack.price)}`;
+}
+
 export function billingCycleLabel(cycle: PlanBillingCycle): string {
   if (cycle === 'yearly') return 'Yearly';
   if (cycle === 'quarterly') return 'Quarterly';
@@ -446,5 +508,124 @@ export function calculateMonthlyEstimate(
     variablePatientCost,
     totalMonthlyEstimate: Math.round((monthlyBaseEquivalent + variablePatientCost) * 100) / 100,
     breakdown,
+  };
+}
+
+export interface FixedChannelEstimate {
+  includedQuota: number;
+  projectedUsage: number;
+  rawOverage: number;
+  packUnitsAdded: number;
+  packCost: number;
+  remainingOverage: number;
+  perUnitRate: number | null;
+  perUnitCost: number;
+  channelExtraCost: number;
+  uncoveredOverage: number;
+}
+
+export interface FixedMonthlyCostEstimate {
+  fixedMonthlyPrice: number;
+  sms: FixedChannelEstimate;
+  email: FixedChannelEstimate;
+  totalTopupCost: number;
+  totalMonthlyEstimate: number;
+}
+
+function calculateChannelTopupEstimate(
+  includedQuota: number,
+  projectedUsage: number,
+  perUnitRate: number | null,
+  selectedPackUnits: number,
+  selectedPackCost: number,
+): FixedChannelEstimate {
+  const safeQuota = Math.max(0, Math.floor(Number.isFinite(includedQuota) ? includedQuota : 0));
+  const safeUsage = Math.max(0, Math.floor(Number.isFinite(projectedUsage) ? projectedUsage : 0));
+  const rawOverage = Math.max(0, safeUsage - safeQuota);
+  const packUnitsAdded = Math.max(0, Math.floor(selectedPackUnits));
+  const packCost = Math.round(Math.max(0, selectedPackCost) * 100) / 100;
+  const remainingOverage = Math.max(0, rawOverage - packUnitsAdded);
+  const validRate =
+    perUnitRate !== null && Number.isFinite(perUnitRate) && perUnitRate >= 0
+      ? perUnitRate
+      : null;
+  const perUnitCost =
+    validRate !== null ? Math.round(remainingOverage * validRate * 100) / 100 : 0;
+  const uncoveredOverage = validRate === null ? remainingOverage : 0;
+  const channelExtraCost = Math.round((packCost + perUnitCost) * 100) / 100;
+
+  return {
+    includedQuota: safeQuota,
+    projectedUsage: safeUsage,
+    rawOverage,
+    packUnitsAdded,
+    packCost,
+    remainingOverage,
+    perUnitRate: validRate,
+    perUnitCost,
+    channelExtraCost,
+    uncoveredOverage,
+  };
+}
+
+export function calculateFixedMonthlyEstimate(params: {
+  fixedMonthlyPrice: number;
+  monthlySmsQuota: number;
+  monthlyEmailQuota: number;
+  projectedSms: number;
+  projectedEmail: number;
+  smsTopupPerUnitPrice: number | null;
+  emailTopupPerUnitPrice: number | null;
+  topupPacks?: Array<Pick<TopupPack, 'channel' | 'quantity' | 'price'>>;
+  selectedPackCounts?: Record<number, number>;
+}): FixedMonthlyCostEstimate {
+  const safeFixed =
+    Number.isFinite(params.fixedMonthlyPrice) && params.fixedMonthlyPrice > 0
+      ? Math.round(params.fixedMonthlyPrice * 100) / 100
+      : 0;
+
+  let smsPackUnits = 0;
+  let smsPackCost = 0;
+  let emailPackUnits = 0;
+  let emailPackCost = 0;
+
+  const packs = params.topupPacks ?? [];
+  const counts = params.selectedPackCounts ?? {};
+  packs.forEach((pack, idx) => {
+    const qty = Math.max(0, Math.floor(counts[idx] ?? 0));
+    if (qty <= 0) return;
+    if (pack.channel === 'sms') {
+      smsPackUnits += pack.quantity * qty;
+      smsPackCost += pack.price * qty;
+    } else {
+      emailPackUnits += pack.quantity * qty;
+      emailPackCost += pack.price * qty;
+    }
+  });
+
+  const sms = calculateChannelTopupEstimate(
+    params.monthlySmsQuota,
+    params.projectedSms,
+    params.smsTopupPerUnitPrice,
+    smsPackUnits,
+    smsPackCost,
+  );
+  const email = calculateChannelTopupEstimate(
+    params.monthlyEmailQuota,
+    params.projectedEmail,
+    params.emailTopupPerUnitPrice,
+    emailPackUnits,
+    emailPackCost,
+  );
+
+  const totalTopupCost = Math.round((sms.channelExtraCost + email.channelExtraCost) * 100) / 100;
+  const totalMonthlyEstimate = Math.round((safeFixed + totalTopupCost) * 100) / 100;
+
+  return {
+    fixedMonthlyPrice: safeFixed,
+    sms,
+    email,
+    totalTopupCost,
+    totalMonthlyEstimate,
   };
 }

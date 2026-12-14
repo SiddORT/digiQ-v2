@@ -1596,6 +1596,10 @@ class SubscriptionPlan(Base):
             name="ck_subscription_plans_target_type",
         ),
         CheckConstraint(
+            "pricing_model IN ('per_patient_tiered', 'fixed_monthly_quota')",
+            name="ck_subscription_plans_pricing_model",
+        ),
+        CheckConstraint(
             "billing_cycle IN ('monthly', 'quarterly', 'yearly')",
             name="ck_subscription_plans_billing_cycle",
         ),
@@ -1604,6 +1608,22 @@ class SubscriptionPlan(Base):
             name="ck_subscription_plans_status",
         ),
         CheckConstraint("base_amount >= 0", name="ck_subscription_plans_base_amount"),
+        CheckConstraint(
+            "monthly_sms_quota IS NULL OR monthly_sms_quota >= 0",
+            name="ck_subscription_plans_monthly_sms_quota",
+        ),
+        CheckConstraint(
+            "monthly_email_quota IS NULL OR monthly_email_quota >= 0",
+            name="ck_subscription_plans_monthly_email_quota",
+        ),
+        CheckConstraint(
+            "sms_topup_per_unit_price IS NULL OR sms_topup_per_unit_price >= 0",
+            name="ck_subscription_plans_sms_topup_rate",
+        ),
+        CheckConstraint(
+            "email_topup_per_unit_price IS NULL OR email_topup_per_unit_price >= 0",
+            name="ck_subscription_plans_email_topup_rate",
+        ),
         CheckConstraint(
             "trial_days IS NULL OR trial_days >= 0",
             name="ck_subscription_plans_trial_days",
@@ -1629,6 +1649,13 @@ class SubscriptionPlan(Base):
     plan_code: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     target_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    pricing_model: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="per_patient_tiered",
+        server_default="per_patient_tiered",
+        index=True,
+    )
     billing_cycle: Mapped[str] = mapped_column(
         String(24), nullable=False, default="monthly", server_default="monthly", index=True
     )
@@ -1636,6 +1663,10 @@ class SubscriptionPlan(Base):
     base_amount: Mapped[float] = mapped_column(
         Numeric(12, 2), nullable=False, default=0, server_default="0"
     )
+    monthly_sms_quota: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    monthly_email_quota: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sms_topup_per_unit_price: Mapped[float | None] = mapped_column(Numeric(10, 4), nullable=True)
+    email_topup_per_unit_price: Mapped[float | None] = mapped_column(Numeric(10, 4), nullable=True)
     trial_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     setup_fee: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     max_clinics: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -1678,6 +1709,12 @@ class SubscriptionPlan(Base):
         cascade="all, delete-orphan",
         order_by="SubscriptionPlanPatientTier.tier_order, SubscriptionPlanPatientTier.min_patients",
     )
+    topup_packs: Mapped[list["SubscriptionPlanTopupPack"]] = relationship(
+        "SubscriptionPlanTopupPack",
+        back_populates="plan",
+        cascade="all, delete-orphan",
+        order_by="SubscriptionPlanTopupPack.channel, SubscriptionPlanTopupPack.pack_order, SubscriptionPlanTopupPack.quantity",
+    )
 
 
 class SubscriptionPlanPatientTier(Base):
@@ -1712,6 +1749,38 @@ class SubscriptionPlanPatientTier(Base):
     )
 
     plan: Mapped["SubscriptionPlan"] = relationship("SubscriptionPlan", back_populates="patient_tiers")
+
+
+class SubscriptionPlanTopupPack(Base):
+    __tablename__ = "subscription_plan_topup_packs"
+    __table_args__ = (
+        CheckConstraint("channel IN ('sms', 'email')", name="ck_plan_topup_packs_channel"),
+        CheckConstraint("quantity >= 1", name="ck_plan_topup_packs_quantity"),
+        CheckConstraint("price >= 0", name="ck_plan_topup_packs_price"),
+        Index("ix_plan_topup_packs_plan_channel_order", "plan_id", "channel", "pack_order"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    plan_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subscription_plans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    channel: Mapped[str] = mapped_column(String(16), nullable=False)
+    pack_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    plan: Mapped["SubscriptionPlan"] = relationship("SubscriptionPlan", back_populates="topup_packs")
 
 
 class WebsiteEnquiry(Base):
