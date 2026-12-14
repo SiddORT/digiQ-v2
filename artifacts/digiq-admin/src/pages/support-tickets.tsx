@@ -377,6 +377,7 @@ export default function SupportTicketsPage() {
                     setCategoryFilter('all');
                     syncUrlParams('all', selectedTicketId);
                   }}
+                  aria-pressed={isActive}
                   data-testid={`filter-admin-source-${src}`}
                   className={cn(
                     'rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors',
