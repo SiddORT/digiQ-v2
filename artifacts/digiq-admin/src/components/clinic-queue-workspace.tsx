@@ -10,7 +10,6 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
-  Copy,
   DoorOpen,
   ExternalLink,
   Eye,
@@ -1430,17 +1429,6 @@ export function ClinicQueueWorkspace({
   const tvBranchScope = isGroup ? (lockedBranchId || selectedBranchId || null) : null;
   const activeTvSlot = queueData?.selectedSlot ?? null;
   const tvSlotScope = activeTvSlot?.id || selectedSlotId || null;
-  const tvSlotScopeSummary = useMemo(() => {
-    if (!activeTvSlot) return null;
-    const doctorLabel = queueData?.doctor.displayName || queueData?.doctor.fullName || null;
-    return [
-      doctorLabel,
-      formatSlotRange(activeTvSlot.startTime, activeTvSlot.endTime),
-      activeTvSlot.label,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-  }, [activeTvSlot, queueData?.doctor.displayName, queueData?.doctor.fullName]);
   const tvDisplayUrls = useMemo(
     () => buildWaitingRoomDisplayUrls(me.clinic.slug, tvBranchScope, tvSlotScope),
     [me.clinic.slug, tvBranchScope, tvSlotScope],
@@ -1452,37 +1440,6 @@ export function ClinicQueueWorkspace({
     () => buildCheckInKioskUrls(me.clinic.slug, tvBranchScope),
     [me.clinic.slug, tvBranchScope],
   );
-
-  async function handleCopyKioskLink() {
-    try {
-      await navigator.clipboard.writeText(kioskUrls.fullUrl);
-      toast({
-        title: 'Check-In Kiosk link copied',
-        description: 'Open this link on a tablet or kiosk screen at reception.',
-      });
-    } catch {
-      toast({ title: 'Kiosk link ready', description: kioskUrls.fullUrl });
-    }
-  }
-
-  async function handleCopyTvLink() {
-    try {
-      await navigator.clipboard.writeText(tvDisplayUrls.fullUrl);
-      toast({
-        title: tvSlotScopeSummary
-          ? 'Session Waiting Room TV link copied'
-          : 'Waiting Room Display link copied',
-        description: tvSlotScopeSummary
-          ? `Scoped to ${tvSlotScopeSummary}. Open this link on any waiting-room TV or monitor.`
-          : 'Open this link on any waiting-room TV or monitor.',
-      });
-    } catch {
-      toast({
-        title: 'Display link ready',
-        description: tvDisplayUrls.fullUrl,
-      });
-    }
-  }
 
   return (
     <div className="space-y-5" data-testid="clinic-queue-workspace">
@@ -1700,17 +1657,6 @@ export function ClinicQueueWorkspace({
           <div className="flex flex-wrap items-center gap-2">
             {showActiveOpdsBar && (
               <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleCopyTvLink}
-                  className="h-9 rounded-xl border-[#DCE6F7] bg-white/85 text-xs font-semibold text-[#172C83] hover:bg-white"
-                  data-testid="button-queue-copy-tv-link"
-                >
-                  <Copy className="mr-1.5 h-3.5 w-3.5" />
-                  Copy TV Link
-                </Button>
                 <a
                   href={tvDisplayUrls.relativeHref}
                   target="_blank"
@@ -1722,17 +1668,6 @@ export function ClinicQueueWorkspace({
                   Waiting Room Display
                   <ExternalLink className="h-3 w-3 opacity-80" />
                 </a>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleCopyKioskLink}
-                  className="h-9 rounded-xl border-[#DCE6F7] bg-white/85 text-xs font-semibold text-[#172C83] hover:bg-white"
-                  data-testid="button-queue-copy-kiosk-link"
-                >
-                  <Copy className="mr-1.5 h-3.5 w-3.5" />
-                  Copy Kiosk Link
-                </Button>
                 <a
                   href={kioskUrls.relativeHref}
                   target="_blank"
