@@ -6,6 +6,16 @@ from app.models import CommunicationLog
 
 logger = logging.getLogger("digiq.communication_log")
 
+# System-generated quota alert emails must never count against a clinic's monthly quota.
+UNMETERED_QUOTA_TEMPLATE_KEYS: frozenset[str] = frozenset(
+    {
+        "clinic_quota_warning",
+        "clinic_quota_exceeded",
+        "admin_clinic_quota_warning",
+        "admin_clinic_quota_exceeded",
+    }
+)
+
 
 def _coerce_clinic_uuid(raw: uuid.UUID | str | None) -> uuid.UUID | None:
     if raw is None:
@@ -33,6 +43,7 @@ def record_communication_log(
     error_message: str | None = None,
     gateway_response: str | None = None,
     clinic_id: uuid.UUID | str | None = None,
+    meter_quota: bool = True,
 ) -> CommunicationLog:
     parsed_clinic_id = _coerce_clinic_uuid(clinic_id)
     normalized_status = status if status in ("sent", "failed", "queued") else "failed"
@@ -52,7 +63,14 @@ def record_communication_log(
     )
     db.add(entry)
 
-    if parsed_clinic_id is not None and normalized_status == "sent" and channel in ("sms", "email"):
+    should_meter = (
+        meter_quota
+        and parsed_clinic_id is not None
+        and normalized_status == "sent"
+        and channel in ("sms", "email")
+        and (template_key or "") not in UNMETERED_QUOTA_TEMPLATE_KEYS
+    )
+    if should_meter:
         try:
             from app.services.clinic_quota_service import record_clinic_messaging_usage
 

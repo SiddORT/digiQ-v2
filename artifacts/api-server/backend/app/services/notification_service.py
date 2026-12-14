@@ -7,9 +7,11 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.models import (
+    AdminRole,
+    AdminUser,
     ClinicBranch,
     ClinicDoctor,
     ClinicRegistration,
@@ -777,6 +779,7 @@ def dispatch_template_notifications(
     redacted_preview: str | None = None,
     clinic_id: uuid.UUID | str | None = None,
     commit: bool = True,
+    meter_quota: bool = True,
 ) -> dict[str, dict[str, Any]]:
     """
     Dispatch active-gated Email and/or SMS notifications using configured CommunicationTemplates.
@@ -802,13 +805,14 @@ def dispatch_template_notifications(
     merged_sms_vars = {**base_vars, **{k: str(v) for k, v in (sms_variables or {}).items() if v is not None}}
 
     try:
-        ensure_default_templates(db)
+        ensure_default_templates(db, commit=commit)
     except Exception:
         logger.exception("Failed to ensure default templates before dispatching %s", template_key)
-        try:
-            db.rollback()
-        except Exception:
-            pass
+        if commit:
+            try:
+                db.rollback()
+            except Exception:
+                pass
         return summary
 
     logged_any = False
@@ -857,6 +861,7 @@ def dispatch_template_notifications(
                     status="sent" if delivery.sent else "failed",
                     error_message=None if delivery.sent else (delivery.reason or "Email delivery failed."),
                     clinic_id=clinic_id,
+                    meter_quota=meter_quota,
                 )
                 logged_any = True
             except Exception as exc:
@@ -880,6 +885,7 @@ def dispatch_template_notifications(
                     status="failed",
                     error_message=str(exc),
                     clinic_id=clinic_id,
+                    meter_quota=meter_quota,
                 )
                 logged_any = True
 
@@ -925,6 +931,7 @@ def dispatch_template_notifications(
                     status="sent" if delivery.sent else "failed",
                     error_message=None if delivery.sent else (delivery.reason or "SMS delivery failed."),
                     clinic_id=clinic_id,
+                    meter_quota=meter_quota,
                 )
                 logged_any = True
             except Exception as exc:
@@ -947,6 +954,7 @@ def dispatch_template_notifications(
                     status="failed",
                     error_message=str(exc),
                     clinic_id=clinic_id,
+                    meter_quota=meter_quota,
                 )
                 logged_any = True
 
@@ -961,6 +969,115 @@ def dispatch_template_notifications(
                 pass
 
     return summary
+
+
+def _get_active_super_admin_emails(db: Session) -> list[tuple[str, str]]:
+    rows = db.scalars(
+        select(AdminUser)
+        .options(joinedload(AdminUser.role))
+        .join(AdminRole, AdminRole.id == AdminUser.role_id)
+        .where(
+            AdminUser.status == "active",
+            AdminRole.status == "active",
+            (AdminRole.role_name.in_(("Super Admin", "SUPER_ADMIN"))) | (AdminRole.is_system.is_(True)),
+        )
+    ).unique().all()
+    recipients: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for admin in rows:
+        email = (admin.email or "").strip().lower()
+        if not email or email in seen:
+            continue
+        seen.add(email)
+        recipients.append((email, admin.name or "Super Admin"))
+    return recipients
+
+
+def dispatch_clinic_quota_alert_emails(
+    db: Session,
+    clinic: ClinicRegistration,
+    *,
+    plan_name: str,
+    channel: str,
+    severity: str,
+    usage_month: str,
+    usage_month_label: str,
+    used: int,
+    total_allowance: int,
+    remaining: int,
+    overage: int,
+    utilization_percent: float,
+    commit: bool = False,
+) -> dict[str, Any]:
+    """
+    Dispatch optional quota warning (80%) or exceeded (100%) email alerts to the clinic
+    and active Super Admins without metering the alert emails against the clinic's quota.
+    """
+    is_exceeded = severity == "exceeded"
+    clinic_template_key = EVENT_CLINIC_QUOTA_EXCEEDED if is_exceeded else EVENT_CLINIC_QUOTA_WARNING
+    admin_template_key = EVENT_ADMIN_CLINIC_QUOTA_EXCEEDED if is_exceeded else EVENT_ADMIN_CLINIC_QUOTA_WARNING
+
+    ch_label = "SMS" if channel == "sms" else "Email"
+    clinic_type_label = "Group Clinic" if clinic.clinic_type == "group" else "Individual Clinic"
+    pct_display = f"{utilization_percent:.0f}"
+    clinic_portal_url = build_portal_url("/clinic-portal")
+    admin_clinic_url = build_portal_url(f"/clinics/{clinic.id}")
+
+    common_vars = {
+        "clinic_name": clinic.clinic_name,
+        "plan_name": plan_name or "Fixed Monthly Plan",
+        "channel_label": ch_label,
+        "usage_month_label": usage_month_label,
+        "used_count": f"{used:,}",
+        "total_allowance": f"{total_allowance:,}",
+        "remaining_count": f"{remaining:,}",
+        "overage_count": f"{overage:,}",
+        "utilization_percent": pct_display,
+    }
+
+    clinic_result: dict[str, Any] | None = None
+    if clinic.email:
+        clinic_result = dispatch_template_notifications(
+            db,
+            template_key=clinic_template_key,
+            owner_type="clinic",
+            owner_name=clinic.clinic_name,
+            to_email=clinic.email,
+            send_email=True,
+            send_sms=False,
+            variables={
+                **common_vars,
+                "portal_url": clinic_portal_url,
+            },
+            clinic_id=clinic.id,
+            commit=commit,
+            meter_quota=False,
+        )
+
+    admin_results: list[dict[str, Any]] = []
+    super_admin_recipients = _get_active_super_admin_emails(db)
+    for admin_email, admin_name in super_admin_recipients:
+        res = dispatch_template_notifications(
+            db,
+            template_key=admin_template_key,
+            owner_type="admin",
+            owner_name=admin_name,
+            to_email=admin_email,
+            send_email=True,
+            send_sms=False,
+            variables={
+                **common_vars,
+                "clinic_type": clinic_type_label,
+                "clinic_phone": clinic.phone or "Not provided",
+                "clinic_email": clinic.email or "Not provided",
+                "admin_clinic_url": admin_clinic_url,
+            },
+            commit=commit,
+            meter_quota=False,
+        )
+        admin_results.append({"email": admin_email, "result": res})
+
+    return {"clinic": clinic_result, "admins": admin_results}
 
 
 def send_support_ticket_external_alerts(

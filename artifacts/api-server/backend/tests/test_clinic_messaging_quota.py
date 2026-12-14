@@ -106,6 +106,25 @@ def _cleanup_test_data() -> None:
             )
         )
         db.execute(
+            delete(CommunicationLog).where(
+                CommunicationLog.recipient.like(f"%{TEST_EMAIL_SUFFIX}")
+                | (
+                    CommunicationLog.template_key.in_(
+                        (
+                            EVENT_CLINIC_QUOTA_WARNING,
+                            EVENT_CLINIC_QUOTA_EXCEEDED,
+                            EVENT_ADMIN_CLINIC_QUOTA_WARNING,
+                            EVENT_ADMIN_CLINIC_QUOTA_EXCEEDED,
+                        )
+                    )
+                    & (
+                        CommunicationLog.subject.like("%Quota Test Clinic T482%")
+                        | CommunicationLog.message_preview.like("%Quota Test Clinic T482%")
+                    )
+                )
+            )
+        )
+        db.execute(
             delete(AdminAuditLog).where(
                 AdminAuditLog.description.like(f"%{TEST_PLAN_PREFIX}%")
                 | AdminAuditLog.description.like("%Quota Test Clinic T482%")
@@ -246,6 +265,14 @@ def _create_fixed_monthly_plan(
 
 
 def test_monthly_quota_metering_alerts_overages_and_topups():
+    with patch(
+        "app.services.notification_service.send_template_email",
+        return_value=DeliveryResult(attempted=True, sent=True),
+    ):
+        _run_monthly_quota_metering_alerts_overages_and_topups()
+
+
+def _run_monthly_quota_metering_alerts_overages_and_topups():
     admin_client, admin_csrf = _login_superadmin()
     plan = _create_fixed_monthly_plan(
         admin_client,
@@ -577,3 +604,220 @@ def test_dispatch_template_notifications_meters_email_and_sms_with_isolated_tran
     assert body["sms"]["remaining"] == 1
     assert body["sms"]["alertStatus"] == "approaching"
     assert len(body["activeAlerts"]) == 2
+
+
+def test_quota_alert_email_templates_dispatch_unmetered_and_deduplicated():
+    admin_client, admin_csrf = _login_superadmin()
+
+    # 1. Verify all 4 dedicated quota alert email templates exist and are available
+    tpl_res = admin_client.get("/api/communication-templates?channel=email")
+    assert tpl_res.status_code == 200, tpl_res.text
+    tpl_by_key = {item["templateKey"]: item for item in tpl_res.json()["items"]}
+    quota_keys = (
+        EVENT_CLINIC_QUOTA_WARNING,
+        EVENT_CLINIC_QUOTA_EXCEEDED,
+        EVENT_ADMIN_CLINIC_QUOTA_WARNING,
+        EVENT_ADMIN_CLINIC_QUOTA_EXCEEDED,
+    )
+    for key in quota_keys:
+        assert key in tpl_by_key, f"Missing quota alert template {key}"
+        assert tpl_by_key[key]["eventAvailable"] is True
+        assert tpl_by_key[key]["eventUnavailableReason"] is None
+
+    plan = _create_fixed_monthly_plan(
+        admin_client,
+        admin_csrf,
+        name=f"{TEST_PLAN_PREFIX} Email Alerts",
+        sms_quota=10,
+        email_quota=5,
+    )
+    clinic_id, clinic_client = _create_clinic_and_session("10003")
+    clinic2_id, _ = _create_clinic_and_session("10004")
+
+    for cid in (clinic_id, clinic2_id):
+        assign_res = admin_client.put(
+            f"/api/clinics/{cid}/plan",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={"planId": plan["id"]},
+        )
+        assert assign_res.status_code == 200, assign_res.text
+
+    sent_emails: list[dict] = []
+
+    def fake_send_email(db, *, template_key: str, to_email: str, variables: dict):
+        sent_emails.append(
+            {"template_key": template_key, "to_email": to_email, "variables": dict(variables)}
+        )
+        return DeliveryResult(attempted=True, sent=True)
+
+    db = SessionLocal()
+    try:
+        ensure_default_templates(db)
+        smtp_row = db.get(CommunicationChannelSetting, "smtp")
+        orig_smtp = smtp_row.enabled if smtp_row else None
+        if smtp_row is None:
+            smtp_row = CommunicationChannelSetting(
+                channel="smtp", enabled=True, config_json="{}", secret_json="{}"
+            )
+            db.add(smtp_row)
+        else:
+            smtp_row.enabled = True
+
+        orig_tpl_states: dict[str, bool] = {}
+        tpl_rows: dict[str, CommunicationTemplate] = {}
+        for key in quota_keys:
+            row = db.scalar(
+                select(CommunicationTemplate).where(
+                    CommunicationTemplate.channel == "email",
+                    CommunicationTemplate.template_key == key,
+                )
+            )
+            assert row is not None
+            orig_tpl_states[key] = row.is_active
+            row.is_active = True
+            tpl_rows[key] = row
+        db.commit()
+
+        try:
+            with patch(
+                "app.services.notification_service.send_template_email",
+                side_effect=fake_send_email,
+            ):
+                # 2. Send 4 emails (4/5 = 80% warning) -> triggers clinic & admin warning emails, NOT metered
+                for i in range(4):
+                    record_communication_log(
+                        db,
+                        channel="email",
+                        recipient=f"patient-e{i}{TEST_EMAIL_SUFFIX}",
+                        owner_name="Patient",
+                        owner_type="patient",
+                        status="sent",
+                        template_key="appointment_booked_patient",
+                        clinic_id=clinic_id,
+                    )
+                db.commit()
+
+                clinic_warn_emails = [
+                    e for e in sent_emails if e["template_key"] == EVENT_CLINIC_QUOTA_WARNING
+                ]
+                admin_warn_emails = [
+                    e for e in sent_emails if e["template_key"] == EVENT_ADMIN_CLINIC_QUOTA_WARNING
+                ]
+                assert len(clinic_warn_emails) == 1
+                assert clinic_warn_emails[0]["to_email"] == f"clinic10003{TEST_EMAIL_SUFFIX}"
+                assert clinic_warn_emails[0]["variables"]["channel_label"] == "Email"
+                assert clinic_warn_emails[0]["variables"]["used_count"] == "4"
+                assert clinic_warn_emails[0]["variables"]["total_allowance"] == "5"
+                assert len(admin_warn_emails) >= 1
+                assert all(e["variables"]["channel_label"] == "Email" for e in admin_warn_emails)
+
+                # Quota usage must still be 4 (alert emails NOT metered)
+                u4 = clinic_client.get("/api/clinic-portal/quota-usage").json()
+                assert u4["email"]["used"] == 4
+                assert u4["email"]["remaining"] == 1
+                assert u4["email"]["alertStatus"] == "approaching"
+
+                # 3. Send 5th email (5/5 = 100% exceeded) -> triggers exceeded emails once, NOT metered
+                sent_emails.clear()
+                record_communication_log(
+                    db,
+                    channel="email",
+                    recipient=f"patient-e5{TEST_EMAIL_SUFFIX}",
+                    owner_name="Patient",
+                    owner_type="patient",
+                    status="sent",
+                    template_key="appointment_booked_patient",
+                    clinic_id=clinic_id,
+                )
+                # 6th email (6/5 = 120% overage) -> MUST NOT send duplicate exceeded emails in same month
+                record_communication_log(
+                    db,
+                    channel="email",
+                    recipient=f"patient-e6{TEST_EMAIL_SUFFIX}",
+                    owner_name="Patient",
+                    owner_type="patient",
+                    status="sent",
+                    template_key="appointment_booked_patient",
+                    clinic_id=clinic_id,
+                )
+                db.commit()
+
+                clinic_exc_emails = [
+                    e for e in sent_emails if e["template_key"] == EVENT_CLINIC_QUOTA_EXCEEDED
+                ]
+                admin_exc_emails = [
+                    e for e in sent_emails if e["template_key"] == EVENT_ADMIN_CLINIC_QUOTA_EXCEEDED
+                ]
+                assert len(clinic_exc_emails) == 1
+                assert len(admin_exc_emails) >= 1
+                # No duplicate warning emails either
+                assert not [e for e in sent_emails if e["template_key"] == EVENT_CLINIC_QUOTA_WARNING]
+
+                u6 = clinic_client.get("/api/clinic-portal/quota-usage").json()
+                assert u6["email"]["used"] == 6
+                assert u6["email"]["overage"] == 1
+
+                # 4. Send 9 SMS (8th hits 80%, 9th stays at 90%) -> triggers SMS warning email ONCE and does NOT increment email quota
+                sent_emails.clear()
+                for i in range(9):
+                    record_communication_log(
+                        db,
+                        channel="sms",
+                        recipient=f"+9198111100{i:02d}",
+                        owner_name="Patient",
+                        owner_type="patient",
+                        status="sent",
+                        template_key="appointment_booked_patient",
+                        clinic_id=clinic_id,
+                    )
+                db.commit()
+
+                sms_clinic_warn = [
+                    e for e in sent_emails if e["template_key"] == EVENT_CLINIC_QUOTA_WARNING
+                ]
+                sms_admin_warn = [
+                    e for e in sent_emails if e["template_key"] == EVENT_ADMIN_CLINIC_QUOTA_WARNING
+                ]
+                assert len(sms_clinic_warn) == 1
+                assert sms_clinic_warn[0]["variables"]["channel_label"] == "SMS"
+                assert len(sms_admin_warn) >= 1
+                assert all(e["variables"]["channel_label"] == "SMS" for e in sms_admin_warn)
+
+                # Email counter still 6 (SMS warning emails not metered against Email quota)
+                u_after_sms = clinic_client.get("/api/clinic-portal/quota-usage").json()
+                assert u_after_sms["email"]["used"] == 6
+                assert u_after_sms["sms"]["used"] == 9
+
+                # 5. Inactive template toggle skips clinic warning email while still sending active admin email
+                tpl_rows[EVENT_CLINIC_QUOTA_WARNING].is_active = False
+                db.commit()
+                sent_emails.clear()
+
+                for i in range(8):
+                    record_communication_log(
+                        db,
+                        channel="sms",
+                        recipient=f"+9198222200{i:02d}",
+                        owner_name="Patient",
+                        owner_type="patient",
+                        status="sent",
+                        template_key="appointment_booked_patient",
+                        clinic_id=clinic2_id,
+                    )
+                db.commit()
+
+                assert not [
+                    e for e in sent_emails if e["template_key"] == EVENT_CLINIC_QUOTA_WARNING
+                ]
+                assert len(
+                    [e for e in sent_emails if e["template_key"] == EVENT_ADMIN_CLINIC_QUOTA_WARNING]
+                ) >= 1
+        finally:
+            if orig_smtp is not None and smtp_row:
+                smtp_row.enabled = orig_smtp
+            for key, orig_active in orig_tpl_states.items():
+                if key in tpl_rows:
+                    tpl_rows[key].is_active = orig_active
+            db.commit()
+    finally:
+        db.close()

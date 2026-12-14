@@ -380,6 +380,7 @@ def _evaluate_and_dispatch_channel_alert(
         return None
 
     from app.services.notification_service import (
+        dispatch_clinic_quota_alert_emails,
         notify_clinic_quota_alert,
         notify_super_admin_clinic_quota_alert,
     )
@@ -395,7 +396,9 @@ def _evaluate_and_dispatch_channel_alert(
             usage_row.email_exceeded_alert_sent_at = now
             if usage_row.email_warning_alert_sent_at is None:
                 usage_row.email_warning_alert_sent_at = now
+        db.flush()
 
+        util_pct = metrics["utilizationPercent"] or 100.0
         notify_clinic_quota_alert(
             db,
             clinic,
@@ -407,7 +410,7 @@ def _evaluate_and_dispatch_channel_alert(
             total_allowance=metrics["totalAllowance"] or 0,
             remaining=metrics["remaining"] or 0,
             overage=metrics["overage"] or 0,
-            utilization_percent=metrics["utilizationPercent"] or 100.0,
+            utilization_percent=util_pct,
         )
         notify_super_admin_clinic_quota_alert(
             db,
@@ -420,8 +423,30 @@ def _evaluate_and_dispatch_channel_alert(
             total_allowance=metrics["totalAllowance"] or 0,
             remaining=metrics["remaining"] or 0,
             overage=metrics["overage"] or 0,
-            utilization_percent=metrics["utilizationPercent"] or 100.0,
+            utilization_percent=util_pct,
         )
+        try:
+            dispatch_clinic_quota_alert_emails(
+                db,
+                clinic,
+                plan_name=plan.name,
+                channel=channel,
+                severity="exceeded",
+                usage_month=usage_row.usage_month,
+                usage_month_label=month_label,
+                used=metrics["used"],
+                total_allowance=metrics["totalAllowance"] or 0,
+                remaining=metrics["remaining"] or 0,
+                overage=metrics["overage"] or 0,
+                utilization_percent=util_pct,
+                commit=False,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to dispatch quota exceeded email alerts for clinic %s (%s)",
+                clinic.id,
+                channel,
+            )
         return "exceeded"
 
     if status == "approaching" and warning_sent_at is None:
@@ -429,7 +454,9 @@ def _evaluate_and_dispatch_channel_alert(
             usage_row.sms_warning_alert_sent_at = now
         else:
             usage_row.email_warning_alert_sent_at = now
+        db.flush()
 
+        util_pct = metrics["utilizationPercent"] or QUOTA_WARNING_THRESHOLD_PCT
         notify_clinic_quota_alert(
             db,
             clinic,
@@ -441,7 +468,7 @@ def _evaluate_and_dispatch_channel_alert(
             total_allowance=metrics["totalAllowance"] or 0,
             remaining=metrics["remaining"] or 0,
             overage=metrics["overage"] or 0,
-            utilization_percent=metrics["utilizationPercent"] or QUOTA_WARNING_THRESHOLD_PCT,
+            utilization_percent=util_pct,
         )
         notify_super_admin_clinic_quota_alert(
             db,
@@ -454,8 +481,30 @@ def _evaluate_and_dispatch_channel_alert(
             total_allowance=metrics["totalAllowance"] or 0,
             remaining=metrics["remaining"] or 0,
             overage=metrics["overage"] or 0,
-            utilization_percent=metrics["utilizationPercent"] or QUOTA_WARNING_THRESHOLD_PCT,
+            utilization_percent=util_pct,
         )
+        try:
+            dispatch_clinic_quota_alert_emails(
+                db,
+                clinic,
+                plan_name=plan.name,
+                channel=channel,
+                severity="warning",
+                usage_month=usage_row.usage_month,
+                usage_month_label=month_label,
+                used=metrics["used"],
+                total_allowance=metrics["totalAllowance"] or 0,
+                remaining=metrics["remaining"] or 0,
+                overage=metrics["overage"] or 0,
+                utilization_percent=util_pct,
+                commit=False,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to dispatch quota warning email alerts for clinic %s (%s)",
+                clinic.id,
+                channel,
+            )
         return "warning"
 
     return None

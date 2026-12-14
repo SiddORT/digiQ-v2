@@ -1503,6 +1503,254 @@ DEFAULT_ADMIN_CLINIC_TRIAL_EXPIRY_ALERT_EMAIL_HTML = """<!DOCTYPE html>
 </body>
 </html>"""
 
+DEFAULT_CLINIC_QUOTA_WARNING_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DigiQ Monthly {{channel_label}} Quota Warning</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#92400E 0%,#D97706 58%,#F59E0B 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">{{channel_label}} Quota Warning</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#FEF3C7;">{{utilization_percent}}% Used · {{usage_month_label}}</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your clinic has used <strong>{{utilization_percent}}%</strong> of its monthly <strong>{{channel_label}}</strong> allowance for <strong>{{usage_month_label}}</strong> under the <strong>{{plan_name}}</strong> plan.
+              </p>
+              <div style="margin:0 0 22px;padding:18px 20px;border-radius:14px;background-color:#FFFBEB;border:1px solid #FDE68A;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#B45309;margin-bottom:10px;">Monthly {{channel_label}} Usage Summary</div>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13.5px;color:#172B4D;">
+                  <tr>
+                    <td style="padding:4px 0;color:#78350F;">Plan:</td>
+                    <td align="right" style="padding:4px 0;font-weight:700;color:#78350F;">{{plan_name}}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:4px 0;color:#78350F;">Billing Month:</td>
+                    <td align="right" style="padding:4px 0;font-weight:700;color:#78350F;">{{usage_month_label}}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:4px 0;color:#78350F;">Used / Allowance:</td>
+                    <td align="right" style="padding:4px 0;font-weight:700;color:#78350F;">{{used_count}} / {{total_allowance}}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:4px 0;color:#78350F;">Remaining:</td>
+                    <td align="right" style="padding:4px 0;font-weight:700;color:#B45309;">{{remaining_count}}</td>
+                  </tr>
+                </table>
+              </div>
+              <p style="margin:0 0 22px;font-size:13.5px;line-height:1.6;color:#4A5975;">
+                To avoid overage charges once you reach 100%, consider requesting a {{channel_label}} top-up pack from DigiQ support.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Usage in Clinic Portal</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                Clinic Portal link: {{portal_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+DEFAULT_CLINIC_QUOTA_EXCEEDED_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DigiQ Monthly {{channel_label}} Quota Reached</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#7F1D1D 0%,#B91C1C 58%,#DC2626 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">{{channel_label}} Quota Reached</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#FEE2E2;">{{utilization_percent}}% Used · {{usage_month_label}}</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your clinic has reached or exceeded its monthly <strong>{{channel_label}}</strong> allowance for <strong>{{usage_month_label}}</strong> under the <strong>{{plan_name}}</strong> plan.
+              </p>
+              <div style="margin:0 0 22px;padding:18px 20px;border-radius:14px;background-color:#FEF2F2;border:1px solid #FECACA;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#B91C1C;margin-bottom:10px;">Monthly {{channel_label}} Usage Summary</div>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:13.5px;color:#7F1D1D;">
+                  <tr>
+                    <td style="padding:4px 0;">Plan:</td>
+                    <td align="right" style="padding:4px 0;font-weight:700;">{{plan_name}}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:4px 0;">Billing Month:</td>
+                    <td align="right" style="padding:4px 0;font-weight:700;">{{usage_month_label}}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:4px 0;">Used / Allowance:</td>
+                    <td align="right" style="padding:4px 0;font-weight:700;">{{used_count}} / {{total_allowance}}</td>
+                  </tr>
+                  <tr>
+                    <td style="padding:4px 0;">Overage Messages:</td>
+                    <td align="right" style="padding:4px 0;font-weight:700;color:#B91C1C;">{{overage_count}}</td>
+                  </tr>
+                </table>
+              </div>
+              <p style="margin:0 0 22px;font-size:13.5px;line-height:1.6;color:#4A5975;">
+                Additional {{channel_label}} sends will accrue as overage unless a top-up pack is credited. Please contact DigiQ support to add a top-up pack and restore your remaining allowance.
+              </p>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{portal_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Open Clinic Portal</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                Clinic Portal link: {{portal_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+DEFAULT_ADMIN_CLINIC_QUOTA_WARNING_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Super Admin Alert: Clinic {{channel_label}} Quota Warning</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Super Admin Alert</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#FEF3C7;">{{channel_label}} Quota Warning · {{utilization_percent}}% Used</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello Super Admin,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                <strong>{{clinic_name}}</strong> ({{clinic_type}}) has reached <strong>{{utilization_percent}}%</strong> of its monthly <strong>{{channel_label}}</strong> allowance for <strong>{{usage_month_label}}</strong>.
+              </p>
+              <div style="margin:0 0 20px;padding:18px 20px;border-radius:14px;background-color:#FFFBEB;border:1px solid #FDE68A;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#B45309;margin-bottom:10px;">Quota Usage Details</div>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#78350F;"><strong>Plan:</strong> {{plan_name}}</p>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#78350F;"><strong>Channel:</strong> {{channel_label}} ({{usage_month_label}})</p>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#78350F;"><strong>Used / Allowance:</strong> {{used_count}} / {{total_allowance}} ({{utilization_percent}}%)</p>
+                <p style="margin:0;font-size:13.5px;color:#78350F;"><strong>Remaining:</strong> {{remaining_count}}</p>
+              </div>
+              <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#315CEB;margin-bottom:8px;">Clinic Contact</div>
+                <p style="margin:0 0 4px;font-size:13.5px;color:#172B4D;"><strong>Phone:</strong> {{clinic_phone}}</p>
+                <p style="margin:0;font-size:13.5px;color:#172B4D;"><strong>Email:</strong> {{clinic_email}}</p>
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{admin_clinic_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Review Clinic Quota</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                Super Admin link: {{admin_clinic_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Super Admin Operations
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+DEFAULT_ADMIN_CLINIC_QUOTA_EXCEEDED_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Super Admin Alert: Clinic {{channel_label}} Quota Exceeded</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#7F1D1D 0%,#B91C1C 58%,#DC2626 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Super Admin Alert</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#FEE2E2;">{{channel_label}} Quota Reached · {{utilization_percent}}% Used</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello Super Admin,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                <strong>{{clinic_name}}</strong> ({{clinic_type}}) has reached or exceeded 100% of its monthly <strong>{{channel_label}}</strong> allowance for <strong>{{usage_month_label}}</strong>. Follow up with the clinic or credit a top-up pack to restore allowance.
+              </p>
+              <div style="margin:0 0 20px;padding:18px 20px;border-radius:14px;background-color:#FEF2F2;border:1px solid #FECACA;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#B91C1C;margin-bottom:10px;">Quota &amp; Overage Summary</div>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#7F1D1D;"><strong>Plan:</strong> {{plan_name}}</p>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#7F1D1D;"><strong>Channel:</strong> {{channel_label}} ({{usage_month_label}})</p>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#7F1D1D;"><strong>Used / Allowance:</strong> {{used_count}} / {{total_allowance}} ({{utilization_percent}}%)</p>
+                <p style="margin:0;font-size:13.5px;color:#7F1D1D;"><strong>Overage Messages:</strong> {{overage_count}}</p>
+              </div>
+              <div style="margin:0 0 22px;padding:16px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#315CEB;margin-bottom:8px;">Clinic Contact</div>
+                <p style="margin:0 0 4px;font-size:13.5px;color:#172B4D;"><strong>Phone:</strong> {{clinic_phone}}</p>
+                <p style="margin:0;font-size:13.5px;color:#172B4D;"><strong>Email:</strong> {{clinic_email}}</p>
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{admin_clinic_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Manage Clinic Quota &amp; Top-Ups</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                Super Admin link: {{admin_clinic_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Super Admin Operations
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
 DEFAULT_TEMPLATES = [
     {
         "channel": "email",
@@ -1563,6 +1811,96 @@ DEFAULT_TEMPLATES = [
             "day_label",
             "trial_end_date",
             "admin_trials_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_quota_warning",
+        "name": "Clinic Monthly Quota Warning (80%)",
+        "description": "Sent to a clinic's contact email when monthly SMS or Email usage reaches 80% of the clinic's monthly allowance.",
+        "subject": "{{channel_label}} Quota Alert: {{utilization_percent}}% used for {{usage_month_label}}",
+        "body": DEFAULT_CLINIC_QUOTA_WARNING_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "clinic_name",
+            "plan_name",
+            "channel_label",
+            "usage_month_label",
+            "used_count",
+            "total_allowance",
+            "remaining_count",
+            "utilization_percent",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_quota_exceeded",
+        "name": "Clinic Monthly Quota Exceeded (100%)",
+        "description": "Sent to a clinic's contact email when monthly SMS or Email usage reaches or exceeds 100% of the clinic's monthly allowance.",
+        "subject": "Action Required: {{channel_label}} monthly quota reached for {{usage_month_label}}",
+        "body": DEFAULT_CLINIC_QUOTA_EXCEEDED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "clinic_name",
+            "plan_name",
+            "channel_label",
+            "usage_month_label",
+            "used_count",
+            "total_allowance",
+            "overage_count",
+            "utilization_percent",
+            "portal_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "admin_clinic_quota_warning",
+        "name": "Super Admin Clinic Quota Warning (80%)",
+        "description": "Sent to active Super Admins when a clinic's monthly SMS or Email usage reaches 80% of its monthly allowance.",
+        "subject": "Quota Warning: {{clinic_name}} at {{utilization_percent}}% {{channel_label}} usage ({{usage_month_label}})",
+        "body": DEFAULT_ADMIN_CLINIC_QUOTA_WARNING_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "clinic_name",
+            "clinic_type",
+            "clinic_phone",
+            "clinic_email",
+            "plan_name",
+            "channel_label",
+            "usage_month_label",
+            "used_count",
+            "total_allowance",
+            "remaining_count",
+            "utilization_percent",
+            "admin_clinic_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "admin_clinic_quota_exceeded",
+        "name": "Super Admin Clinic Quota Exceeded (100%)",
+        "description": "Sent to active Super Admins when a clinic's monthly SMS or Email usage reaches or exceeds 100% of its monthly allowance.",
+        "subject": "Action Needed: {{clinic_name}} reached {{channel_label}} quota ({{usage_month_label}})",
+        "body": DEFAULT_ADMIN_CLINIC_QUOTA_EXCEEDED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "clinic_name",
+            "clinic_type",
+            "clinic_phone",
+            "clinic_email",
+            "plan_name",
+            "channel_label",
+            "usage_month_label",
+            "used_count",
+            "total_allowance",
+            "overage_count",
+            "utilization_percent",
+            "admin_clinic_url",
         ],
         "is_active": True,
     },
@@ -2629,6 +2967,15 @@ SAMPLE_TEMPLATE_DATA: dict[str, str] = {
     "days_remaining": "5",
     "day_label": "days",
     "admin_trials_url": "https://app.digi-q.in/free-trials",
+    "plan_name": "DigiQ Pro Fixed Monthly",
+    "channel_label": "SMS",
+    "usage_month_label": "December 2026",
+    "used_count": "800",
+    "total_allowance": "1,000",
+    "remaining_count": "200",
+    "overage_count": "45",
+    "utilization_percent": "80",
+    "admin_clinic_url": "https://app.digi-q.in/clinics",
     "group_name": "Apex Care Group",
     "branch_name": "Indiranagar Flagship Clinic",
     "clinic_login_id": "APEX-IND-01",
@@ -2849,7 +3196,7 @@ def strip_html(html: str) -> str:
     return text.strip()
 
 
-def ensure_default_templates(db: Session) -> None:
+def ensure_default_templates(db: Session, *, commit: bool = True) -> None:
     changed_any = False
     for spec in DEFAULT_TEMPLATES:
         exists = (
@@ -2889,7 +3236,10 @@ def ensure_default_templates(db: Session) -> None:
                 exists.variables_json = json.dumps([*existing_vars, *missing_vars])
                 changed_any = True
     if changed_any:
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
 
 
 def _load_json(raw: str | None) -> dict:
