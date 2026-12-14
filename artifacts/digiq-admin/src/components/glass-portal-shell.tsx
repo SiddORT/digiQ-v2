@@ -106,7 +106,7 @@ export function GlassPortalShell({
                     if (isMobile) setDrawerOpen(false);
                   }}
                   className={cn(
-                    'group flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] font-semibold transition-all duration-150',
+                    'group flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] font-semibold transition-all duration-150',
                     isMobile && 'min-h-[44px]',
                     item.active ? activePillClass : inactiveHoverClass,
                   )}
@@ -160,7 +160,7 @@ export function GlassPortalShell({
             type="button"
             onClick={onClose}
             aria-label="Close navigation menu"
-            className="grid h-10 w-10 place-items-center rounded-xl border border-white/80 bg-white/70 text-[#4A5975] transition-colors hover:bg-white hover:text-[#172B4D]"
+            className="grid h-10 w-10 cursor-pointer place-items-center rounded-xl border border-white/80 bg-white/70 text-[#4A5975] transition-colors hover:bg-white hover:text-[#172B4D]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -249,7 +249,7 @@ export function GlassPortalShell({
                 onClick={() => setDrawerOpen(true)}
                 aria-label="Open navigation menu"
                 data-testid="button-portal-mobile-menu"
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/90 bg-white/75 text-[#172C83] shadow-xs transition-colors hover:bg-white lg:hidden"
+                className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-xl border border-white/90 bg-white/75 text-[#172C83] shadow-xs transition-colors hover:bg-white lg:hidden"
               >
                 <Menu className="h-4.5 w-4.5" />
               </button>

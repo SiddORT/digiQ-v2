@@ -286,7 +286,7 @@ function SidebarContent({
                   type="button"
                   onClick={() => toggleGroup(group.id)}
                   data-testid={`button-group-${group.id}`}
-                  className="mb-1.5 flex w-full items-center justify-between rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#718096] transition-colors hover:bg-[#EEF4FC]/60 hover:text-[#172B4D] lg:py-1"
+                  className="mb-1.5 flex w-full cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#718096] transition-colors hover:bg-[#EEF4FC]/60 hover:text-[#172B4D] lg:py-1"
                 >
                   <span>{group.label}</span>
                   <ChevronRight
@@ -676,7 +676,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
               <button
                 onClick={toggleCollapsed}
                 aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar to icons'}
-                className="flex h-11 items-center justify-center gap-2 border-t border-[#C5DCF8]/75 text-xs font-medium text-[#455E87] transition-colors hover:bg-white/55 hover:text-[#172C83]"
+                className="flex h-11 cursor-pointer items-center justify-center gap-2 border-t border-[#C5DCF8]/75 text-xs font-medium text-[#455E87] transition-colors hover:bg-white/55 hover:text-[#172C83]"
                 data-testid="button-toggle-sidebar"
               >
                 {collapsed ? <ChevronsRight className="h-4 w-4" /> : <><ChevronsLeft className="h-4 w-4" />Collapse</>}
@@ -696,7 +696,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
                   type="button"
                   onClick={() => setMobileOpen(false)}
                   aria-label="Close navigation menu"
-                  className="absolute right-3 grid h-10 w-10 place-items-center rounded-xl text-[#455E87] hover:bg-white/60 hover:text-[#172C83]"
+                  className="absolute right-3 grid h-10 w-10 cursor-pointer place-items-center rounded-xl text-[#455E87] hover:bg-white/60 hover:text-[#172C83]"
                   data-testid="button-close-mobile-nav"
                 >
                   <X className="h-5 w-5" />
@@ -713,7 +713,7 @@ export function ProtectedShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 aria-label="Open navigation menu"
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-[#172B4D] hover:bg-white/70 lg:hidden"
+                className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-xl text-[#172B4D] hover:bg-white/70 lg:hidden"
                 onClick={() => setMobileOpen(true)}
                 data-testid="button-open-mobile-nav"
               >

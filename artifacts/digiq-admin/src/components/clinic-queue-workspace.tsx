@@ -1478,6 +1478,24 @@ export function ClinicQueueWorkspace({
           }}
         />
       )}
+      {canEdit && (
+        <div
+          className="flex flex-wrap items-center justify-end gap-2"
+          data-testid="queue-top-action-row"
+        >
+          <Button
+            type="button"
+            size="sm"
+            disabled={doctors.length === 0}
+            onClick={() => openManualTokenModal('walk_in')}
+            className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-bold text-white hover:opacity-95"
+            data-testid="button-issue-manual-token"
+          >
+            <UserPlus className="mr-1.5 h-3.5 w-3.5" />
+            Book Slot &amp; Issue Token
+          </Button>
+        </div>
+      )}
       {/* Persistent One-Click Active OPDs Switcher Bar */}
       {showActiveOpdsBar && activeOpds.length > 0 && (() => {
         const liveOpdCount = activeOpds.filter(
@@ -1719,19 +1737,6 @@ export function ClinicQueueWorkspace({
               <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', loadingQueue && 'animate-spin')} />
               Refresh
             </Button>
-            {canEdit && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={doctors.length === 0}
-                onClick={() => openManualTokenModal('walk_in')}
-                className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-bold text-white hover:opacity-95"
-                data-testid="button-issue-manual-token"
-              >
-                <UserPlus className="mr-1.5 h-3.5 w-3.5" />
-                Book Slot &amp; Issue Token
-              </Button>
-            )}
           </div>
         }
       >
