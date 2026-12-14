@@ -42,6 +42,7 @@ from app.models import (  # noqa: E402
     CommunicationTemplate,
     InAppNotification,
     SubscriptionPlan,
+    SupportTicket,
     utcnow,
 )
 from app.security import hash_password, hash_session_token, login_rate_limiter  # noqa: E402
@@ -76,6 +77,11 @@ def _cleanup_test_data() -> None:
             ).all()
         )
         if clinic_ids:
+            db.execute(
+                delete(SupportTicket).where(
+                    SupportTicket.requester_clinic_id.in_(clinic_ids)
+                )
+            )
             db.execute(
                 delete(InAppNotification).where(InAppNotification.clinic_id.in_(clinic_ids))
             )
@@ -604,6 +610,138 @@ def test_dispatch_template_notifications_meters_email_and_sms_with_isolated_tran
     assert body["sms"]["remaining"] == 1
     assert body["sms"]["alertStatus"] == "approaching"
     assert len(body["activeAlerts"]) == 2
+
+
+def test_clinic_admin_request_topup_pack_and_custom_quantity():
+    admin_client, admin_csrf = _login_superadmin()
+    plan = _create_fixed_monthly_plan(
+        admin_client,
+        admin_csrf,
+        name=f"{TEST_PLAN_PREFIX} TopUpRequest",
+        sms_quota=10,
+        email_quota=10,
+        sms_unit_rate=0.30,
+        email_unit_rate=0.15,
+    )
+    clinic_id, clinic_client = _create_clinic_and_session("33001")
+    clinic_csrf = clinic_client.cookies.get("digiq_clinic_csrf_token")
+    assert clinic_csrf
+
+    # 1. Clinic without a Fixed Monthly plan cannot request a top-up
+    no_plan_res = clinic_client.post(
+        "/api/clinic-portal/quota-usage/topup-request",
+        headers={"X-CSRF-Token": clinic_csrf},
+        json={"channel": "sms", "quantity": 500},
+    )
+    assert no_plan_res.status_code == 400, no_plan_res.text
+    assert no_plan_res.json()["code"] == "FIXED_MONTHLY_PLAN_REQUIRED"
+
+    # Assign Fixed Monthly plan
+    assign_res = admin_client.put(
+        f"/api/clinics/{clinic_id}/plan",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"planId": plan["id"]},
+    )
+    assert assign_res.status_code == 200, assign_res.text
+
+    sms_pack = next(p for p in plan["topupPacks"] if p["channel"] == "sms")
+    month = current_usage_month_ist()
+
+    with patch(
+        "app.services.support_ticket_service.enqueue_template_notifications",
+        return_value=True,
+    ):
+        # 2. Request a configured SMS top-up pack with optional note
+        pack_req = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "channel": "sms",
+                "topupPackId": sms_pack["id"],
+                "usageMonth": month,
+                "note": "Heavy OPD schedule this week, please credit ASAP.",
+            },
+        )
+        assert pack_req.status_code == 201, pack_req.text
+        pack_body = pack_req.json()
+        assert pack_body["request"]["channel"] == "sms"
+        assert pack_body["request"]["topupPackId"] == sms_pack["id"]
+        assert pack_body["request"]["quantity"] == sms_pack["quantity"]
+        assert pack_body["request"]["estimatedAmount"] == float(sms_pack["price"])
+        assert pack_body["ticket"]["categoryKey"] == "onboarding_billing"
+        assert pack_body["ticket"]["status"] == "open"
+        assert "SMS Top-Up Request" in pack_body["ticket"]["subject"]
+        assert "Heavy OPD schedule this week" in pack_body["ticket"]["description"]
+        ticket_number = pack_body["ticket"]["ticketNumber"]
+
+        # 3. Verify the ticket is visible to Super Admin in Support Tickets and to the Clinic Portal
+        admin_tickets_res = admin_client.get("/api/admin/support/tickets")
+        assert admin_tickets_res.status_code == 200, admin_tickets_res.text
+        admin_tickets = admin_tickets_res.json()["items"]
+        matching = [t for t in admin_tickets if t["ticketNumber"] == ticket_number]
+        assert len(matching) == 1
+        assert matching[0]["requester"]["type"] == "clinic"
+        assert matching[0]["requester"]["id"] == str(clinic_id)
+
+        clinic_tickets_res = clinic_client.get("/api/clinic-portal/support/system-tickets")
+        assert clinic_tickets_res.status_code == 200, clinic_tickets_res.text
+        clinic_tickets = clinic_tickets_res.json()["tickets"]
+        assert any(t["ticketNumber"] == ticket_number for t in clinic_tickets)
+
+        db = SessionLocal()
+        try:
+            admin_notifs = list(
+                db.scalars(
+                    select(InAppNotification).where(
+                        InAppNotification.clinic_id == clinic_id,
+                        InAppNotification.recipient_scope == SCOPE_SUPER_ADMIN,
+                        InAppNotification.event_type == "support_ticket_created",
+                    )
+                ).all()
+            )
+            assert len(admin_notifs) >= 1
+            assert any(ticket_number in n.title for n in admin_notifs)
+        finally:
+            db.close()
+
+        # 4. Request a custom Email quantity (no pack ID)
+        custom_req = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "channel": "email",
+                "quantity": 200,
+                "usageMonth": month,
+            },
+        )
+        assert custom_req.status_code == 201, custom_req.text
+        custom_body = custom_req.json()
+        assert custom_body["request"]["channel"] == "email"
+        assert custom_body["request"]["topupPackId"] is None
+        assert custom_body["request"]["quantity"] == 200
+        assert custom_body["request"]["estimatedAmount"] == 30.0
+        assert "Email Top-Up Request" in custom_body["ticket"]["subject"]
+
+        # 5. Channel mismatch fails with 400
+        mismatch_req = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "channel": "email",
+                "topupPackId": sms_pack["id"],
+            },
+        )
+        assert mismatch_req.status_code == 400, mismatch_req.text
+        assert mismatch_req.json()["code"] == "TOPUP_PACK_CHANNEL_MISMATCH"
+
+        # 6. Missing both pack ID and quantity fails with 400
+        missing_qty_req = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"channel": "sms"},
+        )
+        assert missing_qty_req.status_code == 400, missing_qty_req.text
+        assert missing_qty_req.json()["code"] == "INVALID_TOPUP_QUANTITY"
 
 
 def test_quota_alert_email_templates_dispatch_unmetered_and_deduplicated():

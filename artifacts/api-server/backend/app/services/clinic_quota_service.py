@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import (
+    ClinicBranch,
     ClinicMessagingTopupCredit,
     ClinicMonthlyMessagingUsage,
     ClinicRegistration,
@@ -941,4 +942,149 @@ def get_fixed_monthly_quota_overview(
         "items": filtered_items,
         "total": len(filtered_items),
         "summary": summary,
+    }
+
+
+def create_clinic_topup_request(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None = None,
+    channel: str,
+    usage_month: str | None = None,
+    topup_pack_id: str | None = None,
+    quantity: int | None = None,
+    note: str | None = None,
+) -> dict[str, Any]:
+    """Create a tracked Super Admin support ticket for a clinic's SMS or Email top-up request."""
+    month = parse_usage_month(usage_month)
+    month_label = format_usage_month_label(month)
+
+    norm_channel = (channel or "").strip().lower()
+    if norm_channel not in ("sms", "email"):
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Channel must be 'sms' or 'email'.", "code": "INVALID_CHANNEL"},
+        )
+
+    plan = _load_clinic_plan(db, clinic)
+    if plan is None or plan.pricing_model != "fixed_monthly_quota":
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Top-up requests are only available for clinics on a Fixed Monthly quota plan.",
+                "code": "FIXED_MONTHLY_PLAN_REQUIRED",
+            },
+        )
+
+    ch_label = "SMS" if norm_channel == "sms" else "Email"
+    resolved_pack: SubscriptionPlanTopupPack | None = None
+    resolved_qty: int | None = quantity
+    resolved_price: float | None = None
+    pack_label: str
+
+    if topup_pack_id and topup_pack_id.strip():
+        parsed_pack_id = coerce_uuid(topup_pack_id)
+        if parsed_pack_id is None:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "Invalid top-up pack ID.", "code": "INVALID_TOPUP_PACK_ID"},
+            )
+        resolved_pack = db.get(SubscriptionPlanTopupPack, parsed_pack_id)
+        if resolved_pack is None or resolved_pack.plan_id != plan.id:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "error": "Selected top-up pack was not found for your clinic's plan.",
+                    "code": "TOPUP_PACK_NOT_FOUND",
+                },
+            )
+        if resolved_pack.channel != norm_channel:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": (
+                        f"Selected top-up pack is for {resolved_pack.channel.upper()}, "
+                        f"not {ch_label.upper()}."
+                    ),
+                    "code": "TOPUP_PACK_CHANNEL_MISMATCH",
+                },
+            )
+        resolved_qty = int(resolved_pack.quantity)
+        resolved_price = _num(resolved_pack.price, 2)
+        pack_label = resolved_pack.label or f"{resolved_qty:,} {ch_label} Pack"
+    else:
+        if resolved_qty is None or resolved_qty < 1:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "Top-up quantity must be at least 1.",
+                    "code": "INVALID_TOPUP_QUANTITY",
+                },
+            )
+        resolved_qty = int(resolved_qty)
+        unit_price = _num(
+            plan.sms_topup_per_unit_price if norm_channel == "sms" else plan.email_topup_per_unit_price,
+            4,
+        )
+        resolved_price = round(resolved_qty * unit_price, 2) if unit_price is not None else None
+        pack_label = "Custom Quantity"
+
+    clean_note = (note or "").strip() or None
+    snapshot = get_clinic_quota_usage(db, clinic, usage_month=month)
+    ch_metrics = snapshot[norm_channel]
+
+    actor_name = (
+        f"{clinic.clinic_name} ({branch.branch_name})"
+        if branch is not None
+        else clinic.clinic_name
+    )
+    price_suffix = f", ₹{resolved_price:,.2f}" if resolved_price is not None else ""
+    subject = f"{ch_label} Top-Up Request: +{resolved_qty:,} {ch_label} ({month_label})"
+    if len(subject) > 200:
+        subject = subject[:197] + "..."
+
+    description_lines = [
+        f"Top-up request submitted by {actor_name} from the Monthly Quota Usage card.",
+        "",
+        f"Plan: {plan.name}",
+        f"Usage Month: {month_label} ({month})",
+        f"Channel: {ch_label}",
+        f"Requested Pack: {pack_label} (+{resolved_qty:,} {ch_label} messages{price_suffix})",
+        (
+            f"Current Usage: {ch_metrics['used']:,} / {ch_metrics['totalAllowance']:,} "
+            f"({float(ch_metrics['utilizationPercent'] or 0.0):.1f}%) — "
+            f"Remaining: {ch_metrics['remaining']:,}, Overage: {ch_metrics['overage']:,}"
+        ),
+    ]
+    if clean_note:
+        description_lines.extend(["", f"Clinic Note: {clean_note}"])
+
+    from app.services.support_ticket_service import create_clinic_system_ticket
+
+    ticket = create_clinic_system_ticket(
+        db,
+        clinic=clinic,
+        branch=branch,
+        category_key="onboarding_billing",
+        subject=subject,
+        description="\n".join(description_lines),
+    )
+
+    return {
+        "ticket": ticket,
+        "request": {
+            "channel": norm_channel,
+            "usageMonth": month,
+            "usageMonthLabel": month_label,
+            "topupPackId": str(resolved_pack.id) if resolved_pack else None,
+            "packLabel": pack_label,
+            "quantity": resolved_qty,
+            "estimatedAmount": resolved_price,
+            "note": clean_note,
+        },
+        "message": (
+            f"{ch_label} top-up request submitted (Ticket {ticket['ticketNumber']}). "
+            "DigiQ Super Admin has been notified."
+        ),
     }

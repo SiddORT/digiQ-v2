@@ -25,7 +25,10 @@ from app.models import (
 )
 from app.routers.clinic_registration import PINCODE_RE, normalize_email, normalize_phone
 from app.routers.doctor_auth import build_doctor_portal_urls
-from app.services.clinic_quota_service import get_clinic_quota_usage
+from app.services.clinic_quota_service import (
+    create_clinic_topup_request,
+    get_clinic_quota_usage,
+)
 from app.services.clinic_trial_service import (
     assert_trial_allows_new_branch,
     assert_trial_allows_new_doctor,
@@ -1751,6 +1754,14 @@ def get_clinic_me(
     }
 
 
+class ClinicTopupRequestInput(BaseModel):
+    channel: Literal["sms", "email"]
+    topupPackId: str | None = Field(default=None, max_length=64)
+    quantity: int | None = Field(default=None, ge=1, le=10000000)
+    usageMonth: str | None = Field(default=None, max_length=7)
+    note: str | None = Field(default=None, max_length=1000)
+
+
 @router.get("/quota-usage")
 def get_clinic_portal_quota_usage(
     month: str | None = Query(default=None, max_length=7),
@@ -1758,6 +1769,24 @@ def get_clinic_portal_quota_usage(
     db: Session = Depends(get_db),
 ) -> dict:
     return get_clinic_quota_usage(db, ctx.clinic, usage_month=month)
+
+
+@router.post("/quota-usage/topup-request", status_code=201)
+def request_clinic_portal_quota_topup(
+    payload: ClinicTopupRequestInput,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return create_clinic_topup_request(
+        db,
+        clinic=ctx.clinic,
+        branch=ctx.branch,
+        channel=payload.channel,
+        usage_month=payload.usageMonth,
+        topup_pack_id=payload.topupPackId,
+        quantity=payload.quantity,
+        note=payload.note,
+    )
 
 
 @router.post("/auth/logout")

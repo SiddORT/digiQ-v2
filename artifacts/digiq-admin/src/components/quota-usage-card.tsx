@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -8,10 +8,21 @@ import {
   Mail,
   MessageSquare,
   PlusCircle,
+  Send,
   Sparkles,
+  Ticket,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 
 export interface QuotaTopupPackOption {
@@ -132,10 +143,12 @@ function fmtShortDate(iso: string | null | undefined): string {
 export function QuotaAlertBanner({
   quotaUsage,
   onOpenDetails,
+  onRequestTopup,
   className,
 }: {
   quotaUsage: ClinicQuotaUsageResponse | null | undefined;
   onOpenDetails?: () => void;
+  onRequestTopup?: (defaultChannel?: 'sms' | 'email') => void;
   className?: string;
 }) {
   if (!quotaUsage || !quotaUsage.activeAlerts || quotaUsage.activeAlerts.length === 0) {
@@ -143,6 +156,10 @@ export function QuotaAlertBanner({
   }
 
   const hasExceeded = quotaUsage.activeAlerts.some((a) => a.severity === 'exceeded');
+  const preferredChannel: 'sms' | 'email' =
+    quotaUsage.activeAlerts.find((a) => a.severity === 'exceeded')?.channel ??
+    quotaUsage.activeAlerts[0]?.channel ??
+    'sms';
 
   return (
     <div
@@ -196,23 +213,432 @@ export function QuotaAlertBanner({
         </div>
       </div>
 
-      {onOpenDetails && (
-        <Button
-          type="button"
-          size="sm"
-          variant={hasExceeded ? 'secondary' : 'outline'}
-          onClick={onOpenDetails}
-          className={cn(
-            'h-8 shrink-0 rounded-xl text-xs font-bold',
-            hasExceeded
-              ? 'bg-white text-rose-700 hover:bg-rose-50'
-              : 'border-amber-400 bg-white text-amber-900 hover:bg-amber-100',
+      {(onRequestTopup || onOpenDetails) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {onRequestTopup && quotaUsage.hasFixedMonthlyQuota && (
+            <Button
+              type="button"
+              size="sm"
+              variant={hasExceeded ? 'secondary' : 'default'}
+              onClick={() => onRequestTopup(preferredChannel)}
+              data-testid="button-banner-request-topup"
+              className={cn(
+                'h-8 shrink-0 rounded-xl text-xs font-bold',
+                hasExceeded
+                  ? 'bg-white text-rose-700 hover:bg-rose-50'
+                  : 'bg-amber-600 text-white hover:bg-amber-700',
+              )}
+            >
+              <PlusCircle className="mr-1.5 h-3.5 w-3.5" />
+              Request Top-Up
+            </Button>
           )}
-        >
-          View Quota Usage
-        </Button>
+          {onOpenDetails && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onOpenDetails}
+              className={cn(
+                'h-8 shrink-0 rounded-xl text-xs font-bold',
+                hasExceeded
+                  ? 'border-white/50 bg-white/10 text-white hover:bg-white/20 hover:text-white'
+                  : 'border-amber-400 bg-white text-amber-900 hover:bg-amber-100',
+              )}
+            >
+              View Quota Usage
+            </Button>
+          )}
+        </div>
       )}
     </div>
+  );
+}
+
+export interface RequestTopupSubmitPayload {
+  channel: 'sms' | 'email';
+  topupPackId?: string | null;
+  quantity?: number | null;
+  usageMonth: string;
+  note?: string | null;
+}
+
+export interface RequestTopupSubmitResult {
+  ticketNumber?: string;
+  message?: string;
+}
+
+export function RequestTopupDialog({
+  open,
+  onOpenChange,
+  quotaUsage,
+  selectedMonth,
+  initialChannel = 'sms',
+  onSubmit,
+  onViewSupportTickets,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  quotaUsage: ClinicQuotaUsageResponse | null | undefined;
+  selectedMonth: string;
+  initialChannel?: 'sms' | 'email';
+  onSubmit: (payload: RequestTopupSubmitPayload) => Promise<RequestTopupSubmitResult | void>;
+  onViewSupportTickets?: () => void;
+}) {
+  const [channel, setChannel] = useState<'sms' | 'email'>(initialChannel);
+  const [selectionMode, setSelectionMode] = useState<string>('custom');
+  const [customQty, setCustomQty] = useState<string>('500');
+  const [note, setNote] = useState<string>('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submittedTicket, setSubmittedTicket] = useState<{
+    ticketNumber?: string;
+    message: string;
+  } | null>(null);
+
+  const allPacks = quotaUsage?.plan?.topupPacks ?? [];
+  const channelPacks = allPacks.filter((p) => p.channel === channel);
+
+  // Reset form when dialog opens or initialChannel changes
+  useEffect(() => {
+    if (!open) return;
+    setChannel(initialChannel);
+    const initialChannelPacks = (quotaUsage?.plan?.topupPacks ?? []).filter(
+      (p) => p.channel === initialChannel,
+    );
+    setSelectionMode(initialChannelPacks.length > 0 ? initialChannelPacks[0].id : 'custom');
+    setCustomQty('500');
+    setNote('');
+    setErrorMsg(null);
+    setSubmittedTicket(null);
+  }, [open, initialChannel, quotaUsage?.plan?.id]);
+
+  function handleChannelSwitch(nextChannel: 'sms' | 'email') {
+    setChannel(nextChannel);
+    setErrorMsg(null);
+    const packsForNext = allPacks.filter((p) => p.channel === nextChannel);
+    setSelectionMode(packsForNext.length > 0 ? packsForNext[0].id : 'custom');
+  }
+
+  const parsedCustomQty = Number.parseInt(customQty, 10);
+  const unitPrice =
+    channel === 'sms'
+      ? quotaUsage?.plan?.smsTopupPerUnitPrice ?? null
+      : quotaUsage?.plan?.emailTopupPerUnitPrice ?? null;
+  const customEstimatedCost =
+    unitPrice != null && Number.isFinite(parsedCustomQty) && parsedCustomQty > 0
+      ? parsedCustomQty * unitPrice
+      : null;
+
+  async function handleFormSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    const isCustom = selectionMode === 'custom';
+    if (isCustom && (!Number.isFinite(parsedCustomQty) || parsedCustomQty < 1)) {
+      setErrorMsg('Please enter a valid quantity of at least 1 message.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await onSubmit({
+        channel,
+        topupPackId: isCustom ? null : selectionMode,
+        quantity: isCustom ? parsedCustomQty : null,
+        usageMonth: quotaUsage?.usageMonth || selectedMonth,
+        note: note.trim() || null,
+      });
+      setSubmittedTicket({
+        ticketNumber: result?.ticketNumber,
+        message:
+          result?.message ||
+          'Your top-up request has been sent to DigiQ Super Admin for processing.',
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to submit top-up request. Please try again.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="max-w-lg rounded-2xl border-[#DCE6F7] p-0 overflow-hidden"
+        data-testid="dialog-request-topup"
+      >
+        <div className="border-b border-[#EEF4FF] bg-gradient-to-r from-[#F6F9FF] to-[#EEF4FF] px-6 py-4">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-[#172C83] to-[#087DE5] text-white shadow-xs">
+                <PlusCircle className="h-4.5 w-4.5" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-extrabold text-[#172B4D]">
+                  Request Messaging Top-Up Pack
+                </DialogTitle>
+                <DialogDescription className="text-xs text-[#5F6F86]">
+                  {quotaUsage?.plan?.name ? `${quotaUsage.plan.name} · ` : ''}
+                  {quotaUsage?.usageMonthLabel || selectedMonth} · Routed directly to DigiQ Support
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+        </div>
+
+        {submittedTicket ? (
+          <div className="space-y-4 px-6 py-6" data-testid="topup-request-success">
+            <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+              <div className="space-y-1">
+                <div className="text-sm font-extrabold text-emerald-950">
+                  Top-Up Request Submitted
+                </div>
+                <p className="text-xs font-medium text-emerald-900/90">
+                  {submittedTicket.message}
+                </p>
+                {submittedTicket.ticketNumber && (
+                  <div className="pt-1">
+                    <span
+                      className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200"
+                      data-testid="topup-request-ticket-number"
+                    >
+                      <Ticket className="h-3 w-3" />
+                      {submittedTicket.ticketNumber}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <DialogFooter className="gap-2 sm:justify-end">
+              {onViewSupportTickets && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={onViewSupportTickets}
+                  className="rounded-xl border-[#DCE6F7] text-xs font-bold text-[#172C83]"
+                  data-testid="button-view-topup-ticket"
+                >
+                  View in Support Tickets
+                </Button>
+              )}
+              <Button
+                type="button"
+                onClick={() => onOpenChange(false)}
+                className="rounded-xl bg-[#172C83] text-xs font-bold text-white hover:bg-[#0F2066]"
+                data-testid="button-done-topup-request"
+              >
+                Done
+              </Button>
+            </DialogFooter>
+          </div>
+        ) : (
+          <form onSubmit={handleFormSubmit} className="space-y-4 px-6 py-5">
+            {/* Channel selector */}
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-[#172B4D]">
+                1. Choose Messaging Channel
+              </label>
+              <div className="grid grid-cols-2 gap-2.5">
+                {(['sms', 'email'] as const).map((ch) => {
+                  const isSelected = channel === ch;
+                  const chMetrics = ch === 'sms' ? quotaUsage?.sms : quotaUsage?.email;
+                  const ChIcon = ch === 'sms' ? MessageSquare : Mail;
+                  return (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => handleChannelSwitch(ch)}
+                      data-testid={`button-topup-channel-${ch}`}
+                      className={cn(
+                        'flex flex-col items-start rounded-xl border p-3 text-left transition-all',
+                        isSelected
+                          ? 'border-[#087DE5] bg-[#EEF4FF]/80 ring-2 ring-[#087DE5]/20'
+                          : 'border-[#DCE6F7] bg-white hover:border-[#B6CBF2]',
+                      )}
+                    >
+                      <div className="flex w-full items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#172B4D]">
+                          <ChIcon className="h-3.5 w-3.5 text-[#087DE5]" />
+                          {ch === 'sms' ? 'SMS' : 'Email'}
+                        </span>
+                        {chMetrics && chMetrics.alertStatus !== 'ok' && chMetrics.alertStatus !== 'unmetered' && (
+                          <span
+                            className={cn(
+                              'rounded-full px-1.5 py-0.5 text-[10px] font-bold',
+                              chMetrics.alertStatus === 'exceeded'
+                                ? 'bg-rose-100 text-rose-700'
+                                : 'bg-amber-100 text-amber-800',
+                            )}
+                          >
+                            {chMetrics.alertStatus === 'exceeded' ? 'Exceeded' : 'Low'}
+                          </span>
+                        )}
+                      </div>
+                      {chMetrics && chMetrics.totalAllowance != null && (
+                        <span className="mt-1 font-mono text-[11px] font-semibold text-[#5F6F86]">
+                          {chMetrics.used.toLocaleString('en-IN')} /{' '}
+                          {chMetrics.totalAllowance.toLocaleString('en-IN')} used
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Pack or custom quantity selector */}
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-[#172B4D]">
+                2. Select Top-Up Pack or Custom Quantity
+              </label>
+              <div className="space-y-2">
+                {channelPacks.map((pack) => {
+                  const isSelected = selectionMode === pack.id;
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectionMode(pack.id);
+                        setErrorMsg(null);
+                      }}
+                      data-testid={`button-topup-pack-${pack.id}`}
+                      className={cn(
+                        'flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition-all',
+                        isSelected
+                          ? 'border-[#087DE5] bg-[#EEF4FF]/80 ring-2 ring-[#087DE5]/20'
+                          : 'border-[#DCE6F7] bg-white hover:border-[#B6CBF2]',
+                      )}
+                    >
+                      <div>
+                        <div className="text-xs font-extrabold text-[#172B4D]">
+                          {pack.label || `${pack.quantity.toLocaleString('en-IN')} ${channel.toUpperCase()} Pack`}
+                        </div>
+                        <div className="text-[11px] font-medium text-[#5F6F86]">
+                          +{pack.quantity.toLocaleString('en-IN')} {channel === 'sms' ? 'SMS' : 'Email'} messages
+                        </div>
+                      </div>
+                      <div className="font-mono text-sm font-extrabold text-[#172C83]">
+                        {fmtINR(pack.price)}
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {/* Custom Quantity option */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectionMode('custom');
+                    setErrorMsg(null);
+                  }}
+                  data-testid="button-topup-pack-custom"
+                  className={cn(
+                    'flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition-all',
+                    selectionMode === 'custom'
+                      ? 'border-[#087DE5] bg-[#EEF4FF]/80 ring-2 ring-[#087DE5]/20'
+                      : 'border-[#DCE6F7] bg-white hover:border-[#B6CBF2]',
+                  )}
+                >
+                  <div>
+                    <div className="text-xs font-extrabold text-[#172B4D]">Custom Quantity</div>
+                    <div className="text-[11px] font-medium text-[#5F6F86]">
+                      Request a specific number of {channel === 'sms' ? 'SMS' : 'Email'} messages
+                    </div>
+                  </div>
+                  {unitPrice != null && (
+                    <span className="font-mono text-[11px] font-semibold text-[#5F6F86]">
+                      {fmtINR(unitPrice, 4)}/msg
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {selectionMode === 'custom' && (
+                <div className="mt-2.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFF] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-[11px] font-bold text-[#4A5975]">
+                      Requested Quantity ({channel === 'sms' ? 'SMS' : 'Email'} messages)
+                    </label>
+                    {customEstimatedCost != null && (
+                      <span className="font-mono text-[11px] font-bold text-[#172C83]">
+                        Est. {fmtINR(customEstimatedCost)}
+                      </span>
+                    )}
+                  </div>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={10000000}
+                    required
+                    value={customQty}
+                    onChange={(e) => setCustomQty(e.target.value)}
+                    placeholder="e.g. 500"
+                    className="mt-1.5 h-9 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold"
+                    data-testid="input-request-topup-quantity"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Optional note */}
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-[#172B4D]">
+                3. Note for DigiQ Support <span className="font-normal text-[#718096]">(optional)</span>
+              </label>
+              <Textarea
+                rows={2}
+                maxLength={1000}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="e.g. High OPD volume this week — please credit before tomorrow morning."
+                className="rounded-xl border-[#DCE6F7] text-xs"
+                data-testid="textarea-request-topup-note"
+              />
+            </div>
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
+              >
+                {errorMsg}
+              </div>
+            )}
+
+            <DialogFooter className="gap-2 pt-1 sm:justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => onOpenChange(false)}
+                disabled={submitting}
+                className="rounded-xl border-[#DCE6F7] text-xs font-bold"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={submitting}
+                className="rounded-xl bg-[#087DE5] px-4 text-xs font-bold text-white hover:bg-[#0669C2]"
+                data-testid="button-submit-topup-request"
+              >
+                {submitting ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Submit Top-Up Request
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -371,6 +797,7 @@ export function QuotaUsageSection({
   availablePlans = [],
   onAssignPlan,
   onCreditTopup,
+  onRequestTopup,
 }: {
   quotaUsage: ClinicQuotaUsageResponse | null | undefined;
   loading?: boolean;
@@ -389,6 +816,7 @@ export function QuotaUsageSection({
     note?: string | null;
     usageMonth: string;
   }) => Promise<void>;
+  onRequestTopup?: (defaultChannel?: 'sms' | 'email') => void;
 }) {
   const [selectedPlanId, setSelectedPlanId] = useState<string>(quotaUsage?.plan?.id ?? '');
   const [savingPlan, setSavingPlan] = useState(false);
@@ -482,7 +910,25 @@ export function QuotaUsageSection({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {mode === 'clinic' && quotaUsage?.hasFixedMonthlyQuota && onRequestTopup && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                const preferred =
+                  quotaUsage.activeAlerts.find((a) => a.severity === 'exceeded')?.channel ??
+                  quotaUsage.activeAlerts[0]?.channel ??
+                  'sms';
+                onRequestTopup(preferred);
+              }}
+              data-testid="button-card-request-topup"
+              className="h-9 rounded-xl bg-[#087DE5] px-3.5 text-xs font-bold text-white hover:bg-[#0669C2]"
+            >
+              <PlusCircle className="mr-1.5 h-3.5 w-3.5" />
+              Request Top-Up
+            </Button>
+          )}
           <label className="text-[11px] font-bold uppercase tracking-wider text-[#718096]">
             Month
           </label>
@@ -499,7 +945,10 @@ export function QuotaUsageSection({
       </div>
 
       {/* Inline Alert Banner */}
-      <QuotaAlertBanner quotaUsage={quotaUsage} />
+      <QuotaAlertBanner
+        quotaUsage={quotaUsage}
+        onRequestTopup={mode === 'clinic' ? onRequestTopup : undefined}
+      />
 
       {/* Meter Cards */}
       {loading || !quotaUsage ? (

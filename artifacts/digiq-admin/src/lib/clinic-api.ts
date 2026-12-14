@@ -198,6 +198,38 @@ export interface ClinicStats {
 
 import type { ClinicQuotaUsageResponse } from '@/components/quota-usage-card';
 
+export interface ClinicTopupRequestPayload {
+  channel: 'sms' | 'email';
+  topupPackId?: string | null;
+  quantity?: number | null;
+  usageMonth?: string | null;
+  note?: string | null;
+}
+
+export interface ClinicTopupRequestResponse {
+  ticket: {
+    id: string;
+    ticketNumber: string;
+    categoryKey: string;
+    categoryLabel: string;
+    subject: string;
+    description: string;
+    status: string;
+    createdAt: string | null;
+  };
+  request: {
+    channel: 'sms' | 'email';
+    usageMonth: string;
+    usageMonthLabel: string;
+    topupPackId: string | null;
+    packLabel: string;
+    quantity: number;
+    estimatedAmount: number | null;
+    note: string | null;
+  };
+  message: string;
+}
+
 export interface ClinicMeResponse {
   clinic: ClinicProfile;
   sessionScope: 'clinic' | 'branch';
@@ -1206,6 +1238,12 @@ export const clinicApi = {
     const qs = month ? `?month=${encodeURIComponent(month)}` : '';
     return clinicFetch<ClinicQuotaUsageResponse>(`/quota-usage${qs}`);
   },
+
+  requestQuotaTopup: (payload: ClinicTopupRequestPayload) =>
+    clinicFetch<ClinicTopupRequestResponse>('/quota-usage/topup-request', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   updateProfile: (payload: {
     tokenPrefix?: string | null;

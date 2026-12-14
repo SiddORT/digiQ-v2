@@ -83,6 +83,7 @@ import { DoctorUnavailabilityDialog } from '@/components/doctor-unavailability-d
 import {
   QuotaAlertBanner,
   QuotaUsageSection,
+  RequestTopupDialog,
   type ClinicQuotaUsageResponse,
 } from '@/components/quota-usage-card';
 import { EmptyState, Panel, StatCard, StatusPill } from '@/components/kit';
@@ -434,6 +435,8 @@ export default function ClinicPortalPage() {
   });
   const [quotaUsage, setQuotaUsage] = useState<ClinicQuotaUsageResponse | null>(null);
   const [loadingQuota, setLoadingQuota] = useState(false);
+  const [topupDialogOpen, setTopupDialogOpen] = useState(false);
+  const [topupDialogChannel, setTopupDialogChannel] = useState<'sms' | 'email'>('sms');
 
   useEffect(() => {
     if (!me) return;
@@ -2159,10 +2162,20 @@ export default function ClinicPortalPage() {
   ) : null;
 
   const effectiveQuotaUsage = quotaUsage ?? me.quotaUsage ?? null;
+  const openTopupRequestDialog = (defaultChannel?: 'sms' | 'email') => {
+    const resolvedChannel: 'sms' | 'email' =
+      defaultChannel ??
+      effectiveQuotaUsage?.activeAlerts.find((a) => a.severity === 'exceeded')?.channel ??
+      effectiveQuotaUsage?.activeAlerts[0]?.channel ??
+      'sms';
+    setTopupDialogChannel(resolvedChannel);
+    setTopupDialogOpen(true);
+  };
   const quotaTopBanner =
     effectiveQuotaUsage && effectiveQuotaUsage.activeAlerts.length > 0 ? (
       <QuotaAlertBanner
         quotaUsage={effectiveQuotaUsage}
+        onRequestTopup={openTopupRequestDialog}
         onOpenDetails={() => {
           setActiveTab('dashboard');
           if (location !== '/clinic-portal') {
@@ -3727,6 +3740,7 @@ export default function ClinicPortalPage() {
               selectedMonth={quotaMonth}
               onMonthChange={setQuotaMonth}
               mode="clinic"
+              onRequestTopup={openTopupRequestDialog}
             />
           </TabsContent>
 
@@ -4673,6 +4687,29 @@ export default function ClinicPortalPage() {
       <DoctorInviteResultDialog
         data={inviteResultDialog}
         onClose={() => setInviteResultDialog(null)}
+      />
+
+      <RequestTopupDialog
+        open={topupDialogOpen}
+        onOpenChange={setTopupDialogOpen}
+        quotaUsage={effectiveQuotaUsage}
+        selectedMonth={quotaMonth}
+        initialChannel={topupDialogChannel}
+        onSubmit={async (payload) => {
+          const res = await clinicApi.requestQuotaTopup(payload);
+          toast({
+            title: 'Top-up request submitted',
+            description: res.message,
+          });
+          return {
+            ticketNumber: res.ticket.ticketNumber,
+            message: res.message,
+          };
+        }}
+        onViewSupportTickets={() => {
+          setTopupDialogOpen(false);
+          setLocation('/clinic-portal/support');
+        }}
       />
 
       <DigiQFeedbackModal
