@@ -15,6 +15,8 @@ UNMETERED_QUOTA_TEMPLATE_KEYS: frozenset[str] = frozenset(
         "admin_clinic_quota_exceeded",
         "clinic_plan_expiry_reminder",
         "admin_clinic_plan_expiry_alert",
+        "clinic_plan_expired",
+        "admin_clinic_plan_expired_alert",
     }
 )
 

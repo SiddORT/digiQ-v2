@@ -2249,7 +2249,7 @@ class ClinicTrialMilestoneDispatch(Base):
 class ClinicPlanExpiryMilestoneDispatch(Base):
     __tablename__ = "clinic_plan_expiry_milestone_dispatches"
     __table_args__ = (
-        CheckConstraint("milestone_days IN (5, 3, 1)", name="ck_clinic_plan_expiry_dispatches_days"),
+        CheckConstraint("milestone_days IN (5, 3, 1, 0)", name="ck_clinic_plan_expiry_dispatches_days"),
         UniqueConstraint(
             "clinic_id",
             "plan_expires_at",

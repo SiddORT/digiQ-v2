@@ -1605,6 +1605,108 @@ DEFAULT_ADMIN_CLINIC_PLAN_EXPIRY_ALERT_EMAIL_HTML = """<!DOCTYPE html>
 </body>
 </html>"""
 
+DEFAULT_CLINIC_PLAN_EXPIRED_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Your DigiQ Subscription Plan Has Expired</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#991B1B 0%,#DC2626 58%,#EF4444 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Subscription Expired</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#FEE2E2;">Patient Bookings Locked</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your <strong>{{plan_name}}</strong> ({{billing_cycle}}) subscription plan expired on <strong>{{plan_expiry_date}}</strong>.
+              </p>
+              <div style="margin:0 0 22px;padding:18px 20px;border-radius:14px;background-color:#FEF2F2;border:1px solid #FECACA;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#B91C1C;margin-bottom:8px;">Patient Bookings Are Currently Locked</div>
+                <p style="margin:0;font-size:13.5px;line-height:1.6;color:#7F1D1D;">
+                  New patient bookings across your QR links, Clinic Portal, Doctor Portal, and Front Desk Portal are paused until your plan is renewed. Please contact DigiQ Super Admin to renew your subscription and resume bookings immediately.
+                </p>
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Open Clinic Portal</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                Clinic Portal link: {{login_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+DEFAULT_ADMIN_CLINIC_PLAN_EXPIRED_ALERT_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clinic Paid Plan Expired — Bookings Locked</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#991B1B 0%,#DC2626 58%,#EF4444 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Super Admin Alert</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#FEE2E2;">Plan Expired · Bookings Locked</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello Super Admin,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                <strong>{{clinic_name}}</strong> ({{clinic_type}})'s <strong>{{plan_name}}</strong> ({{billing_cycle}}) subscription plan expired on <strong>{{plan_expiry_date}}</strong>. Patient bookings are now locked until the plan is renewed.
+              </p>
+              <div style="margin:0 0 22px;padding:18px 20px;border-radius:14px;background-color:#FEF2F2;border:1px solid #FECACA;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#B91C1C;margin-bottom:10px;">Clinic &amp; Plan Details</div>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#172B4D;"><strong>Clinic:</strong> {{clinic_name}} ({{clinic_type}})</p>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#172B4D;"><strong>Plan:</strong> {{plan_name}} ({{billing_cycle}})</p>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#172B4D;"><strong>Phone:</strong> {{clinic_phone}}</p>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#172B4D;"><strong>Email:</strong> {{clinic_email}}</p>
+                <p style="margin:0;font-size:13.5px;color:#172B4D;"><strong>Expired On:</strong> {{plan_expiry_date}}</p>
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{admin_clinic_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Open Clinic Profile</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                Super Admin link: {{admin_clinic_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Super Admin Operations
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
 DEFAULT_CLINIC_QUOTA_WARNING_EMAIL_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1952,6 +2054,43 @@ DEFAULT_TEMPLATES = [
             "billing_cycle",
             "days_remaining",
             "day_label",
+            "plan_expiry_date",
+            "admin_clinic_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_plan_expired",
+        "name": "Clinic Paid Plan Expired & Bookings Locked",
+        "description": "Automated day-0 email alert sent to clinics when their paid subscription plan expires and patient bookings lock.",
+        "subject": "Action Required: Your DigiQ {{plan_name}} plan has expired — Bookings Locked",
+        "body": DEFAULT_CLINIC_PLAN_EXPIRED_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "clinic_name",
+            "plan_name",
+            "billing_cycle",
+            "plan_expiry_date",
+            "login_url",
+        ],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "admin_clinic_plan_expired_alert",
+        "name": "Super Admin Clinic Paid Plan Expired Alert",
+        "description": "Automated day-0 email alert sent to Super Admins when a clinic's paid subscription plan expires and patient bookings lock.",
+        "subject": "Plan Expired (Bookings Locked): {{clinic_name}} — {{plan_name}}",
+        "body": DEFAULT_ADMIN_CLINIC_PLAN_EXPIRED_ALERT_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "clinic_name",
+            "clinic_type",
+            "clinic_phone",
+            "clinic_email",
+            "plan_name",
+            "billing_cycle",
             "plan_expiry_date",
             "admin_clinic_url",
         ],

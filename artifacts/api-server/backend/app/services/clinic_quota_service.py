@@ -62,8 +62,11 @@ MONTH_NAMES = (
 DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PLAN_EXPIRING_SOON_DAYS = 5
 PLAN_EXPIRY_ALERT_MILESTONES = (5, 3, 1)
+PLAN_EXPIRED_MILESTONE_DAYS = 0
 CLINIC_PLAN_EXPIRY_TEMPLATE_KEY = "clinic_plan_expiry_reminder"
 ADMIN_PLAN_EXPIRY_TEMPLATE_KEY = "admin_clinic_plan_expiry_alert"
+CLINIC_PLAN_EXPIRED_TEMPLATE_KEY = "clinic_plan_expired"
+ADMIN_PLAN_EXPIRED_TEMPLATE_KEY = "admin_clinic_plan_expired_alert"
 
 
 def _ensure_tz(dt: datetime | None) -> datetime | None:
@@ -1543,15 +1546,19 @@ def process_plan_expiry_alerts(
 ) -> dict[str, int]:
     """
     Sweep active clinics on paid subscription plans:
-    For clinics with `plan_expires_at` at 5, 3, or 1 day remaining, dispatch
-    deduplicated in-app and email alerts to both the Clinic Admin and Super Admins,
-    recording each milestone once per billing cycle (`clinic_id`, `plan_expires_at`, `milestone_days`).
+    - For clinics with `plan_expires_at` at 5, 3, or 1 day remaining, dispatch
+      deduplicated pre-expiry in-app and email reminders to both the Clinic Admin and Super Admins.
+    - For clinics that have crossed `plan_expires_at` (day-0 expired & bookings locked), dispatch
+      deduplicated expiration in-app and email alerts to both the Clinic Admin and Super Admins.
+    Each milestone (5, 3, 1, 0) is recorded once per billing cycle (`clinic_id`, `plan_expires_at`, `milestone_days`).
     """
     from app.services.clinic_trial_service import _get_active_super_admin_emails
     from app.services.notification_service import (
         build_portal_url,
         dispatch_template_notifications,
+        notify_clinic_plan_expired,
         notify_clinic_plan_expiring,
+        notify_super_admin_clinic_plan_expired,
         notify_super_admin_clinic_plan_expiring,
     )
 
@@ -1559,6 +1566,7 @@ def process_plan_expiry_alerts(
     stats = {
         "checked": 0,
         "milestones_triggered": 0,
+        "expired_triggered": 0,
         "clinic_emails_sent": 0,
         "admin_emails_sent": 0,
     }
@@ -1586,12 +1594,16 @@ def process_plan_expiry_alerts(
 
         stats["checked"] += 1
         info = compute_clinic_plan_expiry_info(clinic, plan, now=ref_now)
-        if not info["hasPlan"] or info["isExpired"]:
+        if not info["hasPlan"]:
             continue
 
-        days_remaining = info["daysRemaining"]
-        if days_remaining not in PLAN_EXPIRY_ALERT_MILESTONES:
-            continue
+        is_day0_expired = bool(info["isExpired"])
+        if is_day0_expired:
+            milestone_days = PLAN_EXPIRED_MILESTONE_DAYS
+        else:
+            milestone_days = info["daysRemaining"]
+            if milestone_days not in PLAN_EXPIRY_ALERT_MILESTONES:
+                continue
 
         cycle_expires_at = _ensure_tz(clinic.plan_expires_at)
         if cycle_expires_at is None:
@@ -1601,7 +1613,7 @@ def process_plan_expiry_alerts(
             select(ClinicPlanExpiryMilestoneDispatch).where(
                 ClinicPlanExpiryMilestoneDispatch.clinic_id == clinic.id,
                 ClinicPlanExpiryMilestoneDispatch.plan_expires_at == cycle_expires_at,
-                ClinicPlanExpiryMilestoneDispatch.milestone_days == days_remaining,
+                ClinicPlanExpiryMilestoneDispatch.milestone_days == milestone_days,
             )
         )
         if existing is not None:
@@ -1611,7 +1623,7 @@ def process_plan_expiry_alerts(
             clinic_id=clinic.id,
             subscription_plan_id=plan.id,
             plan_expires_at=cycle_expires_at,
-            milestone_days=days_remaining,
+            milestone_days=milestone_days,
         )
         db.add(dispatch)
         try:
@@ -1621,30 +1633,89 @@ def process_plan_expiry_alerts(
             continue
 
         plan_expiry_display = info["planExpiryDateDisplay"] or format_date_ist(cycle_expires_at)
-        day_label = "day" if days_remaining == 1 else "days"
         cycle_label = _format_billing_cycle_label(plan.billing_cycle)
         clinic_type_label = "Group Clinic" if clinic.clinic_type == "group" else "Individual Clinic"
         admin_clinic_url = build_portal_url(f"/clinics/{clinic.id}")
 
-        clinic_notif = notify_clinic_plan_expiring(
-            db,
-            clinic,
-            plan_name=plan.name,
-            billing_cycle=plan.billing_cycle,
-            days_remaining=days_remaining,
-            plan_expiry_date_display=plan_expiry_display,
-        )
+        if is_day0_expired:
+            clinic_notif = notify_clinic_plan_expired(
+                db,
+                clinic,
+                plan_name=plan.name,
+                billing_cycle=plan.billing_cycle,
+                plan_expiry_date_display=plan_expiry_display,
+            )
+            admin_notif = notify_super_admin_clinic_plan_expired(
+                db,
+                clinic,
+                plan_name=plan.name,
+                billing_cycle=plan.billing_cycle,
+                plan_expiry_date_display=plan_expiry_display,
+            )
+            clinic_template_key = CLINIC_PLAN_EXPIRED_TEMPLATE_KEY
+            admin_template_key = ADMIN_PLAN_EXPIRED_TEMPLATE_KEY
+            clinic_email_vars = {
+                "clinic_name": clinic.clinic_name,
+                "plan_name": plan.name,
+                "billing_cycle": cycle_label,
+                "plan_expiry_date": plan_expiry_display,
+                "login_url": clinic_login_url,
+            }
+            admin_email_vars = {
+                "clinic_name": clinic.clinic_name,
+                "clinic_type": clinic_type_label,
+                "clinic_phone": clinic.phone or "Not provided",
+                "clinic_email": clinic.email or "Not provided",
+                "plan_name": plan.name,
+                "billing_cycle": cycle_label,
+                "plan_expiry_date": plan_expiry_display,
+                "admin_clinic_url": admin_clinic_url,
+            }
+        else:
+            day_label = "day" if milestone_days == 1 else "days"
+            clinic_notif = notify_clinic_plan_expiring(
+                db,
+                clinic,
+                plan_name=plan.name,
+                billing_cycle=plan.billing_cycle,
+                days_remaining=milestone_days,
+                plan_expiry_date_display=plan_expiry_display,
+            )
+            admin_notif = notify_super_admin_clinic_plan_expiring(
+                db,
+                clinic,
+                plan_name=plan.name,
+                billing_cycle=plan.billing_cycle,
+                days_remaining=milestone_days,
+                plan_expiry_date_display=plan_expiry_display,
+            )
+            clinic_template_key = CLINIC_PLAN_EXPIRY_TEMPLATE_KEY
+            admin_template_key = ADMIN_PLAN_EXPIRY_TEMPLATE_KEY
+            clinic_email_vars = {
+                "clinic_name": clinic.clinic_name,
+                "plan_name": plan.name,
+                "billing_cycle": cycle_label,
+                "days_remaining": str(milestone_days),
+                "day_label": day_label,
+                "plan_expiry_date": plan_expiry_display,
+                "login_url": clinic_login_url,
+            }
+            admin_email_vars = {
+                "clinic_name": clinic.clinic_name,
+                "clinic_type": clinic_type_label,
+                "clinic_phone": clinic.phone or "Not provided",
+                "clinic_email": clinic.email or "Not provided",
+                "plan_name": plan.name,
+                "billing_cycle": cycle_label,
+                "days_remaining": str(milestone_days),
+                "day_label": day_label,
+                "plan_expiry_date": plan_expiry_display,
+                "admin_clinic_url": admin_clinic_url,
+            }
+
         if clinic_notif is not None:
             dispatch.clinic_in_app_sent_at = ref_now
 
-        admin_notif = notify_super_admin_clinic_plan_expiring(
-            db,
-            clinic,
-            plan_name=plan.name,
-            billing_cycle=plan.billing_cycle,
-            days_remaining=days_remaining,
-            plan_expiry_date_display=plan_expiry_display,
-        )
         if admin_notif is not None:
             dispatch.admin_in_app_sent_at = ref_now
 
@@ -1653,21 +1724,13 @@ def process_plan_expiry_alerts(
         if clinic.email:
             clinic_email_result = dispatch_template_notifications(
                 db,
-                template_key=CLINIC_PLAN_EXPIRY_TEMPLATE_KEY,
+                template_key=clinic_template_key,
                 owner_type="clinic",
                 owner_name=clinic.clinic_name,
                 to_email=clinic.email,
                 send_email=True,
                 send_sms=False,
-                variables={
-                    "clinic_name": clinic.clinic_name,
-                    "plan_name": plan.name,
-                    "billing_cycle": cycle_label,
-                    "days_remaining": str(days_remaining),
-                    "day_label": day_label,
-                    "plan_expiry_date": plan_expiry_display,
-                    "login_url": clinic_login_url,
-                },
+                variables=clinic_email_vars,
                 clinic_id=clinic.id,
                 commit=True,
             )
@@ -1682,24 +1745,13 @@ def process_plan_expiry_alerts(
         for admin_email, admin_name in super_admin_recipients:
             admin_email_result = dispatch_template_notifications(
                 db,
-                template_key=ADMIN_PLAN_EXPIRY_TEMPLATE_KEY,
+                template_key=admin_template_key,
                 owner_type="admin",
                 owner_name=admin_name,
                 to_email=admin_email,
                 send_email=True,
                 send_sms=False,
-                variables={
-                    "clinic_name": clinic.clinic_name,
-                    "clinic_type": clinic_type_label,
-                    "clinic_phone": clinic.phone or "Not provided",
-                    "clinic_email": clinic.email or "Not provided",
-                    "plan_name": plan.name,
-                    "billing_cycle": cycle_label,
-                    "days_remaining": str(days_remaining),
-                    "day_label": day_label,
-                    "plan_expiry_date": plan_expiry_display,
-                    "admin_clinic_url": admin_clinic_url,
-                },
+                variables=admin_email_vars,
                 commit=True,
             )
             if admin_email_result.get("email", {}).get("sent"):
@@ -1711,6 +1763,8 @@ def process_plan_expiry_alerts(
 
         db.commit()
         stats["milestones_triggered"] += 1
+        if is_day0_expired:
+            stats["expired_triggered"] += 1
 
     return stats
 
@@ -1785,11 +1839,12 @@ async def plan_expiry_scheduler_loop(stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         try:
             stats = await asyncio.to_thread(run_plan_expiry_alert_sweep)
-            if stats.get("milestones_triggered", 0) > 0:
+            if stats.get("milestones_triggered", 0) > 0 or stats.get("expired_triggered", 0) > 0:
                 logger.info(
-                    "Clinic paid plan expiry sweep completed (checked=%s, milestones=%s, clinic_emails=%s, admin_emails=%s)",
+                    "Clinic paid plan expiry sweep completed (checked=%s, milestones=%s, expired=%s, clinic_emails=%s, admin_emails=%s)",
                     stats["checked"],
                     stats["milestones_triggered"],
+                    stats["expired_triggered"],
                     stats["clinic_emails_sent"],
                     stats["admin_emails_sent"],
                 )

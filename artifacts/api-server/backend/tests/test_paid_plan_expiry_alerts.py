@@ -1,13 +1,16 @@
 """
-Backend tests for automated paid plan expiry milestone alerts (5, 3, and 1 days before expiry).
+Backend tests for automated paid plan expiry alerts (5, 3, and 1 days before expiry + day-0 expiration).
 
 Covers:
-1. Default email templates (`clinic_plan_expiry_reminder`, `admin_clinic_plan_expiry_alert`) are seeded & active
-2. 5, 3, and 1-day milestone sweep dispatches in-app + email alerts to both Clinic Admin and Super Admins
-3. Non-milestone days, expired plans, inactive clinics, and free-trial clinics are skipped
-4. Deduplication prevents duplicate alerts within the same billing cycle
-5. Renewing to a new billing cycle (`plan_expires_at` updated) allows milestones to fire once again while preserving prior history
-6. System expiry alert emails do not consume the clinic's monthly email quota
+1. Default email templates (`clinic_plan_expiry_reminder`, `admin_clinic_plan_expiry_alert`,
+   `clinic_plan_expired`, `admin_clinic_plan_expired_alert`) are seeded & active
+2. 5, 3, and 1-day milestone sweep dispatches in-app + email reminders to both Clinic Admin and Super Admins
+3. Expired paid plans (day-0) dispatch deduplicated expiration in-app + email alerts to Clinic Admin and Super Admins
+4. Non-milestone days, inactive/suspended clinics, and free-trial clinics are skipped
+5. Deduplication prevents duplicate pre-expiry and day-0 alerts within the same billing cycle (even on later sweeps)
+6. Crossing `plan_expires_at` after a 1-day reminder fires day-0 once, and renewing to a new billing cycle
+   (`plan_expires_at` updated) allows milestones and day-0 expiration to fire once again while preserving prior history
+7. System expiry alert emails do not consume the clinic's monthly email quota
 """
 
 import sys
@@ -38,14 +41,19 @@ from app.models import (  # noqa: E402
 )
 from app.security import hash_password  # noqa: E402
 from app.services.clinic_quota_service import (  # noqa: E402
+    ADMIN_PLAN_EXPIRED_TEMPLATE_KEY,
     ADMIN_PLAN_EXPIRY_TEMPLATE_KEY,
+    CLINIC_PLAN_EXPIRED_TEMPLATE_KEY,
     CLINIC_PLAN_EXPIRY_TEMPLATE_KEY,
+    PLAN_EXPIRED_MILESTONE_DAYS,
     current_usage_month_ist,
     process_plan_expiry_alerts,
 )
 from app.services.messaging_service import DeliveryResult, ensure_default_templates  # noqa: E402
 from app.services.notification_service import (  # noqa: E402
+    EVENT_ADMIN_CLINIC_PLAN_EXPIRED,
     EVENT_ADMIN_CLINIC_PLAN_EXPIRING,
+    EVENT_CLINIC_PLAN_EXPIRED,
     EVENT_CLINIC_PLAN_EXPIRING,
     SCOPE_CLINIC,
     SCOPE_SUPER_ADMIN,
@@ -145,8 +153,22 @@ def test_paid_plan_expiry_milestone_alerts_deduplication_and_renewal():
                 CommunicationTemplate.channel == "email",
             )
         )
+        clinic_expired_tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.template_key == CLINIC_PLAN_EXPIRED_TEMPLATE_KEY,
+                CommunicationTemplate.channel == "email",
+            )
+        )
+        admin_expired_tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.template_key == ADMIN_PLAN_EXPIRED_TEMPLATE_KEY,
+                CommunicationTemplate.channel == "email",
+            )
+        )
         assert clinic_tpl is not None and clinic_tpl.is_active is True
         assert admin_tpl is not None and admin_tpl.is_active is True
+        assert clinic_expired_tpl is not None and clinic_expired_tpl.is_active is True
+        assert admin_expired_tpl is not None and admin_expired_tpl.is_active is True
 
         now = utcnow()
         monthly_plan = _create_plan(db, name="Growth Monthly", billing_cycle="monthly")
@@ -210,7 +232,7 @@ def test_paid_plan_expiry_milestone_alerts_deduplication_and_renewal():
             plan_started_at=now - timedelta(days=26),
             plan_expires_at=now + timedelta(days=3, hours=12),
         )
-        # Already expired -> should NOT trigger pre-expiry reminder
+        # Expired paid plan -> should trigger day-0 expiration alert (NOT pre-expiry reminder)
         c_expired = ClinicRegistration(
             phone=f"{TEST_PHONE_PREFIX}00005",
             email=f"plan-exp{TEST_EMAIL_SUFFIX}",
@@ -240,8 +262,23 @@ def test_paid_plan_expiry_milestone_alerts_deduplication_and_renewal():
             plan_started_at=now - timedelta(days=29),
             plan_expires_at=now + timedelta(hours=8),
         )
+        # Suspended expired clinic -> should NOT trigger day-0 alert
+        c_inactive_expired = ClinicRegistration(
+            phone=f"{TEST_PHONE_PREFIX}00007",
+            email=f"plan-suspended-exp{TEST_EMAIL_SUFFIX}",
+            clinic_name="Eta Suspended Expired Clinic",
+            slug=f"eta-susp-exp-{uuid.uuid4().hex[:6]}",
+            clinic_type="individual",
+            password_hash=hash_password(STRONG_PW),
+            status="suspended",
+            trial_status="converted",
+            subscription_plan_id=monthly_plan.id,
+            plan_assigned_at=now - timedelta(days=35),
+            plan_started_at=now - timedelta(days=35),
+            plan_expires_at=now - timedelta(hours=4),
+        )
 
-        db.add_all([c_5d, c_3d, c_1d, c_4d, c_expired, c_inactive])
+        db.add_all([c_5d, c_3d, c_1d, c_4d, c_expired, c_inactive, c_inactive_expired])
         db.commit()
 
         smtp_row = db.get(CommunicationChannelSetting, "smtp")
@@ -259,38 +296,53 @@ def test_paid_plan_expiry_milestone_alerts_deduplication_and_renewal():
                 return_value=DeliveryResult(attempted=True, sent=True, reason=None),
             ) as mock_send_email:
                 stats1 = process_plan_expiry_alerts(db, now=now)
-                assert stats1["milestones_triggered"] >= 3
-                assert stats1["clinic_emails_sent"] >= 3
-                assert stats1["admin_emails_sent"] >= 3
+                assert stats1["milestones_triggered"] >= 4
+                assert stats1["expired_triggered"] >= 1
+                assert stats1["clinic_emails_sent"] >= 4
+                assert stats1["admin_emails_sent"] >= 4
                 first_call_count = mock_send_email.call_count
 
                 # Running sweep again at the same timestamp must NOT duplicate alerts
                 stats2 = process_plan_expiry_alerts(db, now=now)
                 assert stats2["milestones_triggered"] == 0
+                assert stats2["expired_triggered"] == 0
                 assert stats2["clinic_emails_sent"] == 0
                 assert stats2["admin_emails_sent"] == 0
                 assert mock_send_email.call_count == first_call_count
 
-                # Verify dispatch records for 5d, 3d, 1d clinics
+                # Running sweep again 2 hours later must STILL NOT duplicate c_expired's day-0 alert
+                stats3 = process_plan_expiry_alerts(db, now=now + timedelta(hours=2))
+                assert stats3["expired_triggered"] == 0
+
+                # Verify dispatch records for 5d, 3d, 1d, and day-0 expired clinics
                 dispatches = db.scalars(
                     select(ClinicPlanExpiryMilestoneDispatch).where(
                         ClinicPlanExpiryMilestoneDispatch.clinic_id.in_(
-                            [c_5d.id, c_3d.id, c_1d.id, c_4d.id, c_expired.id, c_inactive.id]
+                            [
+                                c_5d.id,
+                                c_3d.id,
+                                c_1d.id,
+                                c_4d.id,
+                                c_expired.id,
+                                c_inactive.id,
+                                c_inactive_expired.id,
+                            ]
                         )
                     )
                 ).all()
-                assert len(dispatches) == 3
+                assert len(dispatches) == 4
                 by_clinic = {d.clinic_id: d for d in dispatches}
                 assert by_clinic[c_5d.id].milestone_days == 5
                 assert by_clinic[c_3d.id].milestone_days == 3
                 assert by_clinic[c_1d.id].milestone_days == 1
+                assert by_clinic[c_expired.id].milestone_days == PLAN_EXPIRED_MILESTONE_DAYS
                 for d in dispatches:
                     assert d.clinic_in_app_sent_at is not None
                     assert d.clinic_email_sent_at is not None
                     assert d.admin_in_app_sent_at is not None
                     assert d.admin_email_sent_at is not None
 
-                # Verify in-app notifications for both clinic and Super Admin
+                # Verify pre-expiry in-app notifications for 5d, 3d, 1d clinics
                 clinic_notifs = db.scalars(
                     select(InAppNotification).where(
                         InAppNotification.clinic_id.in_([c_5d.id, c_3d.id, c_1d.id]),
@@ -308,27 +360,88 @@ def test_paid_plan_expiry_milestone_alerts_deduplication_and_renewal():
                 assert len(clinic_notifs) == 3
                 assert len(admin_notifs) == 3
 
+                # Verify day-0 expired in-app notifications for c_expired (and zero pre-expiry reminders)
+                expired_clinic_notifs = db.scalars(
+                    select(InAppNotification).where(
+                        InAppNotification.clinic_id == c_expired.id,
+                        InAppNotification.recipient_scope == SCOPE_CLINIC,
+                        InAppNotification.event_type == EVENT_CLINIC_PLAN_EXPIRED,
+                    )
+                ).all()
+                expired_admin_notifs = db.scalars(
+                    select(InAppNotification).where(
+                        InAppNotification.clinic_id == c_expired.id,
+                        InAppNotification.recipient_scope == SCOPE_SUPER_ADMIN,
+                        InAppNotification.event_type == EVENT_ADMIN_CLINIC_PLAN_EXPIRED,
+                    )
+                ).all()
+                expired_pre_notifs = db.scalars(
+                    select(InAppNotification).where(
+                        InAppNotification.clinic_id == c_expired.id,
+                        InAppNotification.event_type.in_(
+                            [EVENT_CLINIC_PLAN_EXPIRING, EVENT_ADMIN_CLINIC_PLAN_EXPIRING]
+                        ),
+                    )
+                ).all()
+                assert len(expired_clinic_notifs) == 1
+                assert len(expired_admin_notifs) == 1
+                assert len(expired_pre_notifs) == 0
+                assert expired_clinic_notifs[0].metadata_json.get("bookingLocked") is True
+                assert expired_admin_notifs[0].metadata_json.get("bookingLocked") is True
+
+                # Verify day-0 expired communication logs used the expired template keys
+                expired_clinic_logs = db.scalars(
+                    select(CommunicationLog).where(
+                        CommunicationLog.clinic_id == c_expired.id,
+                        CommunicationLog.template_key == CLINIC_PLAN_EXPIRED_TEMPLATE_KEY,
+                    )
+                ).all()
+                assert len(expired_clinic_logs) == 1
+                assert expired_clinic_logs[0].status == "sent"
+
                 # Verify skipped clinics got zero notifications
                 skipped_notifs = db.scalars(
                     select(InAppNotification).where(
-                        InAppNotification.clinic_id.in_([c_4d.id, c_expired.id, c_inactive.id])
+                        InAppNotification.clinic_id.in_(
+                            [c_4d.id, c_inactive.id, c_inactive_expired.id]
+                        )
                     )
                 ).all()
                 assert len(skipped_notifs) == 0
 
-                # Verify expiry alert emails did NOT consume monthly email quota
+                # Verify expiry alert emails (both pre-expiry and day-0) did NOT consume monthly email quota
                 curr_month = current_usage_month_ist(now)
                 usage_rows = db.scalars(
                     select(ClinicMonthlyMessagingUsage).where(
-                        ClinicMonthlyMessagingUsage.clinic_id.in_([c_5d.id, c_3d.id, c_1d.id]),
+                        ClinicMonthlyMessagingUsage.clinic_id.in_(
+                            [c_5d.id, c_3d.id, c_1d.id, c_expired.id]
+                        ),
                         ClinicMonthlyMessagingUsage.usage_month == curr_month,
                     )
                 ).all()
                 assert all(row.email_sent_count == 0 for row in usage_rows)
 
+                # Crossing plan_expires_at for c_1d triggers day-0 once in the same billing cycle
+                c1d_crossed_now = c_1d.plan_expires_at + timedelta(minutes=15)
+                stats_crossed = process_plan_expiry_alerts(db, now=c1d_crossed_now)
+                assert stats_crossed["expired_triggered"] >= 1
+                c1d_day0_dispatches = db.scalars(
+                    select(ClinicPlanExpiryMilestoneDispatch).where(
+                        ClinicPlanExpiryMilestoneDispatch.clinic_id == c_1d.id,
+                        ClinicPlanExpiryMilestoneDispatch.milestone_days == PLAN_EXPIRED_MILESTONE_DAYS,
+                    )
+                ).all()
+                assert len(c1d_day0_dispatches) == 1
+
+                # Subsequent sweep after crossing must NOT duplicate c_1d's day-0 alert
+                stats_crossed_dup = process_plan_expiry_alerts(
+                    db, now=c1d_crossed_now + timedelta(hours=1)
+                )
+                assert stats_crossed_dup["expired_triggered"] == 0
+
                 # Simulate renewing c_1d for a new billing cycle (+30 days)
-                new_cycle_expiry = now + timedelta(days=30)
-                c_1d.plan_started_at = now
+                new_cycle_expiry = c1d_crossed_now + timedelta(days=30)
+                c_1d.plan_started_at = c1d_crossed_now
                 c_1d.plan_expires_at = new_cycle_expiry
                 db.commit()
 
@@ -347,16 +460,34 @@ def test_paid_plan_expiry_milestone_alerts_deduplication_and_renewal():
                 assert stats_renewed_dup["milestones_triggered"] == 0
                 assert mock_send_email.call_count == calls_after_renewal_sweep
 
-                # Prior billing cycle dispatch history is preserved alongside new cycle dispatch
+                # And when the renewed billing cycle also expires, day-0 fires once for the new cycle
+                future_expired_now = new_cycle_expiry + timedelta(minutes=30)
+                stats_renewed_expired = process_plan_expiry_alerts(db, now=future_expired_now)
+                assert stats_renewed_expired["expired_triggered"] >= 1
+                stats_renewed_expired_dup = process_plan_expiry_alerts(
+                    db, now=future_expired_now + timedelta(hours=2)
+                )
+                assert stats_renewed_expired_dup["expired_triggered"] == 0
+
+                # Prior billing cycle dispatch history is preserved alongside new cycle dispatches
                 c1d_dispatches = db.scalars(
                     select(ClinicPlanExpiryMilestoneDispatch)
                     .where(ClinicPlanExpiryMilestoneDispatch.clinic_id == c_1d.id)
-                    .order_by(ClinicPlanExpiryMilestoneDispatch.plan_expires_at.asc())
+                    .order_by(
+                        ClinicPlanExpiryMilestoneDispatch.plan_expires_at.asc(),
+                        ClinicPlanExpiryMilestoneDispatch.milestone_days.desc(),
+                    )
                 ).all()
-                assert len(c1d_dispatches) == 2
-                assert c1d_dispatches[0].milestone_days == 1
-                assert c1d_dispatches[1].milestone_days == 1
-                assert c1d_dispatches[0].plan_expires_at != c1d_dispatches[1].plan_expires_at
+                assert len(c1d_dispatches) == 4
+                assert [(d.milestone_days, d.plan_expires_at) for d in c1d_dispatches[:2]] == [
+                    (1, c1d_dispatches[0].plan_expires_at),
+                    (0, c1d_dispatches[0].plan_expires_at),
+                ]
+                assert [(d.milestone_days, d.plan_expires_at) for d in c1d_dispatches[2:]] == [
+                    (1, c1d_dispatches[2].plan_expires_at),
+                    (0, c1d_dispatches[2].plan_expires_at),
+                ]
+                assert c1d_dispatches[0].plan_expires_at != c1d_dispatches[2].plan_expires_at
         finally:
             if prev_smtp_enabled is not None:
                 smtp_row = db.get(CommunicationChannelSetting, "smtp")
