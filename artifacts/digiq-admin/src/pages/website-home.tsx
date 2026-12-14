@@ -1335,39 +1335,67 @@ export default function WebsiteHomePage() {
 
       {/* Footer */}
       <footer className="border-t border-white/80 bg-white/75 backdrop-blur-xl">
-        <div className="mx-auto max-w-[1440px] px-4 py-8 sm:px-6 lg:px-10 xl:px-14">
-          <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
-            <div className="flex flex-col items-center gap-2 md:items-start">
+        <div className="mx-auto max-w-[1440px] px-4 py-7 sm:px-6 lg:px-10 xl:px-14">
+          {/* Row 1: Brand + Product & Onboarding Links */}
+          <div className="flex flex-col items-center justify-between gap-5 lg:flex-row">
+            <div className="flex flex-col items-center gap-1.5 text-center lg:items-start lg:text-left">
               <DigiQLogo imgClassName="h-14 sm:h-16" />
               <p className="text-xs font-medium text-[#64748B]">
                 DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
               </p>
             </div>
-            <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2.5 text-xs font-semibold text-[#4A5975] md:justify-end">
-              <a href="#features" className="hover:text-[#172C83]">Features</a>
-              <a href="#roadmap" data-testid="footer-link-roadmap" className="hover:text-[#172C83]">Roadmap</a>
-              {hasActivePlans && (
-                <a href="#pricing" data-testid="footer-link-pricing" className="hover:text-[#172C83]">Pricing</a>
-              )}
-              <a href="#enquire" className="hover:text-[#172C83]">Enquire</a>
-              <Link href="/register-clinic" className="hover:text-[#172C83]">Register Clinic</Link>
-              <Link href="/guest-booking" className="hover:text-[#172C83]">Guest Booking</Link>
-              {PORTAL_LOGIN_LINKS.map((item) => (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  data-testid={`footer-link-${item.testIdSuffix}`}
-                  className="hover:text-[#172C83]"
-                >
-                  {item.label}
-                </Link>
-              ))}
-              <Link href="/privacy-policy" data-testid="footer-link-privacy-policy" className="hover:text-[#172C83]">Privacy Policy</Link>
-              <Link href="/terms-and-conditions" data-testid="footer-link-terms" className="hover:text-[#172C83]">Terms &amp; Conditions</Link>
+            <nav
+              aria-label="Footer navigation"
+              className="flex flex-col items-center gap-2.5 text-xs font-semibold text-[#4A5975] sm:flex-row sm:flex-wrap sm:justify-center sm:gap-x-5 lg:justify-end"
+            >
+              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+                <a href="#features" className="transition-colors hover:text-[#172C83]">Features</a>
+                <a href="#roadmap" data-testid="footer-link-roadmap" className="transition-colors hover:text-[#172C83]">Roadmap</a>
+                {hasActivePlans && (
+                  <a href="#pricing" data-testid="footer-link-pricing" className="transition-colors hover:text-[#172C83]">Pricing</a>
+                )}
+                <a href="#enquire" className="transition-colors hover:text-[#172C83]">Enquire</a>
+              </div>
+              <span aria-hidden="true" className="hidden h-3.5 w-px bg-[#CBD5E1] sm:inline-block" />
+              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+                <Link href="/register-clinic" className="transition-colors hover:text-[#172C83]">Register Clinic</Link>
+                <Link href="/guest-booking" className="transition-colors hover:text-[#172C83]">Guest Booking</Link>
+              </div>
             </nav>
           </div>
-          <div className="mt-6 flex flex-col items-center justify-between gap-3 border-t border-[#CBD5E1]/50 pt-5 text-center sm:flex-row sm:text-left">
-            <div className="flex flex-wrap items-center justify-center gap-2.5 sm:justify-start" data-testid="footer-attribution">
+
+          {/* Row 2: Labeled Portals Strip */}
+          <div
+            data-testid="footer-portals-strip"
+            className="mt-5 flex flex-col items-center justify-between gap-2.5 rounded-xl border border-[#CBD5E1]/50 bg-[#F8FAFC]/80 px-4 py-2.5 sm:flex-row sm:gap-4"
+          >
+            <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#64748B]">
+              Portals
+            </span>
+            <nav
+              aria-label="Portal login links"
+              className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs font-semibold text-[#4A5975] sm:justify-end"
+            >
+              {PORTAL_LOGIN_LINKS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    data-testid={`footer-link-${item.testIdSuffix}`}
+                    className="group inline-flex items-center gap-1.5 transition-colors hover:text-[#172C83]"
+                  >
+                    <Icon className="h-3.5 w-3.5 text-[#64748B] transition-colors group-hover:text-[#172C83]" aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
+
+          {/* Row 3: Attribution + Legal Links & Copyright */}
+          <div className="mt-5 flex flex-col items-center justify-between gap-3 border-t border-[#CBD5E1]/50 pt-4 text-center lg:flex-row lg:text-left">
+            <div className="flex flex-wrap items-center justify-center gap-2.5 lg:justify-start" data-testid="footer-attribution">
               <img
                 src={`${import.meta.env.BASE_URL}onerooftech-logo.jpg`}
                 alt="One Roof Technologies"
@@ -1379,9 +1407,23 @@ export default function WebsiteHomePage() {
                 By One Roof Technologies Services Private Limited
               </span>
             </div>
-            <p className="text-xs font-medium text-[#64748B]" data-testid="footer-copyright">
-              Copyrights reserved @{Math.max(2027, new Date().getFullYear())}
-            </p>
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 lg:justify-end">
+              <nav
+                aria-label="Legal links"
+                className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs font-medium text-[#4A5975]"
+              >
+                <Link href="/privacy-policy" data-testid="footer-link-privacy-policy" className="transition-colors hover:text-[#172C83]">
+                  Privacy Policy
+                </Link>
+                <Link href="/terms-and-conditions" data-testid="footer-link-terms" className="transition-colors hover:text-[#172C83]">
+                  Terms &amp; Conditions
+                </Link>
+              </nav>
+              <span aria-hidden="true" className="hidden h-3 w-px bg-[#CBD5E1] sm:inline-block" />
+              <p className="text-xs font-medium text-[#64748B]" data-testid="footer-copyright">
+                Copyrights reserved @{Math.max(2027, new Date().getFullYear())}
+              </p>
+            </div>
           </div>
         </div>
       </footer>
