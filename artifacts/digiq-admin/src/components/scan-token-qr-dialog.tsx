@@ -52,7 +52,7 @@ export function ScanTokenQrDialog({ open, onOpenChange, scan, branchId, onArrive
         <DialogHeader>
           <DialogTitle className="text-[#172B4D]">Scan Token QR</DialogTitle>
           <DialogDescription>
-            Scan a patient's check-in pass with the camera or a USB / Bluetooth scanner to mark them Arrived.
+            Scan a patient's check-in pass with the camera or a USB / Bluetooth scanner, or enter today's token code (e.g. T2) to mark them Arrived.
           </DialogDescription>
         </DialogHeader>
 

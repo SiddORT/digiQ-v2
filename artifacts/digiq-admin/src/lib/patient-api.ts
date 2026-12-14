@@ -452,10 +452,14 @@ export const patientApi = {
       `/public/${encodeURIComponent(slug)}/kiosk${branchId ? `?branch=${encodeURIComponent(branchId)}` : ''}`,
     ),
 
-  kioskScan: (slug: string, payload: { code: string; branchId?: string | null }) =>
+  kioskScan: (slug: string, payload: { code: string; branchId?: string | null; phoneLast4?: string | null }) =>
     patientFetch<CheckInArrivalResponse>(`/public/${encodeURIComponent(slug)}/kiosk/scan`, {
       method: 'POST',
-      body: JSON.stringify({ code: payload.code, branchId: payload.branchId || undefined }),
+      body: JSON.stringify({
+        code: payload.code,
+        branchId: payload.branchId || undefined,
+        phoneLast4: payload.phoneLast4 || undefined,
+      }),
     }),
 
   createBooking: (slug: string, doctorId: string, payload: CreateSlotBookingPayload) =>

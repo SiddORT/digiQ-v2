@@ -569,6 +569,7 @@ export interface CheckInArrivalResponse {
 export interface ScanTokenQrPayload {
   code: string;
   branchId?: string | null;
+  phoneLast4?: string | null;
 }
 
 export function buildCheckInKioskUrls(

@@ -67,7 +67,14 @@ def kiosk_scan(slug: str, payload: ScanTokenInput, request: Request,
         }, headers={"Retry-After": str(retry)})
     try:
         clinic, branch = resolve_kiosk(db, slug, payload.branchId)
-        return scan_arrival(db, clinic=clinic, scoped_branch=branch, raw_code=payload.code)
+        return scan_arrival(
+            db,
+            clinic=clinic,
+            scoped_branch=branch,
+            raw_code=payload.code,
+            phone_last4=payload.phoneLast4,
+            require_phone_for_token_code=True,
+        )
     except ClinicQueueError as exc:
         return JSONResponse(status_code=exc.status_code, content={"error": exc.message, "code": exc.code})
 

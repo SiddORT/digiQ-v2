@@ -29,6 +29,7 @@ router = APIRouter(prefix="/clinic-portal/queue", tags=["clinic-queue"])
 class ScanTokenInput(BaseModel):
     code: str = Field(..., min_length=1, max_length=256)
     branchId: str | None = Field(default=None, max_length=64)
+    phoneLast4: str | None = Field(default=None, max_length=16)
 
 
 @router.post("/scan")
@@ -39,8 +40,14 @@ def clinic_scan_token(
 ):
     from app.services.arrival_scan_service import scan_arrival
     try:
-        return scan_arrival(db, clinic=ctx.clinic, scoped_branch=ctx.branch,
-                            raw_code=payload.code, selected_branch_id=payload.branchId)
+        return scan_arrival(
+            db,
+            clinic=ctx.clinic,
+            scoped_branch=ctx.branch,
+            raw_code=payload.code,
+            selected_branch_id=payload.branchId,
+            phone_last4=payload.phoneLast4,
+        )
     except ClinicQueueError as exc:
         return _error_response(exc)
 

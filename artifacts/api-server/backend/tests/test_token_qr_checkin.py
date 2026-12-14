@@ -27,7 +27,8 @@ from app.services import clinic_queue_service as queue, patient_booking_service 
 from app.services import messaging_service as messaging
 from app.services.arrival_scan_service import scan_arrival
 from app.services.token_qr_service import (
-    generate_check_in_code, generate_qr_png, parse_check_in_code, qr_payload,
+    extract_phone_last4, generate_check_in_code, generate_qr_png, parse_check_in_code,
+    parse_token_code, qr_payload,
 )
 
 
@@ -412,3 +413,206 @@ def test_booking_email_qr_placement_for_default_and_legacy_branded_templates(mon
     assert fragment_html.count("cid:digiq-check-in") == 1
     assert "Custom plain confirmation T-104" in fragment_html
     assert fragment_template.body == fragment_body
+
+
+def test_parse_token_code_and_phone_last4():
+    assert parse_token_code("T2") == "T2"
+    assert parse_token_code("  r1-1 ") == "R1-1"
+    assert parse_token_code("a1") == "A1"
+    assert parse_token_code("BAD") is None
+    assert parse_token_code("digiq-checkin:T2") is None
+    assert parse_token_code("   ") is None
+    assert extract_phone_last4("+91 98765-43210") == "3210"
+    assert extract_phone_last4("123") is None
+
+
+def test_kiosk_short_token_phone_verification_and_case_insensitivity(scope):
+    token = scope.booking(
+        token_code="T2",
+        patient_name="Priya Sharma",
+        patient_phone="+919876543210",
+    )
+    tomorrow = scope.booking(
+        token_code="T9",
+        booking_date=patient.today_ist() + timedelta(days=1),
+        patient_phone="+919876543210",
+    )
+    base = f"/api/patient/public/{scope.clinic.slug}/kiosk/scan"
+    with TestClient(app) as client:
+        missing = client.post(base, json={"code": "T2"})
+        assert missing.status_code == 400
+        assert missing.json()["code"] == "PHONE_VERIFICATION_REQUIRED"
+        assert "Priya" not in missing.text
+
+        invalid = client.post(base, json={"code": "T2", "phoneLast4": "12"})
+        assert invalid.status_code == 400
+        assert invalid.json()["code"] == "INVALID_PHONE_LAST4"
+
+        mismatch = client.post(base, json={"code": "T2", "phoneLast4": "0000"})
+        assert mismatch.status_code == 400
+        assert mismatch.json()["code"] == "PHONE_MISMATCH"
+        assert "Priya" not in mismatch.text and "3210" not in mismatch.text
+        scope.db.refresh(token)
+        assert token.status == "booked"
+
+        # Case-insensitive short token + matching last 4 digits succeeds
+        ok = client.post(base, json={"code": "  t2 ", "phoneLast4": "3210"})
+        assert ok.status_code == 200
+        data = ok.json()
+        assert not data["alreadyArrived"]
+        assert data["arrival"]["tokenCode"] == "T2"
+        assert data["arrival"]["status"] == "checked_in"
+        assert "patientPhone" not in ok.text and token.check_in_code not in ok.text
+
+        # Repeat short-token check-in is idempotent
+        repeat = client.post(base, json={"code": "T2", "phoneLast4": "3210"})
+        assert repeat.status_code == 200 and repeat.json()["alreadyArrived"]
+
+        # Full QR payload still works in one step without phoneLast4
+        qr_res = client.post(base, json={"code": qr_payload(token.check_in_code)})
+        assert qr_res.status_code == 200 and qr_res.json()["alreadyArrived"]
+
+        # Future booking is not matched by short token code
+        future_res = client.post(base, json={"code": tomorrow.token_code, "phoneLast4": "3210"})
+        assert future_res.status_code == 404 and future_res.json()["code"] == "TOKEN_NOT_FOUND"
+
+
+def test_kiosk_short_token_duplicate_code_disambiguation_and_ambiguity(scope):
+    branch2 = ClinicBranch(
+        clinic_id=scope.clinic.id, branch_name="Second Branch", branch_code="QR2",
+        city="Test", state="Test", country="India", pincode="100002", address_line_1="Test 2",
+        status="active",
+    )
+    scope.db.add(branch2)
+    scope.db.flush()
+    doctor2 = ClinicDoctor(
+        clinic_id=scope.clinic.id, branch_id=branch2.id,
+        full_name="Second QR Doctor", specialization="General", status="active",
+    )
+    scope.db.add(doctor2)
+    scope.db.flush()
+    scope.db.add(ClinicDoctorBranchMapping(doctor_id=doctor2.id, branch_id=branch2.id, status="active"))
+    slot2 = ClinicDoctorSlot(
+        doctor_id=doctor2.id, branch_id=branch2.id,
+        day_of_week=patient.VALID_DAYS[patient.today_ist().weekday()],
+        start_time="00:00", end_time="23:59",
+    )
+    scope.db.add(slot2)
+    scope.db.commit()
+
+    # Duplicate code "A1" across branches with distinct phones -> disambiguated by last-4
+    b1 = scope.booking(token_code="A1", patient_name="Branch One Patient", patient_phone="+919876501111")
+    b2 = scope.booking(
+        branch_id=branch2.id, doctor_id=doctor2.id, slot_id=slot2.id,
+        token_code="A1", patient_name="Branch Two Patient", patient_phone="+919876502222",
+    )
+    # Duplicate code "R1-1" across branches with identical last-4 -> ambiguous on unscoped kiosk,
+    # resolved when branchId is provided
+    scope.booking(token_code="R1-1", patient_name="Ambiguous Alpha", patient_phone="+919876504444")
+    b4 = scope.booking(
+        branch_id=branch2.id, doctor_id=doctor2.id, slot_id=slot2.id,
+        token_code="R1-1", patient_name="Ambiguous Beta", patient_phone="+919876504444",
+    )
+
+    base = f"/api/patient/public/{scope.clinic.slug}/kiosk/scan"
+    with TestClient(app) as client:
+        disambiguated = client.post(base, json={"code": "a1", "phoneLast4": "2222"})
+        assert disambiguated.status_code == 200
+        assert disambiguated.json()["arrival"]["patientName"] == "Branch Two Patient"
+        scope.db.refresh(b1)
+        scope.db.refresh(b2)
+        assert b1.status == "booked" and b2.status == "checked_in"
+
+        ambiguous = client.post(base, json={"code": "R1-1", "phoneLast4": "4444"})
+        assert ambiguous.status_code == 409
+        assert ambiguous.json()["code"] == "AMBIGUOUS_TOKEN"
+        assert "front desk" in ambiguous.json()["error"].lower()
+        assert "Ambiguous Alpha" not in ambiguous.text and "Ambiguous Beta" not in ambiguous.text
+
+        scoped = client.post(base, json={"code": "r1-1", "phoneLast4": "4444", "branchId": str(branch2.id)})
+        assert scoped.status_code == 200
+        assert scoped.json()["arrival"]["patientName"] == "Ambiguous Beta"
+        scope.db.refresh(b4)
+        assert b4.status == "checked_in"
+
+
+def test_staff_endpoints_direct_short_token_with_branch_and_doctor_scope(scope):
+    branch2 = ClinicBranch(
+        clinic_id=scope.clinic.id, branch_name="Staff Second Branch", branch_code="SB2",
+        city="Test", state="Test", country="India", pincode="100003", address_line_1="Test 3",
+        status="active",
+    )
+    scope.db.add(branch2)
+    scope.db.flush()
+    doctor2 = ClinicDoctor(
+        clinic_id=scope.clinic.id, branch_id=branch2.id,
+        full_name="Staff Second Doctor", specialization="General", status="active",
+    )
+    scope.db.add(doctor2)
+    scope.db.flush()
+    scope.db.add(ClinicDoctorBranchMapping(doctor_id=doctor2.id, branch_id=branch2.id, status="active"))
+    slot2 = ClinicDoctorSlot(
+        doctor_id=doctor2.id, branch_id=branch2.id,
+        day_of_week=patient.VALID_DAYS[patient.today_ist().weekday()],
+        start_time="00:00", end_time="23:59",
+    )
+    scope.db.add(slot2)
+    scope.db.commit()
+
+    b1 = scope.booking(token_code="T5", patient_name="Doctor One Patient", patient_phone="+919876505555")
+    b2 = scope.booking(
+        branch_id=branch2.id, doctor_id=doctor2.id, slot_id=slot2.id,
+        token_code="T5", patient_name="Doctor Two Patient", patient_phone="+919876506666",
+    )
+    b_only_b2 = scope.booking(
+        branch_id=branch2.id, doctor_id=doctor2.id, slot_id=slot2.id,
+        token_code="T8", patient_name="Only Branch Two", patient_phone="+919876508888",
+    )
+    scope.booking(
+        token_code="T77",
+        booking_date=patient.today_ist() - timedelta(days=1),
+        patient_phone="+919876507777",
+    )
+
+    with TestClient(app) as client:
+        fd_ctx = SimpleNamespace(clinic=scope.clinic, branch=scope.branch, assigned_doctor_ids=set())
+        app.dependency_overrides[require_front_desk_session] = lambda: fd_ctx
+
+        # Unassigned doctor blocked
+        denied_doc = client.post("/api/frontdesk-portal/queue/scan", json={"code": "t5"})
+        assert denied_doc.status_code == 403 and denied_doc.json()["code"] == "DOCTOR_NOT_ASSIGNED"
+
+        # Assigned doctor checks in directly without phoneLast4
+        fd_ctx.assigned_doctor_ids = {scope.doctor.id}
+        fd_ok = client.post("/api/frontdesk-portal/queue/scan", json={"code": "t5"})
+        assert fd_ok.status_code == 200
+        assert fd_ok.json()["arrival"]["patientName"] == "Doctor One Patient"
+        assert fd_ok.json()["arrival"]["status"] == "checked_in"
+        scope.db.refresh(b1)
+        assert b1.status == "checked_in"
+
+        # Token in another branch blocked for branch-scoped front desk
+        denied_branch = client.post("/api/frontdesk-portal/queue/scan", json={"code": b_only_b2.token_code})
+        assert denied_branch.status_code == 403 and denied_branch.json()["code"] == "BRANCH_FORBIDDEN"
+
+        # Clinic portal (group-level, branch=None)
+        clinic_ctx = SimpleNamespace(clinic=scope.clinic, branch=None)
+        app.dependency_overrides[require_clinic_session] = lambda: clinic_ctx
+
+        # Duplicate T5 across two branches without branchId -> 409 AMBIGUOUS_TOKEN
+        amb = client.post("/api/clinic-portal/queue/scan", json={"code": "T5"})
+        assert amb.status_code == 409 and amb.json()["code"] == "AMBIGUOUS_TOKEN"
+
+        # Selecting branch2 disambiguates T5 directly without phoneLast4
+        clinic_ok = client.post(
+            "/api/clinic-portal/queue/scan",
+            json={"code": "t5", "branchId": str(branch2.id)},
+        )
+        assert clinic_ok.status_code == 200
+        assert clinic_ok.json()["arrival"]["patientName"] == "Doctor Two Patient"
+        scope.db.refresh(b2)
+        assert b2.status == "checked_in"
+
+        # Yesterday's token is not matched by short token code
+        past = client.post("/api/clinic-portal/queue/scan", json={"code": "T77"})
+        assert past.status_code == 404 and past.json()["code"] == "TOKEN_NOT_FOUND"

@@ -75,9 +75,9 @@ export default function CheckInKioskPage() {
     [],
   );
 
-  const handleScan = async (code: string) => {
+  const handleScan = async (code: string, phoneLast4?: string) => {
     try {
-      const res = await patientApi.kioskScan(slug, { code, branchId });
+      const res = await patientApi.kioskScan(slug, { code, branchId, phoneLast4 });
       setFeedback({ kind: 'success', res });
       scheduleReset(RESET_SECONDS);
     } catch (err) {
@@ -201,7 +201,7 @@ export default function CheckInKioskPage() {
                   </h2>
                   <ol className="mt-6 space-y-3 text-lg text-[#4A5975]">
                     <li><span className="mr-2 font-mono font-bold text-[#172C83]">01</span>Open your DigiQ check-in pass or booking email.</li>
-                    <li><span className="mr-2 font-mono font-bold text-[#172C83]">02</span>Hold the QR code up to the scanner.</li>
+                    <li><span className="mr-2 font-mono font-bold text-[#172C83]">02</span>Hold the QR code up to the scanner, or type your token code and last 4 mobile digits.</li>
                     <li><span className="mr-2 font-mono font-bold text-[#172C83]">03</span>Take a seat once you see your token confirmed.</li>
                   </ol>
                   <p className="mt-6 text-sm text-[#718096]">No token yet? Please book at the front desk.</p>
@@ -224,6 +224,7 @@ export default function CheckInKioskPage() {
                 disabled={feedback !== null}
                 autoStartCamera
                 focusSignal={focusSignal}
+                requirePhoneLast4ForShortCode
                 size="large"
                 testIdPrefix="kiosk-scanner"
               />

@@ -1,21 +1,36 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { BrowserQRCodeReader, type IScannerControls } from '@zxing/browser';
-import { Camera, CameraOff, Keyboard, Loader2, ScanLine, VideoOff } from 'lucide-react';
+import { Camera, CameraOff, Keyboard, Loader2, ScanLine, Smartphone, VideoOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
 type CameraState = 'idle' | 'starting' | 'live' | 'denied' | 'unsupported' | 'error';
 
+const QR_PREFIX = 'digiq-checkin:';
+const QR_CODE_RE = /^[A-Za-z0-9_-]{43}$/;
+const PHONE_LAST4_RE = /^\d{4}$/;
+
+export function isQrCheckInPayload(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith(QR_PREFIX)) {
+    return QR_CODE_RE.test(trimmed.slice(QR_PREFIX.length));
+  }
+  return QR_CODE_RE.test(trimmed);
+}
+
 interface TokenQrScannerProps {
-  /** Called with a trimmed scanned/typed code. Never called concurrently. */
-  onSubmit: (code: string) => Promise<unknown> | unknown;
+  /** Called with a trimmed scanned/typed code and optional 4-digit mobile suffix. Never called concurrently. */
+  onSubmit: (code: string, phoneLast4?: string) => Promise<unknown> | unknown;
   /** External busy flag (e.g. confirmation showing) blocks submissions. */
   disabled?: boolean;
   /** Start the camera automatically on mount. */
   autoStartCamera?: boolean;
-  /** Bump to re-focus the hardware/manual input (e.g. after kiosk reset). */
+  /** Bump to clear and re-focus the hardware/manual input (e.g. after kiosk reset). */
   focusSignal?: number;
+  /** Require the last 4 digits of the patient's mobile number when typing a short token code. */
+  requirePhoneLast4ForShortCode?: boolean;
   size?: 'compact' | 'large';
   testIdPrefix?: string;
 }
@@ -27,11 +42,13 @@ export function TokenQrScanner({
   disabled = false,
   autoStartCamera = false,
   focusSignal = 0,
+  requirePhoneLast4ForShortCode = false,
   size = 'compact',
   testIdPrefix = 'qr-scanner',
 }: TokenQrScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const phoneInputRef = useRef<HTMLInputElement | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
   const inFlightRef = useRef(false);
   const lastCodeRef = useRef<{ code: string; at: number } | null>(null);
@@ -45,6 +62,8 @@ export function TokenQrScanner({
   const [cameraState, setCameraState] = useState<CameraState>('idle');
   const [cameraMessage, setCameraMessage] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState('');
+  const [phoneLast4, setPhoneLast4] = useState('');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const focusInput = useCallback(() => {
@@ -52,7 +71,7 @@ export function TokenQrScanner({
   }, []);
 
   const submitCode = useCallback(
-    async (raw: string, fromCamera: boolean) => {
+    async (raw: string, fromCamera: boolean, phoneLast4Value?: string) => {
       const code = raw.trim();
       if (!code || inFlightRef.current || disabledRef.current) return;
       const now = Date.now();
@@ -68,12 +87,14 @@ export function TokenQrScanner({
       inFlightRef.current = true;
       setSubmitting(true);
       try {
-        await onSubmitRef.current(code);
+        await onSubmitRef.current(code, phoneLast4Value);
       } finally {
         inFlightRef.current = false;
         if (mountedRef.current) {
           setSubmitting(false);
           setManualCode('');
+          setPhoneLast4('');
+          setPhoneError(null);
           focusInput();
         }
       }
@@ -161,12 +182,35 @@ export function TokenQrScanner({
   }, []);
 
   useEffect(() => {
-    if (focusSignal > 0) focusInput();
+    if (focusSignal > 0) {
+      setManualCode('');
+      setPhoneLast4('');
+      setPhoneError(null);
+      focusInput();
+    }
   }, [focusSignal, focusInput]);
+
+  const trimmedManual = manualCode.trim();
+  const needsPhoneLast4 =
+    requirePhoneLast4ForShortCode &&
+    trimmedManual.length > 0 &&
+    !trimmedManual.toLowerCase().startsWith(QR_PREFIX) &&
+    !isQrCheckInPayload(trimmedManual);
 
   const handleManualSubmit = (e: FormEvent) => {
     e.preventDefault();
-    void submitCode(manualCode, false);
+    if (!trimmedManual || inFlightRef.current || disabledRef.current) return;
+    if (needsPhoneLast4) {
+      if (!PHONE_LAST4_RE.test(phoneLast4)) {
+        setPhoneError('Enter the last 4 digits of your mobile number.');
+        window.setTimeout(() => phoneInputRef.current?.focus(), 0);
+        return;
+      }
+      setPhoneError(null);
+      void submitCode(trimmedManual, false, phoneLast4);
+      return;
+    }
+    void submitCode(trimmedManual, false);
   };
 
   const handleCameraToggle = () => {
@@ -254,30 +298,82 @@ export function TokenQrScanner({
         </span>
       </div>
 
-      <form onSubmit={handleManualSubmit} className="flex gap-2">
-        <Input
-          ref={inputRef}
-          value={manualCode}
-          onChange={(e) => setManualCode(e.target.value)}
-          placeholder="Scan or paste token code (digiq-checkin:...)"
-          aria-label="Token check-in QR code"
-          autoComplete="off"
-          spellCheck={false}
-          disabled={busy}
-          className={cn('rounded-xl border-[#CBE0FA] bg-white font-mono text-xs', isLarge && 'h-12 text-sm')}
-          data-testid={`${testIdPrefix}-input`}
-        />
-        <Button
-          type="submit"
-          disabled={busy || !manualCode.trim()}
-          className={cn(
-            'rounded-xl bg-gradient-to-r from-[#172C83] to-[#087DE5] text-xs font-bold text-white hover:opacity-95',
-            isLarge && 'h-12 px-5 text-sm',
-          )}
-          data-testid={`${testIdPrefix}-submit`}
-        >
-          {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Check In'}
-        </Button>
+      <form onSubmit={handleManualSubmit} className="space-y-2.5">
+        <div className="flex gap-2">
+          <Input
+            ref={inputRef}
+            value={manualCode}
+            onChange={(e) => {
+              const next = e.target.value;
+              setManualCode(next);
+              setPhoneError(null);
+              if (!next.trim()) setPhoneLast4('');
+            }}
+            placeholder="Scan QR or enter token code (e.g. T2)"
+            aria-label="Token QR code or short token code"
+            autoComplete="off"
+            spellCheck={false}
+            disabled={busy}
+            className={cn('rounded-xl border-[#CBE0FA] bg-white font-mono text-xs', isLarge && 'h-12 text-sm')}
+            data-testid={`${testIdPrefix}-input`}
+          />
+          <Button
+            type="submit"
+            disabled={busy || !trimmedManual}
+            className={cn(
+              'rounded-xl bg-gradient-to-r from-[#172C83] to-[#087DE5] text-xs font-bold text-white hover:opacity-95',
+              isLarge && 'h-12 px-5 text-sm',
+            )}
+            data-testid={`${testIdPrefix}-submit`}
+          >
+            {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Check In'}
+          </Button>
+        </div>
+
+        {needsPhoneLast4 && (
+          <div
+            className="rounded-xl border border-[#CBE0FA] bg-[#F5F9FF] p-3"
+            data-testid={`${testIdPrefix}-phone-section`}
+          >
+            <label
+              htmlFor={`${testIdPrefix}-phone-last4`}
+              className="flex items-center gap-1.5 text-xs font-semibold text-[#172C83]"
+            >
+              <Smartphone className="h-3.5 w-3.5 text-[#087DE5]" />
+              Last 4 digits of your mobile number
+            </label>
+            <div className="mt-1.5 flex items-center gap-2">
+              <Input
+                id={`${testIdPrefix}-phone-last4`}
+                ref={phoneInputRef}
+                type="tel"
+                inputMode="numeric"
+                maxLength={4}
+                value={phoneLast4}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+                  setPhoneLast4(digits);
+                  setPhoneError(null);
+                }}
+                placeholder="4 digits (e.g. 4321)"
+                aria-label="Last 4 digits of mobile number"
+                autoComplete="off"
+                disabled={busy}
+                className={cn(
+                  'max-w-[180px] rounded-xl border-[#CBE0FA] bg-white font-mono text-xs tracking-widest',
+                  isLarge && 'h-11 text-base',
+                )}
+                data-testid={`${testIdPrefix}-phone-last4`}
+              />
+              <span className="text-[11px] text-[#5F6F86]">Required to verify your token</span>
+            </div>
+            {phoneError && (
+              <p className="mt-1.5 text-xs font-semibold text-rose-600" data-testid={`${testIdPrefix}-phone-error`}>
+                {phoneError}
+              </p>
+            )}
+          </div>
+        )}
       </form>
     </div>
   );
