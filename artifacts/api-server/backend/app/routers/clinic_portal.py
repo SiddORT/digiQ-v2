@@ -1777,10 +1777,18 @@ class ClinicTopupRequestInput(BaseModel):
 @router.get("/quota-usage")
 def get_clinic_portal_quota_usage(
     month: str | None = Query(default=None, max_length=7),
+    topupStatus: str | None = Query(default=None, max_length=16),
+    topupChannel: str | None = Query(default=None, max_length=16),
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
-    return get_clinic_quota_usage(db, ctx.clinic, usage_month=month)
+    return get_clinic_quota_usage(
+        db,
+        ctx.clinic,
+        usage_month=month,
+        topup_status=topupStatus,
+        topup_channel=topupChannel,
+    )
 
 
 @router.post("/quota-usage/topup-request", status_code=201)

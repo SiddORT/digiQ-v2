@@ -1284,3 +1284,144 @@ def test_super_admin_pending_topup_filter_and_summary_count():
         assert after_resolve["summary"]["creditedTopups"] == baseline_credited + 1
         assert email_ticket_id not in {t["id"] for t in after_resolve["items"]}
 
+
+def test_clinic_topup_request_history_filters_by_status_and_channel():
+    admin_client, admin_csrf = _login_superadmin()
+    plan = _create_fixed_monthly_plan(
+        admin_client,
+        admin_csrf,
+        name=f"{TEST_PLAN_PREFIX} HistoryFilter",
+        sms_quota=10,
+        email_quota=15,
+        sms_unit_rate=0.30,
+        email_unit_rate=0.15,
+    )
+    clinic_id, clinic_client = _create_clinic_and_session("33004")
+    clinic_csrf = clinic_client.cookies.get("digiq_clinic_csrf_token")
+    assert clinic_csrf
+
+    assign_res = admin_client.put(
+        f"/api/clinics/{clinic_id}/plan",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"planId": plan["id"]},
+    )
+    assert assign_res.status_code == 200, assign_res.text
+
+    sms_pack = next(p for p in plan["topupPacks"] if p["channel"] == "sms")
+    target_month = "2026-11"
+
+    with (
+        patch(
+            "app.services.support_ticket_service.enqueue_template_notifications",
+            return_value=True,
+        ),
+        patch(
+            "app.services.support_ticket_service.enqueue_support_ticket_external_alerts",
+            return_value=True,
+        ),
+    ):
+        # 1. Pending SMS request
+        pending_sms = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"channel": "sms", "topupPackId": sms_pack["id"], "usageMonth": target_month},
+        )
+        assert pending_sms.status_code == 201, pending_sms.text
+        pending_sms_id = pending_sms.json()["ticket"]["id"]
+
+        # 2. Credited Email request
+        credited_email = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"channel": "email", "quantity": 250, "usageMonth": target_month},
+        )
+        assert credited_email.status_code == 201, credited_email.text
+        credited_email_id = credited_email.json()["ticket"]["id"]
+
+        credit_res = admin_client.post(
+            f"/api/admin/support/tickets/{credited_email_id}/credit-topup",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={"resolveTicket": True, "replyMessage": "Credited email pack."},
+        )
+        assert credit_res.status_code == 201, credit_res.text
+
+        # 3. Closed SMS request (resolved without crediting)
+        closed_sms = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"channel": "sms", "quantity": 100, "usageMonth": target_month},
+        )
+        assert closed_sms.status_code == 201, closed_sms.text
+        closed_sms_id = closed_sms.json()["ticket"]["id"]
+
+        resolve_res = admin_client.post(
+            f"/api/admin/support/tickets/{closed_sms_id}/resolve",
+            headers={"X-CSRF-Token": admin_csrf},
+        )
+        assert resolve_res.status_code == 200, resolve_res.text
+
+    # Unfiltered returns all 3 requests and preserves selected month
+    all_res = clinic_client.get(f"/api/clinic-portal/quota-usage?month={target_month}")
+    assert all_res.status_code == 200, all_res.text
+    all_body = all_res.json()
+    assert all_body["usageMonth"] == target_month
+    assert {r["ticketId"] for r in all_body["topupRequests"]} == {
+        pending_sms_id,
+        credited_email_id,
+        closed_sms_id,
+    }
+
+    # Filter by status preserves selected month
+    for status_val, expected_id in (
+        ("pending", pending_sms_id),
+        ("credited", credited_email_id),
+        ("closed", closed_sms_id),
+    ):
+        res = clinic_client.get(
+            f"/api/clinic-portal/quota-usage?month={target_month}&topupStatus={status_val}"
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["usageMonth"] == target_month
+        assert [r["ticketId"] for r in body["topupRequests"]] == [expected_id]
+
+    # Filter by channel preserves selected month
+    sms_res = clinic_client.get(
+        f"/api/clinic-portal/quota-usage?month={target_month}&topupChannel=sms"
+    )
+    assert sms_res.status_code == 200, sms_res.text
+    assert sms_res.json()["usageMonth"] == target_month
+    assert {r["ticketId"] for r in sms_res.json()["topupRequests"]} == {
+        pending_sms_id,
+        closed_sms_id,
+    }
+
+    email_res = clinic_client.get(
+        f"/api/clinic-portal/quota-usage?month={target_month}&topupChannel=email"
+    )
+    assert email_res.status_code == 200, email_res.text
+    assert email_res.json()["usageMonth"] == target_month
+    assert [r["ticketId"] for r in email_res.json()["topupRequests"]] == [credited_email_id]
+
+    # Combined status + channel filter on Super Admin endpoint
+    combo_res = admin_client.get(
+        f"/api/clinics/{clinic_id}/quota-usage?month={target_month}&topupStatus=closed&topupChannel=sms"
+    )
+    assert combo_res.status_code == 200, combo_res.text
+    assert combo_res.json()["usageMonth"] == target_month
+    assert [r["ticketId"] for r in combo_res.json()["topupRequests"]] == [closed_sms_id]
+
+    # Invalid filter returns 400
+    bad_status = clinic_client.get(
+        f"/api/clinic-portal/quota-usage?month={target_month}&topupStatus=bogus"
+    )
+    assert bad_status.status_code == 400
+    assert bad_status.json()["code"] == "INVALID_TOPUP_STATUS_FILTER"
+
+    bad_channel = clinic_client.get(
+        f"/api/clinic-portal/quota-usage?month={target_month}&topupChannel=whatsapp"
+    )
+    assert bad_channel.status_code == 400
+    assert bad_channel.json()["code"] == "INVALID_TOPUP_CHANNEL_FILTER"
+
+

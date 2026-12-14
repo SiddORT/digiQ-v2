@@ -960,14 +960,56 @@ def reset_alert_flags_after_topup(
             usage_row.email_exceeded_alert_sent_at = None
 
 
+VALID_TOPUP_REQUEST_STATUSES = ("pending", "credited", "closed")
+VALID_TOPUP_REQUEST_CHANNELS = ("sms", "email")
+
+
+def _normalize_topup_filter(
+    raw: str | None,
+    *,
+    allowed: tuple[str, ...],
+    code: str,
+    label: str,
+) -> str | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip().lower()
+    if not cleaned or cleaned == "all":
+        return None
+    if cleaned not in allowed:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": f"Invalid top-up request {label} filter. Use all, {', '.join(allowed)}.",
+                "code": code,
+            },
+        )
+    return cleaned
+
+
 def _load_clinic_topup_requests(
     db: Session,
     clinic_id: uuid.UUID,
     *,
     selected_month: str,
     limit: int = 50,
+    status: str | None = None,
+    channel: str | None = None,
 ) -> list[dict[str, Any]]:
     from app.services.support_ticket_service import _extract_topup_request
+
+    normalized_status = _normalize_topup_filter(
+        status,
+        allowed=VALID_TOPUP_REQUEST_STATUSES,
+        code="INVALID_TOPUP_STATUS_FILTER",
+        label="status",
+    )
+    normalized_channel = _normalize_topup_filter(
+        channel,
+        allowed=VALID_TOPUP_REQUEST_CHANNELS,
+        code="INVALID_TOPUP_CHANNEL_FILTER",
+        label="channel",
+    )
 
     ticket_rows = list(
         db.scalars(
@@ -995,6 +1037,12 @@ def _load_clinic_topup_requests(
         else:
             req_status = "pending"
 
+        req_channel = str(tr["channel"]).strip().lower()
+        if normalized_status is not None and req_status != normalized_status:
+            continue
+        if normalized_channel is not None and req_channel != normalized_channel:
+            continue
+
         req_month = str(tr.get("usageMonth") or "")
         items.append(
             {
@@ -1002,7 +1050,7 @@ def _load_clinic_topup_requests(
                 "ticketNumber": ticket.ticket_number,
                 "ticketStatus": ticket.status,
                 "status": req_status,
-                "channel": tr["channel"],
+                "channel": req_channel,
                 "usageMonth": req_month,
                 "usageMonthLabel": str(tr.get("usageMonthLabel") or req_month),
                 "topupPackId": tr.get("topupPackId"),
@@ -1033,6 +1081,8 @@ def get_clinic_quota_usage(
     usage_month: str | None = None,
     now: datetime | None = None,
     include_topup_requests: bool = True,
+    topup_status: str | None = None,
+    topup_channel: str | None = None,
 ) -> dict[str, Any]:
     month = parse_usage_month(usage_month, now=now)
     plan = _load_clinic_plan(db, clinic)
@@ -1089,7 +1139,13 @@ def get_clinic_quota_usage(
     )
 
     topup_requests = (
-        _load_clinic_topup_requests(db, clinic.id, selected_month=month)
+        _load_clinic_topup_requests(
+            db,
+            clinic.id,
+            selected_month=month,
+            status=topup_status,
+            channel=topup_channel,
+        )
         if include_topup_requests
         else []
     )

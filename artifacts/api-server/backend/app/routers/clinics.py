@@ -829,11 +829,19 @@ def get_clinic_details(
 def get_clinic_monthly_quota_usage(
     clinic_id: str,
     month: str | None = Query(default=None, max_length=7),
+    topupStatus: str | None = Query(default=None, max_length=16),
+    topupChannel: str | None = Query(default=None, max_length=16),
     ctx: AuthContext = Depends(require_permission("clinics", "view")),
     db: Session = Depends(get_db),
 ) -> dict:
     clinic = _get_clinic_or_404(db, clinic_id, ctx)
-    return get_clinic_quota_usage(db, clinic, usage_month=month)
+    return get_clinic_quota_usage(
+        db,
+        clinic,
+        usage_month=month,
+        topup_status=topupStatus,
+        topup_channel=topupChannel,
+    )
 
 
 @router.put("/{clinic_id}/plan")

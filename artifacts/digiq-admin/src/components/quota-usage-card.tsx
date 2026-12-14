@@ -850,6 +850,28 @@ function ChannelMeterCard({ metrics }: { metrics: ChannelQuotaMetrics }) {
   );
 }
 
+export type TopupRequestStatusFilter = 'all' | 'pending' | 'credited' | 'closed';
+export type TopupRequestChannelFilter = 'all' | 'sms' | 'email';
+
+const TOPUP_STATUS_FILTER_OPTIONS: ReadonlyArray<{
+  value: TopupRequestStatusFilter;
+  label: string;
+}> = [
+  { value: 'all', label: 'All' },
+  { value: 'pending', label: 'Pending' },
+  { value: 'credited', label: 'Credited' },
+  { value: 'closed', label: 'Closed' },
+];
+
+const TOPUP_CHANNEL_FILTER_OPTIONS: ReadonlyArray<{
+  value: TopupRequestChannelFilter;
+  label: string;
+}> = [
+  { value: 'all', label: 'All' },
+  { value: 'sms', label: 'SMS' },
+  { value: 'email', label: 'Email' },
+];
+
 export function QuotaUsageSection({
   quotaUsage,
   loading,
@@ -898,6 +920,24 @@ export function QuotaUsageSection({
   const [customAmount, setCustomAmount] = useState<string>('');
   const [topupNote, setTopupNote] = useState<string>('');
   const [savingTopup, setSavingTopup] = useState(false);
+
+  const [requestStatusFilter, setRequestStatusFilter] =
+    useState<TopupRequestStatusFilter>('all');
+  const [requestChannelFilter, setRequestChannelFilter] =
+    useState<TopupRequestChannelFilter>('all');
+
+  const allTopupRequests = quotaUsage?.topupRequests ?? [];
+  const hasActiveRequestFilter =
+    requestStatusFilter !== 'all' || requestChannelFilter !== 'all';
+  const filteredTopupRequests = allTopupRequests.filter((req) => {
+    if (requestStatusFilter !== 'all' && req.status !== requestStatusFilter) {
+      return false;
+    }
+    if (requestChannelFilter !== 'all' && req.channel !== requestChannelFilter) {
+      return false;
+    }
+    return true;
+  });
 
   // Sync selectedPlanId when clinic's plan changes externally
   const currentPlanId = quotaUsage?.plan?.id ?? '';
@@ -1524,9 +1564,13 @@ export function QuotaUsageSection({
               </h4>
             </div>
             <div className="flex items-center gap-2">
-              <span className="rounded-full bg-[#EEF4FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#172C83]">
-                {(quotaUsage.topupRequests ?? []).length} request
-                {(quotaUsage.topupRequests ?? []).length === 1 ? '' : 's'}
+              <span
+                data-testid="quota-topup-requests-count"
+                className="rounded-full bg-[#EEF4FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#172C83]"
+              >
+                {hasActiveRequestFilter
+                  ? `${filteredTopupRequests.length} of ${allTopupRequests.length} request${allTopupRequests.length === 1 ? '' : 's'}`
+                  : `${allTopupRequests.length} request${allTopupRequests.length === 1 ? '' : 's'}`}
               </span>
               {mode === 'clinic' && onViewSupportTickets && (
                 <Button
@@ -1544,7 +1588,88 @@ export function QuotaUsageSection({
             </div>
           </div>
 
-          {(quotaUsage.topupRequests ?? []).length === 0 ? (
+          <div
+            data-testid="quota-topup-requests-filters"
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#EEF4FF] bg-[#FAFCFF] px-3 py-2"
+          >
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <div
+                role="group"
+                aria-label="Filter top-up requests by status"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                  Status
+                </span>
+                {TOPUP_STATUS_FILTER_OPTIONS.map((opt) => {
+                  const active = requestStatusFilter === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setRequestStatusFilter(opt.value)}
+                      data-testid={`filter-topup-status-${opt.value}`}
+                      className={cn(
+                        'cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors',
+                        active
+                          ? 'border-[#172C83] bg-[#172C83] text-white shadow-2xs'
+                          : 'border-[#DCE6F7] bg-white text-[#4A5975] hover:border-[#B6CBF2] hover:bg-[#EEF4FF] hover:text-[#172C83]',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Filter top-up requests by channel"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                  Channel
+                </span>
+                {TOPUP_CHANNEL_FILTER_OPTIONS.map((opt) => {
+                  const active = requestChannelFilter === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setRequestChannelFilter(opt.value)}
+                      data-testid={`filter-topup-channel-${opt.value}`}
+                      className={cn(
+                        'cursor-pointer rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors',
+                        active
+                          ? 'border-[#087DE5] bg-[#087DE5] text-white shadow-2xs'
+                          : 'border-[#DCE6F7] bg-white text-[#4A5975] hover:border-[#B6CBF2] hover:bg-[#EEF4FF] hover:text-[#172C83]',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {hasActiveRequestFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRequestStatusFilter('all');
+                  setRequestChannelFilter('all');
+                }}
+                data-testid="button-clear-topup-filters"
+                className="cursor-pointer text-[11px] font-bold text-[#087DE5] hover:text-[#172C83] hover:underline"
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+
+          {allTopupRequests.length === 0 ? (
             <div
               data-testid="quota-topup-requests-empty"
               className="rounded-xl border border-dashed border-[#DCE6F7] bg-[#FAFCFF] px-3.5 py-4 text-center text-xs text-[#718096]"
@@ -1557,9 +1682,26 @@ export function QuotaUsageSection({
                     ? ' Use Request Top-Up above whenever you need extra SMS or Email messages.'
                     : '')}
             </div>
+          ) : filteredTopupRequests.length === 0 ? (
+            <div
+              data-testid="quota-topup-requests-filtered-empty"
+              className="rounded-xl border border-dashed border-[#DCE6F7] bg-[#FAFCFF] px-3.5 py-4 text-center text-xs text-[#718096]"
+            >
+              <p>No top-up requests match the selected filters.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setRequestStatusFilter('all');
+                  setRequestChannelFilter('all');
+                }}
+                className="mt-1.5 cursor-pointer font-bold text-[#087DE5] hover:text-[#172C83] hover:underline"
+              >
+                Show all requests
+              </button>
+            </div>
           ) : (
             <div className="divide-y divide-[#EEF4FF]">
-              {(quotaUsage.topupRequests ?? []).map((req) => {
+              {filteredTopupRequests.map((req) => {
                 const statusBadge =
                   req.status === 'credited'
                     ? {
