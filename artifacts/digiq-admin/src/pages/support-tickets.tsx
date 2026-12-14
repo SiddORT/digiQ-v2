@@ -41,6 +41,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { ToastAction } from '@/components/ui/toast';
 import { useToast } from '@/hooks/use-toast';
 import { formatRelativeTime } from '@/lib/notifications-api';
 import {
@@ -268,6 +269,27 @@ export default function SupportTicketsPage() {
     setTopupModalOpen(true);
   }
 
+  const jumpToCreditedTopup = useCallback(
+    (creditedTicket: SupportTicketItem) => {
+      setTopupFilter('credited');
+      setSourceFilter('all');
+      setCategoryFilter('all');
+      setStatusFilter((prev) =>
+        prev === 'all' || prev === creditedTicket.status ? prev : 'all',
+      );
+      setSelectedTicketId(creditedTicket.id);
+      setSelectedTicket(creditedTicket);
+
+      const params = new URLSearchParams(window.location.search);
+      params.set('topup', 'credited');
+      params.set('ticket', creditedTicket.id);
+      const nextSearch = params.toString();
+      const basePath = location || '/support-tickets';
+      setLocation(`${basePath}?${nextSearch}`, { replace: true });
+    },
+    [location, setLocation],
+  );
+
   async function handleCreditTopupSubmit(e: FormEvent) {
     e.preventDefault();
     if (!selectedTicket?.topupRequest) return;
@@ -300,11 +322,24 @@ export default function SupportTicketsPage() {
             : undefined,
         resolveTicket: canResolveTickets && selectedTicket.status !== 'resolved' && topupResolve,
       });
-      setSelectedTicket(res.ticket);
+      const creditedTicket = res.ticket;
+      setSelectedTicket(creditedTicket);
       setTopupModalOpen(false);
       toast({
         title: 'Top-up credited',
         description: res.message,
+        duration: 8000,
+        className: 'flex-col items-start gap-3 space-x-0',
+        action: (
+          <ToastAction
+            altText="View in Credited Top-Ups"
+            data-testid="toast-action-view-credited-topups"
+            onClick={() => jumpToCreditedTopup(creditedTicket)}
+            className="rounded-lg border-[#C7DBFA] bg-[#EAF3FF] px-3 text-xs font-bold text-[#172C83] hover:bg-[#DCEAFE]"
+          >
+            View in Credited Top-Ups
+          </ToastAction>
+        ),
       });
       await loadTickets(true);
     } catch (err: any) {
