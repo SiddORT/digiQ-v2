@@ -58,6 +58,7 @@ const EMPTY_SUMMARY: AdminTicketSummaryCounts = {
   resolved: 0,
   fromPatients: 0,
   fromClinics: 0,
+  pendingTopups: 0,
 };
 
 export default function SupportTicketsPage() {
@@ -70,6 +71,7 @@ export default function SupportTicketsPage() {
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [summary, setSummary] = useState<AdminTicketSummaryCounts>(EMPTY_SUMMARY);
   const [sourceFilter, setSourceFilter] = useState<'all' | 'patient' | 'clinic'>('all');
+  const [topupFilter, setTopupFilter] = useState<'all' | 'pending'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | TicketStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -102,6 +104,7 @@ export default function SupportTicketsPage() {
         const res = await adminSupportApi.listTickets({
           source: sourceFilter,
           status: statusFilter,
+          topup: topupFilter,
           category: categoryFilter !== 'all' ? categoryFilter : undefined,
           search: search.trim() || undefined,
           page: 1,
@@ -116,7 +119,7 @@ export default function SupportTicketsPage() {
         setRefreshing(false);
       }
     },
-    [sourceFilter, statusFilter, categoryFilter, search],
+    [sourceFilter, topupFilter, statusFilter, categoryFilter, search],
   );
 
   const loadDetail = useCallback(async (id: string) => {
@@ -311,29 +314,61 @@ export default function SupportTicketsPage() {
       <Panel className="p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
-            {(['all', 'patient', 'clinic'] as const).map((src) => (
-              <button
-                key={src}
-                type="button"
-                onClick={() => {
-                  setSourceFilter(src);
+            {(['all', 'patient', 'clinic'] as const).map((src) => {
+              const isActive = topupFilter === 'all' && sourceFilter === src;
+              return (
+                <button
+                  key={src}
+                  type="button"
+                  onClick={() => {
+                    setTopupFilter('all');
+                    setSourceFilter(src);
+                    setCategoryFilter('all');
+                  }}
+                  data-testid={`filter-admin-source-${src}`}
+                  className={cn(
+                    'rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors',
+                    isActive
+                      ? 'bg-[#172C83] text-white'
+                      : 'bg-[#F4F7FC] text-[#4A5975] hover:bg-[#EAF3FF]',
+                  )}
+                >
+                  {src === 'all'
+                    ? `All (${summary.total})`
+                    : src === 'patient'
+                      ? `Patients (${summary.fromPatients})`
+                      : `Clinics (${summary.fromClinics})`}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                if (topupFilter === 'pending') {
+                  setTopupFilter('all');
+                } else {
+                  setTopupFilter('pending');
+                  setSourceFilter('all');
                   setCategoryFilter('all');
-                }}
-                data-testid={`filter-admin-source-${src}`}
-                className={cn(
-                  'rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors',
-                  sourceFilter === src
-                    ? 'bg-[#172C83] text-white'
+                  if (statusFilter === 'resolved') {
+                    setStatusFilter('all');
+                  }
+                }
+              }}
+              aria-pressed={topupFilter === 'pending'}
+              data-testid="filter-admin-pending-topups"
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors',
+                topupFilter === 'pending'
+                  ? 'bg-[#172C83] text-white'
+                  : summary.pendingTopups > 0
+                    ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100'
                     : 'bg-[#F4F7FC] text-[#4A5975] hover:bg-[#EAF3FF]',
-                )}
-              >
-                {src === 'all'
-                  ? `All (${summary.total})`
-                  : src === 'patient'
-                    ? `Patients (${summary.fromPatients})`
-                    : `Clinics (${summary.fromClinics})`}
-              </button>
-            ))}
+              )}
+            >
+              <Zap className="h-3.5 w-3.5" />
+              Pending Top-Ups ({summary.pendingTopups})
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -396,7 +431,9 @@ export default function SupportTicketsPage() {
       <div className="grid gap-4 lg:grid-cols-12">
         <Panel className="overflow-hidden p-0 lg:col-span-5">
           <div className="border-b border-[#EEF2FA] bg-[#F8FAFE] px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-[#5F6F86]">
-            System Tickets ({tickets.length})
+            {topupFilter === 'pending'
+              ? `Pending Top-Up Requests (${tickets.length})`
+              : `System Tickets (${tickets.length})`}
           </div>
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-14 text-xs text-[#718096]">
@@ -408,9 +445,13 @@ export default function SupportTicketsPage() {
               <div className="mx-auto grid h-11 w-11 place-items-center rounded-2xl bg-[#F4F7FC] text-[#8A9BB5]">
                 <LifeBuoy className="h-5 w-5" />
               </div>
-              <p className="mt-3 text-sm font-extrabold text-[#172B4D]">No matching tickets</p>
+              <p className="mt-3 text-sm font-extrabold text-[#172B4D]">
+                {topupFilter === 'pending' ? 'No pending top-up requests' : 'No matching tickets'}
+              </p>
               <p className="mt-1 text-xs text-[#718096]">
-                System support tickets from patients and clinics will appear here.
+                {topupFilter === 'pending'
+                  ? 'All clinic SMS and Email top-up requests have been fulfilled or resolved.'
+                  : 'System support tickets from patients and clinics will appear here.'}
               </p>
             </div>
           ) : (

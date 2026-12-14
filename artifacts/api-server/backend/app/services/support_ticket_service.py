@@ -1160,11 +1160,24 @@ def _ticket_in_clinic_scope(ticket: SupportTicket, scoped_clinic_ids: set[uuid.U
     return False
 
 
+def _is_pending_topup_ticket(ticket: SupportTicket) -> bool:
+    if ticket.status == "resolved":
+        return False
+    topup = _extract_topup_request(ticket)
+    return topup is not None and topup.get("status") == "pending"
+
+
+def _is_credited_topup_ticket(ticket: SupportTicket) -> bool:
+    topup = _extract_topup_request(ticket)
+    return topup is not None and topup.get("status") == "credited"
+
+
 def list_admin_system_tickets(
     db: Session,
     *,
     source: str = "all",
     status: str = "all",
+    topup: str = "all",
     category: str | None = None,
     search: str | None = None,
     page: int = 1,
@@ -1190,11 +1203,16 @@ def list_admin_system_tickets(
         "resolved": sum(1 for t in base_rows if t.status == "resolved"),
         "fromPatients": sum(1 for t in base_rows if t.requester_type == "patient"),
         "fromClinics": sum(1 for t in base_rows if t.requester_type == "clinic"),
+        "pendingTopups": sum(1 for t in base_rows if _is_pending_topup_ticket(t)),
     }
 
     rows = base_rows
     if source in ("patient", "clinic"):
         rows = [t for t in rows if t.requester_type == source]
+    if topup == "pending":
+        rows = [t for t in rows if _is_pending_topup_ticket(t)]
+    elif topup == "credited":
+        rows = [t for t in rows if _is_credited_topup_ticket(t)]
     rows = _filter_ticket_rows(rows, status=status, category=category, search=search)
 
     total = len(rows)

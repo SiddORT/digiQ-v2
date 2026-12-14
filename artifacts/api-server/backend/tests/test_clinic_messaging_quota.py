@@ -1119,3 +1119,127 @@ def test_super_admin_credit_topup_directly_from_support_ticket():
         )
         assert non_topup_res.status_code == 400, non_topup_res.text
         assert non_topup_res.json()["code"] == "NOT_A_TOPUP_TICKET"
+
+
+def test_super_admin_pending_topup_filter_and_summary_count():
+    admin_client, admin_csrf = _login_superadmin()
+    plan = _create_fixed_monthly_plan(
+        admin_client,
+        admin_csrf,
+        name=f"{TEST_PLAN_PREFIX} PendingFilter",
+        sms_quota=10,
+        email_quota=15,
+        sms_unit_rate=0.30,
+        email_unit_rate=0.15,
+    )
+    clinic_id, clinic_client = _create_clinic_and_session("33003")
+    clinic_csrf = clinic_client.cookies.get("digiq_clinic_csrf_token")
+    assert clinic_csrf
+
+    assign_res = admin_client.put(
+        f"/api/clinics/{clinic_id}/plan",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"planId": plan["id"]},
+    )
+    assert assign_res.status_code == 200, assign_res.text
+
+    sms_pack = next(p for p in plan["topupPacks"] if p["channel"] == "sms")
+    month = current_usage_month_ist()
+
+    baseline_res = admin_client.get("/api/admin/support/tickets?pageSize=100")
+    assert baseline_res.status_code == 200, baseline_res.text
+    baseline_pending = baseline_res.json()["summary"]["pendingTopups"]
+
+    with (
+        patch(
+            "app.services.support_ticket_service.enqueue_template_notifications",
+            return_value=True,
+        ),
+        patch(
+            "app.services.support_ticket_service.enqueue_support_ticket_external_alerts",
+            return_value=True,
+        ),
+    ):
+        # Create two top-up requests (SMS + Email) and one general onboarding/billing inquiry
+        sms_tkt = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"channel": "sms", "topupPackId": sms_pack["id"], "usageMonth": month},
+        )
+        assert sms_tkt.status_code == 201, sms_tkt.text
+        sms_ticket_id = sms_tkt.json()["ticket"]["id"]
+
+        email_tkt = clinic_client.post(
+            "/api/clinic-portal/quota-usage/topup-request",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={"channel": "email", "quantity": 100, "usageMonth": month},
+        )
+        assert email_tkt.status_code == 201, email_tkt.text
+        email_ticket_id = email_tkt.json()["ticket"]["id"]
+
+        regular_tkt = clinic_client.post(
+            "/api/clinic-portal/support/system-tickets",
+            headers={"X-CSRF-Token": clinic_csrf},
+            json={
+                "categoryKey": "onboarding_billing",
+                "subject": "General billing query",
+                "description": "Need updated GST billing address on invoice.",
+            },
+        )
+        assert regular_tkt.status_code == 201, regular_tkt.text
+        regular_ticket_id = regular_tkt.json()["ticket"]["id"]
+
+        # Summary reports +2 pending top-ups and topup=pending isolates them from regular billing tickets
+        pending_res = admin_client.get("/api/admin/support/tickets?topup=pending&pageSize=100")
+        assert pending_res.status_code == 200, pending_res.text
+        pending_body = pending_res.json()
+        assert pending_body["summary"]["pendingTopups"] == baseline_pending + 2
+        pending_ids = {t["id"] for t in pending_body["items"]}
+        assert sms_ticket_id in pending_ids
+        assert email_ticket_id in pending_ids
+        assert regular_ticket_id not in pending_ids
+        assert all(
+            t["topupRequest"] is not None and t["topupRequest"]["status"] == "pending" and t["status"] != "resolved"
+            for t in pending_body["items"]
+        )
+
+        # Replying to a pending top-up without crediting keeps it in pending top-ups
+        reply_res = admin_client.post(
+            f"/api/admin/support/tickets/{sms_ticket_id}/replies",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={"message": "Checking payment reference before crediting."},
+        )
+        assert reply_res.status_code == 201, reply_res.text
+        still_pending = admin_client.get("/api/admin/support/tickets?topup=pending&pageSize=100").json()
+        assert still_pending["summary"]["pendingTopups"] == baseline_pending + 2
+        assert sms_ticket_id in {t["id"] for t in still_pending["items"]}
+
+        # Crediting SMS top-up (without resolving) removes it from topup=pending and moves it to topup=credited
+        credit_res = admin_client.post(
+            f"/api/admin/support/tickets/{sms_ticket_id}/credit-topup",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={"resolveTicket": False, "replyMessage": "Credited."},
+        )
+        assert credit_res.status_code == 201, credit_res.text
+
+        after_credit = admin_client.get("/api/admin/support/tickets?topup=pending&pageSize=100").json()
+        assert after_credit["summary"]["pendingTopups"] == baseline_pending + 1
+        after_credit_ids = {t["id"] for t in after_credit["items"]}
+        assert sms_ticket_id not in after_credit_ids
+        assert email_ticket_id in after_credit_ids
+
+        credited_res = admin_client.get("/api/admin/support/tickets?topup=credited&pageSize=100").json()
+        assert sms_ticket_id in {t["id"] for t in credited_res["items"]}
+        assert email_ticket_id not in {t["id"] for t in credited_res["items"]}
+
+        # Resolving the Email top-up ticket without crediting also removes it from pending top-ups
+        resolve_res = admin_client.post(
+            f"/api/admin/support/tickets/{email_ticket_id}/resolve",
+            headers={"X-CSRF-Token": admin_csrf},
+        )
+        assert resolve_res.status_code == 200, resolve_res.text
+
+        after_resolve = admin_client.get("/api/admin/support/tickets?topup=pending&pageSize=100").json()
+        assert after_resolve["summary"]["pendingTopups"] == baseline_pending
+        assert email_ticket_id not in {t["id"] for t in after_resolve["items"]}
+

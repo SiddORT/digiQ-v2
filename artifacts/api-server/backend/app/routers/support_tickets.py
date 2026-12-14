@@ -326,6 +326,7 @@ def admin_support_meta(
 def admin_list_tickets(
     source: Literal["all", "patient", "clinic"] = Query(default="all"),
     status: Literal["all", "open", "replied", "resolved"] = Query(default="all"),
+    topup: Literal["all", "pending", "credited"] = Query(default="all"),
     category: str | None = Query(default=None, max_length=64),
     search: str | None = Query(default=None, max_length=120),
     page: int = Query(default=1, ge=1),
@@ -338,6 +339,7 @@ def admin_list_tickets(
         db,
         source=source,
         status=status,
+        topup=topup,
         category=category,
         search=search,
         page=page,

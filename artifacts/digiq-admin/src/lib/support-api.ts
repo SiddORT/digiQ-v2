@@ -117,6 +117,7 @@ export interface TicketSummaryCounts {
 export interface AdminTicketSummaryCounts extends TicketSummaryCounts {
   fromPatients: number;
   fromClinics: number;
+  pendingTopups: number;
 }
 
 export interface PatientTargetClinic {
@@ -330,6 +331,7 @@ export const adminSupportApi = {
   listTickets: (params: {
     source?: 'all' | 'patient' | 'clinic';
     status?: 'all' | TicketStatus;
+    topup?: 'all' | 'pending' | 'credited';
     category?: string;
     search?: string;
     page?: number;
@@ -338,6 +340,7 @@ export const adminSupportApi = {
     const qs = new URLSearchParams();
     if (params.source && params.source !== 'all') qs.set('source', params.source);
     if (params.status && params.status !== 'all') qs.set('status', params.status);
+    if (params.topup && params.topup !== 'all') qs.set('topup', params.topup);
     if (params.category && params.category !== 'all') qs.set('category', params.category);
     if (params.search?.trim()) qs.set('search', params.search.trim());
     if (params.page) qs.set('page', String(params.page));
