@@ -289,6 +289,10 @@ export interface ClinicBranch {
   dailySummaryHourIst?: number | null;
   effectiveDailySummaryHourIst?: number;
   defaultDailySummaryHourIst?: number;
+  kioskSuccessResetSeconds?: number | null;
+  kioskErrorResetSeconds?: number | null;
+  effectiveKioskSuccessResetSeconds?: number;
+  effectiveKioskErrorResetSeconds?: number;
   doctorCount: number;
   createdAt: string | null;
   updatedAt: string | null;
@@ -1194,6 +1198,8 @@ export const clinicApi = {
     payload: {
       dailySummaryEnabled?: boolean;
       dailySummaryHourIst?: number | null;
+      kioskSuccessResetSeconds?: number | null;
+      kioskErrorResetSeconds?: number | null;
     },
   ) =>
     clinicFetch<{ branch: ClinicBranch; message: string }>(

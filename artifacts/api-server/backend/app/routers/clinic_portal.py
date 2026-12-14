@@ -252,6 +252,12 @@ class ClinicProfileUpdateInput(BaseModel):
 class BranchDailySummaryPreferencesInput(BaseModel):
     dailySummaryEnabled: bool | None = None
     dailySummaryHourIst: int | None = Field(default=None, ge=0, le=23)
+    kioskSuccessResetSeconds: int | None = Field(
+        default=None, ge=MIN_KIOSK_RESET_SECONDS, le=MAX_KIOSK_RESET_SECONDS
+    )
+    kioskErrorResetSeconds: int | None = Field(
+        default=None, ge=MIN_KIOSK_RESET_SECONDS, le=MAX_KIOSK_RESET_SECONDS
+    )
 
 
 class OpdRoomInput(BaseModel):
@@ -1155,13 +1161,13 @@ def _serialize_branch(
     doctor_count: int = 0,
     clinic: ClinicRegistration | None = None,
 ) -> dict:
+    resolved_clinic = clinic if clinic is not None else getattr(branch, "clinic", None)
     eff_prefix = (
-        derive_clinic_token_prefix(clinic, branch)
-        if clinic is not None
-        else derive_clinic_token_prefix(branch.clinic, branch)
-        if getattr(branch, "clinic", None) is not None
+        derive_clinic_token_prefix(resolved_clinic, branch)
+        if resolved_clinic is not None
         else (branch.token_prefix or branch.branch_code or "BRN")
     )
+    eff_kiosk_success, eff_kiosk_error = resolve_kiosk_reset_seconds(resolved_clinic, branch)
     return {
         "id": str(branch.id),
         "clinicId": str(branch.clinic_id),
@@ -1192,6 +1198,10 @@ def _serialize_branch(
             else settings.daily_summary_hour_ist
         ),
         "defaultDailySummaryHourIst": settings.daily_summary_hour_ist,
+        "kioskSuccessResetSeconds": branch.kiosk_success_reset_seconds,
+        "kioskErrorResetSeconds": branch.kiosk_error_reset_seconds,
+        "effectiveKioskSuccessResetSeconds": eff_kiosk_success,
+        "effectiveKioskErrorResetSeconds": eff_kiosk_error,
         "doctorCount": doctor_count,
         "createdAt": _iso(branch.created_at),
         "updatedAt": _iso(branch.updated_at),
@@ -1692,7 +1702,9 @@ def get_clinic_me(
         branch_total = 1
         branch_active = 1 if ctx.branch.status == "active" else 0
         share_url = _build_share_url(request, ctx.clinic.slug, str(branch_id))
-        branch_payload = _serialize_branch(ctx.branch, doctor_count=int(doctor_total))
+        branch_payload = _serialize_branch(
+            ctx.branch, doctor_count=int(doctor_total), clinic=ctx.clinic
+        )
     else:
         doctor_total = db.scalar(
             select(func.count(ClinicDoctor.id)).where(ClinicDoctor.clinic_id == ctx.clinic.id)
@@ -1807,14 +1819,6 @@ def update_clinic_profile(
             )
         updated_early_buffer = True
     if "kioskSuccessResetSeconds" in fields_set or "kioskErrorResetSeconds" in fields_set:
-        if ctx.branch is not None:
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "error": "Only clinic administrators can update Check-In Kiosk auto-reset wait times.",
-                    "code": "CLINIC_ADMIN_ONLY",
-                },
-            )
         updated_kiosk_reset = True
 
     if ctx.branch is not None:
@@ -1824,16 +1828,36 @@ def update_clinic_profile(
             ctx.branch.daily_summary_enabled = bool(payload.dailySummaryEnabled)
         if "dailySummaryHourIst" in fields_set:
             ctx.branch.daily_summary_hour_ist = payload.dailySummaryHourIst
+        if "kioskSuccessResetSeconds" in fields_set:
+            ctx.branch.kiosk_success_reset_seconds = (
+                None
+                if payload.kioskSuccessResetSeconds is None
+                else int(payload.kioskSuccessResetSeconds)
+            )
+        if "kioskErrorResetSeconds" in fields_set:
+            ctx.branch.kiosk_error_reset_seconds = (
+                None
+                if payload.kioskErrorResetSeconds is None
+                else int(payload.kioskErrorResetSeconds)
+            )
         ctx.branch.updated_at = utcnow()
         db.commit()
         db.refresh(ctx.branch)
-        msg = (
-            "Daily summary preferences updated."
-            if updated_summary and not updated_prefix
-            else "Branch token prefix updated."
-            if updated_prefix and not updated_summary
-            else "Branch settings updated."
-        )
+        branch_updated_count = sum([updated_prefix, updated_summary, updated_kiosk_reset])
+        if branch_updated_count == 1 and updated_kiosk_reset:
+            if (
+                ctx.branch.kiosk_success_reset_seconds is None
+                and ctx.branch.kiosk_error_reset_seconds is None
+            ):
+                msg = "Branch Check-In Kiosk wait times reset to clinic default."
+            else:
+                msg = "Branch Check-In Kiosk auto-reset wait times updated."
+        elif branch_updated_count == 1 and updated_summary:
+            msg = "Daily summary preferences updated."
+        elif branch_updated_count == 1 and updated_prefix:
+            msg = "Branch token prefix updated."
+        else:
+            msg = "Branch settings updated."
         return {
             "clinic": _serialize_clinic(ctx.clinic),
             "branch": _serialize_branch(ctx.branch, clinic=ctx.clinic),
@@ -3879,7 +3903,10 @@ def list_clinic_branches(
 
     return {
         "clinicType": ctx.clinic.clinic_type,
-        "branches": [_serialize_branch(b, counts_by_branch.get(b.id, 0)) for b in branches],
+        "branches": [
+            _serialize_branch(b, counts_by_branch.get(b.id, 0), clinic=ctx.clinic)
+            for b in branches
+        ],
         "totalCount": len(branches),
         "activeCount": sum(1 for b in branches if b.status == "active"),
     }
@@ -4126,10 +4153,28 @@ def update_clinic_branch_preferences(
             detail={"error": "Branch not found.", "code": "BRANCH_NOT_FOUND"},
         )
     fields_set = payload.model_fields_set
+    updated_summary = False
+    updated_kiosk_reset = False
     if "dailySummaryEnabled" in fields_set and payload.dailySummaryEnabled is not None:
         branch.daily_summary_enabled = bool(payload.dailySummaryEnabled)
+        updated_summary = True
     if "dailySummaryHourIst" in fields_set:
         branch.daily_summary_hour_ist = payload.dailySummaryHourIst
+        updated_summary = True
+    if "kioskSuccessResetSeconds" in fields_set:
+        branch.kiosk_success_reset_seconds = (
+            None
+            if payload.kioskSuccessResetSeconds is None
+            else int(payload.kioskSuccessResetSeconds)
+        )
+        updated_kiosk_reset = True
+    if "kioskErrorResetSeconds" in fields_set:
+        branch.kiosk_error_reset_seconds = (
+            None
+            if payload.kioskErrorResetSeconds is None
+            else int(payload.kioskErrorResetSeconds)
+        )
+        updated_kiosk_reset = True
     branch.updated_at = utcnow()
     db.commit()
     db.refresh(branch)
@@ -4139,9 +4184,21 @@ def update_clinic_branch_preferences(
             ClinicDoctorBranchMapping.branch_id == branch.id,
         )
     ) or 0
+    if updated_kiosk_reset and not updated_summary:
+        if (
+            branch.kiosk_success_reset_seconds is None
+            and branch.kiosk_error_reset_seconds is None
+        ):
+            msg = f"Check-In Kiosk auto-reset wait times reset to clinic default for {branch.branch_name}."
+        else:
+            msg = f"Check-In Kiosk auto-reset wait times updated for {branch.branch_name}."
+    elif updated_summary and not updated_kiosk_reset:
+        msg = f"Daily summary preferences updated for {branch.branch_name}."
+    else:
+        msg = f"Preferences updated for {branch.branch_name}."
     return {
         "branch": _serialize_branch(branch, doctor_count=int(doc_count), clinic=ctx.clinic),
-        "message": f"Daily summary preferences updated for {branch.branch_name}.",
+        "message": msg,
     }
 
 

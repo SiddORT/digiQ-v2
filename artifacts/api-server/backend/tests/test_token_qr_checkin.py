@@ -207,7 +207,7 @@ def test_kiosk_auto_reset_settings_validation_and_persistence(scope):
         assert initial.json()["successResetSeconds"] == 8
         assert initial.json()["errorResetSeconds"] == 6
 
-        # Branch-scoped sessions cannot modify clinic-wide kiosk reset wait times
+        # Branch-scoped sessions update only their own branch override, not the clinic default
         def _branch_ctx(db: Session = Depends(get_db)):
             return SimpleNamespace(
                 clinic=db.get(ClinicRegistration, scope.clinic.id),
@@ -215,12 +215,38 @@ def test_kiosk_auto_reset_settings_validation_and_persistence(scope):
             )
 
         app.dependency_overrides[require_clinic_session] = _branch_ctx
-        denied = client.patch(
+        branch_updated = client.patch(
             "/api/clinic-portal/profile",
             json={"kioskSuccessResetSeconds": 12, "kioskErrorResetSeconds": 10},
         )
-        assert denied.status_code == 403
-        assert denied.json()["code"] == "CLINIC_ADMIN_ONLY"
+        assert branch_updated.status_code == 200
+        branch_body = branch_updated.json()
+        assert branch_body["clinic"]["kioskSuccessResetSeconds"] == 8
+        assert branch_body["clinic"]["kioskErrorResetSeconds"] == 6
+        assert branch_body["branch"]["kioskSuccessResetSeconds"] == 12
+        assert branch_body["branch"]["kioskErrorResetSeconds"] == 10
+        assert branch_body["branch"]["effectiveKioskSuccessResetSeconds"] == 12
+        assert branch_body["branch"]["effectiveKioskErrorResetSeconds"] == 10
+
+        # Public kiosk without branch param still uses clinic default; with branch param uses override
+        assert client.get(kiosk_url).json()["successResetSeconds"] == 8
+        assert client.get(kiosk_url).json()["errorResetSeconds"] == 6
+        branch_kiosk = client.get(f"{kiosk_url}?branch={scope.branch.id}")
+        assert branch_kiosk.status_code == 200
+        assert branch_kiosk.json()["successResetSeconds"] == 12
+        assert branch_kiosk.json()["errorResetSeconds"] == 10
+
+        # Branch session can clear its override back to clinic default
+        branch_reset = client.patch(
+            "/api/clinic-portal/profile",
+            json={"kioskSuccessResetSeconds": None, "kioskErrorResetSeconds": None},
+        )
+        assert branch_reset.status_code == 200
+        assert branch_reset.json()["branch"]["kioskSuccessResetSeconds"] is None
+        assert branch_reset.json()["branch"]["kioskErrorResetSeconds"] is None
+        assert branch_reset.json()["branch"]["effectiveKioskSuccessResetSeconds"] == 8
+        assert branch_reset.json()["branch"]["effectiveKioskErrorResetSeconds"] == 6
+        assert client.get(f"{kiosk_url}?branch={scope.branch.id}").json()["successResetSeconds"] == 8
 
         # Clinic admin can update wait times within bounds (2..60)
         def _admin_ctx(db: Session = Depends(get_db)):
@@ -265,6 +291,133 @@ def test_kiosk_auto_reset_settings_validation_and_persistence(scope):
         after_restore = client.get(kiosk_url)
         assert after_restore.json()["successResetSeconds"] == 8
         assert after_restore.json()["errorResetSeconds"] == 6
+
+
+def test_group_branch_kiosk_auto_reset_overrides_and_fallback(scope):
+    from fastapi import Depends
+    from sqlalchemy.orm import Session
+    from app.database import get_db
+
+    # Convert test clinic into a multi-branch group with a second branch
+    scope.clinic.clinic_type = "group"
+    branch2 = ClinicBranch(
+        clinic_id=scope.clinic.id,
+        branch_name="Specialty Wing",
+        branch_code="SW2",
+        city="Test",
+        state="Test",
+        country="India",
+        pincode="100004",
+        address_line_1="Specialty Road",
+        status="active",
+    )
+    scope.db.add(branch2)
+    scope.db.commit()
+
+    def _admin_ctx(db: Session = Depends(get_db)):
+        return SimpleNamespace(
+            clinic=db.get(ClinicRegistration, scope.clinic.id),
+            branch=None,
+            is_branch_scoped=False,
+        )
+
+    def _branch1_ctx(db: Session = Depends(get_db)):
+        return SimpleNamespace(
+            clinic=db.get(ClinicRegistration, scope.clinic.id),
+            branch=db.get(ClinicBranch, scope.branch.id),
+            is_branch_scoped=True,
+        )
+
+    kiosk_url = f"/api/patient/public/{scope.clinic.slug}/kiosk"
+
+    with TestClient(app) as client:
+        # Branch session cannot edit another branch's preferences via the Group Admin endpoint
+        app.dependency_overrides[require_clinic_session] = _branch1_ctx
+        forbidden = client.patch(
+            f"/api/clinic-portal/branches/{branch2.id}/preferences",
+            json={"kioskSuccessResetSeconds": 4, "kioskErrorResetSeconds": 4},
+        )
+        assert forbidden.status_code == 403
+
+        # Group Admin sets clinic default to 10s / 8s
+        app.dependency_overrides[require_clinic_session] = _admin_ctx
+        clinic_update = client.patch(
+            "/api/clinic-portal/profile",
+            json={"kioskSuccessResetSeconds": 10, "kioskErrorResetSeconds": 8},
+        )
+        assert clinic_update.status_code == 200
+
+        # Both branches inherit clinic default when unset
+        b1_kiosk = client.get(f"{kiosk_url}?branch={scope.branch.id}")
+        b2_kiosk = client.get(f"{kiosk_url}?branch={branch2.id}")
+        assert b1_kiosk.json()["successResetSeconds"] == 10
+        assert b1_kiosk.json()["errorResetSeconds"] == 8
+        assert b2_kiosk.json()["successResetSeconds"] == 10
+        assert b2_kiosk.json()["errorResetSeconds"] == 8
+
+        # Validation bounds enforced on branch preferences endpoint
+        assert client.patch(
+            f"/api/clinic-portal/branches/{scope.branch.id}/preferences",
+            json={"kioskSuccessResetSeconds": 1},
+        ).status_code == 400
+        assert client.patch(
+            f"/api/clinic-portal/branches/{scope.branch.id}/preferences",
+            json={"kioskErrorResetSeconds": 61},
+        ).status_code == 400
+
+        # Express branch overrides both; Specialty branch overrides only confirmation wait
+        express_res = client.patch(
+            f"/api/clinic-portal/branches/{scope.branch.id}/preferences",
+            json={"kioskSuccessResetSeconds": 4, "kioskErrorResetSeconds": 4},
+        )
+        assert express_res.status_code == 200
+        assert express_res.json()["branch"]["kioskSuccessResetSeconds"] == 4
+        assert express_res.json()["branch"]["kioskErrorResetSeconds"] == 4
+        assert express_res.json()["branch"]["effectiveKioskSuccessResetSeconds"] == 4
+        assert express_res.json()["branch"]["effectiveKioskErrorResetSeconds"] == 4
+
+        partial_res = client.patch(
+            f"/api/clinic-portal/branches/{branch2.id}/preferences",
+            json={"kioskSuccessResetSeconds": 20},
+        )
+        assert partial_res.status_code == 200
+        assert partial_res.json()["branch"]["kioskSuccessResetSeconds"] == 20
+        assert partial_res.json()["branch"]["kioskErrorResetSeconds"] is None
+        assert partial_res.json()["branch"]["effectiveKioskSuccessResetSeconds"] == 20
+        assert partial_res.json()["branch"]["effectiveKioskErrorResetSeconds"] == 8
+
+        # Public kiosk resolves each branch independently while unscoped returns clinic default
+        assert client.get(kiosk_url).json()["successResetSeconds"] == 10
+        assert client.get(kiosk_url).json()["errorResetSeconds"] == 8
+
+        b1_overridden = client.get(f"{kiosk_url}?branch={scope.branch.id}").json()
+        assert b1_overridden["successResetSeconds"] == 4
+        assert b1_overridden["errorResetSeconds"] == 4
+
+        b2_partial = client.get(f"{kiosk_url}?branch={branch2.id}").json()
+        assert b2_partial["successResetSeconds"] == 20
+        assert b2_partial["errorResetSeconds"] == 8
+
+        # List branches returns serialized overrides and effective values
+        listed = client.get("/api/clinic-portal/branches")
+        assert listed.status_code == 200
+        by_id = {b["id"]: b for b in listed.json()["branches"]}
+        assert by_id[str(scope.branch.id)]["kioskSuccessResetSeconds"] == 4
+        assert by_id[str(branch2.id)]["effectiveKioskSuccessResetSeconds"] == 20
+        assert by_id[str(branch2.id)]["effectiveKioskErrorResetSeconds"] == 8
+
+        # Clearing branch override falls back to clinic default again
+        cleared = client.patch(
+            f"/api/clinic-portal/branches/{scope.branch.id}/preferences",
+            json={"kioskSuccessResetSeconds": None, "kioskErrorResetSeconds": None},
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["branch"]["kioskSuccessResetSeconds"] is None
+        assert cleared.json()["branch"]["effectiveKioskSuccessResetSeconds"] == 10
+        assert cleared.json()["branch"]["effectiveKioskErrorResetSeconds"] == 8
+        b1_fallback = client.get(f"{kiosk_url}?branch={scope.branch.id}").json()
+        assert b1_fallback["successResetSeconds"] == 10
+        assert b1_fallback["errorResetSeconds"] == 8
 
 
 def test_manual_issuance_includes_qr_email_variables(scope, monkeypatch):

@@ -514,6 +514,14 @@ class ClinicBranch(Base):
             "daily_summary_hour_ist IS NULL OR (daily_summary_hour_ist >= 0 AND daily_summary_hour_ist <= 23)",
             name="ck_clinic_branches_daily_summary_hour_ist",
         ),
+        CheckConstraint(
+            "kiosk_success_reset_seconds IS NULL OR (kiosk_success_reset_seconds >= 2 AND kiosk_success_reset_seconds <= 60)",
+            name="ck_clinic_branches_kiosk_success_reset_seconds",
+        ),
+        CheckConstraint(
+            "kiosk_error_reset_seconds IS NULL OR (kiosk_error_reset_seconds >= 2 AND kiosk_error_reset_seconds <= 60)",
+            name="ck_clinic_branches_kiosk_error_reset_seconds",
+        ),
         Index("ix_clinic_branches_clinic_status", "clinic_id", "status"),
     )
 
@@ -540,6 +548,8 @@ class ClinicBranch(Base):
         Boolean, nullable=False, default=True, server_default="true"
     )
     daily_summary_hour_ist: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    kiosk_success_reset_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    kiosk_error_reset_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     login_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
     password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     login_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

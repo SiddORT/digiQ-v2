@@ -3153,13 +3153,39 @@ export default function ClinicPortalPage() {
                 testIdPrefix="clinic-early-queue-start"
               />
               <KioskResetPreferencesCard
-                successResetSeconds={clinic.kioskSuccessResetSeconds ?? 8}
-                errorResetSeconds={clinic.kioskErrorResetSeconds ?? 6}
+                title={`Check-In Kiosk Auto-Reset — ${scopedBranch.branchName}`}
+                subtitle="Override how long confirmation and error messages stay on screen at this branch's Check-In Kiosk, or inherit the clinic default."
+                allowInheritDefault
+                successResetSeconds={
+                  scopedBranch.effectiveKioskSuccessResetSeconds ??
+                  clinic.kioskSuccessResetSeconds ??
+                  8
+                }
+                errorResetSeconds={
+                  scopedBranch.effectiveKioskErrorResetSeconds ??
+                  clinic.kioskErrorResetSeconds ??
+                  6
+                }
+                overrideSuccessResetSeconds={scopedBranch.kioskSuccessResetSeconds ?? null}
+                overrideErrorResetSeconds={scopedBranch.kioskErrorResetSeconds ?? null}
+                inheritedSuccessResetSeconds={clinic.kioskSuccessResetSeconds ?? 8}
+                inheritedErrorResetSeconds={clinic.kioskErrorResetSeconds ?? 6}
                 defaultSuccessResetSeconds={clinic.defaultKioskSuccessResetSeconds ?? 8}
                 defaultErrorResetSeconds={clinic.defaultKioskErrorResetSeconds ?? 6}
-                readOnly
-                readOnlyNote={`Managed by the ${clinic.clinicName} Group Admin. All branches share these Check-In Kiosk auto-reset wait times.`}
                 testIdPrefix="clinic-kiosk-reset"
+                onSave={async (payload) => {
+                  const res = await clinicApi.updateProfile(payload);
+                  setMe((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          clinic: res.clinic,
+                          branch: res.branch ?? prev.branch,
+                        }
+                      : prev,
+                  );
+                  return { message: res.message };
+                }}
               />
               <DailySummaryPreferencesCard
                 title={`Daily OPD Summary — ${scopedBranch.branchName}`}
@@ -3213,6 +3239,16 @@ export default function ClinicPortalPage() {
               />
 
               <KioskResetPreferencesCard
+                title={
+                  isGroup
+                    ? 'Default Check-In Kiosk Auto-Reset'
+                    : 'Check-In Kiosk Auto-Reset'
+                }
+                subtitle={
+                  isGroup
+                    ? 'Set the default confirmation and error wait times shared by all branches unless a branch has its own override below.'
+                    : 'Control how long confirmation and error messages stay on screen before resetting for the next patient.'
+                }
                 successResetSeconds={clinic.kioskSuccessResetSeconds ?? 8}
                 errorResetSeconds={clinic.kioskErrorResetSeconds ?? 6}
                 defaultSuccessResetSeconds={clinic.defaultKioskSuccessResetSeconds ?? 8}
@@ -3231,6 +3267,58 @@ export default function ClinicPortalPage() {
                   return { message: res.message };
                 }}
               />
+
+              {isGroup && branches.length > 0 && (
+                <div className="space-y-3" data-testid="group-branch-kiosk-reset-preferences">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[#172B4D]">
+                      Per-Branch Check-In Kiosk Overrides
+                    </h3>
+                    <p className="text-xs text-[#4A5975]">
+                      Customize kiosk confirmation and error auto-reset wait times for individual
+                      locations. Branches without an override automatically inherit the clinic
+                      default above.
+                    </p>
+                  </div>
+                  <div className="space-y-4">
+                    {branches.map((br) => (
+                      <KioskResetPreferencesCard
+                        key={br.id}
+                        compact
+                        allowInheritDefault
+                        title={br.branchName}
+                        subtitle={[br.city, br.branchCode ? `Code: ${br.branchCode}` : null]
+                          .filter(Boolean)
+                          .join(' · ')}
+                        successResetSeconds={
+                          br.effectiveKioskSuccessResetSeconds ??
+                          clinic.kioskSuccessResetSeconds ??
+                          8
+                        }
+                        errorResetSeconds={
+                          br.effectiveKioskErrorResetSeconds ??
+                          clinic.kioskErrorResetSeconds ??
+                          6
+                        }
+                        overrideSuccessResetSeconds={br.kioskSuccessResetSeconds ?? null}
+                        overrideErrorResetSeconds={br.kioskErrorResetSeconds ?? null}
+                        inheritedSuccessResetSeconds={clinic.kioskSuccessResetSeconds ?? 8}
+                        inheritedErrorResetSeconds={clinic.kioskErrorResetSeconds ?? 6}
+                        defaultSuccessResetSeconds={clinic.defaultKioskSuccessResetSeconds ?? 8}
+                        defaultErrorResetSeconds={clinic.defaultKioskErrorResetSeconds ?? 6}
+                        testIdPrefix={`branch-kiosk-reset-${br.id}`}
+                        onSave={async (payload) => {
+                          const res = await clinicApi.updateBranchPreferences(br.id, payload);
+                          setBranches((prev) =>
+                            prev.map((item) => (item.id === br.id ? res.branch : item)),
+                          );
+                          return { message: res.message };
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <DailySummaryPreferencesCard
                 title={

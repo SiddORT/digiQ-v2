@@ -54,7 +54,9 @@ def kiosk_info(slug: str, branch: str | None = Query(default=None, max_length=64
                db: Session = Depends(get_db)):
     try:
         clinic, scoped_branch = resolve_kiosk(db, slug, branch)
-        success_reset_seconds, error_reset_seconds = resolve_kiosk_reset_seconds(clinic)
+        success_reset_seconds, error_reset_seconds = resolve_kiosk_reset_seconds(
+            clinic, scoped_branch
+        )
         return {
             "clinicName": clinic.clinic_name,
             "branchName": scoped_branch.branch_name if scoped_branch else None,

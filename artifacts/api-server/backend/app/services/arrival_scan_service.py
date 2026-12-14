@@ -157,14 +157,27 @@ def _resolve_short_token_booking(
     return candidates[0], verified_last4
 
 
-def resolve_kiosk_reset_seconds(clinic: ClinicRegistration | None) -> tuple[int, int]:
-    success = _clamp_reset_seconds(
+def resolve_kiosk_reset_seconds(
+    clinic: ClinicRegistration | None,
+    branch: ClinicBranch | None = None,
+) -> tuple[int, int]:
+    clinic_success = _clamp_reset_seconds(
         getattr(clinic, "kiosk_success_reset_seconds", None) if clinic is not None else None,
         DEFAULT_KIOSK_SUCCESS_RESET_SECONDS,
     )
-    error = _clamp_reset_seconds(
+    clinic_error = _clamp_reset_seconds(
         getattr(clinic, "kiosk_error_reset_seconds", None) if clinic is not None else None,
         DEFAULT_KIOSK_ERROR_RESET_SECONDS,
+    )
+    if branch is None:
+        return clinic_success, clinic_error
+    success = _clamp_reset_seconds(
+        getattr(branch, "kiosk_success_reset_seconds", None),
+        clinic_success,
+    )
+    error = _clamp_reset_seconds(
+        getattr(branch, "kiosk_error_reset_seconds", None),
+        clinic_error,
     )
     return success, error
 
