@@ -960,12 +960,79 @@ def reset_alert_flags_after_topup(
             usage_row.email_exceeded_alert_sent_at = None
 
 
+def _load_clinic_topup_requests(
+    db: Session,
+    clinic_id: uuid.UUID,
+    *,
+    selected_month: str,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    from app.services.support_ticket_service import _extract_topup_request
+
+    ticket_rows = list(
+        db.scalars(
+            select(SupportTicket)
+            .where(
+                SupportTicket.requester_clinic_id == clinic_id,
+                SupportTicket.requester_type == "clinic",
+                SupportTicket.target_type == "system",
+                SupportTicket.category_key == "onboarding_billing",
+            )
+            .order_by(SupportTicket.created_at.desc())
+            .limit(max(limit * 2, 100))
+        ).all()
+    )
+
+    items: list[dict[str, Any]] = []
+    for ticket in ticket_rows:
+        tr = _extract_topup_request(ticket)
+        if tr is None:
+            continue
+        if tr.get("status") == "credited":
+            req_status = "credited"
+        elif ticket.status in ("resolved", "closed"):
+            req_status = "closed"
+        else:
+            req_status = "pending"
+
+        req_month = str(tr.get("usageMonth") or "")
+        items.append(
+            {
+                "ticketId": str(ticket.id),
+                "ticketNumber": ticket.ticket_number,
+                "ticketStatus": ticket.status,
+                "status": req_status,
+                "channel": tr["channel"],
+                "usageMonth": req_month,
+                "usageMonthLabel": str(tr.get("usageMonthLabel") or req_month),
+                "topupPackId": tr.get("topupPackId"),
+                "packLabel": str(tr.get("packLabel") or "Top-Up Pack"),
+                "isCustomQuantity": bool(tr.get("isCustomQuantity", False)),
+                "quantity": int(tr["quantity"]),
+                "estimatedAmount": tr.get("estimatedAmount"),
+                "currency": str(tr.get("currency") or "INR"),
+                "note": tr.get("note"),
+                "creditedCreditId": tr.get("creditedCreditId"),
+                "creditedQuantity": tr.get("creditedQuantity"),
+                "creditedAmount": tr.get("creditedAmount"),
+                "creditedAt": tr.get("creditedAt"),
+                "createdAt": _iso(ticket.created_at),
+                "updatedAt": _iso(ticket.updated_at),
+                "matchesSelectedMonth": req_month == selected_month,
+            }
+        )
+        if len(items) >= limit:
+            break
+    return items
+
+
 def get_clinic_quota_usage(
     db: Session,
     clinic: ClinicRegistration,
     *,
     usage_month: str | None = None,
     now: datetime | None = None,
+    include_topup_requests: bool = True,
 ) -> dict[str, Any]:
     month = parse_usage_month(usage_month, now=now)
     plan = _load_clinic_plan(db, clinic)
@@ -1021,6 +1088,12 @@ def get_clinic_quota_usage(
         now=ref_now,
     )
 
+    topup_requests = (
+        _load_clinic_topup_requests(db, clinic.id, selected_month=month)
+        if include_topup_requests
+        else []
+    )
+
     return {
         "clinicId": str(clinic.id),
         "clinicName": clinic.clinic_name,
@@ -1040,6 +1113,7 @@ def get_clinic_quota_usage(
         "email": email_metrics,
         "activeAlerts": active_alerts,
         "topupCredits": [serialize_topup_credit(c) for c in credits],
+        "topupRequests": topup_requests,
     }
 
 
@@ -1257,7 +1331,7 @@ def get_fixed_monthly_quota_overview(
 
     filtered_items: list[dict[str, Any]] = []
     for c in clinics:
-        snap = get_clinic_quota_usage(db, c, usage_month=month)
+        snap = get_clinic_quota_usage(db, c, usage_month=month, include_topup_requests=False)
         snap["clinicPhone"] = c.phone
         snap["clinicEmail"] = c.email
         snap["clinicCity"] = c.city
@@ -1374,6 +1448,18 @@ def create_clinic_topup_request(
     note: str | None = None,
 ) -> dict[str, Any]:
     """Create a tracked Super Admin support ticket for a clinic's SMS or Email top-up request."""
+    if branch is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": (
+                    "Messaging quota is shared across the clinic group. "
+                    "Please sign in with the main clinic login to request SMS or Email top-ups."
+                ),
+                "code": "MAIN_CLINIC_LOGIN_REQUIRED",
+            },
+        )
+
     month = parse_usage_month(usage_month)
     month_label = format_usage_month_label(month)
 

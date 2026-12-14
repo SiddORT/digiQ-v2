@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  CreditCard,
   DoorOpen,
   Edit3,
   ExternalLink,
@@ -20,6 +21,7 @@ import {
   Globe,
   Headset,
   IndianRupee,
+  Info,
   KeyRound,
   LayoutDashboard,
   LifeBuoy,
@@ -421,6 +423,7 @@ export default function ClinicPortalPage() {
   const [isSupportRoute] = useRoute('/clinic-portal/support');
   const [isFeedbackRoute] = useRoute('/clinic-portal/feedback');
   const [isFrontDeskRoute] = useRoute('/clinic-portal/front-desk');
+  const [isPlanTopupsRoute] = useRoute('/clinic-portal/plan-topups');
   const [isSettingsRoute] = useRoute('/clinic-portal/settings');
   const [isChangePasswordRoute] = useRoute('/clinic-portal/change-password');
   const editDoctorId = isEditDoctorRoute ? (editDoctorParams?.doctorId ?? null) : null;
@@ -1793,6 +1796,7 @@ export default function ClinicPortalPage() {
     !isSupportRoute &&
     !isFeedbackRoute &&
     !isFrontDeskRoute &&
+    !isPlanTopupsRoute &&
     !isSettingsRoute &&
     !isChangePasswordRoute;
 
@@ -1949,6 +1953,24 @@ export default function ClinicPortalPage() {
       label: 'Account',
       items: [
         {
+          key: 'plan-topups',
+          label: 'Plan & Top-Ups',
+          icon: CreditCard,
+          active: isPlanTopupsRoute,
+          onClick: () => setLocation('/clinic-portal/plan-topups'),
+          badge:
+            (quotaUsage ?? me.quotaUsage)?.activeAlerts?.length
+              ? (quotaUsage ?? me.quotaUsage)?.activeAlerts.length
+              : undefined,
+          badgeTone: (quotaUsage ?? me.quotaUsage)?.activeAlerts?.some(
+            (a) => a.severity === 'exceeded',
+          )
+            ? 'alert'
+            : undefined,
+          testId: 'button-header-plan-topups',
+          mobileTestId: 'mobile-button-header-plan-topups',
+        },
+        {
           key: 'settings',
           label: 'Email Preferences',
           icon: Settings,
@@ -2028,6 +2050,14 @@ export default function ClinicPortalPage() {
                   subtitle:
                     'Create username/password logins for reception staff and assign specific doctors whose live queues they can manage.',
                 }
+            : isPlanTopupsRoute
+              ? {
+                  title: 'Plan & Top-Ups',
+                  subtitle:
+                    isBranchSession && scopedBranch
+                      ? `Shared messaging quota and plan details for ${clinic.clinicName} (read-only on branch login).`
+                      : 'Review your subscription plan, monthly SMS & Email usage, available top-up packs, and credit history.',
+                }
             : isSettingsRoute
               ? {
                   title: 'Email Preferences',
@@ -2075,6 +2105,7 @@ export default function ClinicPortalPage() {
 
   const effectiveQuotaUsage = quotaUsage ?? me.quotaUsage ?? null;
   const openTopupRequestDialog = (defaultChannel?: 'sms' | 'email') => {
+    if (isBranchSession) return;
     const resolvedChannel: 'sms' | 'email' =
       defaultChannel ??
       effectiveQuotaUsage?.activeAlerts.find((a) => a.severity === 'exceeded')?.channel ??
@@ -2082,6 +2113,16 @@ export default function ClinicPortalPage() {
       'sms';
     setTopupDialogChannel(resolvedChannel);
     setTopupDialogOpen(true);
+  };
+
+  const refreshQuotaUsage = async (monthToLoad?: string) => {
+    const targetMonth = monthToLoad || quotaMonth;
+    try {
+      const refreshed = await clinicApi.getQuotaUsage(targetMonth);
+      setQuotaUsage(refreshed);
+    } catch {
+      // Keep existing snapshot if refresh fails
+    }
   };
 
   const effectiveBookingLock = effectiveQuotaUsage?.bookingLock ?? clinic.bookingLock ?? null;
@@ -2112,22 +2153,32 @@ export default function ClinicPortalPage() {
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {effectiveBookingLock.reason === 'quota_exhausted' && effectiveQuotaUsage?.hasFixedMonthlyQuota ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            onClick={() => openTopupRequestDialog(effectiveBookingLock.exhaustedChannels[0] ?? 'sms')}
-            className="h-8 rounded-xl bg-white text-xs font-extrabold text-rose-700 hover:bg-rose-50"
-            data-testid="button-lock-banner-request-topup"
-          >
-            Request Top-Up
-          </Button>
+          isBranchSession ? (
+            <span
+              data-testid="lock-banner-branch-topup-notice"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white ring-1 ring-white/30"
+            >
+              <Info className="h-3.5 w-3.5 shrink-0" />
+              Top-ups are managed from the main clinic login
+            </span>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => openTopupRequestDialog(effectiveBookingLock.exhaustedChannels[0] ?? 'sms')}
+              className="h-8 rounded-xl bg-white text-xs font-extrabold text-rose-700 hover:bg-rose-50"
+              data-testid="button-lock-banner-request-topup"
+            >
+              Request Top-Up
+            </Button>
+          )
         ) : (
           <Button
             type="button"
             size="sm"
             variant="secondary"
-            onClick={() => setActiveTab('support')}
+            onClick={() => setLocation('/clinic-portal/support')}
             className="h-8 rounded-xl bg-white text-xs font-extrabold text-rose-700 hover:bg-rose-50"
             data-testid="button-lock-banner-contact-renewal"
           >
@@ -2265,12 +2316,10 @@ export default function ClinicPortalPage() {
     effectiveQuotaUsage && effectiveQuotaUsage.activeAlerts.length > 0 ? (
       <QuotaAlertBanner
         quotaUsage={effectiveQuotaUsage}
-        onRequestTopup={openTopupRequestDialog}
+        isBranchSession={isBranchSession}
+        onRequestTopup={!isBranchSession ? openTopupRequestDialog : undefined}
         onOpenDetails={() => {
-          setActiveTab('dashboard');
-          if (location !== '/clinic-portal') {
-            setLocation('/clinic-portal');
-          }
+          setLocation('/clinic-portal/plan-topups');
         }}
       />
     ) : null;
@@ -3692,6 +3741,23 @@ export default function ClinicPortalPage() {
           onSubmitPassword={(payload) => changeClinicPassword(payload, me.csrfToken)}
           onUnauthorized={() => setLocation('/clinic-login')}
         />
+      ) : isPlanTopupsRoute ? (
+        <div className="space-y-6" data-testid="clinic-plan-topups-view">
+          <QuotaUsageSection
+            quotaUsage={effectiveQuotaUsage}
+            loading={loadingQuota && !effectiveQuotaUsage}
+            selectedMonth={quotaMonth}
+            onMonthChange={setQuotaMonth}
+            mode="clinic"
+            isBranchSession={isBranchSession}
+            onRequestTopup={!isBranchSession ? openTopupRequestDialog : undefined}
+            onViewSupportTickets={() => setLocation('/clinic-portal/support')}
+          />
+          <ClinicDeliveryLogsPanel
+            selectedMonth={quotaMonth}
+            onMonthChange={setQuotaMonth}
+          />
+        </div>
       ) : (
       <div className="space-y-5">
         {/* Welcome / Onboarding Banner */}
@@ -3830,7 +3896,9 @@ export default function ClinicPortalPage() {
               selectedMonth={quotaMonth}
               onMonthChange={setQuotaMonth}
               mode="clinic"
-              onRequestTopup={openTopupRequestDialog}
+              isBranchSession={isBranchSession}
+              onRequestTopup={!isBranchSession ? openTopupRequestDialog : undefined}
+              onViewSupportTickets={() => setLocation('/clinic-portal/support')}
             />
             <ClinicDeliveryLogsPanel
               selectedMonth={quotaMonth}
@@ -4784,7 +4852,7 @@ export default function ClinicPortalPage() {
       />
 
       <RequestTopupDialog
-        open={topupDialogOpen}
+        open={!isBranchSession && topupDialogOpen}
         onOpenChange={setTopupDialogOpen}
         quotaUsage={effectiveQuotaUsage}
         selectedMonth={quotaMonth}
@@ -4795,6 +4863,7 @@ export default function ClinicPortalPage() {
             title: 'Top-up request submitted',
             description: res.message,
           });
+          await refreshQuotaUsage(payload.usageMonth || quotaMonth);
           return {
             ticketNumber: res.ticket.ticketNumber,
             message: res.message,

@@ -5,11 +5,14 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  ExternalLink,
   Gauge,
+  Info,
   Loader2,
   Lock,
   Mail,
   MessageSquare,
+  Package,
   PlusCircle,
   Send,
   Sparkles,
@@ -109,6 +112,30 @@ export interface QuotaTopupCreditItem {
   createdAt: string | null;
 }
 
+export interface QuotaTopupRequestItem {
+  ticketId: string;
+  ticketNumber: string;
+  ticketStatus: string;
+  status: 'pending' | 'credited' | 'closed';
+  channel: 'sms' | 'email';
+  usageMonth: string;
+  usageMonthLabel: string;
+  topupPackId: string | null;
+  packLabel: string;
+  isCustomQuantity: boolean;
+  quantity: number;
+  estimatedAmount: number | null;
+  currency: string;
+  note: string | null;
+  creditedCreditId: string | null;
+  creditedQuantity: number | null;
+  creditedAmount: number | null;
+  creditedAt: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  matchesSelectedMonth?: boolean;
+}
+
 export interface ClinicQuotaUsageResponse {
   clinicId: string;
   clinicName: string;
@@ -122,6 +149,7 @@ export interface ClinicQuotaUsageResponse {
   email: ChannelQuotaMetrics;
   activeAlerts: QuotaActiveAlert[];
   topupCredits: QuotaTopupCreditItem[];
+  topupRequests?: QuotaTopupRequestItem[];
 }
 
 export interface AssignablePlanOption {
@@ -159,11 +187,13 @@ export function QuotaAlertBanner({
   quotaUsage,
   onOpenDetails,
   onRequestTopup,
+  isBranchSession = false,
   className,
 }: {
   quotaUsage: ClinicQuotaUsageResponse | null | undefined;
   onOpenDetails?: () => void;
   onRequestTopup?: (defaultChannel?: 'sms' | 'email') => void;
+  isBranchSession?: boolean;
   className?: string;
 }) {
   if (!quotaUsage || !quotaUsage.activeAlerts || quotaUsage.activeAlerts.length === 0) {
@@ -232,9 +262,9 @@ export function QuotaAlertBanner({
         </div>
       </div>
 
-      {(onRequestTopup || onOpenDetails) && (
+      {((!isBranchSession && onRequestTopup) || isBranchSession || onOpenDetails) && (
         <div className="flex flex-wrap items-center gap-2">
-          {onRequestTopup && quotaUsage.hasFixedMonthlyQuota && (
+          {!isBranchSession && onRequestTopup && quotaUsage.hasFixedMonthlyQuota && (
             <Button
               type="button"
               size="sm"
@@ -252,6 +282,20 @@ export function QuotaAlertBanner({
               Request Top-Up
             </Button>
           )}
+          {isBranchSession && quotaUsage.hasFixedMonthlyQuota && (
+            <span
+              data-testid="banner-branch-topup-readonly-notice"
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-bold',
+                hasExceeded
+                  ? 'bg-white/15 text-white ring-1 ring-white/30'
+                  : 'bg-amber-100/90 text-amber-900 ring-1 ring-amber-300/80',
+              )}
+            >
+              <Info className="h-3.5 w-3.5 shrink-0" />
+              Top-ups are managed from the main clinic login
+            </span>
+          )}
           {onOpenDetails && (
             <Button
               type="button"
@@ -265,7 +309,7 @@ export function QuotaAlertBanner({
                   : 'border-amber-400 bg-white text-amber-900 hover:bg-amber-100',
               )}
             >
-              View Quota Usage
+              View Plan &amp; Top-Ups
             </Button>
           )}
         </div>
@@ -812,17 +856,20 @@ export function QuotaUsageSection({
   selectedMonth,
   onMonthChange,
   mode = 'clinic',
+  isBranchSession = false,
   canManage = false,
   availablePlans = [],
   onAssignPlan,
   onCreditTopup,
   onRequestTopup,
+  onViewSupportTickets,
 }: {
   quotaUsage: ClinicQuotaUsageResponse | null | undefined;
   loading?: boolean;
   selectedMonth: string;
   onMonthChange: (month: string) => void;
   mode?: 'clinic' | 'superadmin';
+  isBranchSession?: boolean;
   canManage?: boolean;
   availablePlans?: AssignablePlanOption[];
   onAssignPlan?: (
@@ -839,6 +886,7 @@ export function QuotaUsageSection({
     usageMonth: string;
   }) => Promise<void>;
   onRequestTopup?: (defaultChannel?: 'sms' | 'email') => void;
+  onViewSupportTickets?: () => void;
 }) {
   const [selectedPlanId, setSelectedPlanId] = useState<string>(quotaUsage?.plan?.id ?? '');
   const [planExpiresAtInput, setPlanExpiresAtInput] = useState<string>('');
@@ -934,7 +982,7 @@ export function QuotaUsageSection({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {mode === 'clinic' && quotaUsage?.hasFixedMonthlyQuota && onRequestTopup && (
+          {mode === 'clinic' && !isBranchSession && quotaUsage?.hasFixedMonthlyQuota && onRequestTopup && (
             <Button
               type="button"
               size="sm"
@@ -1070,10 +1118,32 @@ export function QuotaUsageSection({
         </div>
       )}
 
+      {/* Branch-login read-only notice */}
+      {mode === 'clinic' && isBranchSession && (
+        <div
+          role="note"
+          data-testid="branch-topup-readonly-notice"
+          className="flex items-start gap-2.5 rounded-2xl border border-[#C7DAFA] bg-[#F3F7FF] px-4 py-3 text-xs text-[#172C83]"
+        >
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#315CEB]" />
+          <div className="space-y-0.5">
+            <div className="font-extrabold">
+              Shared Group Quota · Read-Only on Branch Login
+            </div>
+            <p className="text-[11.5px] font-medium text-[#4A5975]">
+              Messaging quota and top-ups are shared across your clinic group and managed from the{' '}
+              <span className="font-bold text-[#172B4D]">main clinic login</span>. Sign in with the
+              main clinic account to request SMS or Email top-ups.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Inline Alert Banner */}
       <QuotaAlertBanner
         quotaUsage={quotaUsage}
-        onRequestTopup={mode === 'clinic' ? onRequestTopup : undefined}
+        isBranchSession={mode === 'clinic' && isBranchSession}
+        onRequestTopup={mode === 'clinic' && !isBranchSession ? onRequestTopup : undefined}
       />
 
       {/* Meter Cards */}
@@ -1311,9 +1381,297 @@ export function QuotaUsageSection({
         </div>
       )}
 
+      {/* Available Top-Up Packs & Per-Unit Pricing */}
+      {quotaUsage && (
+        <div
+          data-testid="quota-topup-packs-section"
+          className="rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Package className="h-4 w-4 text-[#172C83]" />
+              <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#4A5975]">
+                Available Top-Up Packs &amp; Rates
+              </h4>
+            </div>
+            {quotaUsage.hasFixedMonthlyQuota && quotaUsage.plan && (
+              <span className="rounded-full bg-[#EEF4FF] px-2.5 py-0.5 text-[11px] font-bold text-[#172C83]">
+                {quotaUsage.plan.name}
+              </span>
+            )}
+          </div>
+
+          {quotaUsage.hasFixedMonthlyQuota && quotaUsage.plan ? (
+            <div className="grid gap-3 md:grid-cols-2">
+              {(['sms', 'email'] as const).map((ch) => {
+                const isSms = ch === 'sms';
+                const ChIcon = isSms ? MessageSquare : Mail;
+                const chLabel = isSms ? 'SMS' : 'Email';
+                const packs = (quotaUsage.plan?.topupPacks ?? []).filter((p) => p.channel === ch);
+                const unitRate = isSms
+                  ? quotaUsage.plan?.smsTopupPerUnitPrice
+                  : quotaUsage.plan?.emailTopupPerUnitPrice;
+
+                return (
+                  <div
+                    key={ch}
+                    data-testid={`quota-packs-${ch}`}
+                    className="flex flex-col justify-between rounded-xl border border-[#E5EEFB] bg-[#FAFCFF] p-3.5"
+                  >
+                    <div>
+                      <div className="mb-2.5 flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#172B4D]">
+                          <ChIcon className="h-3.5 w-3.5 text-[#087DE5]" />
+                          {chLabel} Top-Up Options
+                        </span>
+                        {unitRate != null && (
+                          <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[10.5px] font-bold text-[#4A5975] ring-1 ring-[#DCE6F7]">
+                            {fmtINR(unitRate, 4)} / {chLabel.toLowerCase()}
+                          </span>
+                        )}
+                      </div>
+
+                      {packs.length > 0 ? (
+                        <div className="space-y-1.5">
+                          {packs.map((pack) => (
+                            <div
+                              key={pack.id}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-[#E5EEFB] bg-white px-3 py-2 text-xs"
+                            >
+                              <div>
+                                <div className="font-bold text-[#172B4D]">
+                                  {pack.label || `${pack.quantity.toLocaleString('en-IN')} ${chLabel} Pack`}
+                                </div>
+                                <div className="text-[11px] text-[#718096]">
+                                  +{pack.quantity.toLocaleString('en-IN')} {chLabel} messages
+                                </div>
+                              </div>
+                              <div className="font-mono text-xs font-extrabold text-[#172C83]">
+                                {fmtINR(pack.price)}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="rounded-lg border border-dashed border-[#DCE6F7] bg-white px-3 py-2.5 text-[11.5px] text-[#718096]">
+                          No preset {chLabel} packs configured for this plan. Custom quantities can be
+                          requested{unitRate != null ? ` at ${fmtINR(unitRate, 4)}/msg` : ''}.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#E5EEFB] pt-2.5 text-[11px]">
+                      <span className="text-[#5F6F86]">
+                        {unitRate != null
+                          ? `Custom quantity rate: ${fmtINR(unitRate, 4)}/msg`
+                          : 'Custom quantities supported via Support'}
+                      </span>
+                      {mode === 'clinic' && !isBranchSession && onRequestTopup && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onRequestTopup(ch)}
+                          data-testid={`button-packs-request-topup-${ch}`}
+                          className="h-7 rounded-lg border-[#B6CBF2] bg-white px-2.5 text-[11px] font-bold text-[#172C83] hover:bg-[#EEF4FF]"
+                        >
+                          Request {chLabel}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              data-testid="quota-non-fixed-plan-notice"
+              className="flex items-start gap-2.5 rounded-xl border border-dashed border-[#DCE6F7] bg-[#F8FAFF] px-3.5 py-3 text-xs text-[#4A5975]"
+            >
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#315CEB]" />
+              <div>
+                {quotaUsage.plan ? (
+                  <>
+                    Your clinic is currently on the{' '}
+                    <span className="font-bold text-[#172B4D]">{quotaUsage.plan.name}</span>{' '}
+                    (Tiered Per-Patient) plan. Monthly SMS &amp; Email top-up packs apply only to
+                    Fixed Monthly quota plans.
+                  </>
+                ) : (
+                  <>
+                    No Fixed Monthly quota plan is currently assigned to this clinic. SMS &amp;
+                    Email top-up packs and per-unit rates become available once a Fixed Monthly plan
+                    is active.
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Top-Up Request History */}
+      {quotaUsage && (
+        <div
+          data-testid="quota-topup-requests-section"
+          className="rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Ticket className="h-4 w-4 text-[#087DE5]" />
+              <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#4A5975]">
+                Top-Up Request History
+              </h4>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full bg-[#EEF4FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#172C83]">
+                {(quotaUsage.topupRequests ?? []).length} request
+                {(quotaUsage.topupRequests ?? []).length === 1 ? '' : 's'}
+              </span>
+              {mode === 'clinic' && onViewSupportTickets && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={onViewSupportTickets}
+                  data-testid="button-topup-requests-open-support"
+                  className="h-7 rounded-lg px-2 text-[11px] font-bold text-[#172C83] hover:bg-[#EEF4FF]"
+                >
+                  Open Support
+                  <ExternalLink className="ml-1 h-3 w-3" />
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {(quotaUsage.topupRequests ?? []).length === 0 ? (
+            <div
+              data-testid="quota-topup-requests-empty"
+              className="rounded-xl border border-dashed border-[#DCE6F7] bg-[#FAFCFF] px-3.5 py-4 text-center text-xs text-[#718096]"
+            >
+              No top-up requests have been submitted yet.
+              {mode === 'clinic' &&
+                (isBranchSession
+                  ? ' Requests submitted from the main clinic login will appear here.'
+                  : quotaUsage.hasFixedMonthlyQuota
+                    ? ' Use Request Top-Up above whenever you need extra SMS or Email messages.'
+                    : '')}
+            </div>
+          ) : (
+            <div className="divide-y divide-[#EEF4FF]">
+              {(quotaUsage.topupRequests ?? []).map((req) => {
+                const statusBadge =
+                  req.status === 'credited'
+                    ? {
+                        label: 'Credited',
+                        className: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+                      }
+                    : req.status === 'closed'
+                      ? {
+                          label: 'Closed',
+                          className: 'bg-slate-100 text-slate-600 ring-slate-200',
+                        }
+                      : {
+                          label: 'Pending',
+                          className: 'bg-amber-50 text-amber-800 ring-amber-200',
+                        };
+
+                const displayAmount =
+                  req.status === 'credited' && req.creditedAmount != null
+                    ? req.creditedAmount
+                    : req.estimatedAmount;
+                const displayQty =
+                  req.status === 'credited' && req.creditedQuantity != null
+                    ? req.creditedQuantity
+                    : req.quantity;
+
+                return (
+                  <div
+                    key={req.ticketId}
+                    data-testid={`topup-request-row-${req.ticketNumber}`}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                  >
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <span
+                        className={cn(
+                          'mt-0.5 inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[10.5px] font-extrabold uppercase',
+                          req.channel === 'sms'
+                            ? 'bg-sky-50 text-sky-700'
+                            : 'bg-indigo-50 text-indigo-700',
+                        )}
+                      >
+                        {req.channel}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-[#172B4D]">
+                            +{displayQty.toLocaleString('en-IN')} messages
+                          </span>
+                          <span className="text-[#5F6F86]">· {req.packLabel}</span>
+                          <span
+                            className={cn(
+                              'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ring-1',
+                              statusBadge.className,
+                            )}
+                          >
+                            {statusBadge.label}
+                          </span>
+                          {req.usageMonthLabel && (
+                            <span className="rounded-full bg-[#F3F7FF] px-2 py-0.5 text-[10px] font-semibold text-[#4A5975]">
+                              {req.usageMonthLabel}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[#718096]">
+                          {mode === 'clinic' && onViewSupportTickets ? (
+                            <button
+                              type="button"
+                              onClick={onViewSupportTickets}
+                              className="inline-flex items-center gap-1 font-mono font-bold text-[#172C83] hover:underline"
+                            >
+                              <Ticket className="h-3 w-3" />
+                              {req.ticketNumber}
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-mono font-bold text-[#4A5975]">
+                              <Ticket className="h-3 w-3" />
+                              {req.ticketNumber}
+                            </span>
+                          )}
+                          <span>Requested {fmtShortDate(req.createdAt)}</span>
+                          {req.status === 'credited' && req.creditedAt && (
+                            <span className="text-emerald-700">
+                              · Credited {fmtShortDate(req.creditedAt)}
+                            </span>
+                          )}
+                        </div>
+                        {req.note && (
+                          <p className="mt-0.5 text-[11px] text-[#718096]">{req.note}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2 text-[11px] text-[#718096]">
+                      {displayAmount != null && (
+                        <span className="font-mono font-bold text-[#172B4D]">
+                          {req.status === 'credited' ? '' : 'Est. '}
+                          {fmtINR(displayAmount)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Top-up Credits Ledger */}
-      {quotaUsage && quotaUsage.topupCredits.length > 0 && (
-        <div className="rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs">
+      {quotaUsage && (
+        <div
+          data-testid="quota-topup-credits-section"
+          className="rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs"
+        >
           <div className="mb-3 flex items-center justify-between">
             <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#4A5975]">
               Credited Top-Up Balances ({quotaUsage.usageMonthLabel})
@@ -1322,46 +1680,55 @@ export function QuotaUsageSection({
               {quotaUsage.topupCredits.length} credit{quotaUsage.topupCredits.length === 1 ? '' : 's'}
             </span>
           </div>
-          <div className="divide-y divide-[#EEF4FF]">
-            {quotaUsage.topupCredits.map((credit) => (
-              <div
-                key={credit.id}
-                className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className={cn(
-                      'inline-flex items-center rounded-lg px-2 py-0.5 text-[10.5px] font-extrabold uppercase',
-                      credit.channel === 'sms'
-                        ? 'bg-sky-50 text-sky-700'
-                        : 'bg-indigo-50 text-indigo-700',
-                    )}
-                  >
-                    {credit.channel}
-                  </span>
-                  <div>
-                    <span className="font-bold text-[#172B4D]">
-                      +{credit.quantity.toLocaleString('en-IN')} messages
+          {quotaUsage.topupCredits.length === 0 ? (
+            <div
+              data-testid="quota-topup-credits-empty"
+              className="rounded-xl border border-dashed border-[#DCE6F7] bg-[#FAFCFF] px-3.5 py-4 text-center text-xs text-[#718096]"
+            >
+              No top-up credits have been added for {quotaUsage.usageMonthLabel}.
+            </div>
+          ) : (
+            <div className="divide-y divide-[#EEF4FF]">
+              {quotaUsage.topupCredits.map((credit) => (
+                <div
+                  key={credit.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={cn(
+                        'inline-flex items-center rounded-lg px-2 py-0.5 text-[10.5px] font-extrabold uppercase',
+                        credit.channel === 'sms'
+                          ? 'bg-sky-50 text-sky-700'
+                          : 'bg-indigo-50 text-indigo-700',
+                      )}
+                    >
+                      {credit.channel}
                     </span>
-                    {credit.label && (
-                      <span className="ml-1.5 text-[#5F6F86]">· {credit.label}</span>
+                    <div>
+                      <span className="font-bold text-[#172B4D]">
+                        +{credit.quantity.toLocaleString('en-IN')} messages
+                      </span>
+                      {credit.label && (
+                        <span className="ml-1.5 text-[#5F6F86]">· {credit.label}</span>
+                      )}
+                      {credit.note && (
+                        <p className="text-[11px] text-[#718096]">{credit.note}</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] text-[#718096]">
+                    {credit.amount != null && (
+                      <span className="font-mono font-bold text-[#172B4D]">
+                        {fmtINR(credit.amount)}
+                      </span>
                     )}
-                    {credit.note && (
-                      <p className="text-[11px] text-[#718096]">{credit.note}</p>
-                    )}
+                    <span>{fmtShortDate(credit.createdAt)}</span>
                   </div>
                 </div>
-                <div className="flex items-center gap-3 text-[11px] text-[#718096]">
-                  {credit.amount != null && (
-                    <span className="font-mono font-bold text-[#172B4D]">
-                      {fmtINR(credit.amount)}
-                    </span>
-                  )}
-                  <span>{fmtShortDate(credit.createdAt)}</span>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

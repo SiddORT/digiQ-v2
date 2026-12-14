@@ -1789,6 +1789,17 @@ def request_clinic_portal_quota_topup(
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ) -> dict:
+    if ctx.branch is not None:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": (
+                    "Messaging quota is shared across the clinic group. "
+                    "Please sign in with the main clinic login to request SMS or Email top-ups."
+                ),
+                "code": "MAIN_CLINIC_LOGIN_REQUIRED",
+            },
+        )
     return create_clinic_topup_request(
         db,
         clinic=ctx.clinic,
