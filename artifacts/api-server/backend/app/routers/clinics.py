@@ -56,6 +56,7 @@ from app.services.clinic_quota_service import (
     evaluate_clinic_quota_alerts_for_month,
     format_date_ist,
     get_clinic_quota_usage,
+    get_plan_expiry_milestone_dispatches_map,
     parse_plan_datetime_input,
     serialize_topup_credit,
 )
@@ -390,6 +391,168 @@ def list_free_trial_clinics(
     for row, t_info in page_slice:
         serialized = _serialize(row)
         serialized["trial"] = t_info
+        serialized["branchCount"] = branch_counts.get(row.id, 0)
+        serialized["doctorCount"] = doctor_counts.get(row.id, 0)
+        items_out.append(serialized)
+
+    return {
+        "items": items_out,
+        "total": total,
+        "page": page,
+        "pageSize": pageSize,
+        "summary": {
+            "total": summary_total,
+            "active": summary_active,
+            "expiringSoon": summary_expiring_soon,
+            "expired": summary_expired,
+        },
+    }
+
+
+@router.get("/paid-plans")
+def list_paid_plan_clinics(
+    clinicType: Literal["all", "individual", "group"] = Query(default="all"),
+    status: Literal["all", "active", "expiring_soon", "expired"] = Query(default="all"),
+    billingCycle: Literal["all", "monthly", "quarterly", "yearly"] = Query(default="all"),
+    search: str | None = Query(default=None, max_length=160),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=25, ge=1, le=100),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
+    db: Session = Depends(get_db),
+) -> dict:
+    scoped_ids = get_scoped_clinic_ids(db, ctx.user)
+    base_query = (
+        db.query(ClinicRegistration)
+        .options(joinedload(ClinicRegistration.subscription_plan))
+        .filter(ClinicRegistration.subscription_plan_id.isnot(None))
+    )
+    if scoped_ids is not None:
+        if not scoped_ids:
+            return {
+                "items": [],
+                "total": 0,
+                "page": page,
+                "pageSize": pageSize,
+                "summary": {
+                    "total": 0,
+                    "active": 0,
+                    "expiringSoon": 0,
+                    "expired": 0,
+                },
+            }
+        base_query = base_query.filter(ClinicRegistration.id.in_(scoped_ids))
+
+    now = utcnow()
+    all_paid_clinics = base_query.all()
+
+    summary_total = 0
+    summary_active = 0
+    summary_expiring_soon = 0
+    summary_expired = 0
+    enriched: list[tuple[ClinicRegistration, SubscriptionPlan, dict]] = []
+
+    for row in all_paid_clinics:
+        plan = row.subscription_plan
+        if plan is None:
+            continue
+        p_info = compute_clinic_plan_expiry_info(row, plan, now=now)
+        if not p_info["hasPlan"]:
+            continue
+        summary_total += 1
+        p_status = p_info["planStatus"]
+        if p_status == "expired":
+            summary_expired += 1
+        elif p_status == "expiring_soon":
+            summary_expiring_soon += 1
+        else:
+            summary_active += 1
+        enriched.append((row, plan, p_info))
+
+    filtered: list[tuple[ClinicRegistration, SubscriptionPlan, dict]] = []
+    q = search.strip().lower() if search and search.strip() else ""
+    for row, plan, p_info in enriched:
+        if clinicType != "all" and row.clinic_type != clinicType:
+            continue
+        if status != "all" and p_info["planStatus"] != status:
+            continue
+        if billingCycle != "all" and (plan.billing_cycle or "").strip().lower() != billingCycle:
+            continue
+        if q:
+            haystack = " ".join(
+                filter(
+                    None,
+                    [
+                        row.clinic_name,
+                        row.slug,
+                        row.phone,
+                        row.email,
+                        row.city,
+                        row.state,
+                        row.pincode,
+                        plan.name,
+                        plan.plan_code,
+                    ],
+                )
+            ).lower()
+            if q not in haystack:
+                continue
+        filtered.append((row, plan, p_info))
+
+    # Sort soonest expiring first:
+    # 0 = active/expiring_soon with a plan_expires_at (ascending plan_expires_at)
+    # 1 = expired (ascending plan_expires_at)
+    # 2 = active without plan_expires_at (sorted by clinic name)
+    def _sort_key(entry: tuple[ClinicRegistration, SubscriptionPlan, dict]):
+        row, _plan, p_info = entry
+        exp = row.plan_expires_at
+        if exp is not None and exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if exp is None:
+            return (2, datetime.max.replace(tzinfo=timezone.utc), row.clinic_name.lower())
+        bucket = 1 if p_info["isExpired"] else 0
+        return (bucket, exp, row.clinic_name.lower())
+
+    filtered.sort(key=_sort_key)
+
+    total = len(filtered)
+    start_idx = (page - 1) * pageSize
+    page_slice = filtered[start_idx : start_idx + pageSize]
+    page_clinics = [row for row, _, _ in page_slice]
+    page_ids = [row.id for row in page_clinics]
+
+    branch_counts: dict[uuid.UUID, int] = {}
+    doctor_counts: dict[uuid.UUID, int] = {}
+    if page_ids:
+        for cid, cnt in db.execute(
+            select(ClinicBranch.clinic_id, func.count(ClinicBranch.id))
+            .where(ClinicBranch.clinic_id.in_(page_ids))
+            .group_by(ClinicBranch.clinic_id)
+        ).all():
+            branch_counts[cid] = int(cnt)
+        for cid, cnt in db.execute(
+            select(ClinicDoctor.clinic_id, func.count(ClinicDoctor.id))
+            .where(ClinicDoctor.clinic_id.in_(page_ids))
+            .group_by(ClinicDoctor.clinic_id)
+        ).all():
+            doctor_counts[cid] = int(cnt)
+
+    dispatches_map = get_plan_expiry_milestone_dispatches_map(db, page_clinics)
+
+    items_out = []
+    for row, plan, p_info in page_slice:
+        serialized = _serialize(row)
+        serialized["planExpiry"] = p_info
+        serialized["plan"] = {
+            "id": str(plan.id),
+            "name": plan.name,
+            "planCode": plan.plan_code,
+            "pricingModel": plan.pricing_model,
+            "billingCycle": plan.billing_cycle,
+            "currency": plan.currency,
+            "baseAmount": round(float(plan.base_amount), 2) if plan.base_amount is not None else 0.0,
+            "status": plan.status,
+        }
+        serialized["reminderDispatches"] = dispatches_map.get(row.id, {})
         serialized["branchCount"] = branch_counts.get(row.id, 0)
         serialized["doctorCount"] = doctor_counts.get(row.id, 0)
         items_out.append(serialized)

@@ -10,7 +10,7 @@ import {
   LayoutDashboard, Building2, CreditCard, Inbox, Star, Stethoscope, Award, LifeBuoy, Mail,
   MessageSquareText, Radio, FileClock, BarChart3, ScrollText, UserCog, Shield, Settings, KeyRound, MonitorSmartphone, LogOut,
   ChevronsLeft, ChevronsRight, Menu, ShieldCheck, ChevronDown, ChevronRight, X, Power,
-  CheckCircle2, XCircle, Clock, ShieldOff, BookOpen,
+  CheckCircle2, XCircle, Clock, CalendarClock, ShieldOff, BookOpen,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { DigiQWordmark, DigiQMark } from '@/components/brand-logo';
@@ -57,6 +57,7 @@ export const NAV_GROUPS: Array<{ id: string; label: string; items: NavItemDef[] 
       { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, moduleKey: 'dashboard' },
       { href: '/clinics', label: 'Clinics', icon: Building2, moduleKey: 'clinics' },
       { href: '/free-trials', label: 'Free Trials', icon: Clock, moduleKey: 'clinics' },
+      { href: '/paid-plans', label: 'Paid Plans', icon: CalendarClock, moduleKey: 'clinics' },
       { href: '/plans', label: 'Plans', icon: CreditCard, superAdminOnly: true },
       { href: '/enquiries', label: 'Enquiries', icon: Inbox, superAdminOnly: true },
       { href: '/feedbacks', label: 'Feedbacks', icon: Star, superAdminOnly: true },
@@ -92,6 +93,7 @@ const ROUTE_PERMISSION_RULES: Array<{ prefix: string; moduleKey?: AdminModuleKey
   { prefix: '/dashboard', moduleKey: 'dashboard' },
   { prefix: '/clinics', moduleKey: 'clinics' },
   { prefix: '/free-trials', moduleKey: 'clinics' },
+  { prefix: '/paid-plans', moduleKey: 'clinics' },
   { prefix: '/plans', superAdminOnly: true },
   { prefix: '/enquiries', superAdminOnly: true },
   { prefix: '/feedbacks', superAdminOnly: true },

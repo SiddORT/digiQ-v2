@@ -1715,6 +1715,55 @@ def process_plan_expiry_alerts(
     return stats
 
 
+def get_plan_expiry_milestone_dispatches_map(
+    db: Session,
+    clinics: list[ClinicRegistration],
+) -> dict[uuid.UUID, dict[str, dict[str, Any]]]:
+    """
+    Return 5, 3, and 1-day renewal reminder dispatch timestamps per clinic for each
+    clinic's current billing cycle (`clinic.plan_expires_at`).
+    """
+    clinic_cycle_map: dict[uuid.UUID, datetime | None] = {
+        c.id: _ensure_tz(c.plan_expires_at) for c in clinics
+    }
+    clinic_ids = list(clinic_cycle_map.keys())
+
+    matched: dict[uuid.UUID, dict[int, ClinicPlanExpiryMilestoneDispatch]] = {
+        cid: {} for cid in clinic_ids
+    }
+    if clinic_ids:
+        rows = db.scalars(
+            select(ClinicPlanExpiryMilestoneDispatch).where(
+                ClinicPlanExpiryMilestoneDispatch.clinic_id.in_(clinic_ids)
+            )
+        ).all()
+        for row in rows:
+            current_expiry = clinic_cycle_map.get(row.clinic_id)
+            row_expiry = _ensure_tz(row.plan_expires_at)
+            if current_expiry is None or row_expiry is None:
+                continue
+            if row_expiry == current_expiry:
+                matched[row.clinic_id][int(row.milestone_days)] = row
+
+    result: dict[uuid.UUID, dict[str, dict[str, Any]]] = {}
+    for cid in clinic_ids:
+        by_day = matched.get(cid, {})
+        clinic_entry: dict[str, dict[str, Any]] = {}
+        for day in PLAN_EXPIRY_ALERT_MILESTONES:
+            d = by_day.get(day)
+            clinic_entry[str(day)] = {
+                "milestoneDays": day,
+                "dispatched": d is not None,
+                "dispatchedAt": _iso(d.created_at) if d is not None else None,
+                "clinicInAppSentAt": _iso(d.clinic_in_app_sent_at) if d is not None else None,
+                "clinicEmailSentAt": _iso(d.clinic_email_sent_at) if d is not None else None,
+                "adminInAppSentAt": _iso(d.admin_in_app_sent_at) if d is not None else None,
+                "adminEmailSentAt": _iso(d.admin_email_sent_at) if d is not None else None,
+            }
+        result[cid] = clinic_entry
+    return result
+
+
 def run_plan_expiry_alert_sweep(*, now: datetime | None = None) -> dict[str, int]:
     with SessionLocal() as db:
         return process_plan_expiry_alerts(db, now=now)

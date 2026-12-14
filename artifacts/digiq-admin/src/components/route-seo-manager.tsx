@@ -81,6 +81,8 @@ function resolveRouteMeta(pathname: string): RouteMeta {
     '/guest-booking': 'Guest Booking | DigiQ',
     '/dashboard': 'Dashboard | DigiQ Admin',
     '/clinics': 'Clinics | DigiQ Admin',
+    '/free-trials': 'Free Trials | DigiQ Admin',
+    '/paid-plans': 'Paid Plans & Renewals | DigiQ Admin',
     '/plans': 'Subscription Plans | DigiQ Admin',
     '/plans/new': 'New Subscription Plan | DigiQ Admin',
     '/enquiries': 'Website Enquiries | DigiQ Admin',

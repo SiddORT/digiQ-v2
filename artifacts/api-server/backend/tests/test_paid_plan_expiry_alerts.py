@@ -365,3 +365,224 @@ def test_paid_plan_expiry_milestone_alerts_deduplication_and_renewal():
                     db.commit()
     finally:
         db.close()
+
+
+def test_super_admin_paid_plans_list_filters_sorting_and_dispatches():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.models import AdminRole, AdminSession, AdminUser
+    from app.security import ClientMetadata
+    from app.services.session_service import create_session
+
+    db = SessionLocal()
+    created_session_id = None
+    try:
+        now = utcnow()
+        monthly_plan = _create_plan(db, name="Growth Monthly ListTest", billing_cycle="monthly")
+        yearly_plan = _create_plan(db, name="Enterprise Yearly ListTest", billing_cycle="yearly")
+
+        def _make_clinic(
+            *,
+            name: str,
+            suffix: str,
+            clinic_type: str,
+            plan_id,
+            plan_expires_at,
+        ) -> ClinicRegistration:
+            row = ClinicRegistration(
+                clinic_name=name,
+                slug=f"paid-list-{suffix}-{uuid.uuid4().hex[:6]}",
+                clinic_type=clinic_type,
+                phone=f"{TEST_PHONE_PREFIX}{suffix}",
+                email=f"paidlist-{suffix}{TEST_EMAIL_SUFFIX}",
+                password_hash=hash_password(STRONG_PW),
+                pincode="560001",
+                country="India",
+                state="Karnataka",
+                city="Bengaluru",
+                address_line_1="100 Test Road",
+                status="active",
+                phone_verified_at=now,
+                email_verified_at=now,
+                subscription_plan_id=plan_id,
+                plan_assigned_at=now - timedelta(days=25) if plan_id else None,
+                plan_started_at=now - timedelta(days=25) if plan_id else None,
+                plan_expires_at=plan_expires_at,
+                trial_status="converted" if plan_id else "active",
+                trial_ends_at=now + timedelta(days=15) if not plan_id else None,
+            )
+            db.add(row)
+            db.flush()
+            return row
+
+        c_1d = _make_clinic(
+            name="ListTest 1-Day Clinic",
+            suffix="80001",
+            clinic_type="individual",
+            plan_id=monthly_plan.id,
+            plan_expires_at=now + timedelta(hours=12),
+        )
+        c_4d = _make_clinic(
+            name="ListTest 4-Day Group",
+            suffix="80002",
+            clinic_type="group",
+            plan_id=yearly_plan.id,
+            plan_expires_at=now + timedelta(days=3, hours=12),
+        )
+        c_active = _make_clinic(
+            name="ListTest Active Clinic",
+            suffix="80003",
+            clinic_type="individual",
+            plan_id=monthly_plan.id,
+            plan_expires_at=now + timedelta(days=20),
+        )
+        c_expired = _make_clinic(
+            name="ListTest Expired Clinic",
+            suffix="80004",
+            clinic_type="group",
+            plan_id=yearly_plan.id,
+            plan_expires_at=now - timedelta(days=2),
+        )
+        # Unassigned free-trial clinic must NOT appear in /paid-plans
+        _make_clinic(
+            name="ListTest Trial Only Clinic",
+            suffix="80005",
+            clinic_type="individual",
+            plan_id=None,
+            plan_expires_at=None,
+        )
+
+        # Record 5d and 1d milestone dispatches for c_1d's current billing cycle
+        d5_ts = now - timedelta(days=4)
+        d1_ts = now - timedelta(hours=2)
+        db.add(
+            ClinicPlanExpiryMilestoneDispatch(
+                clinic_id=c_1d.id,
+                subscription_plan_id=monthly_plan.id,
+                plan_expires_at=c_1d.plan_expires_at,
+                milestone_days=5,
+                clinic_in_app_sent_at=d5_ts,
+                clinic_email_sent_at=d5_ts,
+                admin_in_app_sent_at=d5_ts,
+                admin_email_sent_at=d5_ts,
+            )
+        )
+        db.add(
+            ClinicPlanExpiryMilestoneDispatch(
+                clinic_id=c_1d.id,
+                subscription_plan_id=monthly_plan.id,
+                plan_expires_at=c_1d.plan_expires_at,
+                milestone_days=1,
+                clinic_in_app_sent_at=d1_ts,
+                admin_in_app_sent_at=d1_ts,
+            )
+        )
+        # Record a prior-cycle 3d dispatch for c_1d that must NOT appear for the current cycle
+        db.add(
+            ClinicPlanExpiryMilestoneDispatch(
+                clinic_id=c_1d.id,
+                subscription_plan_id=monthly_plan.id,
+                plan_expires_at=c_1d.plan_expires_at - timedelta(days=30),
+                milestone_days=3,
+                clinic_in_app_sent_at=now - timedelta(days=33),
+            )
+        )
+        db.commit()
+
+        admin = db.scalar(
+            select(AdminUser)
+            .join(AdminRole, AdminRole.id == AdminUser.role_id)
+            .where(
+                AdminUser.status == "active",
+                (AdminRole.role_name.in_(("Super Admin", "SUPER_ADMIN")))
+                | (AdminRole.is_system.is_(True)),
+            )
+        )
+        assert admin is not None, "Expected seeded Super Admin"
+
+        sess, raw_token, _csrf = create_session(
+            db,
+            user=admin,
+            metadata=ClientMetadata(
+                ip_address="127.0.0.1",
+                user_agent="pytest",
+                device_name="pytest",
+                browser="pytest",
+                operating_system="Linux",
+            ),
+            remember_me=False,
+        )
+        created_session_id = sess.id
+        db.commit()
+
+        client = TestClient(app)
+        client.cookies.set("digiq_session", raw_token)
+
+        # 1. All ListTest paid clinics sorted soonest expiring first, then expired; trial clinic excluded
+        resp_all = client.get("/api/clinics/paid-plans?search=ListTest")
+        assert resp_all.status_code == 200, resp_all.text
+        body = resp_all.json()
+        names = [item["clinicName"] for item in body["items"]]
+        assert "ListTest Trial Only Clinic" not in names
+        assert names == [
+            "ListTest 1-Day Clinic",
+            "ListTest 4-Day Group",
+            "ListTest Active Clinic",
+            "ListTest Expired Clinic",
+        ]
+
+        # Verify summary counts include at least our created clinics
+        assert body["summary"]["total"] >= 4
+        assert body["summary"]["expiringSoon"] >= 2
+        assert body["summary"]["active"] >= 1
+        assert body["summary"]["expired"] >= 1
+
+        # Verify plan info + current-cycle milestone dispatches on c_1d (prior-cycle 3d excluded)
+        c1d_item = body["items"][0]
+        assert c1d_item["plan"]["name"] == "Growth Monthly ListTest"
+        assert c1d_item["plan"]["billingCycle"] == "monthly"
+        assert c1d_item["planExpiry"]["planStatus"] == "expiring_soon"
+        dispatches = c1d_item["reminderDispatches"]
+        assert dispatches["5"]["dispatched"] is True
+        assert dispatches["5"]["clinicEmailSentAt"] is not None
+        assert dispatches["5"]["adminEmailSentAt"] is not None
+        assert dispatches["3"]["dispatched"] is False
+        assert dispatches["3"]["clinicInAppSentAt"] is None
+        assert dispatches["1"]["dispatched"] is True
+        assert dispatches["1"]["clinicInAppSentAt"] is not None
+        assert dispatches["1"]["clinicEmailSentAt"] is None
+
+        # 2. Status filters: expiring_soon, expired, active
+        resp_exp_soon = client.get("/api/clinics/paid-plans?status=expiring_soon&search=ListTest")
+        assert resp_exp_soon.status_code == 200
+        assert [i["clinicName"] for i in resp_exp_soon.json()["items"]] == [
+            "ListTest 1-Day Clinic",
+            "ListTest 4-Day Group",
+        ]
+
+        resp_expired = client.get("/api/clinics/paid-plans?status=expired&search=ListTest")
+        assert resp_expired.status_code == 200
+        assert [i["clinicName"] for i in resp_expired.json()["items"]] == [
+            "ListTest Expired Clinic",
+        ]
+
+        resp_active = client.get("/api/clinics/paid-plans?status=active&search=ListTest")
+        assert resp_active.status_code == 200
+        assert [i["clinicName"] for i in resp_active.json()["items"]] == [
+            "ListTest Active Clinic",
+        ]
+
+        # 3. Billing cycle and clinic type filters
+        resp_yearly_group = client.get(
+            "/api/clinics/paid-plans?billingCycle=yearly&clinicType=group&search=ListTest"
+        )
+        assert resp_yearly_group.status_code == 200
+        assert [i["clinicName"] for i in resp_yearly_group.json()["items"]] == [
+            "ListTest 4-Day Group",
+            "ListTest Expired Clinic",
+        ]
+    finally:
+        if created_session_id is not None:
+            db.execute(delete(AdminSession).where(AdminSession.id == created_session_id))
+            db.commit()
+        db.close()
