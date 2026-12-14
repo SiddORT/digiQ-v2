@@ -41,6 +41,7 @@ import CheckInKioskPage from '@/pages/checkin-kiosk';
 import PatientTokensPage from '@/pages/patient-tokens';
 
 import ClinicsPage from '@/pages/clinics';
+import FreeTrialsPage from '@/pages/free-trials';
 import ClinicDetailsPage from '@/pages/clinic-details';
 import DoctorsPage from '@/pages/doctors';
 import DoctorEditorPage from '@/pages/doctor-editor';
@@ -162,6 +163,7 @@ function Router() {
             <Switch>
               <Route path="/dashboard" component={DashboardPage} />
               <Route path="/clinics" component={ClinicsPage} />
+              <Route path="/free-trials" component={FreeTrialsPage} />
               <Route path="/clinics/:clinicId" component={ClinicDetailsPage} />
               <Route path="/plans/new" component={PlanEditorPage} />
               <Route path="/plans/:planId/edit" component={PlanEditorPage} />

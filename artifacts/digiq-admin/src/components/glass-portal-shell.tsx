@@ -37,6 +37,7 @@ interface GlassPortalShellProps {
   headerTitle?: string;
   headerSubtitle?: string;
   headerActions?: ReactNode;
+  topBanner?: ReactNode;
   children: ReactNode;
   contentClassName?: string;
 }
@@ -57,6 +58,7 @@ export function GlassPortalShell({
   headerTitle,
   headerSubtitle,
   headerActions,
+  topBanner,
   children,
   contentClassName,
 }: GlassPortalShellProps) {
@@ -278,6 +280,8 @@ export function GlassPortalShell({
               )}
             </header>
           </div>
+
+          {topBanner && <div className="min-w-0">{topBanner}</div>}
 
           <main className={cn('min-w-0 flex-1 pb-8', contentClassName)}>
             {children}

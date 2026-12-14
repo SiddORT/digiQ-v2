@@ -992,6 +992,17 @@ export default function ClinicPortalPage() {
   }
 
   function openAddDoctor() {
+    const trial = me?.clinic?.trial;
+    if (trial?.isFreeTrial && doctors.length >= (trial.maxDoctors ?? 1)) {
+      toast({
+        variant: 'destructive',
+        title: 'Free Trial Limit Reached',
+        description:
+          trial.limitMessage ||
+          'Free trial does not allow more than 1 branch and 1 doctor. Please enroll in a plan to add more branches or doctors.',
+      });
+      return;
+    }
     initializedFormKeyRef.current = null;
     setLocation('/clinic-portal/doctors/new');
   }
@@ -1326,6 +1337,17 @@ export default function ClinicPortalPage() {
   }
 
   function openAddBranch() {
+    const trial = me?.clinic?.trial;
+    if (trial?.isFreeTrial && branches.length >= (trial.maxBranches ?? 1)) {
+      toast({
+        variant: 'destructive',
+        title: 'Free Trial Limit Reached',
+        description:
+          trial.limitMessage ||
+          'Free trial does not allow more than 1 branch and 1 doctor. Please enroll in a plan to add more branches or doctors.',
+      });
+      return;
+    }
     setEditingBranch(null);
     setBranchCodeManuallyEdited(false);
     setBranchTokenPrefixManuallyEdited(false);
@@ -2012,10 +2034,100 @@ export default function ClinicPortalPage() {
                     subtitle: 'Real-time slot capacity, live queue tokens, and 7-day booking analytics.',
                   };
 
+  const trialInfo = clinic.trial;
+  const trialTopBanner = trialInfo?.isFreeTrial ? (
+    trialInfo.isExpired ? (
+      <div
+        role="alert"
+        data-testid="clinic-trial-countdown-banner"
+        data-trial-state="expired"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-gradient-to-r from-rose-600 via-rose-600 to-red-600 px-4 py-3 text-white shadow-[0_12px_28px_-14px_rgba(225,29,72,0.75)]"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/20 text-white">
+            <AlertTriangle className="h-4.5 w-4.5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold tracking-tight">
+              30-Day Free Trial Expired · Patient Booking Locked
+            </div>
+            <p className="text-xs text-rose-50">
+              {trialInfo.bookingLockedMessage ||
+                'Your 30-day free trial has ended and new patient bookings are currently locked. Enroll in a plan to resume bookings.'}
+            </p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-extrabold tabular-nums">
+            0 days left
+          </span>
+        </div>
+      </div>
+    ) : (
+      <div
+        role="status"
+        data-testid="clinic-trial-countdown-banner"
+        data-trial-state={trialInfo.isExpiringSoon ? 'expiring_soon' : 'active'}
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 shadow-xs',
+          trialInfo.isExpiringSoon
+            ? 'border-amber-300 bg-gradient-to-r from-amber-50 via-orange-50/90 to-rose-50/85 text-amber-950'
+            : 'border-[#C8DDF8] bg-gradient-to-r from-[#EEF5FF] via-[#F4F8FF] to-[#EBF9FC] text-[#172B4D]',
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <div
+            className={cn(
+              'grid h-8 w-8 shrink-0 place-items-center rounded-xl',
+              trialInfo.isExpiringSoon
+                ? 'bg-amber-500 text-white shadow-xs'
+                : 'bg-[#172C83] text-white shadow-xs',
+            )}
+          >
+            {trialInfo.isExpiringSoon ? (
+              <AlertTriangle className="h-4 w-4" />
+            ) : (
+              <Clock className="h-4 w-4" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-[13px] font-extrabold">
+              <span>
+                {trialInfo.isExpiringSoon ? 'Free Trial Expiring Soon' : '30-Day Free Trial'}
+              </span>
+              <span
+                className={cn(
+                  'inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums',
+                  trialInfo.isExpiringSoon
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-[#172C83] text-white',
+                )}
+                data-testid="clinic-trial-days-remaining"
+              >
+                {trialInfo.daysRemaining} {trialInfo.daysRemaining === 1 ? 'day' : 'days'} remaining
+              </span>
+              {trialInfo.trialEndDateDisplay && (
+                <span className="text-[11px] font-semibold opacity-75">
+                  Ends {trialInfo.trialEndDateDisplay}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-[11.5px] font-medium opacity-85">
+              {trialInfo.isExpiringSoon
+                ? 'Enroll in a DigiQ plan before your trial expires to avoid locking patient bookings.'
+                : 'Free trial includes up to 1 branch and 1 doctor. Enroll in a plan anytime to expand.'}
+            </p>
+          </div>
+        </div>
+      </div>
+    )
+  ) : null;
+
   return (
     <GlassPortalShell
       theme="royal"
       brandHref="/clinic-portal"
+      topBanner={trialTopBanner}
       portalLabel={isBranchSession ? 'Branch' : 'Clinic'}
       identityTitle={isBranchSession && scopedBranch ? scopedBranch.branchName : clinic.clinicName}
       identitySubtitle={

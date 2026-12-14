@@ -55,6 +55,7 @@ from app.services.clinic_patients_service import (
     safe_norm_phone as _safe_norm_phone,
     serialize_booking_record as _serialize_booking_record,
 )
+from app.services.clinic_trial_service import compute_clinic_trial_info
 from app.services.clinic_queue_service import (
     BOOKING_SOURCE_LABELS,
     ClinicQueueError,
@@ -114,6 +115,7 @@ def _serialize(row: ClinicRegistration) -> dict:
         "emailVerifiedAt": _iso(row.email_verified_at),
         "createdAt": _iso(row.created_at),
         "updatedAt": _iso(row.updated_at),
+        "trial": compute_clinic_trial_info(row),
     }
 
 
@@ -229,6 +231,141 @@ def list_clinics(
             "suspended": total_suspended,
             "individual": total_individual,
             "group": total_group,
+        },
+    }
+
+
+@router.get("/free-trials")
+def list_free_trial_clinics(
+    clinicType: Literal["all", "individual", "group"] = Query(default="all"),
+    status: Literal["all", "active", "expiring_soon", "expired"] = Query(default="all"),
+    search: str | None = Query(default=None, max_length=160),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=25, ge=1, le=100),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
+    db: Session = Depends(get_db),
+) -> dict:
+    scoped_ids = get_scoped_clinic_ids(db, ctx.user)
+    base_query = db.query(ClinicRegistration).filter(
+        ClinicRegistration.trial_ends_at.isnot(None),
+        or_(
+            ClinicRegistration.trial_status.is_(None),
+            ClinicRegistration.trial_status != "converted",
+        ),
+    )
+    if scoped_ids is not None:
+        if not scoped_ids:
+            return {
+                "items": [],
+                "total": 0,
+                "page": page,
+                "pageSize": pageSize,
+                "summary": {
+                    "total": 0,
+                    "active": 0,
+                    "expiringSoon": 0,
+                    "expired": 0,
+                },
+            }
+        base_query = base_query.filter(ClinicRegistration.id.in_(scoped_ids))
+
+    now = utcnow()
+    all_trial_clinics = base_query.order_by(ClinicRegistration.trial_ends_at.asc()).all()
+
+    summary_total = 0
+    summary_active = 0
+    summary_expiring_soon = 0
+    summary_expired = 0
+    enriched: list[tuple[ClinicRegistration, dict]] = []
+
+    for row in all_trial_clinics:
+        t_info = compute_clinic_trial_info(row, now=now)
+        if not t_info["isFreeTrial"]:
+            continue
+        summary_total += 1
+        t_status = t_info["trialStatus"]
+        if t_status == "expired":
+            summary_expired += 1
+        elif t_status == "expiring_soon":
+            summary_expiring_soon += 1
+        else:
+            summary_active += 1
+        enriched.append((row, t_info))
+
+    filtered: list[tuple[ClinicRegistration, dict]] = []
+    q = search.strip().lower() if search and search.strip() else ""
+    for row, t_info in enriched:
+        if clinicType != "all" and row.clinic_type != clinicType:
+            continue
+        if status != "all" and t_info["trialStatus"] != status:
+            continue
+        if q:
+            haystack = " ".join(
+                filter(
+                    None,
+                    [
+                        row.clinic_name,
+                        row.slug,
+                        row.phone,
+                        row.email,
+                        row.city,
+                        row.state,
+                        row.pincode,
+                    ],
+                )
+            ).lower()
+            if q not in haystack:
+                continue
+        filtered.append((row, t_info))
+
+    # Sort soonest expiring first: active/expiring_soon by ascending daysRemaining (soonest first), then expired by most recently expired
+    filtered.sort(
+        key=lambda pair: (
+            1 if pair[1]["isExpired"] else 0,
+            pair[1]["daysRemaining"] if pair[1]["daysRemaining"] is not None else 999999,
+            pair[0].trial_ends_at or now,
+        )
+    )
+
+    total = len(filtered)
+    start_idx = (page - 1) * pageSize
+    page_slice = filtered[start_idx : start_idx + pageSize]
+    page_ids = [row.id for row, _ in page_slice]
+
+    branch_counts: dict[uuid.UUID, int] = {}
+    doctor_counts: dict[uuid.UUID, int] = {}
+    if page_ids:
+        for cid, cnt in db.execute(
+            select(ClinicBranch.clinic_id, func.count(ClinicBranch.id))
+            .where(ClinicBranch.clinic_id.in_(page_ids))
+            .group_by(ClinicBranch.clinic_id)
+        ).all():
+            branch_counts[cid] = int(cnt)
+        for cid, cnt in db.execute(
+            select(ClinicDoctor.clinic_id, func.count(ClinicDoctor.id))
+            .where(ClinicDoctor.clinic_id.in_(page_ids))
+            .group_by(ClinicDoctor.clinic_id)
+        ).all():
+            doctor_counts[cid] = int(cnt)
+
+    items_out = []
+    for row, t_info in page_slice:
+        serialized = _serialize(row)
+        serialized["trial"] = t_info
+        serialized["branchCount"] = branch_counts.get(row.id, 0)
+        serialized["doctorCount"] = doctor_counts.get(row.id, 0)
+        items_out.append(serialized)
+
+    return {
+        "items": items_out,
+        "total": total,
+        "page": page,
+        "pageSize": pageSize,
+        "summary": {
+            "total": summary_total,
+            "active": summary_active,
+            "expiringSoon": summary_expiring_soon,
+            "expired": summary_expired,
         },
     }
 

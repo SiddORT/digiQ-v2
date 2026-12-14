@@ -611,7 +611,30 @@ export default function PublicDoctorPage() {
                   </div>
                 )}
 
+                {availability.bookingLocked && (
+                  <div
+                    role="alert"
+                    data-testid="public-booking-trial-expired-banner"
+                    className="rounded-2xl border border-rose-300 bg-rose-50 p-5 text-rose-900 shadow-xs"
+                  >
+                    <div className="flex items-start gap-3">
+                      <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                      <div>
+                        <h2 className="text-sm font-extrabold text-rose-950">
+                          Patient Booking Locked — Free Trial Expired
+                        </h2>
+                        <p className="mt-1 text-xs leading-relaxed text-rose-800">
+                          {availability.bookingLockedMessage ||
+                            "Online booking is currently locked because this clinic's 30-day free trial has expired. Please contact the clinic directly."}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Step 1: 30-Day Date Picker */}
+                {!availability.bookingLocked && (
+                <>
                 <section
                   className="portal-glass-panel rounded-[24px] p-5 sm:p-6"
                   data-testid="section-booking-date-picker"
@@ -1199,6 +1222,8 @@ export default function PublicDoctorPage() {
                       </div>
                     </form>
                   </section>
+                )}
+                </>
                 )}
               </>
             )}

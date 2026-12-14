@@ -148,6 +148,15 @@ DEFAULT_CLINIC_WELCOME_EMAIL_HTML = """<!DOCTYPE html>
               <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
                 Welcome to <strong>DigiQ</strong>! Your clinic has been successfully registered with the unique portal handle <strong>{{clinic_slug}}</strong>.
               </p>
+              <div style="margin:0 0 20px;padding:16px 20px;border-radius:14px;background-color:#ECFDF5;border:1px solid #A7F3D0;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#047857;margin-bottom:6px;">30-Day Free Trial Activated</div>
+                <p style="margin:0 0 6px;font-size:13.5px;line-height:1.6;color:#065F46;">
+                  Your clinic starts with an automatic <strong>30-day free trial</strong> active through <strong>{{trial_end_date}}</strong>.
+                </p>
+                <p style="margin:0;font-size:12.5px;line-height:1.55;color:#065F46;">
+                  During the free trial, your account includes up to <strong>1 branch</strong> and <strong>1 doctor</strong>. Enroll in a plan before your trial ends to keep patient bookings running without interruption.
+                </p>
+              </div>
               <div style="margin:0 0 22px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
                 <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#315CEB;margin-bottom:10px;">Next Steps to Go Live</div>
                 <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#172B4D;">1. Log in to your Clinic Portal using your registered credentials.</p>
@@ -1393,6 +1402,107 @@ DEFAULT_DOCTOR_DAILY_SUMMARY_EMAIL_HTML = _branded_email_html(
               </div>""",
 )
 
+DEFAULT_CLINIC_TRIAL_EXPIRY_REMINDER_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Your DigiQ Free Trial Expires Soon</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#92400E 0%,#D97706 58%,#F59E0B 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Free Trial Reminder</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#FEF3C7;">{{days_remaining}} {{day_label}} Remaining</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello <strong>{{clinic_name}}</strong>,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                Your <strong>30-day DigiQ free trial</strong> will expire in <strong>{{days_remaining}} {{day_label}}</strong> on <strong>{{trial_end_date}}</strong>.
+              </p>
+              <div style="margin:0 0 22px;padding:18px 20px;border-radius:14px;background-color:#FFFBEB;border:1px solid #FDE68A;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#B45309;margin-bottom:8px;">Action Required: Enroll in a Plan</div>
+                <p style="margin:0;font-size:13.5px;line-height:1.6;color:#78350F;">
+                  Once your free trial expires, new patient bookings across your QR links, Clinic Portal, Doctor Portal, and Front Desk Portal will be locked. Enroll in a DigiQ plan now to keep your queues running smoothly and unlock additional branches and doctors.
+                </p>
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{login_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">Open Clinic Portal</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                Clinic Portal link: {{login_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Know. Plan. Arrive. Consult.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+DEFAULT_ADMIN_CLINIC_TRIAL_EXPIRY_ALERT_EMAIL_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clinic Free Trial Expiring Soon</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F4F7FC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#172B4D;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F4F7FC;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;border:1px solid #E2EAF6;overflow:hidden;box-shadow:0 12px 32px -16px rgba(16,35,93,0.16);">
+          <tr>
+            <td style="background:linear-gradient(135deg,#10235D 0%,#172C83 58%,#087DE5 100%);padding:26px 32px;text-align:center;">
+              <div style="font-size:22px;font-weight:800;letter-spacing:-0.02em;color:#FFFFFF;">DigiQ Super Admin Alert</div>
+              <div style="margin-top:4px;font-size:11px;font-weight:600;letter-spacing:0.16em;text-transform:uppercase;color:#9DEAF2;">Free Trial Follow-Up · {{days_remaining}} {{day_label}} Left</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#172B4D;">Hello Super Admin,</p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#4A5975;">
+                <strong>{{clinic_name}}</strong> ({{clinic_type}}) has <strong>{{days_remaining}} {{day_label}}</strong> remaining in its 30-day free trial (ending <strong>{{trial_end_date}}</strong>). Please contact the clinic to assist with plan enrollment before patient bookings are locked.
+              </p>
+              <div style="margin:0 0 22px;padding:18px 20px;border-radius:14px;background-color:#F0F6FF;border:1px solid #C8DDF8;">
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#315CEB;margin-bottom:10px;">Clinic Contact Details</div>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#172B4D;"><strong>Clinic:</strong> {{clinic_name}} ({{clinic_type}})</p>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#172B4D;"><strong>Phone:</strong> {{clinic_phone}}</p>
+                <p style="margin:0 0 6px;font-size:13.5px;color:#172B4D;"><strong>Email:</strong> {{clinic_email}}</p>
+                <p style="margin:0;font-size:13.5px;color:#172B4D;"><strong>Trial Ends:</strong> {{trial_end_date}}</p>
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="{{admin_trials_url}}" style="display:inline-block;padding:13px 28px;border-radius:10px;background-color:#172C83;color:#FFFFFF;font-size:14px;font-weight:700;text-decoration:none;">View Free Trials List</a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#718096;word-break:break-all;">
+                Super Admin link: {{admin_trials_url}}
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="background-color:#F8FAFE;border-top:1px solid #E6ECF7;padding:18px 32px;text-align:center;font-size:11px;color:#718096;">
+              DigiQ Healthcare Operations Platform · Super Admin Operations
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
 DEFAULT_TEMPLATES = [
     {
         "channel": "email",
@@ -1419,11 +1529,42 @@ DEFAULT_TEMPLATES = [
         "channel": "email",
         "template_key": "clinic_registration_welcome",
         "name": "Clinic Registration Welcome",
-        "description": "Sent to a clinic's email upon completing registration with a link to log in, add doctors, and generate a shareable QR code.",
-        "subject": "Welcome to DigiQ, {{clinic_name}}!",
+        "description": "Sent to a clinic's email upon completing registration with 30-day free trial details, login link, and onboarding steps.",
+        "subject": "Welcome to DigiQ, {{clinic_name}}! Your 30-Day Free Trial Is Active",
         "body": DEFAULT_CLINIC_WELCOME_EMAIL_HTML,
         "dlt_template_id": None,
-        "variables": ["clinic_name", "clinic_slug", "login_url"],
+        "variables": ["clinic_name", "clinic_slug", "login_url", "trial_end_date"],
+    },
+    {
+        "channel": "email",
+        "template_key": "clinic_trial_expiry_reminder",
+        "name": "Clinic Free Trial Expiry Reminder",
+        "description": "Automated email reminder sent to clinics at 5, 3, and 1 day before their 30-day free trial expires.",
+        "subject": "Your DigiQ Free Trial expires in {{days_remaining}} {{day_label}} — Enroll in a Plan",
+        "body": DEFAULT_CLINIC_TRIAL_EXPIRY_REMINDER_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": ["clinic_name", "days_remaining", "day_label", "trial_end_date", "login_url"],
+        "is_active": True,
+    },
+    {
+        "channel": "email",
+        "template_key": "admin_clinic_trial_expiry_alert",
+        "name": "Super Admin Clinic Trial Expiry Alert",
+        "description": "Automated email alert sent to Super Admins at 5, 3, and 1 day before a clinic's 30-day free trial expires.",
+        "subject": "Action Needed: {{clinic_name}} Free Trial expires in {{days_remaining}} {{day_label}}",
+        "body": DEFAULT_ADMIN_CLINIC_TRIAL_EXPIRY_ALERT_EMAIL_HTML,
+        "dlt_template_id": None,
+        "variables": [
+            "clinic_name",
+            "clinic_type",
+            "clinic_phone",
+            "clinic_email",
+            "days_remaining",
+            "day_label",
+            "trial_end_date",
+            "admin_trials_url",
+        ],
+        "is_active": True,
     },
     {
         "channel": "email",
@@ -2481,6 +2622,13 @@ DEFAULT_TEMPLATES = [
 SAMPLE_TEMPLATE_DATA: dict[str, str] = {
     "clinic_name": "Apex Care Clinic",
     "clinic_slug": "apex-care-clinic",
+    "clinic_type": "Individual Clinic",
+    "clinic_phone": "+919820011223",
+    "clinic_email": "care@apexcareclinic.in",
+    "trial_end_date": "13 Jan 2027",
+    "days_remaining": "5",
+    "day_label": "days",
+    "admin_trials_url": "https://app.digi-q.in/free-trials",
     "group_name": "Apex Care Group",
     "branch_name": "Indiranagar Flagship Clinic",
     "clinic_login_id": "APEX-IND-01",

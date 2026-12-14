@@ -3,6 +3,7 @@ import type {
   ClinicQueueSession,
   ClinicQueueToken,
   ClinicSlotQueueResponse,
+  ClinicTrialInfo,
   DayOfWeek,
   DoctorAvailabilityCalendarResponse,
   DoctorSlot,
@@ -146,6 +147,7 @@ export interface DoctorClinicOverview {
   clinicState: string | null;
   clinicPhone: string;
   clinicStatus: string;
+  clinicTrial?: ClinicTrialInfo;
   doctorName: string;
   specialization: string;
   qualification: string | null;

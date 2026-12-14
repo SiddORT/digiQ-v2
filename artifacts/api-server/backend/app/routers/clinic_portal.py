@@ -25,6 +25,11 @@ from app.models import (
 )
 from app.routers.clinic_registration import PINCODE_RE, normalize_email, normalize_phone
 from app.routers.doctor_auth import build_doctor_portal_urls
+from app.services.clinic_trial_service import (
+    assert_trial_allows_new_branch,
+    assert_trial_allows_new_doctor,
+    compute_clinic_trial_info,
+)
 from app.services.doctor_auth_service import (
     DoctorAuthError,
     auto_link_doctor_if_active_account,
@@ -1153,6 +1158,7 @@ def _serialize_clinic(clinic: ClinicRegistration) -> dict:
         "defaultKioskSuccessResetSeconds": DEFAULT_KIOSK_SUCCESS_RESET_SECONDS,
         "defaultKioskErrorResetSeconds": DEFAULT_KIOSK_ERROR_RESET_SECONDS,
         "createdAt": _iso(clinic.created_at),
+        "trial": compute_clinic_trial_info(clinic),
     }
 
 
@@ -2605,6 +2611,7 @@ def create_clinic_doctor(
                 "code": "GROUP_ADMIN_REQUIRED",
             },
         )
+    assert_trial_allows_new_doctor(db, ctx.clinic)
     try:
         salutation, full_name = split_and_normalize_doctor_name(
             payload.fullName,
@@ -3919,6 +3926,7 @@ def create_clinic_branch(
     db: Session = Depends(get_db),
 ) -> dict:
     _require_group_admin(ctx)
+    assert_trial_allows_new_branch(db, ctx.clinic)
 
     pincode = payload.pincode.strip()
     if not PINCODE_RE.match(pincode):

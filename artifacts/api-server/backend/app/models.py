@@ -356,6 +356,10 @@ class ClinicRegistration(Base):
             "kiosk_error_reset_seconds >= 2 AND kiosk_error_reset_seconds <= 60",
             name="ck_clinic_registrations_kiosk_error_reset_seconds",
         ),
+        CheckConstraint(
+            "trial_status IS NULL OR trial_status IN ('active', 'expired', 'converted')",
+            name="ck_clinic_registrations_trial_status",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -394,6 +398,9 @@ class ClinicRegistration(Base):
     )
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consent_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    trial_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    trial_status: Mapped[str | None] = mapped_column(String(24), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
     )
@@ -2115,6 +2122,37 @@ class FrontDeskSession(Base):
     )
 
     front_desk_user: Mapped["FrontDeskUser"] = relationship("FrontDeskUser", back_populates="sessions")
+
+
+class ClinicTrialMilestoneDispatch(Base):
+    __tablename__ = "clinic_trial_milestone_dispatches"
+    __table_args__ = (
+        CheckConstraint("milestone_days IN (5, 3, 1)", name="ck_clinic_trial_milestone_dispatches_days"),
+        UniqueConstraint(
+            "clinic_id",
+            "milestone_days",
+            name="uq_clinic_trial_milestone_dispatches_clinic_days",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("clinic_registrations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    milestone_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    clinic_in_app_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    clinic_email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_in_app_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    admin_email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
+
 
 
 

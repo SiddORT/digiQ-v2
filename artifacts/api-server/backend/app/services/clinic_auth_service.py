@@ -26,6 +26,7 @@ from app.security import (
     validate_password_strength,
     verify_password,
 )
+from app.services.clinic_trial_service import compute_clinic_trial_info
 from app.services.messaging_service import (
     check_template_email_ready,
     check_template_sms_ready,
@@ -185,6 +186,7 @@ def serialize_clinic(clinic: ClinicRegistration) -> dict:
         "createdAt": _iso(clinic.created_at) or "",
         "updatedAt": _iso(clinic.updated_at) or "",
         "lastLoginAt": _iso(clinic.last_login_at),
+        "trial": compute_clinic_trial_info(clinic),
     }
 
 

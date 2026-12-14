@@ -168,6 +168,25 @@ export interface ClinicProfile {
   defaultKioskSuccessResetSeconds?: number;
   defaultKioskErrorResetSeconds?: number;
   createdAt: string | null;
+  trial?: ClinicTrialInfo;
+}
+
+export interface ClinicTrialInfo {
+  isFreeTrial: boolean;
+  trialStatus: 'none' | 'active' | 'expiring_soon' | 'expired' | 'converted';
+  trialStartedAt: string | null;
+  trialEndsAt: string | null;
+  trialEndDateDisplay?: string | null;
+  daysRemaining: number | null;
+  isExpired: boolean;
+  isExpiringSoon: boolean;
+  isUrgentMilestone: boolean;
+  bookingLocked: boolean;
+  maxBranches: number | null;
+  maxDoctors: number | null;
+  trialDurationDays: number;
+  limitMessage?: string | null;
+  bookingLockedMessage?: string | null;
 }
 
 export interface ClinicStats {

@@ -38,6 +38,7 @@ from app.routers.clinic_portal import (
     _today_local,
 )
 from app.routers.doctor_auth import DoctorAuthContext, require_doctor_session
+from app.services.clinic_trial_service import compute_clinic_trial_info
 from app.services.clinic_queue_service import (
     ACTIVE_QUEUE_STATUSES,
     STAFF_MAX_ADVANCE_BOOKING_DAYS,
@@ -534,6 +535,7 @@ def get_doctor_portal_overview(
                 "clinicState": clinic.state,
                 "clinicPhone": clinic.phone,
                 "clinicStatus": clinic.status,
+                "clinicTrial": compute_clinic_trial_info(clinic),
                 "doctorSalutation": d.salutation,
                 "doctorFullName": d.full_name,
                 "doctorName": format_doctor(d),

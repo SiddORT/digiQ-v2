@@ -52,6 +52,8 @@ EVENT_SUPPORT_TICKET_REPLIED = "support_ticket_replied"
 EVENT_SUPPORT_TICKET_RESOLVED = "support_ticket_resolved"
 
 EVENT_DAILY_SUMMARY_FAILED = "daily_summary_failed"
+EVENT_CLINIC_TRIAL_EXPIRING = "clinic_trial_expiring"
+EVENT_ADMIN_CLINIC_TRIAL_EXPIRING = "admin_clinic_trial_expiring"
 
 BOOKING_SOURCE_LABELS: dict[str, str] = {
     "qr_guest": "QR Guest Booking",
@@ -312,6 +314,69 @@ def notify_super_admin_daily_summary_failed(
             "groupsSent": groups_sent,
             "doctorsSent": doctors_sent,
             "linkTarget": "/email-templates",
+        },
+    )
+
+
+def notify_clinic_trial_expiring(
+    db: Session,
+    clinic: ClinicRegistration,
+    *,
+    days_remaining: int,
+    trial_end_date_display: str,
+) -> InAppNotification | None:
+    day_label = "day" if days_remaining == 1 else "days"
+    return create_notification(
+        db,
+        recipient_scope=SCOPE_CLINIC,
+        clinic_id=clinic.id,
+        event_type=EVENT_CLINIC_TRIAL_EXPIRING,
+        title=f"Free trial expires in {days_remaining} {day_label}",
+        message=(
+            f"Your 30-day free trial ends on {trial_end_date_display} ({days_remaining} {day_label} remaining). "
+            f"Enroll in a plan soon so patient bookings are not locked when the trial expires."
+        ),
+        metadata={
+            "clinicId": str(clinic.id),
+            "clinicName": clinic.clinic_name,
+            "daysRemaining": days_remaining,
+            "trialEndDate": trial_end_date_display,
+            "linkTarget": "/clinic-portal",
+        },
+    )
+
+
+def notify_super_admin_clinic_trial_expiring(
+    db: Session,
+    clinic: ClinicRegistration,
+    *,
+    days_remaining: int,
+    trial_end_date_display: str,
+) -> InAppNotification | None:
+    day_label = "day" if days_remaining == 1 else "days"
+    clinic_type_label = "Group Clinic" if clinic.clinic_type == "group" else "Individual Clinic"
+    contact_parts = [p for p in (clinic.phone, clinic.email) if p]
+    contact_suffix = f" Contact: {' · '.join(contact_parts)}." if contact_parts else ""
+    return create_notification(
+        db,
+        recipient_scope=SCOPE_SUPER_ADMIN,
+        clinic_id=clinic.id,
+        event_type=EVENT_ADMIN_CLINIC_TRIAL_EXPIRING,
+        title=f"Trial expiring in {days_remaining} {day_label}: {clinic.clinic_name}",
+        message=(
+            f"{clinic.clinic_name} ({clinic_type_label}) has {days_remaining} {day_label} left in its 30-day free trial "
+            f"(ends {trial_end_date_display}). Please contact the clinic to enroll in a plan.{contact_suffix}"
+        ),
+        metadata={
+            "clinicId": str(clinic.id),
+            "clinicName": clinic.clinic_name,
+            "clinicSlug": clinic.slug,
+            "clinicType": clinic.clinic_type,
+            "phone": clinic.phone,
+            "email": clinic.email,
+            "daysRemaining": days_remaining,
+            "trialEndDate": trial_end_date_display,
+            "linkTarget": "/free-trials",
         },
     )
 

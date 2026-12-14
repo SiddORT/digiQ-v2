@@ -20,6 +20,10 @@ from app.models import (
     utcnow,
 )
 from app.routers.clinic_registration import normalize_email, normalize_phone
+from app.services.clinic_trial_service import (
+    TRIAL_EXPIRED_BOOKING_MESSAGE,
+    is_clinic_trial_expired,
+)
 from app.services.notification_jobs import enqueue_template_notifications
 from app.services.notification_service import (
     build_portal_url,
@@ -1602,6 +1606,12 @@ def create_manual_queue_token(
     confirm_overbook: bool = False,
     overbook_reason: str | None = None,
 ) -> dict:
+    if is_clinic_trial_expired(clinic):
+        raise ClinicQueueError(
+            TRIAL_EXPIRED_BOOKING_MESSAGE,
+            code="TRIAL_EXPIRED",
+            status_code=403,
+        )
     if booking_source not in ("phone", "walk_in"):
         raise ClinicQueueError(
             "Manual registration source must be 'phone' or 'walk_in'.",

@@ -43,6 +43,8 @@ import {
 } from '@/lib/india-locations';
 import { cn } from '@/lib/utils';
 
+import type { ClinicTrialInfo } from '@/lib/clinic-api';
+
 const REGISTER_BG_SRC = `${import.meta.env.BASE_URL}register-clinic-bg.jpg`;
 const API_BASE = `${import.meta.env.BASE_URL}api/clinic-registration`;
 
@@ -102,7 +104,8 @@ interface CompletedClinic {
 }
 
 interface CompleteRegistrationResponse {
-  clinic: CompletedClinic;
+  clinic: CompletedClinic & { trial?: ClinicTrialInfo };
+  trial?: ClinicTrialInfo;
   welcomeEmailSent: boolean;
   welcomeEmailNote: string | null;
   loginPath: string;
@@ -591,10 +594,27 @@ export function RegisterClinicPage() {
     >
       {/* Stepper Indicator */}
       {step !== 3 && (
-        <div
-          className="mb-6 grid grid-cols-2 gap-2 rounded-2xl border border-[#DCE6F7] bg-[#F5F8FF]/90 p-1.5"
-          data-testid="registration-stepper"
-        >
+        <>
+          <div
+            className="mb-4 flex items-start gap-2.5 rounded-2xl border border-emerald-200/90 bg-gradient-to-r from-emerald-50/95 via-teal-50/75 to-sky-50/70 px-3.5 py-2.5 text-emerald-950 shadow-2xs"
+            data-testid="banner-register-free-trial"
+          >
+            <div className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-emerald-600 text-white shadow-2xs">
+              <CalendarCheck2 className="h-3.5 w-3.5" />
+            </div>
+            <div className="min-w-0 flex-1 text-xs leading-relaxed">
+              <span className="font-bold text-emerald-900">Includes an automatic 30-day Free Trial</span>{' '}
+              <span className="text-emerald-800">
+                — start immediately with up to <strong>1 branch</strong> and <strong>1 doctor</strong>{' '}
+                during the trial period. No card required.
+              </span>
+            </div>
+          </div>
+
+          <div
+            className="mb-6 grid grid-cols-2 gap-2 rounded-2xl border border-[#DCE6F7] bg-[#F5F8FF]/90 p-1.5"
+            data-testid="registration-stepper"
+          >
           <div
             className={cn(
               'flex items-center gap-2.5 rounded-xl px-3 py-2 transition-all',
@@ -659,6 +679,7 @@ export function RegisterClinicPage() {
             </div>
           </div>
         </div>
+        </>
       )}
 
       {/* STEP 1: Contact & OTP Verification */}
@@ -1402,6 +1423,23 @@ export function RegisterClinicPage() {
                       <span className="font-medium text-[#172B4D]">{completed.clinic.email}</span>
                     </div>
                   )}
+                  <div className="flex items-center justify-between gap-2 border-t border-emerald-100 pt-2">
+                    <span className="text-[#64748B]">Free Trial</span>
+                    <span className="font-bold text-emerald-700" data-testid="completed-clinic-trial">
+                      30-Day Free Trial Active
+                      {(completed.trial?.trialEndDateDisplay || completed.clinic.trial?.trialEndDateDisplay)
+                        ? ` (ends ${completed.trial?.trialEndDateDisplay || completed.clinic.trial?.trialEndDateDisplay})`
+                        : ''}
+                    </span>
+                  </div>
+                </div>
+
+                <div
+                  className="mt-3 rounded-xl border border-emerald-200 bg-emerald-100/60 px-3 py-2 text-xs text-emerald-900"
+                  data-testid="completed-trial-limits-note"
+                >
+                  During your 30-day free trial, you can manage up to <strong>1 branch</strong> and{' '}
+                  <strong>1 doctor</strong>. Enroll in a plan before the trial ends so patient booking stays uninterrupted.
                 </div>
 
                 {completed.clinic.email && (

@@ -25,6 +25,11 @@ from app.services.messaging_service import (
     check_template_email_ready,
     check_template_sms_ready,
 )
+from app.services.clinic_trial_service import (
+    compute_clinic_trial_info,
+    format_trial_end_date_ist,
+    start_clinic_free_trial,
+)
 from app.services.notification_jobs import (
     enqueue_direct_template_deliveries,
     enqueue_template_notifications,
@@ -633,6 +638,7 @@ def complete_clinic_registration(
         email_verified_at=challenge.verified_at if challenge.email else None,
         consent_accepted_at=now,
     )
+    start_clinic_free_trial(clinic, started_at=now)
     challenge.consumed_at = now
     db.add(clinic)
     db.flush()
@@ -640,6 +646,8 @@ def complete_clinic_registration(
     db.commit()
     db.refresh(clinic)
 
+    trial_info = compute_clinic_trial_info(clinic, now=now)
+    trial_end_date_display = format_trial_end_date_ist(clinic.trial_ends_at)
     login_url = _build_login_url(request)
     welcome_email_sent = False
     welcome_email_note: str | None = None
@@ -656,12 +664,13 @@ def complete_clinic_registration(
                             "clinic_name": clinic.clinic_name,
                             "clinic_slug": clinic.slug,
                             "login_url": login_url,
+                            "trial_end_date": trial_end_date_display,
                         },
                         "log": {
                             "owner_name": clinic.clinic_name,
                             "owner_type": "clinic",
-                            "subject": f"Welcome to DigiQ, {clinic.clinic_name}!",
-                            "message_preview": f"Welcome email sent to {clinic.clinic_name} ({clinic.slug}).",
+                            "subject": f"Welcome to DigiQ, {clinic.clinic_name}! Your 30-Day Free Trial Is Active",
+                            "message_preview": f"Welcome email with 30-day free trial details sent to {clinic.clinic_name} ({clinic.slug}).",
                             "provider": "smtp",
                         },
                     }
@@ -704,7 +713,9 @@ def complete_clinic_registration(
             "city": clinic.city,
             "addressLine1": clinic.address_line_1,
             "addressLine2": clinic.address_line_2,
+            "trial": trial_info,
         },
+        "trial": trial_info,
         "welcomeEmailSent": welcome_email_sent,
         "welcomeEmailNote": welcome_email_note,
         "loginPath": "/clinic-login",

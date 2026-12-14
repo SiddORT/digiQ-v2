@@ -56,6 +56,7 @@ export const NAV_GROUPS: Array<{ id: string; label: string; items: NavItemDef[] 
     items: [
       { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, moduleKey: 'dashboard' },
       { href: '/clinics', label: 'Clinics', icon: Building2, moduleKey: 'clinics' },
+      { href: '/free-trials', label: 'Free Trials', icon: Clock, moduleKey: 'clinics' },
       { href: '/plans', label: 'Plans', icon: CreditCard, superAdminOnly: true },
       { href: '/enquiries', label: 'Enquiries', icon: Inbox, superAdminOnly: true },
       { href: '/feedbacks', label: 'Feedbacks', icon: Star, superAdminOnly: true },
@@ -90,6 +91,7 @@ export const NAV = NAV_GROUPS.flatMap((g) => g.items);
 const ROUTE_PERMISSION_RULES: Array<{ prefix: string; moduleKey?: AdminModuleKey; anyOf?: AdminModuleKey[]; superAdminOnly?: boolean }> = [
   { prefix: '/dashboard', moduleKey: 'dashboard' },
   { prefix: '/clinics', moduleKey: 'clinics' },
+  { prefix: '/free-trials', moduleKey: 'clinics' },
   { prefix: '/plans', superAdminOnly: true },
   { prefix: '/enquiries', superAdminOnly: true },
   { prefix: '/feedbacks', superAdminOnly: true },

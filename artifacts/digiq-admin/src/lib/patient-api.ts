@@ -1,5 +1,7 @@
 import type { CheckInArrivalResponse } from '@/lib/clinic-api';
 
+import type { ClinicTrialInfo } from '@/lib/clinic-api';
+
 const PATIENT_API = `${import.meta.env.BASE_URL}api/patient`;
 const PATIENT_CSRF_COOKIE = 'digiq_patient_csrf_token';
 
@@ -140,7 +142,11 @@ export interface DoctorAvailabilityResponse {
     pincode: string | null;
     addressLine1: string | null;
     addressLine2: string | null;
+    trial?: ClinicTrialInfo;
   };
+  trial?: ClinicTrialInfo;
+  bookingLocked?: boolean;
+  bookingLockedMessage?: string | null;
   branch: PublicBranchSummary | null;
   mappedBranches: PublicBranchSummary[];
   doctor: {

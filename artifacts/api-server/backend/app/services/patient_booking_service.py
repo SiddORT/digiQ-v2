@@ -34,6 +34,11 @@ from app.security import (
     patient_otp_send_rate_limiter,
     patient_otp_verify_rate_limiter,
 )
+from app.services.clinic_trial_service import (
+    TRIAL_EXPIRED_PUBLIC_BOOKING_MESSAGE,
+    compute_clinic_trial_info,
+    is_clinic_trial_expired,
+)
 from app.services.communication_log_service import record_communication_log
 from app.services.messaging_service import check_template_sms_ready
 from app.services.notification_jobs import (
@@ -1121,6 +1126,8 @@ def get_doctor_booking_availability(
         branch_id_raw=branch_id_raw,
         lock_doctor=False,
     )
+    trial_info = compute_clinic_trial_info(clinic)
+    is_trial_expired = bool(trial_info["isExpired"])
 
     start_date = today_ist()
     current_hhmm = now_ist_hhmm()
@@ -1177,7 +1184,8 @@ def get_doctor_booking_availability(
             remaining_spots = max(0, total_spots - booked_spots)
             is_full = total_spots <= 0 or remaining_spots <= 0
             is_bookable = (
-                (not is_unavail)
+                (not is_trial_expired)
+                and (not is_unavail)
                 and (not is_past)
                 and (not is_full)
                 and (not is_queue_blocked)
@@ -1272,7 +1280,11 @@ def get_doctor_booking_availability(
             "pincode": clinic.pincode,
             "addressLine1": clinic.address_line_1,
             "addressLine2": clinic.address_line_2,
+            "trial": trial_info,
         },
+        "trial": trial_info,
+        "bookingLocked": is_trial_expired,
+        "bookingLockedMessage": TRIAL_EXPIRED_PUBLIC_BOOKING_MESSAGE if is_trial_expired else None,
         "branch": _serialize_branch_public(selected_branch) if selected_branch else None,
         "mappedBranches": [_serialize_branch_public(b) for b in mapped_branches],
         "doctor": {
@@ -1866,6 +1878,12 @@ def create_slot_booking(
         branch_id_raw=branch_id_raw,
         lock_doctor=True,
     )
+    if is_clinic_trial_expired(clinic):
+        raise PatientBookingError(
+            TRIAL_EXPIRED_PUBLIC_BOOKING_MESSAGE,
+            code="TRIAL_EXPIRED",
+            status_code=403,
+        )
 
     horizon_state = _compute_dynamic_booking_horizon(
         db,
