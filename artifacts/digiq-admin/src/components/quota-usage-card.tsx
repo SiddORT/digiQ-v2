@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Calendar,
   CheckCircle2,
+  Clock,
   CreditCard,
   Gauge,
   Loader2,
+  Lock,
   Mail,
   MessageSquare,
   PlusCircle,
@@ -12,6 +15,8 @@ import {
   Sparkles,
   Ticket,
 } from 'lucide-react';
+import type { ClinicBookingLockInfo, ClinicPlanExpiryInfo } from '@/lib/clinic-api';
+import { computeDefaultExpiryDateInput } from '@/lib/plans-api';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -49,6 +54,14 @@ export interface AssignedPlanSummary {
   emailTopupPerUnitPrice: number | null;
   status: 'active' | 'inactive';
   assignedAt: string | null;
+  planStartedAt?: string | null;
+  planExpiresAt?: string | null;
+  planStartDateDisplay?: string | null;
+  planExpiryDateDisplay?: string | null;
+  daysRemaining?: number | null;
+  planStatus?: 'none' | 'active' | 'expiring_soon' | 'expired';
+  isExpired?: boolean;
+  isExpiringSoon?: boolean;
   topupPacks: QuotaTopupPackOption[];
 }
 
@@ -103,6 +116,8 @@ export interface ClinicQuotaUsageResponse {
   usageMonthLabel: string;
   hasFixedMonthlyQuota: boolean;
   plan: AssignedPlanSummary | null;
+  planExpiry?: ClinicPlanExpiryInfo;
+  bookingLock?: ClinicBookingLockInfo;
   sms: ChannelQuotaMetrics;
   email: ChannelQuotaMetrics;
   activeAlerts: QuotaActiveAlert[];
@@ -186,7 +201,11 @@ export function QuotaAlertBanner({
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold sm:text-[13px]">
             <span>
-              {hasExceeded ? 'Monthly Messaging Quota Reached' : 'Monthly Messaging Quota Running Low'}
+              {hasExceeded
+                ? quotaUsage.bookingLock?.reason === 'quota_exhausted'
+                  ? 'Monthly Messaging Quota Reached · Patient Bookings Locked'
+                  : 'Monthly Messaging Quota Reached'
+                : 'Monthly Messaging Quota Running Low'}
             </span>
             <span
               className={cn(
@@ -806,7 +825,10 @@ export function QuotaUsageSection({
   mode?: 'clinic' | 'superadmin';
   canManage?: boolean;
   availablePlans?: AssignablePlanOption[];
-  onAssignPlan?: (planId: string | null) => Promise<void>;
+  onAssignPlan?: (
+    planId: string | null,
+    options?: { planStartedAt?: string | null; planExpiresAt?: string | null },
+  ) => Promise<void>;
   onCreditTopup?: (payload: {
     channel: 'sms' | 'email';
     topupPackId?: string | null;
@@ -819,6 +841,7 @@ export function QuotaUsageSection({
   onRequestTopup?: (defaultChannel?: 'sms' | 'email') => void;
 }) {
   const [selectedPlanId, setSelectedPlanId] = useState<string>(quotaUsage?.plan?.id ?? '');
+  const [planExpiresAtInput, setPlanExpiresAtInput] = useState<string>('');
   const [savingPlan, setSavingPlan] = useState(false);
 
   const [topupChannel, setTopupChannel] = useState<'sms' | 'email'>('sms');
@@ -944,6 +967,109 @@ export function QuotaUsageSection({
         </div>
       </div>
 
+      {/* Plan Validity & Expiry Strip */}
+      {quotaUsage?.plan && (
+        <div
+          data-testid="clinic-plan-expiry-strip"
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 shadow-xs',
+            quotaUsage.planExpiry?.isExpired
+              ? 'border-rose-300 bg-rose-50 text-rose-950'
+              : quotaUsage.planExpiry?.isExpiringSoon
+                ? 'border-amber-300 bg-amber-50/90 text-amber-950'
+                : 'border-[#DCE6F7] bg-[#F8FAFF] text-[#172B4D]',
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+            <div className="flex items-center gap-2">
+              <Calendar
+                className={cn(
+                  'h-4 w-4 shrink-0',
+                  quotaUsage.planExpiry?.isExpired
+                    ? 'text-rose-600'
+                    : quotaUsage.planExpiry?.isExpiringSoon
+                      ? 'text-amber-600'
+                      : 'text-[#315CEB]',
+                )}
+              />
+              <div>
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                  Plan Start
+                </span>
+                <div className="font-bold text-[#172B4D]" data-testid="plan-start-date-display">
+                  {quotaUsage.planExpiry?.planStartDateDisplay ||
+                    fmtShortDate(quotaUsage.plan.planStartedAt || quotaUsage.plan.assignedAt)}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Clock
+                className={cn(
+                  'h-4 w-4 shrink-0',
+                  quotaUsage.planExpiry?.isExpired
+                    ? 'text-rose-600'
+                    : quotaUsage.planExpiry?.isExpiringSoon
+                      ? 'text-amber-600'
+                      : 'text-[#087DE5]',
+                )}
+              />
+              <div>
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#5F6F86]">
+                  Plan Expiry
+                </span>
+                <div
+                  className={cn(
+                    'font-bold',
+                    quotaUsage.planExpiry?.isExpired ? 'text-rose-700' : 'text-[#172B4D]',
+                  )}
+                  data-testid="plan-expiry-date-display"
+                >
+                  {quotaUsage.planExpiry?.planExpiryDateDisplay ||
+                    fmtShortDate(quotaUsage.plan.planExpiresAt)}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {quotaUsage.planExpiry?.isExpired ? (
+              <span
+                data-testid="badge-plan-expiry-status"
+                className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1 text-[11px] font-extrabold text-white"
+              >
+                <Lock className="h-3 w-3" />
+                Plan Expired · Bookings Locked
+              </span>
+            ) : quotaUsage.planExpiry?.daysRemaining != null ? (
+              <span
+                data-testid="badge-plan-expiry-status"
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-extrabold tabular-nums ring-1',
+                  quotaUsage.planExpiry.isExpiringSoon
+                    ? 'bg-amber-100 text-amber-900 ring-amber-300'
+                    : 'bg-emerald-50 text-emerald-700 ring-emerald-200',
+                )}
+              >
+                {quotaUsage.planExpiry.daysRemaining} day
+                {quotaUsage.planExpiry.daysRemaining === 1 ? '' : 's'} remaining
+              </span>
+            ) : null}
+
+            {quotaUsage.bookingLock?.bookingLocked &&
+              quotaUsage.bookingLock.reason === 'quota_exhausted' && (
+                <span
+                  data-testid="badge-quota-booking-locked"
+                  className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1 text-[11px] font-extrabold text-white"
+                >
+                  <Lock className="h-3 w-3" />
+                  Bookings Locked · Quota Exhausted
+                </span>
+              )}
+          </div>
+        </div>
+      )}
+
       {/* Inline Alert Banner */}
       <QuotaAlertBanner
         quotaUsage={quotaUsage}
@@ -977,43 +1103,97 @@ export function QuotaUsageSection({
                 Assign a Fixed Monthly plan to activate monthly SMS &amp; Email quotas and automatic 80%/100% alerts.
               </p>
 
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <select
-                  value={selectedPlanId === '__none__' ? '' : effectivePlanSelection}
-                  onChange={(e) => setSelectedPlanId(e.target.value || '__none__')}
-                  className="h-9 min-w-[220px] flex-1 rounded-xl border border-[#DCE6F7] bg-white px-3 text-xs font-semibold text-[#172B4D] focus:border-[#315CEB] focus:outline-none"
-                  data-testid="select-clinic-plan"
-                >
-                  <option value="">No plan assigned</option>
-                  {availablePlans
-                    .filter((p) => p.status === 'active' || p.id === currentPlanId)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                        {p.pricingModel === 'fixed_monthly_quota'
-                          ? ` — Fixed Monthly (${(p.monthlySmsQuota ?? 0).toLocaleString('en-IN')} SMS / ${(p.monthlyEmailQuota ?? 0).toLocaleString('en-IN')} Email)`
-                          : ' — Tiered Per-Patient'}
-                      </option>
-                    ))}
-                </select>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={savingPlan}
-                  onClick={() => {
-                    const nextId =
-                      selectedPlanId === '__none__'
-                        ? null
-                        : (selectedPlanId || currentPlanId) || null;
-                    setSavingPlan(true);
-                    onAssignPlan(nextId).finally(() => setSavingPlan(false));
-                  }}
-                  className="h-9 rounded-xl bg-[#172C83] px-4 text-xs font-bold text-white hover:bg-[#0F2066]"
-                  data-testid="button-save-clinic-plan"
-                >
-                  {savingPlan && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                  Save Plan
-                </Button>
+              <div className="mt-3 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={selectedPlanId === '__none__' ? '' : effectivePlanSelection}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setSelectedPlanId(nextVal || '__none__');
+                      if (nextVal) {
+                        const matched = availablePlans.find((p) => p.id === nextVal);
+                        setPlanExpiresAtInput(
+                          computeDefaultExpiryDateInput(matched?.billingCycle),
+                        );
+                      } else {
+                        setPlanExpiresAtInput('');
+                      }
+                    }}
+                    className="h-9 min-w-[220px] flex-1 rounded-xl border border-[#DCE6F7] bg-white px-3 text-xs font-semibold text-[#172B4D] focus:border-[#315CEB] focus:outline-none"
+                    data-testid="select-clinic-plan"
+                  >
+                    <option value="">No plan assigned</option>
+                    {availablePlans
+                      .filter((p) => p.status === 'active' || p.id === currentPlanId)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                          {p.pricingModel === 'fixed_monthly_quota'
+                            ? ` — Fixed Monthly (${(p.monthlySmsQuota ?? 0).toLocaleString('en-IN')} SMS / ${(p.monthlyEmailQuota ?? 0).toLocaleString('en-IN')} Email)`
+                            : ' — Tiered Per-Patient'}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                {selectedPlanId !== '__none__' && effectivePlanSelection && (
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="min-w-[180px] flex-1">
+                      <label className="mb-1 block text-[11px] font-bold text-[#4A5975]">
+                        Plan Expiry Date (leave blank for default billing cycle)
+                      </label>
+                      <Input
+                        type="date"
+                        value={planExpiresAtInput}
+                        onChange={(e) => setPlanExpiresAtInput(e.target.value)}
+                        className="h-9 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold"
+                        data-testid="input-clinic-plan-expiry"
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={savingPlan}
+                      onClick={() => {
+                        const nextId =
+                          selectedPlanId === '__none__'
+                            ? null
+                            : (selectedPlanId || currentPlanId) || null;
+                        setSavingPlan(true);
+                        onAssignPlan(
+                          nextId,
+                          nextId && planExpiresAtInput
+                            ? { planExpiresAt: planExpiresAtInput }
+                            : undefined,
+                        ).finally(() => setSavingPlan(false));
+                      }}
+                      className="h-9 rounded-xl bg-[#172C83] px-4 text-xs font-bold text-white hover:bg-[#0F2066]"
+                      data-testid="button-save-clinic-plan"
+                    >
+                      {savingPlan && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                      {currentPlanId ? 'Save / Renew Plan' : 'Enable Plan'}
+                    </Button>
+                  </div>
+                )}
+
+                {(selectedPlanId === '__none__' || !effectivePlanSelection) && (
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={savingPlan}
+                      onClick={() => {
+                        setSavingPlan(true);
+                        onAssignPlan(null).finally(() => setSavingPlan(false));
+                      }}
+                      className="h-9 rounded-xl bg-[#172C83] px-4 text-xs font-bold text-white hover:bg-[#0F2066]"
+                      data-testid="button-save-clinic-plan"
+                    >
+                      {savingPlan && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                      Remove Plan
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
           )}

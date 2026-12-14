@@ -145,7 +145,18 @@ export interface DoctorAvailabilityResponse {
     trial?: ClinicTrialInfo;
   };
   trial?: ClinicTrialInfo;
+  bookingLock?: {
+    bookingLocked: boolean;
+    reason: 'trial_expired' | 'plan_expired' | 'quota_exhausted' | null;
+    code: string | null;
+    title: string | null;
+    message: string | null;
+    publicMessage: string | null;
+    exhaustedChannels: Array<'sms' | 'email'>;
+  };
   bookingLocked?: boolean;
+  bookingLockReason?: 'trial_expired' | 'plan_expired' | 'quota_exhausted' | null;
+  bookingLockTitle?: string | null;
   bookingLockedMessage?: string | null;
   branch: PublicBranchSummary | null;
   mappedBranches: PublicBranchSummary[];

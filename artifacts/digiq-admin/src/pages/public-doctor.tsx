@@ -621,11 +621,17 @@ export default function PublicDoctorPage() {
                       <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
                       <div>
                         <h2 className="text-sm font-extrabold text-rose-950">
-                          Patient Booking Locked — Free Trial Expired
+                          {availability.bookingLockReason === 'plan_expired'
+                            ? 'Patient Booking Locked — Subscription Plan Expired'
+                            : availability.bookingLockReason === 'quota_exhausted'
+                              ? 'Patient Booking Paused — Monthly Quota Reached'
+                              : availability.bookingLockTitle
+                                ? `Patient Booking Locked — ${availability.bookingLockTitle}`
+                                : 'Patient Booking Locked — Free Trial Expired'}
                         </h2>
                         <p className="mt-1 text-xs leading-relaxed text-rose-800">
                           {availability.bookingLockedMessage ||
-                            "Online booking is currently locked because this clinic's 30-day free trial has expired. Please contact the clinic directly."}
+                            "Online booking is currently locked for this clinic. Please contact the clinic directly."}
                         </p>
                       </div>
                     </div>

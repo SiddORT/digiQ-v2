@@ -671,6 +671,10 @@ def list_public_plans(
 def list_fixed_monthly_quota_usage(
     month: str | None = Query(default=None, max_length=7),
     alertStatus: Literal["all", "ok", "approaching", "exceeded"] = Query(default="all"),
+    pricingModel: Literal["all", "fixed_monthly_quota", "per_patient_tiered"] = Query(default="all"),
+    lockStatus: Literal[
+        "all", "locked", "plan_expired", "quota_exhausted", "expiring_soon", "healthy"
+    ] = Query(default="all"),
     search: str | None = Query(default=None, max_length=120),
     _ctx: AuthContext = Depends(require_superadmin),
     db: Session = Depends(get_db),
@@ -679,6 +683,8 @@ def list_fixed_monthly_quota_usage(
         db,
         usage_month=month,
         alert_status=alertStatus,
+        pricing_model=pricingModel,
+        lock_status=lockStatus,
         search=search,
     )
 

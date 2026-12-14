@@ -168,7 +168,63 @@ export interface ClinicProfile {
   defaultKioskSuccessResetSeconds?: number;
   defaultKioskErrorResetSeconds?: number;
   createdAt: string | null;
+  subscriptionPlanId?: string | null;
+  planStartedAt?: string | null;
+  planExpiresAt?: string | null;
+  planExpiry?: ClinicPlanExpiryInfo;
+  bookingLock?: ClinicBookingLockInfo;
   trial?: ClinicTrialInfo;
+}
+
+export interface ClinicPlanExpiryInfo {
+  hasPlan: boolean;
+  planStatus: 'none' | 'active' | 'expiring_soon' | 'expired';
+  planStartedAt: string | null;
+  planExpiresAt: string | null;
+  planStartDateDisplay: string | null;
+  planExpiryDateDisplay: string | null;
+  daysRemaining: number | null;
+  isExpired: boolean;
+  isExpiringSoon: boolean;
+}
+
+export interface ClinicBookingLockInfo {
+  bookingLocked: boolean;
+  reason: 'trial_expired' | 'plan_expired' | 'quota_exhausted' | null;
+  code: string | null;
+  title: string | null;
+  message: string | null;
+  publicMessage: string | null;
+  exhaustedChannels: Array<'sms' | 'email'>;
+}
+
+export interface ClinicCommunicationLogItem {
+  id: string;
+  channel: 'sms' | 'email';
+  recipient: string;
+  ownerName: string;
+  ownerType: 'clinic' | 'patient' | 'doctor' | 'admin';
+  templateKey: string;
+  eventLabel: string;
+  subject: string;
+  messagePreview: string;
+  status: 'sent' | 'failed' | 'queued';
+  errorMessage: string;
+  createdAt: string | null;
+}
+
+export interface ClinicCommunicationLogsResponse {
+  items: ClinicCommunicationLogItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: {
+    total: number;
+    totalSent: number;
+    totalFailed: number;
+    totalSms: number;
+    totalEmail: number;
+  };
 }
 
 export interface ClinicTrialInfo {
@@ -1244,6 +1300,31 @@ export const clinicApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  getCommunicationLogs: (params?: {
+    channel?: 'all' | 'sms' | 'email';
+    status?: 'all' | 'sent' | 'failed' | 'queued';
+    month?: string | null;
+    dateFrom?: string | null;
+    dateTo?: string | null;
+    search?: string | null;
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.channel && params.channel !== 'all') qs.set('channel', params.channel);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.month && params.month.trim()) qs.set('month', params.month.trim());
+    if (params?.dateFrom && params.dateFrom.trim()) qs.set('dateFrom', params.dateFrom.trim());
+    if (params?.dateTo && params.dateTo.trim()) qs.set('dateTo', params.dateTo.trim());
+    if (params?.search && params.search.trim()) qs.set('search', params.search.trim());
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
+    const query = qs.toString();
+    return clinicFetch<ClinicCommunicationLogsResponse>(
+      `/communication-logs${query ? `?${query}` : ''}`,
+    );
+  },
 
   updateProfile: (payload: {
     tokenPrefix?: string | null;

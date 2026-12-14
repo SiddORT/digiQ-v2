@@ -284,10 +284,18 @@ export const adminClinicDetailsApi = {
   assignPlan(
     clinicId: string,
     planId: string | null,
+    options?: {
+      planStartedAt?: string | null;
+      planExpiresAt?: string | null;
+    },
   ): Promise<{ clinic: AdminClinicProfile; quotaUsage: ClinicQuotaUsageResponse; message: string }> {
     return adminRequest(`/${encodeURIComponent(clinicId)}/plan`, {
       method: 'PUT',
-      body: JSON.stringify({ planId }),
+      body: JSON.stringify({
+        planId,
+        ...(options?.planStartedAt ? { planStartedAt: options.planStartedAt } : {}),
+        ...(options?.planExpiresAt ? { planExpiresAt: options.planExpiresAt } : {}),
+      }),
     });
   },
 

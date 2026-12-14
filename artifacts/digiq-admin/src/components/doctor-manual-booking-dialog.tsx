@@ -1103,14 +1103,16 @@ export function DoctorManualBookingDialog({
               </div>
             )}
 
-            {selectedClinic?.clinicTrial?.bookingLocked && (
+            {(selectedClinic?.clinicBookingLock?.bookingLocked ||
+              selectedClinic?.clinicTrial?.bookingLocked) && (
               <div
                 role="alert"
                 className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs font-semibold text-rose-800"
                 data-testid="doctor-booking-trial-expired"
               >
-                {selectedClinic.clinicTrial.bookingLockedMessage ||
-                  "This clinic's 30-day free trial has expired and patient booking is currently locked."}
+                {selectedClinic.clinicBookingLock?.message ||
+                  selectedClinic.clinicTrial?.bookingLockedMessage ||
+                  "This clinic's booking is currently locked."}
               </div>
             )}
 
@@ -1141,7 +1143,10 @@ export function DoctorManualBookingDialog({
                   loadingAvailability ||
                   !selectedSlot ||
                   !isSlotBookable(selectedSlot) ||
-                  Boolean(selectedClinic?.clinicTrial?.bookingLocked)
+                  Boolean(
+                    selectedClinic?.clinicBookingLock?.bookingLocked ||
+                      selectedClinic?.clinicTrial?.bookingLocked,
+                  )
                 }
                 className="rounded-xl bg-[#172C83] text-xs font-bold text-white hover:bg-[#10235D]"
                 data-testid="button-submit-doctor-booking"

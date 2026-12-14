@@ -20,6 +20,7 @@ from app.models import (
     utcnow,
 )
 from app.routers.clinic_registration import normalize_email, normalize_phone
+from app.services.clinic_quota_service import compute_clinic_booking_lock
 from app.services.clinic_trial_service import (
     TRIAL_EXPIRED_BOOKING_MESSAGE,
     is_clinic_trial_expired,
@@ -1607,10 +1608,11 @@ def create_manual_queue_token(
     confirm_overbook: bool = False,
     overbook_reason: str | None = None,
 ) -> dict:
-    if is_clinic_trial_expired(clinic):
+    booking_lock = compute_clinic_booking_lock(db, clinic)
+    if booking_lock["bookingLocked"]:
         raise ClinicQueueError(
-            TRIAL_EXPIRED_BOOKING_MESSAGE,
-            code="TRIAL_EXPIRED",
+            booking_lock["message"] or TRIAL_EXPIRED_BOOKING_MESSAGE,
+            code=booking_lock["code"] or "BOOKING_LOCKED",
             status_code=403,
         )
     if booking_source not in ("phone", "walk_in"):

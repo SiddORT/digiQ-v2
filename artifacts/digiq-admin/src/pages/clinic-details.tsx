@@ -1680,9 +1680,9 @@ export default function ClinicDetailsPage() {
             mode="superadmin"
             canManage={canEditClinic}
             availablePlans={plansListQuery.data ?? []}
-            onAssignPlan={async (planId) => {
+            onAssignPlan={async (planId, options) => {
               try {
-                const res = await adminClinicDetailsApi.assignPlan(clinicId, planId);
+                const res = await adminClinicDetailsApi.assignPlan(clinicId, planId, options);
                 toast({ title: 'Plan updated', description: res.message });
                 await Promise.all([
                   queryClient.invalidateQueries({ queryKey: ['admin-clinic-details', clinicId] }),

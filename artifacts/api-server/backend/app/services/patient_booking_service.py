@@ -34,6 +34,7 @@ from app.security import (
     patient_otp_send_rate_limiter,
     patient_otp_verify_rate_limiter,
 )
+from app.services.clinic_quota_service import compute_clinic_booking_lock
 from app.services.clinic_trial_service import (
     TRIAL_EXPIRED_PUBLIC_BOOKING_MESSAGE,
     compute_clinic_trial_info,
@@ -1127,7 +1128,8 @@ def get_doctor_booking_availability(
         lock_doctor=False,
     )
     trial_info = compute_clinic_trial_info(clinic)
-    is_trial_expired = bool(trial_info["isExpired"])
+    booking_lock = compute_clinic_booking_lock(db, clinic)
+    is_booking_locked = bool(booking_lock["bookingLocked"])
 
     start_date = today_ist()
     current_hhmm = now_ist_hhmm()
@@ -1184,7 +1186,7 @@ def get_doctor_booking_availability(
             remaining_spots = max(0, total_spots - booked_spots)
             is_full = total_spots <= 0 or remaining_spots <= 0
             is_bookable = (
-                (not is_trial_expired)
+                (not is_booking_locked)
                 and (not is_unavail)
                 and (not is_past)
                 and (not is_full)
@@ -1283,8 +1285,11 @@ def get_doctor_booking_availability(
             "trial": trial_info,
         },
         "trial": trial_info,
-        "bookingLocked": is_trial_expired,
-        "bookingLockedMessage": TRIAL_EXPIRED_PUBLIC_BOOKING_MESSAGE if is_trial_expired else None,
+        "bookingLock": booking_lock,
+        "bookingLocked": bool(booking_lock["bookingLocked"]),
+        "bookingLockReason": booking_lock["reason"],
+        "bookingLockTitle": booking_lock["title"],
+        "bookingLockedMessage": booking_lock["publicMessage"] if booking_lock["bookingLocked"] else None,
         "branch": _serialize_branch_public(selected_branch) if selected_branch else None,
         "mappedBranches": [_serialize_branch_public(b) for b in mapped_branches],
         "doctor": {
@@ -1878,10 +1883,11 @@ def create_slot_booking(
         branch_id_raw=branch_id_raw,
         lock_doctor=True,
     )
-    if is_clinic_trial_expired(clinic):
+    booking_lock = compute_clinic_booking_lock(db, clinic)
+    if booking_lock["bookingLocked"]:
         raise PatientBookingError(
-            TRIAL_EXPIRED_PUBLIC_BOOKING_MESSAGE,
-            code="TRIAL_EXPIRED",
+            booking_lock["publicMessage"] or TRIAL_EXPIRED_PUBLIC_BOOKING_MESSAGE,
+            code=booking_lock["code"] or "BOOKING_LOCKED",
             status_code=403,
         )
 

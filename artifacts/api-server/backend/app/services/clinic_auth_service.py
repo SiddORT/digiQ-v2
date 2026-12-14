@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import and_, func, or_, select, update
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, object_session
 
 from app.config import settings
 from app.models import ClinicAuthChallenge, ClinicBranch, ClinicRegistration, ClinicSession, utcnow
@@ -25,6 +25,10 @@ from app.security import (
     password_needs_rehash,
     validate_password_strength,
     verify_password,
+)
+from app.services.clinic_quota_service import (
+    compute_clinic_booking_lock,
+    compute_clinic_plan_expiry_info,
 )
 from app.services.clinic_trial_service import compute_clinic_trial_info
 from app.services.messaging_service import (
@@ -186,6 +190,13 @@ def serialize_clinic(clinic: ClinicRegistration) -> dict:
         "createdAt": _iso(clinic.created_at) or "",
         "updatedAt": _iso(clinic.updated_at) or "",
         "lastLoginAt": _iso(clinic.last_login_at),
+        "subscriptionPlanId": str(clinic.subscription_plan_id) if clinic.subscription_plan_id else None,
+        "planStartedAt": _iso(clinic.plan_started_at),
+        "planExpiresAt": _iso(clinic.plan_expires_at),
+        "planExpiry": compute_clinic_plan_expiry_info(
+            clinic, clinic.subscription_plan if clinic.subscription_plan_id else None
+        ),
+        "bookingLock": compute_clinic_booking_lock(object_session(clinic), clinic),
         "trial": compute_clinic_trial_info(clinic),
     }
 

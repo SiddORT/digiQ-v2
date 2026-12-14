@@ -1455,16 +1455,22 @@ export function ClinicQueueWorkspace({
           }}
         />
       )}
-      {me.clinic.trial?.bookingLocked && (
+      {(me.clinic.bookingLock?.bookingLocked || me.clinic.trial?.bookingLocked) && (
         <div
           role="alert"
           data-testid="queue-trial-expired-banner"
+          data-lock-reason={me.clinic.bookingLock?.reason || 'trial_expired'}
           className="flex items-start gap-3 rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-rose-900 shadow-xs"
         >
           <AlertTriangle className="mt-0.5 h-4.5 w-4.5 shrink-0 text-rose-600" />
           <div className="min-w-0 text-xs leading-relaxed">
-            <span className="font-extrabold text-rose-950">Patient booking is locked: </span>
-            {me.clinic.trial.bookingLockedMessage ||
+            <span className="font-extrabold text-rose-950">
+              {me.clinic.bookingLock?.title
+                ? `Patient booking is locked (${me.clinic.bookingLock.title}): `
+                : 'Patient booking is locked: '}
+            </span>
+            {me.clinic.bookingLock?.message ||
+              me.clinic.trial?.bookingLockedMessage ||
               "This clinic's 30-day free trial has expired. Enroll in a plan to resume issuing patient tokens."}
           </div>
         </div>
@@ -1477,13 +1483,24 @@ export function ClinicQueueWorkspace({
           <Button
             type="button"
             size="sm"
-            disabled={doctors.length === 0 || Boolean(me.clinic.trial?.bookingLocked)}
+            disabled={
+              doctors.length === 0 ||
+              Boolean(me.clinic.bookingLock?.bookingLocked || me.clinic.trial?.bookingLocked)
+            }
             onClick={() => openManualTokenModal('walk_in')}
             className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] text-xs font-bold text-white hover:opacity-95"
             data-testid="button-issue-manual-token"
           >
             <UserPlus className="mr-1.5 h-3.5 w-3.5" />
-            {me.clinic.trial?.bookingLocked ? 'Booking Locked (Trial Expired)' : 'Book Slot & Issue Token'}
+            {me.clinic.bookingLock?.bookingLocked
+              ? me.clinic.bookingLock.reason === 'plan_expired'
+                ? 'Booking Locked (Plan Expired)'
+                : me.clinic.bookingLock.reason === 'quota_exhausted'
+                  ? 'Booking Locked (Quota Exhausted)'
+                  : 'Booking Locked (Trial Expired)'
+              : me.clinic.trial?.bookingLocked
+                ? 'Booking Locked (Trial Expired)'
+                : 'Book Slot & Issue Token'}
           </Button>
         </div>
       )}

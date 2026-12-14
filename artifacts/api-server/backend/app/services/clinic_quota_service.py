@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import calendar
 import logging
+import math
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -21,6 +23,7 @@ from app.models import (
     ClinicRegistration,
     SubscriptionPlan,
     SubscriptionPlanTopupPack,
+    SupportTicket,
     utcnow,
 )
 
@@ -49,12 +52,269 @@ MONTH_NAMES = (
 )
 
 
-def _iso(dt: datetime | None) -> str | None:
+DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+PLAN_EXPIRING_SOON_DAYS = 5
+
+
+def _ensure_tz(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.isoformat()
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _iso(dt: datetime | None) -> str | None:
+    aware = _ensure_tz(dt)
+    return aware.isoformat() if aware is not None else None
+
+
+def format_date_ist(dt: datetime | None) -> str:
+    aware = _ensure_tz(dt)
+    if aware is None:
+        return ""
+    return aware.astimezone(IST).strftime("%d %b %Y")
+
+
+def add_billing_cycle(start_dt: datetime, billing_cycle: str | None) -> datetime:
+    """Compute default plan expiry by adding the billing cycle in calendar months."""
+    aware = _ensure_tz(start_dt) or utcnow()
+    cycle = (billing_cycle or "monthly").strip().lower()
+    months_to_add = 12 if cycle == "yearly" else 3 if cycle == "quarterly" else 1
+    ist_dt = aware.astimezone(IST)
+    total_month = (ist_dt.month - 1) + months_to_add
+    target_year = ist_dt.year + (total_month // 12)
+    target_month = (total_month % 12) + 1
+    last_day = calendar.monthrange(target_year, target_month)[1]
+    target_day = min(ist_dt.day, last_day)
+    target_ist = ist_dt.replace(year=target_year, month=target_month, day=target_day)
+    return target_ist.astimezone(timezone.utc)
+
+
+def parse_plan_datetime_input(
+    raw: str | None,
+    *,
+    field_name: str,
+    end_of_day_ist: bool = False,
+) -> datetime | None:
+    """Parse YYYY-MM-DD (interpreted in IST) or ISO-8601 datetime string."""
+    if raw is None or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    try:
+        if DATE_ONLY_RE.match(cleaned):
+            y, m, d = (int(part) for part in cleaned.split("-"))
+            if end_of_day_ist:
+                dt_ist = datetime(y, m, d, 23, 59, 59, tzinfo=IST)
+            else:
+                dt_ist = datetime(y, m, d, 0, 0, 0, tzinfo=IST)
+            return dt_ist.astimezone(timezone.utc)
+        if cleaned.endswith("Z"):
+            cleaned = cleaned[:-1] + "+00:00"
+        dt = datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": f"Invalid date/time format for {field_name}. Use YYYY-MM-DD or ISO-8601.",
+                "code": "INVALID_PLAN_DATE",
+            },
+        )
+
+
+def compute_clinic_plan_expiry_info(
+    clinic: ClinicRegistration,
+    plan: SubscriptionPlan | None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    ref_now = _ensure_tz(now) or utcnow()
+    if plan is None or clinic.subscription_plan_id is None:
+        return {
+            "hasPlan": False,
+            "planStatus": "none",
+            "planStartedAt": None,
+            "planExpiresAt": None,
+            "planStartDateDisplay": None,
+            "planExpiryDateDisplay": None,
+            "daysRemaining": None,
+            "isExpired": False,
+            "isExpiringSoon": False,
+        }
+
+    started_at = _ensure_tz(clinic.plan_started_at or clinic.plan_assigned_at)
+    expires_at = _ensure_tz(clinic.plan_expires_at)
+
+    if expires_at is None:
+        return {
+            "hasPlan": True,
+            "planStatus": "active",
+            "planStartedAt": _iso(started_at),
+            "planExpiresAt": None,
+            "planStartDateDisplay": format_date_ist(started_at) or None,
+            "planExpiryDateDisplay": None,
+            "daysRemaining": None,
+            "isExpired": False,
+            "isExpiringSoon": False,
+        }
+
+    remaining_seconds = (expires_at - ref_now).total_seconds()
+    if remaining_seconds <= 0:
+        days_remaining = 0
+        is_expired = True
+        plan_status = "expired"
+    else:
+        days_remaining = max(1, math.ceil(remaining_seconds / 86400.0))
+        is_expired = False
+        plan_status = "expiring_soon" if days_remaining <= PLAN_EXPIRING_SOON_DAYS else "active"
+
+    return {
+        "hasPlan": True,
+        "planStatus": plan_status,
+        "planStartedAt": _iso(started_at),
+        "planExpiresAt": _iso(expires_at),
+        "planStartDateDisplay": format_date_ist(started_at) or None,
+        "planExpiryDateDisplay": format_date_ist(expires_at) or None,
+        "daysRemaining": days_remaining,
+        "isExpired": is_expired,
+        "isExpiringSoon": (not is_expired) and days_remaining <= PLAN_EXPIRING_SOON_DAYS,
+    }
+
+
+def compute_clinic_booking_lock(
+    db: Session | None,
+    clinic: ClinicRegistration,
+    *,
+    plan: SubscriptionPlan | None = None,
+    sms_metrics: dict[str, Any] | None = None,
+    email_metrics: dict[str, Any] | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """
+    Unified booking lock evaluator across online/QR, walk-in, and phone bookings.
+    Blocks bookings when:
+    1. Clinic's 30-day free trial has expired (and not converted to a plan).
+    2. Clinic's assigned subscription plan has expired.
+    3. Clinic's Fixed Monthly SMS or Email quota for the current IST month has reached 100%.
+    """
+    from app.services.clinic_trial_service import (
+        TRIAL_EXPIRED_BOOKING_MESSAGE,
+        TRIAL_EXPIRED_PUBLIC_BOOKING_MESSAGE,
+        compute_clinic_trial_info,
+    )
+
+    ref_now = _ensure_tz(now) or utcnow()
+    trial_info = compute_clinic_trial_info(clinic, now=ref_now)
+    if trial_info["isExpired"]:
+        return {
+            "bookingLocked": True,
+            "reason": "trial_expired",
+            "code": "TRIAL_EXPIRED",
+            "title": "30-Day Free Trial Expired",
+            "message": TRIAL_EXPIRED_BOOKING_MESSAGE,
+            "publicMessage": TRIAL_EXPIRED_PUBLIC_BOOKING_MESSAGE,
+            "exhaustedChannels": [],
+        }
+
+    resolved_plan = plan
+    if resolved_plan is None and clinic.subscription_plan_id is not None and db is not None:
+        resolved_plan = _load_clinic_plan(db, clinic)
+
+    plan_expiry = compute_clinic_plan_expiry_info(clinic, resolved_plan, now=ref_now)
+    if plan_expiry["hasPlan"] and plan_expiry["isExpired"]:
+        plan_name = resolved_plan.name if resolved_plan is not None else "subscription"
+        expiry_disp = plan_expiry["planExpiryDateDisplay"] or "the end of its billing cycle"
+        return {
+            "bookingLocked": True,
+            "reason": "plan_expired",
+            "code": "PLAN_EXPIRED",
+            "title": "Subscription Plan Expired",
+            "message": (
+                f"This clinic's {plan_name} plan expired on {expiry_disp} and patient booking is currently locked. "
+                "Please renew your plan with DigiQ Super Admin to resume patient bookings."
+            ),
+            "publicMessage": (
+                "Online booking is currently unavailable because this clinic's subscription plan has expired. "
+                "Please contact the clinic directly."
+            ),
+            "exhaustedChannels": [],
+        }
+
+    if (
+        resolved_plan is not None
+        and resolved_plan.pricing_model == "fixed_monthly_quota"
+        and db is not None
+    ):
+        curr_month = current_usage_month_ist(ref_now)
+        curr_sms = sms_metrics
+        curr_email = email_metrics
+        if curr_sms is None or curr_email is None:
+            usage_row = db.scalar(
+                select(ClinicMonthlyMessagingUsage).where(
+                    ClinicMonthlyMessagingUsage.clinic_id == clinic.id,
+                    ClinicMonthlyMessagingUsage.usage_month == curr_month,
+                )
+            )
+            topup_totals = _get_topup_totals(db, clinic.id, curr_month)
+            curr_sms = _compute_channel_metrics(
+                channel="sms",
+                used=int(usage_row.sms_sent_count) if usage_row else 0,
+                topup_credited=topup_totals.get("sms", 0),
+                plan=resolved_plan,
+                warning_alert_sent_at=usage_row.sms_warning_alert_sent_at if usage_row else None,
+                exceeded_alert_sent_at=usage_row.sms_exceeded_alert_sent_at if usage_row else None,
+            )
+            curr_email = _compute_channel_metrics(
+                channel="email",
+                used=int(usage_row.email_sent_count) if usage_row else 0,
+                topup_credited=topup_totals.get("email", 0),
+                plan=resolved_plan,
+                warning_alert_sent_at=usage_row.email_warning_alert_sent_at if usage_row else None,
+                exceeded_alert_sent_at=usage_row.email_exceeded_alert_sent_at if usage_row else None,
+            )
+
+        exhausted: list[str] = []
+        if curr_sms["alertStatus"] == "exceeded":
+            exhausted.append("sms")
+        if curr_email["alertStatus"] == "exceeded":
+            exhausted.append("email")
+
+        if exhausted:
+            if len(exhausted) == 2:
+                ch_label = "SMS and Email"
+            elif exhausted[0] == "sms":
+                ch_label = "SMS"
+            else:
+                ch_label = "Email"
+            month_label = format_usage_month_label(curr_month)
+            return {
+                "bookingLocked": True,
+                "reason": "quota_exhausted",
+                "code": "QUOTA_EXHAUSTED",
+                "title": f"Monthly {ch_label} Quota Exhausted",
+                "message": (
+                    f"This clinic's monthly {ch_label} quota for {month_label} has reached 100% and patient booking is currently locked. "
+                    "Request a top-up pack from DigiQ Super Admin to resume patient bookings."
+                ),
+                "publicMessage": (
+                    "Online booking is temporarily paused because this clinic has reached its monthly messaging quota. "
+                    "Please contact the clinic directly."
+                ),
+                "exhaustedChannels": exhausted,
+            }
+
+    return {
+        "bookingLocked": False,
+        "reason": None,
+        "code": None,
+        "title": None,
+        "message": None,
+        "publicMessage": None,
+        "exhaustedChannels": [],
+    }
 
 
 def _num(val: Decimal | float | int | None, digits: int = 2) -> float | None:
@@ -291,6 +551,9 @@ def serialize_plan_summary(
     plan: SubscriptionPlan | None,
     *,
     assigned_at: datetime | None = None,
+    plan_started_at: datetime | None = None,
+    plan_expires_at: datetime | None = None,
+    plan_expiry: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     if plan is None:
         return None
@@ -298,6 +561,7 @@ def serialize_plan_summary(
         plan.topup_packs or [],
         key=lambda p: (0 if p.channel == "sms" else 1, p.pack_order, p.quantity),
     )
+    started_at_val = plan_started_at or assigned_at
     return {
         "id": str(plan.id),
         "name": plan.name,
@@ -313,6 +577,14 @@ def serialize_plan_summary(
         "emailTopupPerUnitPrice": _num(plan.email_topup_per_unit_price, 4),
         "status": plan.status,
         "assignedAt": _iso(assigned_at),
+        "planStartedAt": plan_expiry["planStartedAt"] if plan_expiry else _iso(started_at_val),
+        "planExpiresAt": plan_expiry["planExpiresAt"] if plan_expiry else _iso(plan_expires_at),
+        "planStartDateDisplay": plan_expiry["planStartDateDisplay"] if plan_expiry else (format_date_ist(started_at_val) or None),
+        "planExpiryDateDisplay": plan_expiry["planExpiryDateDisplay"] if plan_expiry else (format_date_ist(plan_expires_at) or None),
+        "daysRemaining": plan_expiry["daysRemaining"] if plan_expiry else None,
+        "planStatus": plan_expiry["planStatus"] if plan_expiry else "active",
+        "isExpired": plan_expiry["isExpired"] if plan_expiry else False,
+        "isExpiringSoon": plan_expiry["isExpiringSoon"] if plan_expiry else False,
         "topupPacks": [
             {
                 "id": str(p.id),
@@ -724,6 +996,17 @@ def get_clinic_quota_usage(
     )
 
     active_alerts = _build_active_alerts(sms_metrics, email_metrics, month)
+    ref_now = _ensure_tz(now) or utcnow()
+    plan_expiry = compute_clinic_plan_expiry_info(clinic, plan, now=ref_now)
+    is_current_month = month == current_usage_month_ist(ref_now)
+    booking_lock = compute_clinic_booking_lock(
+        db,
+        clinic,
+        plan=plan,
+        sms_metrics=sms_metrics if is_current_month else None,
+        email_metrics=email_metrics if is_current_month else None,
+        now=ref_now,
+    )
 
     return {
         "clinicId": str(clinic.id),
@@ -731,7 +1014,15 @@ def get_clinic_quota_usage(
         "usageMonth": month,
         "usageMonthLabel": format_usage_month_label(month),
         "hasFixedMonthlyQuota": bool(plan is not None and plan.pricing_model == "fixed_monthly_quota"),
-        "plan": serialize_plan_summary(plan, assigned_at=clinic.plan_assigned_at),
+        "plan": serialize_plan_summary(
+            plan,
+            assigned_at=clinic.plan_assigned_at,
+            plan_started_at=clinic.plan_started_at,
+            plan_expires_at=clinic.plan_expires_at,
+            plan_expiry=plan_expiry,
+        ),
+        "planExpiry": plan_expiry,
+        "bookingLock": booking_lock,
         "sms": sms_metrics,
         "email": email_metrics,
         "activeAlerts": active_alerts,
@@ -837,6 +1128,8 @@ def get_fixed_monthly_quota_overview(
     *,
     usage_month: str | None = None,
     alert_status: str = "all",
+    pricing_model: str = "all",
+    lock_status: str = "all",
     search: str | None = None,
     scoped_clinic_ids: list[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
@@ -850,8 +1143,28 @@ def get_fixed_monthly_quota_overview(
                 SubscriptionPlan.topup_packs
             )
         )
-        .where(SubscriptionPlan.pricing_model == "fixed_monthly_quota")
     )
+    if pricing_model in ("fixed_monthly_quota", "per_patient_tiered"):
+        stmt = stmt.where(SubscriptionPlan.pricing_model == pricing_model)
+
+    empty_summary = {
+        "enrolledClinics": 0,
+        "fixedMonthlyCount": 0,
+        "tieredCount": 0,
+        "expiredPlanCount": 0,
+        "expiringSoonCount": 0,
+        "lockedCount": 0,
+        "approachingCount": 0,
+        "exceededCount": 0,
+        "healthyCount": 0,
+        "pendingTopupRequestsCount": 0,
+        "totalTopupCreditsMonth": 0,
+        "totalSmsUsed": 0,
+        "totalEmailUsed": 0,
+        "totalSmsOverage": 0,
+        "totalEmailOverage": 0,
+    }
+
     if scoped_clinic_ids is not None:
         if not scoped_clinic_ids:
             return {
@@ -859,16 +1172,7 @@ def get_fixed_monthly_quota_overview(
                 "usageMonthLabel": format_usage_month_label(month),
                 "items": [],
                 "total": 0,
-                "summary": {
-                    "enrolledClinics": 0,
-                    "approachingCount": 0,
-                    "exceededCount": 0,
-                    "healthyCount": 0,
-                    "totalSmsUsed": 0,
-                    "totalEmailUsed": 0,
-                    "totalSmsOverage": 0,
-                    "totalEmailOverage": 0,
-                },
+                "summary": empty_summary,
             }
         stmt = stmt.where(ClinicRegistration.id.in_(scoped_clinic_ids))
 
@@ -879,6 +1183,7 @@ def get_fixed_monthly_quota_overview(
                 ClinicRegistration.clinic_name.ilike(like),
                 ClinicRegistration.phone.ilike(like),
                 ClinicRegistration.email.ilike(like),
+                ClinicRegistration.city.ilike(like),
                 SubscriptionPlan.name.ilike(like),
             )
         )
@@ -887,21 +1192,89 @@ def get_fixed_monthly_quota_overview(
         db.scalars(stmt.order_by(ClinicRegistration.clinic_name.asc())).unique().all()
     )
 
-    all_snapshots = [get_clinic_quota_usage(db, c, usage_month=month) for c in clinics]
+    clinic_ids = [c.id for c in clinics]
 
-    summary = {
-        "enrolledClinics": len(all_snapshots),
-        "approachingCount": 0,
-        "exceededCount": 0,
-        "healthyCount": 0,
-        "totalSmsUsed": 0,
-        "totalEmailUsed": 0,
-        "totalSmsOverage": 0,
-        "totalEmailOverage": 0,
-    }
+    # Load pending top-up support tickets for enrolled clinics
+    pending_by_clinic: dict[uuid.UUID, list[dict[str, Any]]] = {cid: [] for cid in clinic_ids}
+    if clinic_ids:
+        ticket_rows = list(
+            db.scalars(
+                select(SupportTicket)
+                .where(
+                    SupportTicket.requester_clinic_id.in_(clinic_ids),
+                    SupportTicket.status.notin_(("resolved", "closed")),
+                )
+                .order_by(SupportTicket.created_at.desc())
+            ).all()
+        )
+        for t in ticket_rows:
+            meta = t.metadata_json if isinstance(t.metadata_json, dict) else {}
+            tr = meta.get("topupRequest")
+            if isinstance(tr, dict) and tr.get("status", "pending") == "pending" and t.requester_clinic_id:
+                pending_by_clinic.setdefault(t.requester_clinic_id, []).append(
+                    {
+                        "ticketId": str(t.id),
+                        "ticketNumber": t.ticket_number,
+                        "channel": tr.get("channel") or "sms",
+                        "quantity": int(tr.get("quantity") or 0),
+                        "packLabel": tr.get("packLabel"),
+                        "estimatedAmount": tr.get("estimatedAmount"),
+                        "usageMonth": tr.get("usageMonth"),
+                        "createdAt": _iso(t.created_at),
+                    }
+                )
+
+    # Load recent top-up credits (across months) per clinic
+    recent_credits_by_clinic: dict[uuid.UUID, list[dict[str, Any]]] = {cid: [] for cid in clinic_ids}
+    if clinic_ids:
+        credit_rows = list(
+            db.scalars(
+                select(ClinicMessagingTopupCredit)
+                .where(ClinicMessagingTopupCredit.clinic_id.in_(clinic_ids))
+                .order_by(ClinicMessagingTopupCredit.created_at.desc())
+            ).all()
+        )
+        for cr in credit_rows:
+            bucket = recent_credits_by_clinic.setdefault(cr.clinic_id, [])
+            if len(bucket) < 5:
+                bucket.append(serialize_topup_credit(cr))
+
+    summary = dict(empty_summary)
+    summary["enrolledClinics"] = len(clinics)
 
     filtered_items: list[dict[str, Any]] = []
-    for snap in all_snapshots:
+    for c in clinics:
+        snap = get_clinic_quota_usage(db, c, usage_month=month)
+        snap["clinicPhone"] = c.phone
+        snap["clinicEmail"] = c.email
+        snap["clinicCity"] = c.city
+        snap["clinicType"] = c.clinic_type
+        snap["clinicStatus"] = c.status
+
+        pending_list = pending_by_clinic.get(c.id, [])
+        snap["pendingTopupRequestCount"] = len(pending_list)
+        snap["pendingTopupRequests"] = pending_list[:5]
+        snap["recentTopupCredits"] = recent_credits_by_clinic.get(c.id, [])
+
+        if snap["hasFixedMonthlyQuota"]:
+            summary["fixedMonthlyCount"] += 1
+        else:
+            summary["tieredCount"] += 1
+
+        plan_exp = snap.get("planExpiry") or {}
+        b_lock = snap.get("bookingLock") or {}
+
+        if plan_exp.get("isExpired"):
+            summary["expiredPlanCount"] += 1
+        elif plan_exp.get("isExpiringSoon"):
+            summary["expiringSoonCount"] += 1
+
+        if b_lock.get("bookingLocked"):
+            summary["lockedCount"] += 1
+
+        summary["pendingTopupRequestsCount"] += len(pending_list)
+        summary["totalTopupCreditsMonth"] += len(snap.get("topupCredits") or [])
+
         sms_st = snap["sms"]["alertStatus"]
         email_st = snap["email"]["alertStatus"]
         if sms_st == "exceeded" or email_st == "exceeded":
@@ -920,21 +1293,52 @@ def get_fixed_monthly_quota_overview(
         summary["totalEmailOverage"] += int(snap["email"]["overage"])
 
         snap["overallAlertStatus"] = overall
-        if alert_status == "all" or alert_status == overall:
+
+        matches_alert = alert_status == "all" or alert_status == overall
+        matches_lock = (
+            lock_status == "all"
+            or (lock_status == "locked" and bool(b_lock.get("bookingLocked")))
+            or (lock_status == "plan_expired" and b_lock.get("reason") == "plan_expired")
+            or (lock_status == "quota_exhausted" and b_lock.get("reason") == "quota_exhausted")
+            or (lock_status == "expiring_soon" and bool(plan_exp.get("isExpiringSoon")))
+            or (
+                lock_status == "healthy"
+                and not bool(b_lock.get("bookingLocked"))
+                and not bool(plan_exp.get("isExpiringSoon"))
+                and overall == "ok"
+            )
+        )
+
+        if matches_alert and matches_lock:
             filtered_items.append(snap)
 
-    # Sort exceeded first, then approaching, then by highest utilization
-    rank = {"exceeded": 0, "approaching": 1, "ok": 2}
-    filtered_items.sort(
-        key=lambda item: (
-            rank.get(item["overallAlertStatus"], 3),
+    # Sort locked first (plan expired, quota exhausted), then approaching/expiring, then by utilization
+    def _sort_key(item: dict[str, Any]) -> tuple:
+        b_lock = item.get("bookingLock") or {}
+        p_exp = item.get("planExpiry") or {}
+        if b_lock.get("reason") == "plan_expired":
+            priority = 0
+        elif b_lock.get("reason") == "quota_exhausted":
+            priority = 1
+        elif b_lock.get("bookingLocked"):
+            priority = 2
+        elif item["overallAlertStatus"] == "exceeded":
+            priority = 3
+        elif p_exp.get("isExpiringSoon") or item["overallAlertStatus"] == "approaching":
+            priority = 4
+        else:
+            priority = 5
+        return (
+            priority,
+            -int(item.get("pendingTopupRequestCount") or 0),
             -max(
                 float(item["sms"]["utilizationPercent"] or 0.0),
                 float(item["email"]["utilizationPercent"] or 0.0),
             ),
             item["clinicName"].lower(),
         )
-    )
+
+    filtered_items.sort(key=_sort_key)
 
     return {
         "usageMonth": month,

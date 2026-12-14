@@ -1,4 +1,5 @@
 import type {
+  ClinicBookingLockInfo,
   ClinicPatientLookupResponse,
   ClinicQueueSession,
   ClinicQueueToken,
@@ -148,6 +149,7 @@ export interface DoctorClinicOverview {
   clinicPhone: string;
   clinicStatus: string;
   clinicTrial?: ClinicTrialInfo;
+  clinicBookingLock?: ClinicBookingLockInfo;
   doctorName: string;
   specialization: string;
   qualification: string | null;

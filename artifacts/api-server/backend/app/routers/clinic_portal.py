@@ -7,8 +7,8 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, joinedload, object_session, selectinload
 
 from app.config import settings
 from app.database import get_db
@@ -21,13 +21,18 @@ from app.models import (
     ClinicOpdRoom,
     ClinicRegistration,
     ClinicSession,
+    CommunicationLog,
     utcnow,
 )
 from app.routers.clinic_registration import PINCODE_RE, normalize_email, normalize_phone
 from app.routers.doctor_auth import build_doctor_portal_urls
 from app.services.clinic_quota_service import (
+    IST as QUOTA_IST,
+    compute_clinic_booking_lock,
+    compute_clinic_plan_expiry_info,
     create_clinic_topup_request,
     get_clinic_quota_usage,
+    parse_usage_month,
 )
 from app.services.clinic_trial_service import (
     assert_trial_allows_new_branch,
@@ -1162,6 +1167,13 @@ def _serialize_clinic(clinic: ClinicRegistration) -> dict:
         "defaultKioskSuccessResetSeconds": DEFAULT_KIOSK_SUCCESS_RESET_SECONDS,
         "defaultKioskErrorResetSeconds": DEFAULT_KIOSK_ERROR_RESET_SECONDS,
         "createdAt": _iso(clinic.created_at),
+        "subscriptionPlanId": str(clinic.subscription_plan_id) if clinic.subscription_plan_id else None,
+        "planStartedAt": _iso(clinic.plan_started_at),
+        "planExpiresAt": _iso(clinic.plan_expires_at),
+        "planExpiry": compute_clinic_plan_expiry_info(
+            clinic, clinic.subscription_plan if clinic.subscription_plan_id else None
+        ),
+        "bookingLock": compute_clinic_booking_lock(object_session(clinic), clinic),
         "trial": compute_clinic_trial_info(clinic),
     }
 
@@ -1787,6 +1799,139 @@ def request_clinic_portal_quota_topup(
         quantity=payload.quantity,
         note=payload.note,
     )
+
+
+def _format_comm_event_label(template_key: str | None) -> str:
+    if not template_key or not template_key.strip():
+        return "Notification"
+    cleaned = template_key.strip().replace("_", " ").replace("-", " ")
+    return " ".join(word.capitalize() for word in cleaned.split())
+
+
+def _parse_clinic_log_dt(raw: str | None, field_name: str, *, end_of_day: bool = False) -> datetime | None:
+    if not raw or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    try:
+        if len(cleaned) == 10 and cleaned[4] == "-" and cleaned[7] == "-":
+            y, m, d = (int(p) for p in cleaned.split("-"))
+            dt_ist = datetime(
+                y,
+                m,
+                d,
+                23 if end_of_day else 0,
+                59 if end_of_day else 0,
+                59 if end_of_day else 0,
+                tzinfo=QUOTA_IST,
+            )
+            return dt_ist.astimezone(timezone.utc)
+        if cleaned.endswith("Z"):
+            cleaned = cleaned[:-1] + "+00:00"
+        dt = datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": f"Invalid datetime for {field_name}.", "code": "VALIDATION_ERROR"},
+        )
+
+
+def _serialize_clinic_comm_log(row: CommunicationLog) -> dict:
+    return {
+        "id": str(row.id),
+        "channel": row.channel,
+        "recipient": row.recipient,
+        "ownerName": row.owner_name,
+        "ownerType": row.owner_type,
+        "templateKey": row.template_key or "",
+        "eventLabel": _format_comm_event_label(row.template_key),
+        "subject": row.subject or "",
+        "messagePreview": row.message_preview or "",
+        "status": row.status,
+        "errorMessage": row.error_message or "",
+        "createdAt": _iso(row.created_at),
+    }
+
+
+@router.get("/communication-logs")
+def list_clinic_portal_communication_logs(
+    channel: Literal["all", "sms", "email"] = Query(default="all"),
+    status: Literal["all", "sent", "failed", "queued"] = Query(default="all"),
+    month: str | None = Query(default=None, max_length=7),
+    dateFrom: str | None = Query(default=None),
+    dateTo: str | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=160),
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=20, ge=1, le=100),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    dt_from = _parse_clinic_log_dt(dateFrom, "dateFrom", end_of_day=False)
+    dt_to = _parse_clinic_log_dt(dateTo, "dateTo", end_of_day=True)
+
+    if month and month.strip() and dt_from is None and dt_to is None:
+        parsed_month = parse_usage_month(month)
+        y_str, m_str = parsed_month.split("-", 1)
+        year_i, month_i = int(y_str), int(m_str)
+        start_ist = datetime(year_i, month_i, 1, 0, 0, 0, tzinfo=QUOTA_IST)
+        if month_i == 12:
+            end_ist = datetime(year_i + 1, 1, 1, 0, 0, 0, tzinfo=QUOTA_IST)
+        else:
+            end_ist = datetime(year_i, month_i + 1, 1, 0, 0, 0, tzinfo=QUOTA_IST)
+        dt_from = start_ist.astimezone(timezone.utc)
+        dt_to = end_ist.astimezone(timezone.utc) - timedelta(microseconds=1)
+
+    base_query = db.query(CommunicationLog).filter(CommunicationLog.clinic_id == ctx.clinic.id)
+    if dt_from is not None:
+        base_query = base_query.filter(CommunicationLog.created_at >= dt_from)
+    if dt_to is not None:
+        base_query = base_query.filter(CommunicationLog.created_at <= dt_to)
+
+    total_sms = base_query.filter(CommunicationLog.channel == "sms").count()
+    total_email = base_query.filter(CommunicationLog.channel == "email").count()
+    total_sent = base_query.filter(CommunicationLog.status == "sent").count()
+    total_failed = base_query.filter(CommunicationLog.status == "failed").count()
+
+    query = base_query
+    if channel != "all":
+        query = query.filter(CommunicationLog.channel == channel)
+    if status != "all":
+        query = query.filter(CommunicationLog.status == status)
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                CommunicationLog.recipient.ilike(like),
+                CommunicationLog.owner_name.ilike(like),
+                CommunicationLog.template_key.ilike(like),
+                CommunicationLog.subject.ilike(like),
+                CommunicationLog.message_preview.ilike(like),
+            )
+        )
+
+    total = query.count()
+    items = (
+        query.order_by(CommunicationLog.created_at.desc())
+        .offset((page - 1) * pageSize)
+        .limit(pageSize)
+        .all()
+    )
+
+    return {
+        "items": [_serialize_clinic_comm_log(row) for row in items],
+        "total": total,
+        "page": page,
+        "pageSize": pageSize,
+        "summary": {
+            "total": total_sms + total_email,
+            "totalSent": total_sent,
+            "totalFailed": total_failed,
+            "totalSms": total_sms,
+            "totalEmail": total_email,
+        },
+    }
 
 
 @router.post("/auth/logout")

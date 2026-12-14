@@ -25,6 +25,8 @@ import {
   MessageCircle,
   MessageSquare,
   Radio,
+  UserCheck,
+  Users,
 } from 'lucide-react';
 import {
   PageHeader,
@@ -83,6 +85,10 @@ import {
   type SubscriptionPlan,
 } from '@/lib/plans-api';
 import { PlanDetailDialog } from '@/components/plans/plan-detail-dialog';
+import {
+  EnableClinicPlanDialog,
+  EnrolledClinicsPanel,
+} from '@/components/plans/enrolled-clinics-panel';
 
 function statusTone(status: PlanStatus): Tone {
   return status === 'active' ? 'active' : 'expired';
@@ -103,6 +109,15 @@ export default function PlansPage() {
   const [, setLocation] = useLocation();
   const qc = useQueryClient();
   const { toast } = useToast();
+
+  const [activeSection, setActiveSection] = useState<'catalog' | 'enrolled'>('catalog');
+  const [enableDialogOpen, setEnableDialogOpen] = useState(false);
+  const [enableDialogPlanId, setEnableDialogPlanId] = useState<string | null>(null);
+  const [enableDialogClinic, setEnableDialogClinic] = useState<{
+    id: string;
+    clinicName: string;
+    currentPlanId?: string | null;
+  } | null>(null);
 
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [statusFilter, setStatusFilter] = useState<'all' | PlanStatus>('all');
@@ -248,6 +263,20 @@ export default function PlansPage() {
             <Button
               type="button"
               variant="outline"
+              onClick={() => {
+                setEnableDialogPlanId(null);
+                setEnableDialogClinic(null);
+                setEnableDialogOpen(true);
+              }}
+              className="rounded-xl border-[#315CEB]/40 bg-[#EEF4FF] text-[#172C83] hover:bg-[#E1ECFF]"
+              data-testid="button-header-enable-plan-for-clinic"
+            >
+              <UserCheck className="mr-1.5 h-4 w-4" />
+              Enable Plan for Clinic
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
               onClick={openCreateFixedMonthlyPage}
               className="rounded-xl border-[#0B8E9B]/40 bg-[#E8FAFC]/70 text-[#0A7D8C] hover:bg-[#D7F5F9] hover:text-[#08626E]"
               data-testid="button-create-fixed-monthly-plan"
@@ -268,6 +297,55 @@ export default function PlansPage() {
         }
       />
 
+      {/* Section Tabs: Plan Catalog vs Enrolled Clinics & Top-Ups */}
+      <div
+        className="mb-5 inline-flex items-center rounded-2xl border border-[#DCE6F7] bg-white p-1 shadow-xs"
+        role="tablist"
+        aria-label="Subscription plans sections"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === 'catalog'}
+          onClick={() => setActiveSection('catalog')}
+          data-testid="tab-plans-catalog"
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
+            activeSection === 'catalog'
+              ? 'bg-[#172C83] text-white shadow-xs'
+              : 'text-[#455E87] hover:bg-[#F4F8FF] hover:text-[#172C83]'
+          }`}
+        >
+          <CreditCard className="h-3.5 w-3.5" />
+          Plan Catalog
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === 'enrolled'}
+          onClick={() => setActiveSection('enrolled')}
+          data-testid="tab-plans-enrolled-clinics"
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
+            activeSection === 'enrolled'
+              ? 'bg-[#172C83] text-white shadow-xs'
+              : 'text-[#455E87] hover:bg-[#F4F8FF] hover:text-[#172C83]'
+          }`}
+        >
+          <Users className="h-3.5 w-3.5" />
+          Enrolled Clinics &amp; Top-Ups
+        </button>
+      </div>
+
+      {activeSection === 'enrolled' ? (
+        <EnrolledClinicsPanel
+          plans={items}
+          onOpenEnablePlanForClinic={(clinic) => {
+            setEnableDialogPlanId(clinic?.currentPlanId ?? null);
+            setEnableDialogClinic(clinic ?? null);
+            setEnableDialogOpen(true);
+          }}
+        />
+      ) : (
+      <>
       {/* Summary metrics */}
       <div className="mb-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -816,17 +894,36 @@ export default function PlansPage() {
 
                 {/* Card Actions Footer */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6ECF7] bg-[#F8FAFE]/80 px-4 py-3">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setPreviewPlan(plan)}
-                    className="h-8 rounded-lg px-2.5 text-xs font-semibold text-[#315CEB] hover:bg-[#EAF0FE]"
-                    data-testid={`button-preview-plan-${plan.id}`}
-                  >
-                    <Calculator className="mr-1 h-3.5 w-3.5" />
-                    Estimate
-                  </Button>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setPreviewPlan(plan)}
+                      className="h-8 rounded-lg px-2.5 text-xs font-semibold text-[#315CEB] hover:bg-[#EAF0FE]"
+                      data-testid={`button-preview-plan-${plan.id}`}
+                    >
+                      <Calculator className="mr-1 h-3.5 w-3.5" />
+                      Estimate
+                    </Button>
+                    {plan.status === 'active' && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setEnableDialogPlanId(plan.id);
+                          setEnableDialogClinic(null);
+                          setEnableDialogOpen(true);
+                        }}
+                        className="h-8 rounded-lg px-2.5 text-xs font-bold text-[#0A7D8C] hover:bg-[#E8FAFC]"
+                        data-testid={`button-enable-plan-${plan.id}`}
+                      >
+                        <UserCheck className="mr-1 h-3.5 w-3.5" />
+                        Enable
+                      </Button>
+                    )}
+                  </div>
 
                   <div className="flex items-center gap-1">
                     <Button
@@ -1117,6 +1214,18 @@ export default function PlansPage() {
         featureCatalog={featureCatalog}
         onEdit={(plan) => openEditPage(plan)}
         onDuplicate={(plan) => duplicateMutation.mutate(plan.id)}
+      />
+
+      </>
+      )}
+
+      {/* Enable / Renew Plan for Clinic Dialog */}
+      <EnableClinicPlanDialog
+        open={enableDialogOpen}
+        onOpenChange={setEnableDialogOpen}
+        plans={items}
+        initialPlanId={enableDialogPlanId}
+        initialClinic={enableDialogClinic}
       />
 
       {/* Activate / Deactivate Confirmation Dialog */}

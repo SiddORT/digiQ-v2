@@ -629,3 +629,128 @@ export function calculateFixedMonthlyEstimate(params: {
     totalMonthlyEstimate,
   };
 }
+
+import type {
+  ClinicQuotaUsageResponse,
+  QuotaTopupCreditItem,
+} from '@/components/quota-usage-card';
+
+export interface PendingTopupRequestSummary {
+  ticketId: string;
+  ticketNumber: string;
+  channel: 'sms' | 'email';
+  quantity: number;
+  packLabel: string | null;
+  estimatedAmount: number | null;
+  usageMonth: string | null;
+  createdAt: string | null;
+}
+
+export interface EnrolledClinicPlanOverviewItem extends ClinicQuotaUsageResponse {
+  clinicPhone: string;
+  clinicEmail: string | null;
+  clinicCity: string | null;
+  clinicType: 'individual' | 'group';
+  clinicStatus: string;
+  overallAlertStatus: 'ok' | 'approaching' | 'exceeded';
+  pendingTopupRequestCount: number;
+  pendingTopupRequests: PendingTopupRequestSummary[];
+  recentTopupCredits: QuotaTopupCreditItem[];
+}
+
+export interface EnrolledClinicsOverviewResponse {
+  usageMonth: string;
+  usageMonthLabel: string;
+  items: EnrolledClinicPlanOverviewItem[];
+  total: number;
+  summary: {
+    enrolledClinics: number;
+    fixedMonthlyCount: number;
+    tieredCount: number;
+    expiredPlanCount: number;
+    expiringSoonCount: number;
+    lockedCount: number;
+    approachingCount: number;
+    exceededCount: number;
+    healthyCount: number;
+    pendingTopupRequestsCount: number;
+    totalTopupCreditsMonth: number;
+    totalSmsUsed: number;
+    totalEmailUsed: number;
+    totalSmsOverage: number;
+    totalEmailOverage: number;
+  };
+}
+
+export interface AssignableClinicSummary {
+  id: string;
+  clinicName: string;
+  clinicType: 'individual' | 'group';
+  phone: string;
+  email: string | null;
+  city: string | null;
+  status: string;
+  subscriptionPlanId: string | null;
+  planStartedAt: string | null;
+  planExpiresAt: string | null;
+}
+
+export async function fetchEnrolledClinicsOverview(params: {
+  month?: string;
+  alertStatus?: string;
+  pricingModel?: string;
+  lockStatus?: string;
+  search?: string;
+}): Promise<EnrolledClinicsOverviewResponse> {
+  const qs = new URLSearchParams();
+  if (params.month) qs.set('month', params.month);
+  if (params.alertStatus && params.alertStatus !== 'all') qs.set('alertStatus', params.alertStatus);
+  if (params.pricingModel && params.pricingModel !== 'all') qs.set('pricingModel', params.pricingModel);
+  if (params.lockStatus && params.lockStatus !== 'all') qs.set('lockStatus', params.lockStatus);
+  if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+  const query = qs.toString();
+  return requestJson<EnrolledClinicsOverviewResponse>(
+    `${API_BASE}/quota-usage${query ? `?${query}` : ''}`,
+    { credentials: 'include' },
+    'Failed to load enrolled clinics overview.',
+  );
+}
+
+export async function fetchAssignableClinics(search?: string): Promise<AssignableClinicSummary[]> {
+  const qs = new URLSearchParams();
+  qs.set('pageSize', '100');
+  if (search && search.trim()) qs.set('search', search.trim());
+  const res = await requestJson<{ items: AssignableClinicSummary[] }>(
+    `${import.meta.env.BASE_URL}api/clinics?${qs.toString()}`,
+    { credentials: 'include' },
+    'Failed to load clinics list.',
+  );
+  return res.items ?? [];
+}
+
+export function computeDefaultExpiryDateInput(
+  billingCycle: PlanBillingCycle | string | undefined,
+  startDateStr?: string,
+): string {
+  const base = startDateStr && /^\d{4}-\d{2}-\d{2}$/.test(startDateStr)
+    ? new Date(`${startDateStr}T00:00:00`)
+    : new Date();
+  const monthsToAdd = billingCycle === 'yearly' ? 12 : billingCycle === 'quarterly' ? 3 : 1;
+  const year = base.getFullYear();
+  const month = base.getMonth() + monthsToAdd;
+  const day = base.getDate();
+  const targetYear = year + Math.floor(month / 12);
+  const targetMonth = month % 12;
+  const lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const clampedDay = Math.min(day, lastDay);
+  const yyyy = String(targetYear).padStart(4, '0');
+  const mm = String(targetMonth + 1).padStart(2, '0');
+  const dd = String(clampedDay).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function todayDateInputIst(): string {
+  const now = new Date();
+  const ist = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+  return ist.toISOString().slice(0, 10);
+}

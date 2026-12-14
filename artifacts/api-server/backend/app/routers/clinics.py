@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, object_session
 
 from app.csv_utils import (
     build_csv_response,
@@ -49,9 +49,14 @@ from app.routers.clinic_queue import (
 from app.routers.clinic_registration import normalize_phone
 from app.services.audit_service import record_audit_log
 from app.services.clinic_quota_service import (
+    add_billing_cycle,
+    compute_clinic_booking_lock,
+    compute_clinic_plan_expiry_info,
     credit_clinic_topup,
     evaluate_clinic_quota_alerts_for_month,
+    format_date_ist,
     get_clinic_quota_usage,
+    parse_plan_datetime_input,
     serialize_topup_credit,
 )
 from app.services.clinic_patients_service import (
@@ -97,6 +102,8 @@ class ClinicStatusUpdatePayload(BaseModel):
 
 class ClinicPlanAssignPayload(BaseModel):
     planId: str | None = None
+    planStartedAt: str | None = None
+    planExpiresAt: str | None = None
 
 
 class ClinicQuotaTopupPayload(BaseModel):
@@ -118,6 +125,10 @@ def _iso(dt: datetime | None) -> str | None:
 
 
 def _serialize(row: ClinicRegistration) -> dict:
+    db_sess = object_session(row)
+    plan_obj = row.subscription_plan if row.subscription_plan_id else None
+    plan_expiry = compute_clinic_plan_expiry_info(row, plan_obj)
+    booking_lock = compute_clinic_booking_lock(db_sess, row, plan=plan_obj)
     return {
         "id": str(row.id),
         "clinicName": row.clinic_name,
@@ -138,6 +149,10 @@ def _serialize(row: ClinicRegistration) -> dict:
         "updatedAt": _iso(row.updated_at),
         "subscriptionPlanId": str(row.subscription_plan_id) if row.subscription_plan_id else None,
         "planAssignedAt": _iso(row.plan_assigned_at),
+        "planStartedAt": _iso(row.plan_started_at),
+        "planExpiresAt": _iso(row.plan_expires_at),
+        "planExpiry": plan_expiry,
+        "bookingLock": booking_lock,
         "trial": compute_clinic_trial_info(row),
     }
 
@@ -671,6 +686,8 @@ def assign_clinic_subscription_plan(
     if payload.planId is None or not payload.planId.strip():
         clinic.subscription_plan_id = None
         clinic.plan_assigned_at = None
+        clinic.plan_started_at = None
+        clinic.plan_expires_at = None
         clinic.updated_at = utcnow()
         record_audit_log(
             db,
@@ -713,8 +730,31 @@ def assign_clinic_subscription_plan(
         )
 
     now = utcnow()
+    started_at = (
+        parse_plan_datetime_input(
+            payload.planStartedAt, field_name="planStartedAt", end_of_day_ist=False
+        )
+        or now
+    )
+    expires_at = (
+        parse_plan_datetime_input(
+            payload.planExpiresAt, field_name="planExpiresAt", end_of_day_ist=True
+        )
+        or add_billing_cycle(started_at, plan.billing_cycle)
+    )
+    if expires_at <= started_at:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Plan expiry date must be after the plan start date.",
+                "code": "INVALID_PLAN_EXPIRY",
+            },
+        )
+
     clinic.subscription_plan_id = plan.id
     clinic.plan_assigned_at = now
+    clinic.plan_started_at = started_at
+    clinic.plan_expires_at = expires_at
     if clinic.trial_status in ("active", "expired"):
         clinic.trial_status = "converted"
     clinic.updated_at = now
@@ -722,13 +762,15 @@ def assign_clinic_subscription_plan(
 
     evaluate_clinic_quota_alerts_for_month(db, clinic=clinic, now=now)
 
+    expiry_display = format_date_ist(expires_at)
     record_audit_log(
         db,
         action="CLINIC_PLAN_ASSIGNED",
         status="success",
         admin_user_id=ctx.user.id,
         description=(
-            f"Assigned subscription plan '{plan.name}' ({plan.pricing_model}) to clinic '{clinic.clinic_name}'."
+            f"Assigned subscription plan '{plan.name}' ({plan.pricing_model}) to clinic '{clinic.clinic_name}' "
+            f"(valid until {expiry_display})."
         ),
         ip_address=ctx.metadata.ip_address,
         user_agent=ctx.metadata.user_agent,
@@ -739,7 +781,7 @@ def assign_clinic_subscription_plan(
     return {
         "clinic": _serialize(clinic),
         "quotaUsage": get_clinic_quota_usage(db, clinic),
-        "message": f"Assigned '{plan.name}' to {clinic.clinic_name}.",
+        "message": f"Assigned '{plan.name}' to {clinic.clinic_name} (valid until {expiry_display}).",
     }
 
 

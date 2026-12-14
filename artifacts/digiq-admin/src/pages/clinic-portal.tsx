@@ -86,6 +86,7 @@ import {
   RequestTopupDialog,
   type ClinicQuotaUsageResponse,
 } from '@/components/quota-usage-card';
+import { ClinicDeliveryLogsPanel } from '@/components/clinic-delivery-logs-panel';
 import { EmptyState, Panel, StatCard, StatusPill } from '@/components/kit';
 import { Button } from '@/components/ui/button';
 import {
@@ -2072,8 +2073,108 @@ export default function ClinicPortalPage() {
                     subtitle: 'Real-time slot capacity, live queue tokens, and 7-day booking analytics.',
                   };
 
+  const effectiveQuotaUsage = quotaUsage ?? me.quotaUsage ?? null;
+  const openTopupRequestDialog = (defaultChannel?: 'sms' | 'email') => {
+    const resolvedChannel: 'sms' | 'email' =
+      defaultChannel ??
+      effectiveQuotaUsage?.activeAlerts.find((a) => a.severity === 'exceeded')?.channel ??
+      effectiveQuotaUsage?.activeAlerts[0]?.channel ??
+      'sms';
+    setTopupDialogChannel(resolvedChannel);
+    setTopupDialogOpen(true);
+  };
+
+  const effectiveBookingLock = effectiveQuotaUsage?.bookingLock ?? clinic.bookingLock ?? null;
+  const effectivePlanExpiry = effectiveQuotaUsage?.planExpiry ?? clinic.planExpiry ?? null;
   const trialInfo = clinic.trial;
-  const trialTopBanner = trialInfo?.isFreeTrial ? (
+
+  const trialTopBanner = effectiveBookingLock?.bookingLocked ? (
+    <div
+      role="alert"
+      data-testid="clinic-trial-countdown-banner"
+      data-trial-state="expired"
+      data-lock-reason={effectiveBookingLock.reason ?? 'locked'}
+      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-gradient-to-r from-rose-600 via-rose-600 to-red-600 px-4 py-3 text-white shadow-[0_12px_28px_-14px_rgba(225,29,72,0.75)]"
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/20 text-white">
+          <AlertTriangle className="h-4.5 w-4.5" />
+        </div>
+        <div className="min-w-0">
+          <div className="text-sm font-extrabold tracking-tight">
+            {effectiveBookingLock.title || 'Patient Booking Locked'} · Patient Booking Locked
+          </div>
+          <p className="text-xs text-rose-50">
+            {effectiveBookingLock.message ||
+              'New patient bookings are currently locked. Renew your plan or top up your quota to resume bookings.'}
+          </p>
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {effectiveBookingLock.reason === 'quota_exhausted' && effectiveQuotaUsage?.hasFixedMonthlyQuota ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => openTopupRequestDialog(effectiveBookingLock.exhaustedChannels[0] ?? 'sms')}
+            className="h-8 rounded-xl bg-white text-xs font-extrabold text-rose-700 hover:bg-rose-50"
+            data-testid="button-lock-banner-request-topup"
+          >
+            Request Top-Up
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => setActiveTab('support')}
+            className="h-8 rounded-xl bg-white text-xs font-extrabold text-rose-700 hover:bg-rose-50"
+            data-testid="button-lock-banner-contact-renewal"
+          >
+            Request Plan Renewal
+          </Button>
+        )}
+      </div>
+    </div>
+  ) : effectivePlanExpiry?.hasPlan && effectivePlanExpiry.isExpiringSoon ? (
+    <div
+      role="status"
+      data-testid="clinic-plan-expiring-banner"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-orange-50/90 to-rose-50/85 px-4 py-2.5 text-amber-950 shadow-xs"
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-amber-500 text-white shadow-xs">
+          <AlertTriangle className="h-4 w-4" />
+        </div>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold sm:text-[13px]">
+            <span>Subscription Plan Expiring Soon</span>
+            <span className="inline-flex items-center rounded-full bg-amber-600 px-2.5 py-0.5 text-[11px] font-extrabold text-white tabular-nums">
+              {effectivePlanExpiry.daysRemaining}{' '}
+              {effectivePlanExpiry.daysRemaining === 1 ? 'day' : 'days'} remaining
+            </span>
+            {effectivePlanExpiry.planExpiryDateDisplay && (
+              <span className="text-[11px] font-semibold opacity-75">
+                Expires {effectivePlanExpiry.planExpiryDateDisplay}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-[11.5px] font-medium opacity-85">
+            Renew your plan before it expires to avoid interrupting online, walk-in, and phone bookings.
+          </p>
+        </div>
+      </div>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() => setActiveTab('support')}
+        className="h-8 rounded-xl border-amber-400 bg-white text-xs font-bold text-amber-900 hover:bg-amber-100"
+      >
+        Contact Support to Renew
+      </Button>
+    </div>
+  ) : trialInfo?.isFreeTrial ? (
     trialInfo.isExpired ? (
       <div
         role="alert"
@@ -2160,17 +2261,6 @@ export default function ClinicPortalPage() {
       </div>
     )
   ) : null;
-
-  const effectiveQuotaUsage = quotaUsage ?? me.quotaUsage ?? null;
-  const openTopupRequestDialog = (defaultChannel?: 'sms' | 'email') => {
-    const resolvedChannel: 'sms' | 'email' =
-      defaultChannel ??
-      effectiveQuotaUsage?.activeAlerts.find((a) => a.severity === 'exceeded')?.channel ??
-      effectiveQuotaUsage?.activeAlerts[0]?.channel ??
-      'sms';
-    setTopupDialogChannel(resolvedChannel);
-    setTopupDialogOpen(true);
-  };
   const quotaTopBanner =
     effectiveQuotaUsage && effectiveQuotaUsage.activeAlerts.length > 0 ? (
       <QuotaAlertBanner
@@ -3741,6 +3831,10 @@ export default function ClinicPortalPage() {
               onMonthChange={setQuotaMonth}
               mode="clinic"
               onRequestTopup={openTopupRequestDialog}
+            />
+            <ClinicDeliveryLogsPanel
+              selectedMonth={quotaMonth}
+              onMonthChange={setQuotaMonth}
             />
           </TabsContent>
 
