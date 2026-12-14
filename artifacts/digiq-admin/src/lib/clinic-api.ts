@@ -196,6 +196,8 @@ export interface ClinicStats {
   activeBranchCount: number;
 }
 
+import type { ClinicQuotaUsageResponse } from '@/components/quota-usage-card';
+
 export interface ClinicMeResponse {
   clinic: ClinicProfile;
   sessionScope: 'clinic' | 'branch';
@@ -203,6 +205,7 @@ export interface ClinicMeResponse {
   csrfToken: string;
   sessionExpiresAt: string | null;
   shareUrl: string;
+  quotaUsage?: ClinicQuotaUsageResponse;
   stats: ClinicStats;
 }
 
@@ -1198,6 +1201,11 @@ export const clinicApi = {
     }),
 
   me: () => clinicFetch<ClinicMeResponse>('/auth/me'),
+
+  getQuotaUsage: (month?: string) => {
+    const qs = month ? `?month=${encodeURIComponent(month)}` : '';
+    return clinicFetch<ClinicQuotaUsageResponse>(`/quota-usage${qs}`);
+  },
 
   updateProfile: (payload: {
     tokenPrefix?: string | null;

@@ -401,6 +401,13 @@ class ClinicRegistration(Base):
     trial_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     trial_status: Mapped[str | None] = mapped_column(String(24), nullable=True, index=True)
+    subscription_plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("subscription_plans.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    plan_assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
     )
@@ -412,6 +419,9 @@ class ClinicRegistration(Base):
         server_default=text("now()"),
     )
 
+    subscription_plan: Mapped["SubscriptionPlan | None"] = relationship(
+        "SubscriptionPlan", foreign_keys=[subscription_plan_id]
+    )
     sessions: Mapped[list["ClinicSession"]] = relationship(
         "ClinicSession", back_populates="clinic", cascade="all, delete-orphan"
     )
@@ -1043,6 +1053,12 @@ class CommunicationLog(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("clinic_registrations.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     channel: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     recipient: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     owner_name: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
@@ -2221,6 +2237,93 @@ class ClinicTrialMilestoneDispatch(Base):
     )
 
     clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
+
+
+class ClinicMonthlyMessagingUsage(Base):
+    __tablename__ = "clinic_monthly_messaging_usage"
+    __table_args__ = (
+        CheckConstraint("sms_sent_count >= 0", name="ck_clinic_monthly_usage_sms_sent"),
+        CheckConstraint("email_sent_count >= 0", name="ck_clinic_monthly_usage_email_sent"),
+        UniqueConstraint(
+            "clinic_id",
+            "usage_month",
+            name="uq_clinic_monthly_messaging_usage_clinic_month",
+        ),
+        Index("ix_clinic_monthly_usage_month", "usage_month"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("clinic_registrations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    usage_month: Mapped[str] = mapped_column(String(7), nullable=False)
+    sms_sent_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    email_sent_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    sms_warning_alert_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sms_exceeded_alert_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    email_warning_alert_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    email_exceeded_alert_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
+
+
+class ClinicMessagingTopupCredit(Base):
+    __tablename__ = "clinic_messaging_topup_credits"
+    __table_args__ = (
+        CheckConstraint("channel IN ('sms', 'email')", name="ck_clinic_topup_credits_channel"),
+        CheckConstraint("quantity >= 1", name="ck_clinic_topup_credits_quantity"),
+        CheckConstraint("amount IS NULL OR amount >= 0", name="ck_clinic_topup_credits_amount"),
+        Index(
+            "ix_clinic_topup_credits_clinic_month_channel",
+            "clinic_id",
+            "usage_month",
+            "channel",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("clinic_registrations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    usage_month: Mapped[str] = mapped_column(String(7), nullable=False, index=True)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    topup_pack_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("subscription_plan_topup_packs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    credited_by_admin_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("admin_users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
+    topup_pack: Mapped["SubscriptionPlanTopupPack | None"] = relationship("SubscriptionPlanTopupPack")
+    credited_by_admin: Mapped["AdminUser | None"] = relationship("AdminUser")
 
 
 

@@ -25,6 +25,7 @@ from app.models import (
 )
 from app.routers.clinic_registration import PINCODE_RE, normalize_email, normalize_phone
 from app.routers.doctor_auth import build_doctor_portal_urls
+from app.services.clinic_quota_service import get_clinic_quota_usage
 from app.services.clinic_trial_service import (
     assert_trial_allows_new_branch,
     assert_trial_allows_new_doctor,
@@ -1740,6 +1741,7 @@ def get_clinic_me(
         "csrfToken": ctx.session.csrf_token,
         "sessionExpiresAt": _iso(ctx.session.expires_at),
         "shareUrl": share_url,
+        "quotaUsage": get_clinic_quota_usage(db, ctx.clinic),
         "stats": {
             "doctorCount": int(doctor_total),
             "activeDoctorCount": int(doctor_active),
@@ -1747,6 +1749,15 @@ def get_clinic_me(
             "activeBranchCount": int(branch_active),
         },
     }
+
+
+@router.get("/quota-usage")
+def get_clinic_portal_quota_usage(
+    month: str | None = Query(default=None, max_length=7),
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_clinic_quota_usage(db, ctx.clinic, usage_month=month)
 
 
 @router.post("/auth/logout")

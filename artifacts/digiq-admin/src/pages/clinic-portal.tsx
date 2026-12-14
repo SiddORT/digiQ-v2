@@ -80,6 +80,11 @@ import {
   type EditableSlot,
 } from '@/components/doctor-schedule-editor';
 import { DoctorUnavailabilityDialog } from '@/components/doctor-unavailability-dialog';
+import {
+  QuotaAlertBanner,
+  QuotaUsageSection,
+  type ClinicQuotaUsageResponse,
+} from '@/components/quota-usage-card';
 import { EmptyState, Panel, StatCard, StatusPill } from '@/components/kit';
 import { Button } from '@/components/ui/button';
 import {
@@ -423,6 +428,36 @@ export default function ClinicPortalPage() {
 
   const [me, setMe] = useState<ClinicMeResponse | null>(null);
   const [loadingMe, setLoadingMe] = useState(true);
+  const [quotaMonth, setQuotaMonth] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  });
+  const [quotaUsage, setQuotaUsage] = useState<ClinicQuotaUsageResponse | null>(null);
+  const [loadingQuota, setLoadingQuota] = useState(false);
+
+  useEffect(() => {
+    if (!me) return;
+    if (me.quotaUsage && me.quotaUsage.usageMonth === quotaMonth && !quotaUsage) {
+      setQuotaUsage(me.quotaUsage);
+      return;
+    }
+    let cancelled = false;
+    setLoadingQuota(true);
+    clinicApi
+      .getQuotaUsage(quotaMonth)
+      .then((res) => {
+        if (!cancelled) setQuotaUsage(res);
+      })
+      .catch(() => {
+        // Keep existing snapshot if refresh fails
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingQuota(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [me, quotaMonth]);
   const [activeTab, setActiveTab] = useState(() => {
     if (location.includes('/clinic-portal/queue')) return 'queue';
     if (location.includes('/clinic-portal/rooms')) return 'rooms';
@@ -2123,11 +2158,33 @@ export default function ClinicPortalPage() {
     )
   ) : null;
 
+  const effectiveQuotaUsage = quotaUsage ?? me.quotaUsage ?? null;
+  const quotaTopBanner =
+    effectiveQuotaUsage && effectiveQuotaUsage.activeAlerts.length > 0 ? (
+      <QuotaAlertBanner
+        quotaUsage={effectiveQuotaUsage}
+        onOpenDetails={() => {
+          setActiveTab('dashboard');
+          if (location !== '/clinic-portal') {
+            setLocation('/clinic-portal');
+          }
+        }}
+      />
+    ) : null;
+
+  const combinedTopBanner =
+    trialTopBanner || quotaTopBanner ? (
+      <div className="space-y-2">
+        {trialTopBanner}
+        {quotaTopBanner}
+      </div>
+    ) : null;
+
   return (
     <GlassPortalShell
       theme="royal"
       brandHref="/clinic-portal"
-      topBanner={trialTopBanner}
+      topBanner={combinedTopBanner}
       portalLabel={isBranchSession ? 'Branch' : 'Clinic'}
       identityTitle={isBranchSession && scopedBranch ? scopedBranch.branchName : clinic.clinicName}
       identitySubtitle={
@@ -3656,13 +3713,20 @@ export default function ClinicPortalPage() {
           </TabsList>
 
           {/* TAB 0: CLINIC ADMIN DASHBOARD */}
-          <TabsContent value="dashboard">
+          <TabsContent value="dashboard" className="space-y-6">
             <ClinicDashboardView
               me={me}
               branches={branches}
               onOpenQueueSlot={handleOpenQueueSlot}
               onOpenQueueTab={() => setActiveTab('queue')}
               onJumpToDoctors={handleJumpToDoctors}
+            />
+            <QuotaUsageSection
+              quotaUsage={effectiveQuotaUsage}
+              loading={loadingQuota && !effectiveQuotaUsage}
+              selectedMonth={quotaMonth}
+              onMonthChange={setQuotaMonth}
+              mode="clinic"
             />
           </TabsContent>
 

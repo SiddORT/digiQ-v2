@@ -17,6 +17,7 @@ from app.models import (
     utcnow,
 )
 from app.services.audit_service import record_audit_log
+from app.services.clinic_quota_service import get_fixed_monthly_quota_overview
 
 router = APIRouter(prefix="/plans", tags=["plans"])
 
@@ -664,6 +665,22 @@ def list_public_plans(
         "total": len(items),
         "featureCatalog": DIGIQ_FEATURE_CATALOG,
     }
+
+
+@router.get("/quota-usage")
+def list_fixed_monthly_quota_usage(
+    month: str | None = Query(default=None, max_length=7),
+    alertStatus: Literal["all", "ok", "approaching", "exceeded"] = Query(default="all"),
+    search: str | None = Query(default=None, max_length=120),
+    _ctx: AuthContext = Depends(require_superadmin),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_fixed_monthly_quota_overview(
+        db,
+        usage_month=month,
+        alert_status=alertStatus,
+        search=search,
+    )
 
 
 @router.get("/{plan_id}")

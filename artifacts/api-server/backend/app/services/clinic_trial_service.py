@@ -325,6 +325,7 @@ def process_trial_expiry_alerts(
                     "trial_end_date": trial_end_display,
                     "login_url": clinic_login_url,
                 },
+                clinic_id=clinic.id,
                 commit=True,
             )
             if clinic_email_result.get("email", {}).get("sent"):

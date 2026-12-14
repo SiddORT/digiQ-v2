@@ -214,6 +214,7 @@ def process_due_appointment_reminders(
             to_email=to_email,
             to_phone=to_phone,
             variables=variables,
+            clinic_id=booking.clinic_id,
         )
         if summary["email"]["sent"]:
             stats["email_sent"] += 1

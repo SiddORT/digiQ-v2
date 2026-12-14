@@ -12,6 +12,7 @@ import {
   Clock,
   Download,
   ExternalLink,
+  Gauge,
   History,
   ListOrdered,
   Loader2,
@@ -43,6 +44,11 @@ import {
   type QueueWorkspaceInitialSelection,
 } from '@/components/clinic-queue-workspace';
 import { DoctorUnavailabilityDialog } from '@/components/doctor-unavailability-dialog';
+import {
+  QuotaAlertBanner,
+  QuotaUsageSection,
+  type AssignablePlanOption,
+} from '@/components/quota-usage-card';
 import { useAdminPermission } from '@/components/app-shell';
 import { Button } from '@/components/ui/button';
 import {
@@ -82,7 +88,7 @@ import {
 } from '@/lib/schedule-utils';
 import { cn } from '@/lib/utils';
 
-type ActiveTab = 'doctors' | 'queue' | 'history' | 'patients' | 'branches';
+type ActiveTab = 'doctors' | 'queue' | 'history' | 'patients' | 'quota' | 'branches';
 
 const CLINIC_STATUS_TONE: Record<string, Tone> = {
   active: 'active',
@@ -143,6 +149,7 @@ export default function ClinicDetailsPage() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('doctors');
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
+  const [quotaMonth, setQuotaMonth] = useState<string>(() => getTodayIsoLocal().slice(0, 7));
 
   // Doctor modals
   const [qrModalOpen, setQrModalOpen] = useState(false);
@@ -267,6 +274,32 @@ export default function ClinicDetailsPage() {
       adminClinicDetailsApi.getPatient360(clinicId, selectedPatientKey!, activeBranchId),
     enabled: Boolean(clinicId && selectedPatientKey),
   });
+
+  // Monthly SMS/Email quota usage query
+  const quotaUsageQuery = useQuery({
+    queryKey: ['admin-clinic-quota-usage', clinicId, quotaMonth],
+    queryFn: () => adminClinicDetailsApi.getQuotaUsage(clinicId, quotaMonth),
+    enabled: Boolean(clinicId) && activeTab === 'quota',
+  });
+
+  // Available subscription plans (for Super Admin plan assignment)
+  const plansListQuery = useQuery({
+    queryKey: ['admin-assignable-plans'],
+    queryFn: async (): Promise<AssignablePlanOption[]> => {
+      const res = await fetch(`${import.meta.env.BASE_URL}api/plans`, {
+        credentials: 'include',
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data?.items) ? data.items : [];
+    },
+    enabled: Boolean(clinicId) && activeTab === 'quota' && canEditClinic,
+  });
+
+  const activeQuotaUsage =
+    activeTab === 'quota'
+      ? quotaUsageQuery.data ?? detailsQuery.data?.quotaUsage
+      : detailsQuery.data?.quotaUsage;
 
   // Synthetic ClinicMeResponse for ClinicQueueWorkspace
   const syntheticClinicMe: ClinicMeResponse | null = useMemo(() => {
@@ -464,11 +497,19 @@ export default function ClinicDetailsPage() {
     ? Math.max(1, Math.ceil(patientsQuery.data.total / patientsQuery.data.pageSize))
     : 1;
 
+  const quotaAlertCount = detailsQuery.data?.quotaUsage?.activeAlerts?.length ?? 0;
+
   const tabs: { id: ActiveTab; label: string; count?: number; icon: typeof Stethoscope }[] = [
     { id: 'doctors', label: 'Doctors & Slots', count: scopedDoctors.length, icon: Stethoscope },
     { id: 'queue', label: 'Live Queue', icon: ListOrdered },
     { id: 'history', label: 'Token History', icon: History },
     { id: 'patients', label: 'Patients', count: stats.uniquePatients, icon: Users },
+    {
+      id: 'quota',
+      label: 'Plan & Quota',
+      count: quotaAlertCount > 0 ? quotaAlertCount : undefined,
+      icon: Gauge,
+    },
     ...(isGroup
       ? [{ id: 'branches' as const, label: 'Branches', count: branches.length, icon: Building2 }]
       : []),
@@ -707,6 +748,12 @@ export default function ClinicDetailsPage() {
       )}
 
       {/* Compact Tab Navigation */}
+      {activeTab !== 'quota' && (
+        <QuotaAlertBanner
+          quotaUsage={detailsQuery.data?.quotaUsage}
+          onOpenDetails={() => setActiveTab('quota')}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-[#DCE6F7] pb-2">
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -1586,6 +1633,57 @@ export default function ClinicDetailsPage() {
             </div>
           )}
         </Panel>
+      )}
+
+      {/* TAB: Plan & Monthly Messaging Quota */}
+      {activeTab === 'quota' && (
+        <div data-testid="section-clinic-quota">
+          <QuotaUsageSection
+            quotaUsage={activeQuotaUsage}
+            loading={quotaUsageQuery.isLoading && !activeQuotaUsage}
+            selectedMonth={quotaMonth}
+            onMonthChange={setQuotaMonth}
+            mode="superadmin"
+            canManage={canEditClinic}
+            availablePlans={plansListQuery.data ?? []}
+            onAssignPlan={async (planId) => {
+              try {
+                const res = await adminClinicDetailsApi.assignPlan(clinicId, planId);
+                toast({ title: 'Plan updated', description: res.message });
+                await Promise.all([
+                  queryClient.invalidateQueries({ queryKey: ['admin-clinic-details', clinicId] }),
+                  queryClient.invalidateQueries({
+                    queryKey: ['admin-clinic-quota-usage', clinicId],
+                  }),
+                ]);
+              } catch (err) {
+                toast({
+                  title: 'Failed to assign plan',
+                  description: err instanceof Error ? err.message : 'Unable to update plan.',
+                  variant: 'destructive',
+                });
+              }
+            }}
+            onCreditTopup={async (payload) => {
+              try {
+                const res = await adminClinicDetailsApi.creditQuotaTopup(clinicId, payload);
+                toast({ title: 'Top-up credited', description: res.message });
+                await Promise.all([
+                  queryClient.invalidateQueries({ queryKey: ['admin-clinic-details', clinicId] }),
+                  queryClient.invalidateQueries({
+                    queryKey: ['admin-clinic-quota-usage', clinicId],
+                  }),
+                ]);
+              } catch (err) {
+                toast({
+                  title: 'Failed to credit top-up',
+                  description: err instanceof Error ? err.message : 'Unable to credit top-up.',
+                  variant: 'destructive',
+                });
+              }
+            }}
+          />
+        </div>
       )}
 
       {/* QR Code Modal (reuses ClinicQrCard) */}

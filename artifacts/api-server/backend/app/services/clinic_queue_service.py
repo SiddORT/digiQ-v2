@@ -721,6 +721,7 @@ def dispatch_turn_milestone_alerts(
                 "owner_name": w_booking.patient_name,
                 "to_email": patient_email,
                 "to_phone": w_booking.patient_phone,
+                "clinic_id": str(w_booking.clinic_id),
                 "variables": {
                     "patient_name": w_booking.patient_name,
                     "token_code": w_booking.token_code,
@@ -1881,6 +1882,7 @@ def create_manual_queue_token(
                 owner_name=booking.patient_name,
                 to_email=patient_email,
                 to_phone=booking.patient_phone,
+                clinic_id=str(clinic.id),
                 variables={
                     "patient_name": booking.patient_name,
                     "token_code": booking.token_code,
@@ -1900,6 +1902,7 @@ def create_manual_queue_token(
                 owner_name=clinic.clinic_name,
                 to_email=clinic_notify_email,
                 to_phone=clinic_notify_phone,
+                clinic_id=str(clinic.id),
                 variables={
                     "clinic_name": clinic.clinic_name,
                     "branch_name": branch_label,
@@ -2793,6 +2796,7 @@ def reschedule_queue_token(
                 owner_name=booking.patient_name,
                 to_email=_resolve_booking_patient_email(db, booking, linked_patient=linked_patient),
                 to_phone=booking.patient_phone,
+                clinic_id=str(clinic.id),
                 variables={
                     "patient_name": booking.patient_name,
                     "token_code": booking.token_code,

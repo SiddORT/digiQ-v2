@@ -25,6 +25,7 @@ from app.models import (
     PatientAccount,
     PatientSession,
     QueueBooking,
+    SubscriptionPlan,
     utcnow,
 )
 from app.routers.clinic_portal import (
@@ -47,6 +48,12 @@ from app.routers.clinic_queue import (
 )
 from app.routers.clinic_registration import normalize_phone
 from app.services.audit_service import record_audit_log
+from app.services.clinic_quota_service import (
+    credit_clinic_topup,
+    evaluate_clinic_quota_alerts_for_month,
+    get_clinic_quota_usage,
+    serialize_topup_credit,
+)
 from app.services.clinic_patients_service import (
     build_clinic_patients_csv_response,
     get_clinic_patient_detail,
@@ -88,6 +95,20 @@ class ClinicStatusUpdatePayload(BaseModel):
     reason: str | None = Field(default=None, max_length=300)
 
 
+class ClinicPlanAssignPayload(BaseModel):
+    planId: str | None = None
+
+
+class ClinicQuotaTopupPayload(BaseModel):
+    channel: Literal["sms", "email"]
+    topupPackId: str | None = None
+    quantity: int | None = Field(default=None, ge=1, le=100_000_000)
+    amount: float | None = Field(default=None, ge=0, le=100_000_000)
+    label: str | None = Field(default=None, max_length=120)
+    note: str | None = Field(default=None, max_length=500)
+    usageMonth: str | None = Field(default=None, max_length=7)
+
+
 def _iso(dt: datetime | None) -> str | None:
     if dt is None:
         return None
@@ -115,6 +136,8 @@ def _serialize(row: ClinicRegistration) -> dict:
         "emailVerifiedAt": _iso(row.email_verified_at),
         "createdAt": _iso(row.created_at),
         "updatedAt": _iso(row.updated_at),
+        "subscriptionPlanId": str(row.subscription_plan_id) if row.subscription_plan_id else None,
+        "planAssignedAt": _iso(row.plan_assigned_at),
         "trial": compute_clinic_trial_info(row),
     }
 
@@ -610,6 +633,7 @@ def get_clinic_details(
         "shareUrl": _build_share_url(request, clinic.slug),
         "branches": [_serialize_branch(b, counts_by_branch.get(b.id, 0)) for b in branches],
         "doctors": [_serialize_doctor(d, clinic_slug=clinic.slug, request=request) for d in doctors],
+        "quotaUsage": get_clinic_quota_usage(db, clinic),
         "stats": {
             "branchCount": len(branches),
             "activeBranchCount": sum(1 for b in branches if b.status == "active"),
@@ -620,6 +644,147 @@ def get_clinic_details(
             "todayBookings": int(today_bookings),
             "uniquePatients": len(unique_patient_keys),
         },
+    }
+
+
+@router.get("/{clinic_id}/quota-usage")
+def get_clinic_monthly_quota_usage(
+    clinic_id: str,
+    month: str | None = Query(default=None, max_length=7),
+    ctx: AuthContext = Depends(require_permission("clinics", "view")),
+    db: Session = Depends(get_db),
+) -> dict:
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
+    return get_clinic_quota_usage(db, clinic, usage_month=month)
+
+
+@router.put("/{clinic_id}/plan")
+@router.patch("/{clinic_id}/plan")
+def assign_clinic_subscription_plan(
+    clinic_id: str,
+    payload: ClinicPlanAssignPayload,
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
+    db: Session = Depends(get_db),
+) -> dict:
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
+
+    if payload.planId is None or not payload.planId.strip():
+        clinic.subscription_plan_id = None
+        clinic.plan_assigned_at = None
+        clinic.updated_at = utcnow()
+        record_audit_log(
+            db,
+            action="CLINIC_PLAN_UNASSIGNED",
+            status="success",
+            admin_user_id=ctx.user.id,
+            description=f"Removed assigned subscription plan from clinic '{clinic.clinic_name}'.",
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+        )
+        db.commit()
+        db.refresh(clinic)
+        return {
+            "clinic": _serialize(clinic),
+            "quotaUsage": get_clinic_quota_usage(db, clinic),
+            "message": f"Subscription plan removed from {clinic.clinic_name}.",
+        }
+
+    try:
+        parsed_plan_id = uuid.UUID(payload.planId.strip())
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "Invalid subscription plan ID format.", "code": "INVALID_PLAN_ID"},
+        )
+
+    plan = db.get(SubscriptionPlan, parsed_plan_id)
+    if plan is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "Subscription plan not found.", "code": "PLAN_NOT_FOUND"},
+        )
+    if plan.status != "active":
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": f"Subscription plan '{plan.name}' is inactive and cannot be assigned.",
+                "code": "PLAN_INACTIVE",
+            },
+        )
+
+    now = utcnow()
+    clinic.subscription_plan_id = plan.id
+    clinic.plan_assigned_at = now
+    if clinic.trial_status in ("active", "expired"):
+        clinic.trial_status = "converted"
+    clinic.updated_at = now
+    db.flush()
+
+    evaluate_clinic_quota_alerts_for_month(db, clinic=clinic, now=now)
+
+    record_audit_log(
+        db,
+        action="CLINIC_PLAN_ASSIGNED",
+        status="success",
+        admin_user_id=ctx.user.id,
+        description=(
+            f"Assigned subscription plan '{plan.name}' ({plan.pricing_model}) to clinic '{clinic.clinic_name}'."
+        ),
+        ip_address=ctx.metadata.ip_address,
+        user_agent=ctx.metadata.user_agent,
+    )
+    db.commit()
+    db.refresh(clinic)
+
+    return {
+        "clinic": _serialize(clinic),
+        "quotaUsage": get_clinic_quota_usage(db, clinic),
+        "message": f"Assigned '{plan.name}' to {clinic.clinic_name}.",
+    }
+
+
+@router.post("/{clinic_id}/quota-topups", status_code=201)
+def create_clinic_quota_topup(
+    clinic_id: str,
+    payload: ClinicQuotaTopupPayload,
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
+    db: Session = Depends(get_db),
+) -> dict:
+    clinic = _get_clinic_or_404(db, clinic_id, ctx)
+
+    credit = credit_clinic_topup(
+        db,
+        clinic=clinic,
+        channel=payload.channel,
+        usage_month=payload.usageMonth,
+        topup_pack_id=payload.topupPackId,
+        quantity=payload.quantity,
+        amount=payload.amount,
+        label=payload.label,
+        note=payload.note,
+        admin_user_id=ctx.user.id,
+    )
+
+    ch_label = "SMS" if credit.channel == "sms" else "Email"
+    record_audit_log(
+        db,
+        action="CLINIC_QUOTA_TOPUP_CREDITED",
+        status="success",
+        admin_user_id=ctx.user.id,
+        description=(
+            f"Credited {credit.quantity:,} {ch_label} top-up balance to '{clinic.clinic_name}' "
+            f"for {credit.usage_month} ({credit.label or 'Top-up'})."
+        ),
+        ip_address=ctx.metadata.ip_address,
+        user_agent=ctx.metadata.user_agent,
+    )
+    db.commit()
+    db.refresh(credit)
+
+    return {
+        "credit": serialize_topup_credit(credit),
+        "quotaUsage": get_clinic_quota_usage(db, clinic, usage_month=credit.usage_month),
+        "message": f"Credited {credit.quantity:,} {ch_label} messages to {clinic.clinic_name}.",
     }
 
 

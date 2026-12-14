@@ -21,6 +21,10 @@ import {
 } from '@/lib/clinic-api';
 import type { ClinicQueueApiAdapter } from '@/components/clinic-queue-workspace';
 import type { DoctorUnavailabilityApiAdapter } from '@/components/doctor-unavailability-dialog';
+import type {
+  ClinicQuotaUsageResponse,
+  QuotaTopupCreditItem,
+} from '@/components/quota-usage-card';
 
 const ADMIN_CLINICS_API = `${import.meta.env.BASE_URL}api/clinics`;
 
@@ -131,6 +135,7 @@ export interface AdminClinicDetailsResponse {
   shareUrl: string;
   branches: ClinicBranch[];
   doctors: ClinicDoctor[];
+  quotaUsage?: ClinicQuotaUsageResponse;
   stats: AdminClinicDetailsStats;
 }
 
@@ -269,6 +274,39 @@ export interface AdminPatient360Response {
 export const adminClinicDetailsApi = {
   getClinicDetails(clinicId: string): Promise<AdminClinicDetailsResponse> {
     return adminRequest<AdminClinicDetailsResponse>(`/${encodeURIComponent(clinicId)}/details`);
+  },
+
+  getQuotaUsage(clinicId: string, month?: string): Promise<ClinicQuotaUsageResponse> {
+    const qs = month ? `?month=${encodeURIComponent(month)}` : '';
+    return adminRequest<ClinicQuotaUsageResponse>(`/${encodeURIComponent(clinicId)}/quota-usage${qs}`);
+  },
+
+  assignPlan(
+    clinicId: string,
+    planId: string | null,
+  ): Promise<{ clinic: AdminClinicProfile; quotaUsage: ClinicQuotaUsageResponse; message: string }> {
+    return adminRequest(`/${encodeURIComponent(clinicId)}/plan`, {
+      method: 'PUT',
+      body: JSON.stringify({ planId }),
+    });
+  },
+
+  creditQuotaTopup(
+    clinicId: string,
+    payload: {
+      channel: 'sms' | 'email';
+      topupPackId?: string | null;
+      quantity?: number | null;
+      amount?: number | null;
+      label?: string | null;
+      note?: string | null;
+      usageMonth?: string | null;
+    },
+  ): Promise<{ credit: QuotaTopupCreditItem; quotaUsage: ClinicQuotaUsageResponse; message: string }> {
+    return adminRequest(`/${encodeURIComponent(clinicId)}/quota-topups`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 
   getTokenHistory(

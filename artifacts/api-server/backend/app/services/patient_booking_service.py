@@ -2228,6 +2228,7 @@ def create_slot_booking(
             "owner_name": booking.patient_name,
             "to_email": patient_email,
             "to_phone": booking.patient_phone,
+            "clinic_id": str(clinic.id),
             "email_variables": {"check_in_qr_payload": qr_payload(booking.check_in_code)},
             "variables": {
                 "patient_name": booking.patient_name,
@@ -2251,6 +2252,7 @@ def create_slot_booking(
             "owner_name": clinic.clinic_name,
             "to_email": clinic_notify_email,
             "to_phone": clinic_notify_phone,
+            "clinic_id": str(clinic.id),
             "variables": {
                 "clinic_name": clinic.clinic_name,
                 "branch_name": branch_label,
@@ -2532,6 +2534,7 @@ def cancel_patient_booking(
                     "owner_name": clinic_obj.clinic_name,
                     "to_email": clinic_email,
                     "to_phone": clinic_phone,
+                    "clinic_id": str(clinic_obj.id),
                     "variables": {
                         "clinic_name": clinic_obj.clinic_name,
                         "branch_name": branch_obj.branch_name if branch_obj else "Main Clinic",

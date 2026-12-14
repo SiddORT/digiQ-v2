@@ -1,0 +1,579 @@
+"""
+End-to-end backend tests for Monthly SMS & Email Quota Metering, Top-Up Balances, and Low-Quota Alerts.
+
+Covers:
+1. Assigning a Fixed Monthly plan to a clinic via PUT /api/clinics/{id}/plan
+2. Tallying monthly SMS and Email sends (sent vs failed) against plan quota + top-up balances
+3. Triggering approaching (80%) and exceeded (100%) in-app alerts for both Clinic and Super Admin without duplicates
+4. Overage calculation and estimated overage cost
+5. Crediting SMS/Email top-up packs (by topupPackId and custom quantity) via POST /api/clinics/{id}/quota-topups
+   and verifying allowance restoration + re-alerting on subsequent crossings
+6. Super Admin endpoints (/api/clinics/{id}/quota-usage, /api/clinics/{id}/details, /api/plans/quota-usage)
+   and Clinic Admin endpoints (/api/clinic-portal/quota-usage, /api/clinic-portal/auth/me)
+"""
+
+import secrets
+import sys
+import uuid
+from datetime import timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.cli.provision_superadmin import SUPERADMIN_EMAIL, provision_superadmin  # noqa: E402
+from app.database import SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import (  # noqa: E402
+    AdminAuditLog,
+    AdminUser,
+    ClinicMessagingTopupCredit,
+    ClinicMonthlyMessagingUsage,
+    ClinicRegistration,
+    ClinicSession,
+    CommunicationChannelSetting,
+    CommunicationLog,
+    CommunicationTemplate,
+    InAppNotification,
+    SubscriptionPlan,
+    utcnow,
+)
+from app.security import hash_password, hash_session_token, login_rate_limiter  # noqa: E402
+from app.services.clinic_quota_service import current_usage_month_ist  # noqa: E402
+from app.services.communication_log_service import record_communication_log  # noqa: E402
+from app.services.messaging_service import DeliveryResult, ensure_default_templates  # noqa: E402
+from app.services.notification_service import (  # noqa: E402
+    EVENT_ADMIN_CLINIC_QUOTA_EXCEEDED,
+    EVENT_ADMIN_CLINIC_QUOTA_WARNING,
+    EVENT_CLINIC_QUOTA_EXCEEDED,
+    EVENT_CLINIC_QUOTA_WARNING,
+    SCOPE_CLINIC,
+    SCOPE_SUPER_ADMIN,
+    dispatch_template_notifications,
+)
+
+TEST_PASSWORD = f"DigiQ#Quota!{secrets.token_hex(6)}A9"
+TEST_PLAN_PREFIX = "Test Quota Plan T482"
+TEST_PHONE_PREFIX = "+9199996"
+TEST_EMAIL_SUFFIX = "@test-quota-t482.digiq.in"
+CLINIC_PW = "ClinicQuota#2026!"
+
+
+def _cleanup_test_data() -> None:
+    db = SessionLocal()
+    try:
+        clinic_ids = list(
+            db.scalars(
+                select(ClinicRegistration.id).where(
+                    ClinicRegistration.phone.like(f"{TEST_PHONE_PREFIX}%")
+                )
+            ).all()
+        )
+        if clinic_ids:
+            db.execute(
+                delete(InAppNotification).where(InAppNotification.clinic_id.in_(clinic_ids))
+            )
+            db.execute(
+                delete(CommunicationLog).where(CommunicationLog.clinic_id.in_(clinic_ids))
+            )
+            db.execute(
+                delete(ClinicMessagingTopupCredit).where(
+                    ClinicMessagingTopupCredit.clinic_id.in_(clinic_ids)
+                )
+            )
+            db.execute(
+                delete(ClinicMonthlyMessagingUsage).where(
+                    ClinicMonthlyMessagingUsage.clinic_id.in_(clinic_ids)
+                )
+            )
+            db.execute(
+                delete(ClinicSession).where(ClinicSession.clinic_id.in_(clinic_ids))
+            )
+        db.execute(
+            delete(ClinicRegistration).where(
+                ClinicRegistration.phone.like(f"{TEST_PHONE_PREFIX}%")
+            )
+        )
+        db.execute(
+            delete(SubscriptionPlan).where(
+                SubscriptionPlan.name.like(f"{TEST_PLAN_PREFIX}%")
+            )
+        )
+        db.execute(
+            delete(AdminAuditLog).where(
+                AdminAuditLog.description.like(f"%{TEST_PLAN_PREFIX}%")
+                | AdminAuditLog.description.like("%Quota Test Clinic T482%")
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def setup_superadmin():
+    db = SessionLocal()
+    try:
+        existing = db.scalar(select(AdminUser).where(AdminUser.role_id == 1))
+        original_hash = existing.password_hash if existing else None
+    finally:
+        db.close()
+
+    provision_superadmin(password=TEST_PASSWORD, rotate_password=True)
+    login_rate_limiter.reset()
+    _cleanup_test_data()
+
+    yield
+
+    _cleanup_test_data()
+    db = SessionLocal()
+    try:
+        admin = db.scalar(select(AdminUser).where(AdminUser.role_id == 1))
+        if admin:
+            if original_hash:
+                admin.password_hash = original_hash
+            admin.failed_login_count = 0
+            admin.locked_until = None
+            admin.status = "active"
+        db.commit()
+    finally:
+        db.close()
+    login_rate_limiter.reset()
+
+
+@pytest.fixture(autouse=True)
+def clean_per_test():
+    _cleanup_test_data()
+    yield
+    _cleanup_test_data()
+
+
+def _login_superadmin() -> tuple[TestClient, str]:
+    client = TestClient(app)
+    res = client.post(
+        "/api/auth/login",
+        json={"email": SUPERADMIN_EMAIL, "password": TEST_PASSWORD},
+    )
+    assert res.status_code == 200, res.text
+    csrf = res.cookies.get("digiq_csrf_token") or client.cookies.get("digiq_csrf_token")
+    assert csrf
+    return client, csrf
+
+
+def _create_clinic_and_session(suffix: str) -> tuple[uuid.UUID, TestClient]:
+    db = SessionLocal()
+    try:
+        clinic = ClinicRegistration(
+            phone=f"{TEST_PHONE_PREFIX}{suffix}",
+            email=f"clinic{suffix}{TEST_EMAIL_SUFFIX}",
+            clinic_name=f"Quota Test Clinic T482 {suffix}",
+            slug=f"quota-test-t482-{suffix}-{secrets.token_hex(3)}",
+            clinic_type="individual",
+            password_hash=hash_password(CLINIC_PW),
+            status="active",
+            trial_started_at=utcnow(),
+            trial_ends_at=utcnow() + timedelta(days=30),
+            trial_status="active",
+        )
+        db.add(clinic)
+        db.flush()
+
+        raw_token = secrets.token_urlsafe(32)
+        csrf_token = secrets.token_urlsafe(24)
+        sess = ClinicSession(
+            clinic_id=clinic.id,
+            session_token_hash=hash_session_token(raw_token),
+            csrf_token=csrf_token,
+            device_name="Pytest Clinic Browser",
+            browser="Pytest",
+            operating_system="Linux",
+            ip_address="127.0.0.1",
+            expires_at=utcnow() + timedelta(hours=4),
+            status="active",
+        )
+        db.add(sess)
+        db.commit()
+        clinic_id = clinic.id
+    finally:
+        db.close()
+
+    client = TestClient(app)
+    client.cookies.set("digiq_clinic_session", raw_token)
+    client.cookies.set("digiq_clinic_csrf_token", csrf_token)
+    return clinic_id, client
+
+
+def _create_fixed_monthly_plan(
+    admin_client: TestClient,
+    csrf: str,
+    *,
+    name: str,
+    sms_quota: int = 10,
+    email_quota: int = 5,
+    sms_unit_rate: float = 0.25,
+    email_unit_rate: float = 0.10,
+) -> dict:
+    res = admin_client.post(
+        "/api/plans",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": name,
+            "planCode": f"FM{secrets.token_hex(3).upper()}",
+            "targetType": "both",
+            "pricingModel": "fixed_monthly_quota",
+            "billingCycle": "monthly",
+            "baseAmount": 1999,
+            "monthlySmsQuota": sms_quota,
+            "monthlyEmailQuota": email_quota,
+            "smsTopupPerUnitPrice": sms_unit_rate,
+            "emailTopupPerUnitPrice": email_unit_rate,
+            "features": ["queue_token_management", "sms_notifications", "email_notifications"],
+            "status": "active",
+            "topupPacks": [
+                {"channel": "sms", "label": "SMS Boost 10", "quantity": 10, "price": 20},
+                {"channel": "email", "label": "Email Boost 5", "quantity": 5, "price": 10},
+            ],
+        },
+    )
+    assert res.status_code == 201, res.text
+    return res.json()["plan"]
+
+
+def test_monthly_quota_metering_alerts_overages_and_topups():
+    admin_client, admin_csrf = _login_superadmin()
+    plan = _create_fixed_monthly_plan(
+        admin_client,
+        admin_csrf,
+        name=f"{TEST_PLAN_PREFIX} Pro",
+        sms_quota=10,
+        email_quota=5,
+        sms_unit_rate=0.25,
+        email_unit_rate=0.10,
+    )
+    sms_pack_id = next(p["id"] for p in plan["topupPacks"] if p["channel"] == "sms")
+    clinic_id, clinic_client = _create_clinic_and_session("10001")
+
+    # 1. Assign Fixed Monthly plan to clinic
+    assign_res = admin_client.put(
+        f"/api/clinics/{clinic_id}/plan",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"planId": plan["id"]},
+    )
+    assert assign_res.status_code == 200, assign_res.text
+    assign_body = assign_res.json()
+    assert assign_body["clinic"]["subscriptionPlanId"] == plan["id"]
+    assert assign_body["clinic"]["trial"]["trialStatus"] == "converted"
+    assert assign_body["quotaUsage"]["hasFixedMonthlyQuota"] is True
+    assert assign_body["quotaUsage"]["sms"]["planQuota"] == 10
+    assert assign_body["quotaUsage"]["sms"]["remaining"] == 10
+    assert assign_body["quotaUsage"]["email"]["planQuota"] == 5
+    assert assign_body["quotaUsage"]["email"]["remaining"] == 5
+
+    # 2. Record 7 sent SMS + 2 failed SMS (failed must NOT be counted)
+    db = SessionLocal()
+    try:
+        for i in range(7):
+            record_communication_log(
+                db,
+                channel="sms",
+                recipient=f"+9198000000{i:02d}",
+                owner_name="Patient",
+                owner_type="patient",
+                status="sent",
+                template_key="appointment_booked_patient",
+                clinic_id=clinic_id,
+            )
+        for i in range(2):
+            record_communication_log(
+                db,
+                channel="sms",
+                recipient=f"+9198000009{i:02d}",
+                owner_name="Patient",
+                owner_type="patient",
+                status="failed",
+                template_key="appointment_booked_patient",
+                clinic_id=clinic_id,
+            )
+        db.commit()
+    finally:
+        db.close()
+
+    # At 7/10 (70%): healthy, no alerts yet
+    usage_70 = clinic_client.get("/api/clinic-portal/quota-usage")
+    assert usage_70.status_code == 200, usage_70.text
+    u70 = usage_70.json()
+    assert u70["sms"]["used"] == 7
+    assert u70["sms"]["remaining"] == 3
+    assert u70["sms"]["overage"] == 0
+    assert u70["sms"]["alertStatus"] == "ok"
+    assert u70["activeAlerts"] == []
+
+    # 3. Send 1 more SMS -> 8/10 (80%) triggers warning alert once for Clinic & Super Admin
+    db = SessionLocal()
+    try:
+        record_communication_log(
+            db,
+            channel="sms",
+            recipient="+919800000008",
+            owner_name="Patient",
+            owner_type="patient",
+            status="sent",
+            template_key="appointment_booked_patient",
+            clinic_id=clinic_id,
+        )
+        # 9th SMS -> still approaching, must NOT duplicate warning alert
+        record_communication_log(
+            db,
+            channel="sms",
+            recipient="+919800000009",
+            owner_name="Patient",
+            owner_type="patient",
+            status="sent",
+            template_key="appointment_booked_patient",
+            clinic_id=clinic_id,
+        )
+        db.commit()
+
+        clinic_warnings = db.scalars(
+            select(InAppNotification).where(
+                InAppNotification.clinic_id == clinic_id,
+                InAppNotification.recipient_scope == SCOPE_CLINIC,
+                InAppNotification.event_type == EVENT_CLINIC_QUOTA_WARNING,
+            )
+        ).all()
+        admin_warnings = db.scalars(
+            select(InAppNotification).where(
+                InAppNotification.clinic_id == clinic_id,
+                InAppNotification.recipient_scope == SCOPE_SUPER_ADMIN,
+                InAppNotification.event_type == EVENT_ADMIN_CLINIC_QUOTA_WARNING,
+            )
+        ).all()
+        assert len(clinic_warnings) == 1
+        assert len(admin_warnings) == 1
+    finally:
+        db.close()
+
+    # 4. Send 3 more SMS -> 12/10 (120%, overage=2, est cost = 2 * 0.25 = 0.50)
+    db = SessionLocal()
+    try:
+        for i in range(3):
+            record_communication_log(
+                db,
+                channel="sms",
+                recipient=f"+9198000001{i:02d}",
+                owner_name="Patient",
+                owner_type="patient",
+                status="sent",
+                template_key="appointment_booked_patient",
+                clinic_id=clinic_id,
+            )
+        db.commit()
+
+        clinic_exceeded = db.scalars(
+            select(InAppNotification).where(
+                InAppNotification.clinic_id == clinic_id,
+                InAppNotification.recipient_scope == SCOPE_CLINIC,
+                InAppNotification.event_type == EVENT_CLINIC_QUOTA_EXCEEDED,
+            )
+        ).all()
+        admin_exceeded = db.scalars(
+            select(InAppNotification).where(
+                InAppNotification.clinic_id == clinic_id,
+                InAppNotification.recipient_scope == SCOPE_SUPER_ADMIN,
+                InAppNotification.event_type == EVENT_ADMIN_CLINIC_QUOTA_EXCEEDED,
+            )
+        ).all()
+        assert len(clinic_exceeded) == 1
+        assert len(admin_exceeded) == 1
+    finally:
+        db.close()
+
+    # Verify Clinic Portal /auth/me & Super Admin /details & /plans/quota-usage reflect overage
+    me_res = clinic_client.get("/api/clinic-portal/auth/me")
+    assert me_res.status_code == 200
+    me_quota = me_res.json()["quotaUsage"]
+    assert me_quota["sms"]["used"] == 12
+    assert me_quota["sms"]["remaining"] == 0
+    assert me_quota["sms"]["overage"] == 2
+    assert me_quota["sms"]["estimatedOverageCost"] == 0.5
+    assert me_quota["sms"]["alertStatus"] == "exceeded"
+    assert len(me_quota["activeAlerts"]) == 1
+    assert me_quota["activeAlerts"][0]["severity"] == "exceeded"
+
+    overview_res = admin_client.get("/api/plans/quota-usage?alertStatus=exceeded")
+    assert overview_res.status_code == 200, overview_res.text
+    ov = overview_res.json()
+    matched = [item for item in ov["items"] if item["clinicId"] == str(clinic_id)]
+    assert len(matched) == 1
+    assert matched[0]["sms"]["overage"] == 2
+    assert ov["summary"]["exceededCount"] >= 1
+
+    # 5. Credit SMS Top-Up Pack (+10 SMS) -> totalAllowance = 20, used = 12 (60%), remaining = 8, overage = 0, topupRemaining = 8
+    topup_res = admin_client.post(
+        f"/api/clinics/{clinic_id}/quota-topups",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={
+            "channel": "sms",
+            "topupPackId": sms_pack_id,
+            "note": "Test pack credit",
+        },
+    )
+    assert topup_res.status_code == 201, topup_res.text
+    tb = topup_res.json()
+    assert tb["credit"]["quantity"] == 10
+    assert tb["credit"]["amount"] == 20.0
+    assert tb["quotaUsage"]["sms"]["totalAllowance"] == 20
+    assert tb["quotaUsage"]["sms"]["topupCredited"] == 10
+    assert tb["quotaUsage"]["sms"]["remaining"] == 8
+    assert tb["quotaUsage"]["sms"]["topupRemaining"] == 8
+    assert tb["quotaUsage"]["sms"]["overage"] == 0
+    assert tb["quotaUsage"]["sms"]["alertStatus"] == "ok"
+    assert tb["quotaUsage"]["activeAlerts"] == []
+
+    # 6. Send 4 more SMS -> 16/20 (80%) should re-trigger warning alert since top-up cleared flags
+    db = SessionLocal()
+    try:
+        for i in range(4):
+            record_communication_log(
+                db,
+                channel="sms",
+                recipient=f"+9198000002{i:02d}",
+                owner_name="Patient",
+                owner_type="patient",
+                status="sent",
+                template_key="appointment_booked_patient",
+                clinic_id=clinic_id,
+            )
+        db.commit()
+
+        clinic_warnings_after = db.scalars(
+            select(InAppNotification).where(
+                InAppNotification.clinic_id == clinic_id,
+                InAppNotification.recipient_scope == SCOPE_CLINIC,
+                InAppNotification.event_type == EVENT_CLINIC_QUOTA_WARNING,
+            )
+        ).all()
+        assert len(clinic_warnings_after) == 2
+    finally:
+        db.close()
+
+    # 7. Super Admin details endpoint also exposes current quotaUsage
+    details_res = admin_client.get(f"/api/clinics/{clinic_id}/details")
+    assert details_res.status_code == 200
+    det_quota = details_res.json()["quotaUsage"]
+    assert det_quota["sms"]["used"] == 16
+    assert det_quota["sms"]["remaining"] == 4
+    assert det_quota["sms"]["alertStatus"] == "approaching"
+    assert len(det_quota["topupCredits"]) == 1
+
+
+def test_dispatch_template_notifications_meters_email_and_sms_with_isolated_transports():
+    admin_client, admin_csrf = _login_superadmin()
+    plan = _create_fixed_monthly_plan(
+        admin_client,
+        admin_csrf,
+        name=f"{TEST_PLAN_PREFIX} Dispatch",
+        sms_quota=5,
+        email_quota=4,
+    )
+    clinic_id, clinic_client = _create_clinic_and_session("10002")
+
+    assign_res = admin_client.put(
+        f"/api/clinics/{clinic_id}/plan",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"planId": plan["id"]},
+    )
+    assert assign_res.status_code == 200
+
+    db = SessionLocal()
+    try:
+        ensure_default_templates(db)
+        smtp_row = db.get(CommunicationChannelSetting, "smtp")
+        sms_row = db.get(CommunicationChannelSetting, "sms")
+        orig_smtp = smtp_row.enabled if smtp_row else None
+        orig_sms = sms_row.enabled if sms_row else None
+
+        if smtp_row is None:
+            smtp_row = CommunicationChannelSetting(channel="smtp", enabled=True, config_json="{}", secret_json="{}")
+            db.add(smtp_row)
+        else:
+            smtp_row.enabled = True
+        if sms_row is None:
+            sms_row = CommunicationChannelSetting(channel="sms", enabled=True, config_json="{}", secret_json="{}")
+            db.add(sms_row)
+        else:
+            sms_row.enabled = True
+
+        email_tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "email",
+                CommunicationTemplate.template_key == "appointment_booked_patient",
+            )
+        )
+        sms_tpl = db.scalar(
+            select(CommunicationTemplate).where(
+                CommunicationTemplate.channel == "sms",
+                CommunicationTemplate.template_key == "appointment_booked_patient",
+            )
+        )
+        orig_email_active = email_tpl.is_active if email_tpl else None
+        orig_sms_active = sms_tpl.is_active if sms_tpl else None
+        if email_tpl:
+            email_tpl.is_active = True
+        if sms_tpl:
+            sms_tpl.is_active = True
+        db.commit()
+
+        try:
+            with (
+                patch(
+                    "app.services.notification_service.send_template_email",
+                    return_value=DeliveryResult(attempted=True, sent=True),
+                ),
+                patch(
+                    "app.services.notification_service.send_template_sms",
+                    return_value=DeliveryResult(attempted=True, sent=True),
+                ),
+            ):
+                for idx in range(4):
+                    dispatch_template_notifications(
+                        db,
+                        template_key="appointment_booked_patient",
+                        owner_type="patient",
+                        owner_name=f"Patient {idx}",
+                        to_email=f"p{idx}{TEST_EMAIL_SUFFIX}",
+                        to_phone=f"+9197000000{idx:02d}",
+                        variables={"patient_name": f"Patient {idx}", "token_code": f"T-{idx}"},
+                        clinic_id=clinic_id,
+                    )
+        finally:
+            if orig_smtp is not None and smtp_row:
+                smtp_row.enabled = orig_smtp
+            if orig_sms is not None and sms_row:
+                sms_row.enabled = orig_sms
+            if orig_email_active is not None and email_tpl:
+                email_tpl.is_active = orig_email_active
+            if orig_sms_active is not None and sms_tpl:
+                sms_tpl.is_active = orig_sms_active
+            db.commit()
+    finally:
+        db.close()
+
+    # 4 emails / 4 quota = 100% (exceeded), 4 sms / 5 quota = 80% (approaching)
+    month = current_usage_month_ist()
+    res = clinic_client.get(f"/api/clinic-portal/quota-usage?month={month}")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["email"]["used"] == 4
+    assert body["email"]["remaining"] == 0
+    assert body["email"]["alertStatus"] == "exceeded"
+    assert body["sms"]["used"] == 4
+    assert body["sms"]["remaining"] == 1
+    assert body["sms"]["alertStatus"] == "approaching"
+    assert len(body["activeAlerts"]) == 2

@@ -54,6 +54,10 @@ EVENT_SUPPORT_TICKET_RESOLVED = "support_ticket_resolved"
 EVENT_DAILY_SUMMARY_FAILED = "daily_summary_failed"
 EVENT_CLINIC_TRIAL_EXPIRING = "clinic_trial_expiring"
 EVENT_ADMIN_CLINIC_TRIAL_EXPIRING = "admin_clinic_trial_expiring"
+EVENT_CLINIC_QUOTA_WARNING = "clinic_quota_warning"
+EVENT_CLINIC_QUOTA_EXCEEDED = "clinic_quota_exceeded"
+EVENT_ADMIN_CLINIC_QUOTA_WARNING = "admin_clinic_quota_warning"
+EVENT_ADMIN_CLINIC_QUOTA_EXCEEDED = "admin_clinic_quota_exceeded"
 
 BOOKING_SOURCE_LABELS: dict[str, str] = {
     "qr_guest": "QR Guest Booking",
@@ -607,6 +611,123 @@ def notify_patient_opd_room_changed(
     )
 
 
+def notify_clinic_quota_alert(
+    db: Session,
+    clinic: ClinicRegistration,
+    *,
+    channel: str,
+    severity: str,
+    usage_month: str,
+    usage_month_label: str,
+    used: int,
+    total_allowance: int,
+    remaining: int,
+    overage: int,
+    utilization_percent: float,
+) -> InAppNotification | None:
+    ch_label = "SMS" if channel == "sms" else "Email"
+    is_exceeded = severity == "exceeded"
+    event_type = EVENT_CLINIC_QUOTA_EXCEEDED if is_exceeded else EVENT_CLINIC_QUOTA_WARNING
+    if is_exceeded:
+        title = (
+            f"Monthly {ch_label} quota exceeded"
+            if overage > 0
+            else f"Monthly {ch_label} quota reached (100%)"
+        )
+        message = (
+            f"{clinic.clinic_name} has used {used:,} of {total_allowance:,} {ch_label} messages for {usage_month_label} "
+            f"({overage:,} overage). Contact DigiQ support or request a top-up pack to restore allowance."
+            if overage > 0
+            else f"{clinic.clinic_name} has used all {total_allowance:,} {ch_label} messages for {usage_month_label}. "
+            f"Additional sends will accrue as overage unless a top-up balance is credited."
+        )
+    else:
+        title = f"Monthly {ch_label} quota at {utilization_percent:.0f}%"
+        message = (
+            f"{clinic.clinic_name} has used {used:,} of {total_allowance:,} {ch_label} messages for {usage_month_label}. "
+            f"{remaining:,} remaining before reaching the monthly allowance."
+        )
+    return create_notification(
+        db,
+        recipient_scope=SCOPE_CLINIC,
+        clinic_id=clinic.id,
+        event_type=event_type,
+        title=title,
+        message=message,
+        metadata={
+            "clinicId": str(clinic.id),
+            "clinicName": clinic.clinic_name,
+            "channel": channel,
+            "severity": severity,
+            "usageMonth": usage_month,
+            "used": used,
+            "totalAllowance": total_allowance,
+            "remaining": remaining,
+            "overage": overage,
+            "utilizationPercent": utilization_percent,
+            "linkTarget": "/clinic-portal",
+        },
+    )
+
+
+def notify_super_admin_clinic_quota_alert(
+    db: Session,
+    clinic: ClinicRegistration,
+    *,
+    channel: str,
+    severity: str,
+    usage_month: str,
+    usage_month_label: str,
+    used: int,
+    total_allowance: int,
+    remaining: int,
+    overage: int,
+    utilization_percent: float,
+) -> InAppNotification | None:
+    ch_label = "SMS" if channel == "sms" else "Email"
+    is_exceeded = severity == "exceeded"
+    event_type = EVENT_ADMIN_CLINIC_QUOTA_EXCEEDED if is_exceeded else EVENT_ADMIN_CLINIC_QUOTA_WARNING
+    if is_exceeded:
+        title = (
+            f"{clinic.clinic_name}: {ch_label} quota exceeded"
+            if overage > 0
+            else f"{clinic.clinic_name}: {ch_label} quota reached"
+        )
+        message = (
+            f"{clinic.clinic_name} used {used:,} / {total_allowance:,} {ch_label} in {usage_month_label} "
+            f"({overage:,} overage)."
+            if overage > 0
+            else f"{clinic.clinic_name} reached 100% of its {total_allowance:,} {ch_label} allowance for {usage_month_label}."
+        )
+    else:
+        title = f"{clinic.clinic_name}: {ch_label} quota at {utilization_percent:.0f}%"
+        message = (
+            f"{clinic.clinic_name} used {used:,} / {total_allowance:,} {ch_label} in {usage_month_label} "
+            f"({remaining:,} remaining)."
+        )
+    return create_notification(
+        db,
+        recipient_scope=SCOPE_SUPER_ADMIN,
+        clinic_id=clinic.id,
+        event_type=event_type,
+        title=title,
+        message=message,
+        metadata={
+            "clinicId": str(clinic.id),
+            "clinicName": clinic.clinic_name,
+            "channel": channel,
+            "severity": severity,
+            "usageMonth": usage_month,
+            "used": used,
+            "totalAllowance": total_allowance,
+            "remaining": remaining,
+            "overage": overage,
+            "utilizationPercent": utilization_percent,
+            "linkTarget": f"/clinics/{clinic.id}",
+        },
+    )
+
+
 # ---------------------------------------------------------------------------
 # External (Email / SMS) Support Ticket Alert Dispatch
 # ---------------------------------------------------------------------------
@@ -654,6 +775,7 @@ def dispatch_template_notifications(
     send_email: bool = True,
     send_sms: bool = True,
     redacted_preview: str | None = None,
+    clinic_id: uuid.UUID | str | None = None,
     commit: bool = True,
 ) -> dict[str, dict[str, Any]]:
     """
@@ -734,6 +856,7 @@ def dispatch_template_notifications(
                     provider="smtp",
                     status="sent" if delivery.sent else "failed",
                     error_message=None if delivery.sent else (delivery.reason or "Email delivery failed."),
+                    clinic_id=clinic_id,
                 )
                 logged_any = True
             except Exception as exc:
@@ -756,6 +879,7 @@ def dispatch_template_notifications(
                     provider="smtp",
                     status="failed",
                     error_message=str(exc),
+                    clinic_id=clinic_id,
                 )
                 logged_any = True
 
@@ -800,6 +924,7 @@ def dispatch_template_notifications(
                     provider="KIT API",
                     status="sent" if delivery.sent else "failed",
                     error_message=None if delivery.sent else (delivery.reason or "SMS delivery failed."),
+                    clinic_id=clinic_id,
                 )
                 logged_any = True
             except Exception as exc:
@@ -821,6 +946,7 @@ def dispatch_template_notifications(
                     provider="KIT API",
                     status="failed",
                     error_message=str(exc),
+                    clinic_id=clinic_id,
                 )
                 logged_any = True
 

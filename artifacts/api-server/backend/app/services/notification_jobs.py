@@ -159,6 +159,7 @@ def _deliver_direct_templates(deliveries: list[dict[str, Any]]) -> None:
                                 provider=provider,
                                 status=status,
                                 error_message=None if delivery.sent else (delivery.reason or default_error),
+                                clinic_id=log_cfg.get("clinic_id"),
                             )
 
                     db.commit()
@@ -224,6 +225,7 @@ def _deliver_raw_email(job: dict[str, Any]) -> None:
                             provider=log_cfg.get("provider", "smtp"),
                             status="sent" if delivery.sent else "failed",
                             error_message=None if delivery.sent else (delivery.reason or "SMTP delivery failed."),
+                            clinic_id=log_cfg.get("clinic_id"),
                         )
                 db.commit()
             except Exception:
