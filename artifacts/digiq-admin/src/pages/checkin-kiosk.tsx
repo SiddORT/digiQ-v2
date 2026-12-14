@@ -22,7 +22,6 @@ export default function CheckInKioskPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const [countdown, setCountdown] = useState(0);
   const [focusSignal, setFocusSignal] = useState(0);
   const [clock, setClock] = useState(() => new Date());
   const timerRef = useRef<number | null>(null);
@@ -49,33 +48,29 @@ export default function CheckInKioskPage() {
   }, []);
 
   const reset = useCallback(() => {
-    if (timerRef.current) window.clearInterval(timerRef.current);
-    timerRef.current = null;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     setFeedback(null);
-    setCountdown(0);
     setFocusSignal((n) => n + 1);
   }, []);
 
-  const startCountdown = useCallback(
+  const scheduleReset = useCallback(
     (seconds: number) => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-      setCountdown(seconds);
-      timerRef.current = window.setInterval(() => {
-        setCountdown((s) => {
-          if (s <= 1) {
-            window.setTimeout(reset, 0);
-            return 0;
-          }
-          return s - 1;
-        });
-      }, 1000);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(reset, seconds * 1000);
     },
     [reset],
   );
 
   useEffect(
     () => () => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
     },
     [],
   );
@@ -84,13 +79,13 @@ export default function CheckInKioskPage() {
     try {
       const res = await patientApi.kioskScan(slug, { code, branchId });
       setFeedback({ kind: 'success', res });
-      startCountdown(RESET_SECONDS);
+      scheduleReset(RESET_SECONDS);
     } catch (err) {
       setFeedback({
         kind: 'error',
         message: err instanceof Error ? err.message : 'We could not check in this token.',
       });
-      startCountdown(6);
+      scheduleReset(6);
     }
   };
 
@@ -219,7 +214,7 @@ export default function CheckInKioskPage() {
                   className="h-12 rounded-2xl bg-[#172C83] px-6 text-base font-bold text-white"
                   data-testid="button-kiosk-next"
                 >
-                  Next Patient{countdown > 0 ? ` (${countdown})` : ''}
+                  Next Patient
                 </Button>
               )}
             </section>
