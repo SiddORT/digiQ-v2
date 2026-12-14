@@ -60,11 +60,17 @@ const EMPTY_SUMMARY: AdminTicketSummaryCounts = {
   fromPatients: 0,
   fromClinics: 0,
   pendingTopups: 0,
+  creditedTopups: 0,
 };
 
-function parseTopupFilterParam(searchString: string): 'all' | 'pending' {
+type TopupFilter = 'all' | 'pending' | 'credited';
+
+function parseTopupFilterParam(searchString: string): TopupFilter {
   const params = new URLSearchParams(searchString);
-  return params.get('topup')?.trim().toLowerCase() === 'pending' ? 'pending' : 'all';
+  const value = params.get('topup')?.trim().toLowerCase();
+  if (value === 'pending') return 'pending';
+  if (value === 'credited') return 'credited';
+  return 'all';
 }
 
 function parseTicketIdParam(searchString: string): string | null {
@@ -86,7 +92,7 @@ export default function SupportTicketsPage() {
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
   const [summary, setSummary] = useState<AdminTicketSummaryCounts>(EMPTY_SUMMARY);
   const [sourceFilter, setSourceFilter] = useState<'all' | 'patient' | 'clinic'>('all');
-  const [topupFilter, setTopupFilter] = useState<'all' | 'pending'>(() =>
+  const [topupFilter, setTopupFilter] = useState<TopupFilter>(() =>
     parseTopupFilterParam(searchString),
   );
   const [statusFilter, setStatusFilter] = useState<'all' | TicketStatus>('all');
@@ -105,10 +111,10 @@ export default function SupportTicketsPage() {
   const [resolving, setResolving] = useState(false);
 
   const syncUrlParams = useCallback(
-    (nextTopup: 'all' | 'pending', nextTicketId: string | null) => {
+    (nextTopup: TopupFilter, nextTicketId: string | null) => {
       const params = new URLSearchParams(searchString);
-      if (nextTopup === 'pending') {
-        params.set('topup', 'pending');
+      if (nextTopup === 'pending' || nextTopup === 'credited') {
+        params.set('topup', nextTopup);
       } else {
         params.delete('topup');
       }
@@ -134,6 +140,9 @@ export default function SupportTicketsPage() {
       setSourceFilter('all');
       setCategoryFilter('all');
       setStatusFilter((prev) => (prev === 'resolved' ? 'all' : prev));
+    } else if (urlTopup === 'credited') {
+      setSourceFilter('all');
+      setCategoryFilter('all');
     }
   }, [searchString]);
 
@@ -425,6 +434,33 @@ export default function SupportTicketsPage() {
               <Zap className="h-3.5 w-3.5" />
               Pending Top-Ups ({summary.pendingTopups})
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (topupFilter === 'credited') {
+                  setTopupFilter('all');
+                  syncUrlParams('all', selectedTicketId);
+                } else {
+                  setTopupFilter('credited');
+                  setSourceFilter('all');
+                  setCategoryFilter('all');
+                  syncUrlParams('credited', selectedTicketId);
+                }
+              }}
+              aria-pressed={topupFilter === 'credited'}
+              data-testid="filter-admin-credited-topups"
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors',
+                topupFilter === 'credited'
+                  ? 'bg-[#172C83] text-white'
+                  : (summary.creditedTopups ?? 0) > 0
+                    ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100'
+                    : 'bg-[#F4F7FC] text-[#4A5975] hover:bg-[#EAF3FF]',
+              )}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Credited Top-Ups ({summary.creditedTopups ?? 0})
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -489,7 +525,9 @@ export default function SupportTicketsPage() {
           <div className="border-b border-[#EEF2FA] bg-[#F8FAFE] px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-[#5F6F86]">
             {topupFilter === 'pending'
               ? `Pending Top-Up Requests (${tickets.length})`
-              : `System Tickets (${tickets.length})`}
+              : topupFilter === 'credited'
+                ? `Credited Top-Up Requests (${tickets.length})`
+                : `System Tickets (${tickets.length})`}
           </div>
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-14 text-xs text-[#718096]">
@@ -502,12 +540,18 @@ export default function SupportTicketsPage() {
                 <LifeBuoy className="h-5 w-5" />
               </div>
               <p className="mt-3 text-sm font-extrabold text-[#172B4D]">
-                {topupFilter === 'pending' ? 'No pending top-up requests' : 'No matching tickets'}
+                {topupFilter === 'pending'
+                  ? 'No pending top-up requests'
+                  : topupFilter === 'credited'
+                    ? 'No credited top-up requests'
+                    : 'No matching tickets'}
               </p>
               <p className="mt-1 text-xs text-[#718096]">
                 {topupFilter === 'pending'
                   ? 'All clinic SMS and Email top-up requests have been fulfilled or resolved.'
-                  : 'System support tickets from patients and clinics will appear here.'}
+                  : topupFilter === 'credited'
+                    ? 'Fulfilled clinic SMS and Email top-up requests will appear here once credited.'
+                    : 'System support tickets from patients and clinics will appear here.'}
               </p>
             </div>
           ) : (

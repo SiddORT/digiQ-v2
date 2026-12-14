@@ -118,6 +118,7 @@ export interface AdminTicketSummaryCounts extends TicketSummaryCounts {
   fromPatients: number;
   fromClinics: number;
   pendingTopups: number;
+  creditedTopups: number;
 }
 
 export interface PatientTargetClinic {

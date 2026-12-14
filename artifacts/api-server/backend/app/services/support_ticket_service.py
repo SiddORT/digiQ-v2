@@ -1210,6 +1210,7 @@ def list_admin_system_tickets(
         "fromPatients": sum(1 for t in base_rows if t.requester_type == "patient"),
         "fromClinics": sum(1 for t in base_rows if t.requester_type == "clinic"),
         "pendingTopups": sum(1 for t in base_rows if _is_pending_topup_ticket(t)),
+        "creditedTopups": sum(1 for t in base_rows if _is_credited_topup_ticket(t)),
     }
 
     rows = base_rows

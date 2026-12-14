@@ -1149,6 +1149,7 @@ def test_super_admin_pending_topup_filter_and_summary_count():
     baseline_res = admin_client.get("/api/admin/support/tickets?pageSize=100")
     assert baseline_res.status_code == 200, baseline_res.text
     baseline_pending = baseline_res.json()["summary"]["pendingTopups"]
+    baseline_credited = baseline_res.json()["summary"]["creditedTopups"]
 
     with (
         patch(
@@ -1267,6 +1268,7 @@ def test_super_admin_pending_topup_filter_and_summary_count():
         assert email_ticket_id in after_credit_ids
 
         credited_res = admin_client.get("/api/admin/support/tickets?topup=credited&pageSize=100").json()
+        assert credited_res["summary"]["creditedTopups"] == baseline_credited + 1
         assert sms_ticket_id in {t["id"] for t in credited_res["items"]}
         assert email_ticket_id not in {t["id"] for t in credited_res["items"]}
 
@@ -1279,5 +1281,6 @@ def test_super_admin_pending_topup_filter_and_summary_count():
 
         after_resolve = admin_client.get("/api/admin/support/tickets?topup=pending&pageSize=100").json()
         assert after_resolve["summary"]["pendingTopups"] == baseline_pending
+        assert after_resolve["summary"]["creditedTopups"] == baseline_credited + 1
         assert email_ticket_id not in {t["id"] for t in after_resolve["items"]}
 
