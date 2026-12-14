@@ -23,6 +23,23 @@ from app.services.token_qr_service import (
 
 CHECKIN_ELIGIBLE_STATUSES = ("booked", "missed", "checked_in")
 
+DEFAULT_KIOSK_SUCCESS_RESET_SECONDS = 8
+DEFAULT_KIOSK_ERROR_RESET_SECONDS = 6
+MIN_KIOSK_RESET_SECONDS = 2
+MAX_KIOSK_RESET_SECONDS = 60
+
+
+def _clamp_reset_seconds(raw: int | None, default: int) -> int:
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    if value < MIN_KIOSK_RESET_SECONDS or value > MAX_KIOSK_RESET_SECONDS:
+        return default
+    return value
+
 
 def _phone_matches(patient_phone: str | None, expected_last4: str) -> bool:
     actual = extract_phone_last4(patient_phone)
@@ -138,6 +155,18 @@ def _resolve_short_token_booking(
         )
 
     return candidates[0], verified_last4
+
+
+def resolve_kiosk_reset_seconds(clinic: ClinicRegistration | None) -> tuple[int, int]:
+    success = _clamp_reset_seconds(
+        getattr(clinic, "kiosk_success_reset_seconds", None) if clinic is not None else None,
+        DEFAULT_KIOSK_SUCCESS_RESET_SECONDS,
+    )
+    error = _clamp_reset_seconds(
+        getattr(clinic, "kiosk_error_reset_seconds", None) if clinic is not None else None,
+        DEFAULT_KIOSK_ERROR_RESET_SECONDS,
+    )
+    return success, error
 
 
 def resolve_kiosk(db: Session, slug: str, branch_id: str | None = None):

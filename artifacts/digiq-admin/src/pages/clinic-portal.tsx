@@ -59,6 +59,7 @@ import { ClinicReportsView } from '@/components/clinic-reports-view';
 import { ClinicSupportView } from '@/components/clinic-support-view';
 import { DailySummaryPreferencesCard } from '@/components/daily-summary-preferences-card';
 import { EarlyQueueStartPreferencesCard } from '@/components/early-queue-start-preferences-card';
+import { KioskResetPreferencesCard } from '@/components/kiosk-reset-preferences-card';
 import { DoctorSalutationSelect } from '@/components/doctor-salutation-select';
 import { DEFAULT_DOCTOR_SALUTATION, formatDoctorName } from '@/lib/doctor-name';
 import { GlassPortalShell, type GlassPortalNavGroup } from '@/components/glass-portal-shell';
@@ -3151,6 +3152,15 @@ export default function ClinicPortalPage() {
                 readOnlyNote={`Managed by the ${clinic.clinicName} Group Admin. All branches share this early queue start window.`}
                 testIdPrefix="clinic-early-queue-start"
               />
+              <KioskResetPreferencesCard
+                successResetSeconds={clinic.kioskSuccessResetSeconds ?? 8}
+                errorResetSeconds={clinic.kioskErrorResetSeconds ?? 6}
+                defaultSuccessResetSeconds={clinic.defaultKioskSuccessResetSeconds ?? 8}
+                defaultErrorResetSeconds={clinic.defaultKioskErrorResetSeconds ?? 6}
+                readOnly
+                readOnlyNote={`Managed by the ${clinic.clinicName} Group Admin. All branches share these Check-In Kiosk auto-reset wait times.`}
+                testIdPrefix="clinic-kiosk-reset"
+              />
               <DailySummaryPreferencesCard
                 title={`Daily OPD Summary — ${scopedBranch.branchName}`}
                 subtitle="Receive an end-of-day digest of OPDs run, doctor breakdown, and token status for this branch."
@@ -3190,6 +3200,26 @@ export default function ClinicPortalPage() {
                 testIdPrefix="clinic-early-queue-start"
                 onSave={async (earlyQueueStartBufferMinutes) => {
                   const res = await clinicApi.updateProfile({ earlyQueueStartBufferMinutes });
+                  setMe((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          clinic: res.clinic,
+                        }
+                      : prev,
+                  );
+                  return { message: res.message };
+                }}
+              />
+
+              <KioskResetPreferencesCard
+                successResetSeconds={clinic.kioskSuccessResetSeconds ?? 8}
+                errorResetSeconds={clinic.kioskErrorResetSeconds ?? 6}
+                defaultSuccessResetSeconds={clinic.defaultKioskSuccessResetSeconds ?? 8}
+                defaultErrorResetSeconds={clinic.defaultKioskErrorResetSeconds ?? 6}
+                testIdPrefix="clinic-kiosk-reset"
+                onSave={async (payload) => {
+                  const res = await clinicApi.updateProfile(payload);
                   setMe((prev) =>
                     prev
                       ? {

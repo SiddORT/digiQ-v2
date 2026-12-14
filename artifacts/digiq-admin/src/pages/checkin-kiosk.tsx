@@ -3,10 +3,20 @@ import { useParams, useSearch } from 'wouter';
 import { AlertCircle, CheckCircle2, DoorOpen, Expand, Info, RefreshCw, Stethoscope } from 'lucide-react';
 import { TokenQrScanner } from '@/components/token-qr-scanner';
 import { Button } from '@/components/ui/button';
-import { patientApi } from '@/lib/patient-api';
+import { patientApi, type KioskInfoResponse } from '@/lib/patient-api';
 import type { CheckInArrivalResponse } from '@/lib/clinic-api';
 
-const RESET_SECONDS = 8;
+const DEFAULT_SUCCESS_RESET_SECONDS = 8;
+const DEFAULT_ERROR_RESET_SECONDS = 6;
+const MIN_RESET_SECONDS = 2;
+const MAX_RESET_SECONDS = 60;
+
+function resolveResetSeconds(value: number | undefined, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  const rounded = Math.round(value);
+  if (rounded < MIN_RESET_SECONDS || rounded > MAX_RESET_SECONDS) return fallback;
+  return rounded;
+}
 
 type Feedback =
   | { kind: 'success'; res: CheckInArrivalResponse }
@@ -18,7 +28,7 @@ export default function CheckInKioskPage() {
   const search = useSearch();
   const branchId = useMemo(() => new URLSearchParams(search).get('branch'), [search]);
 
-  const [info, setInfo] = useState<{ clinicName: string; branchName: string | null } | null>(null);
+  const [info, setInfo] = useState<KioskInfoResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -75,17 +85,26 @@ export default function CheckInKioskPage() {
     [],
   );
 
+  const successResetSeconds = resolveResetSeconds(
+    info?.successResetSeconds,
+    DEFAULT_SUCCESS_RESET_SECONDS,
+  );
+  const errorResetSeconds = resolveResetSeconds(
+    info?.errorResetSeconds,
+    DEFAULT_ERROR_RESET_SECONDS,
+  );
+
   const handleScan = async (code: string, phoneLast4?: string) => {
     try {
       const res = await patientApi.kioskScan(slug, { code, branchId, phoneLast4 });
       setFeedback({ kind: 'success', res });
-      scheduleReset(RESET_SECONDS);
+      scheduleReset(successResetSeconds);
     } catch (err) {
       setFeedback({
         kind: 'error',
         message: err instanceof Error ? err.message : 'We could not check in this token.',
       });
-      scheduleReset(6);
+      scheduleReset(errorResetSeconds);
     }
   };
 

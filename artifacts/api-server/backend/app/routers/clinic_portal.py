@@ -46,6 +46,13 @@ from app.security import (
     is_secure_request,
     verify_password,
 )
+from app.services.arrival_scan_service import (
+    DEFAULT_KIOSK_ERROR_RESET_SECONDS,
+    DEFAULT_KIOSK_SUCCESS_RESET_SECONDS,
+    MAX_KIOSK_RESET_SECONDS,
+    MIN_KIOSK_RESET_SECONDS,
+    resolve_kiosk_reset_seconds,
+)
 from app.services.clinic_auth_service import (
     ClinicAuthError,
     authenticate_clinic,
@@ -234,6 +241,12 @@ class ClinicProfileUpdateInput(BaseModel):
     dailySummaryEnabled: bool | None = None
     dailySummaryHourIst: int | None = Field(default=None, ge=0, le=23)
     earlyQueueStartBufferMinutes: int | None = Field(default=None, ge=0, le=120)
+    kioskSuccessResetSeconds: int | None = Field(
+        default=None, ge=MIN_KIOSK_RESET_SECONDS, le=MAX_KIOSK_RESET_SECONDS
+    )
+    kioskErrorResetSeconds: int | None = Field(
+        default=None, ge=MIN_KIOSK_RESET_SECONDS, le=MAX_KIOSK_RESET_SECONDS
+    )
 
 
 class BranchDailySummaryPreferencesInput(BaseModel):
@@ -1102,6 +1115,7 @@ def _check_doctor_cross_clinic_overlaps(
 
 
 def _serialize_clinic(clinic: ClinicRegistration) -> dict:
+    kiosk_success_reset_seconds, kiosk_error_reset_seconds = resolve_kiosk_reset_seconds(clinic)
     return {
         "id": str(clinic.id),
         "clinicName": clinic.clinic_name,
@@ -1128,6 +1142,10 @@ def _serialize_clinic(clinic: ClinicRegistration) -> dict:
         "defaultDailySummaryHourIst": settings.daily_summary_hour_ist,
         "earlyQueueStartBufferMinutes": resolve_early_start_buffer_minutes(clinic),
         "defaultEarlyQueueStartBufferMinutes": EARLY_QUEUE_START_BUFFER_MINUTES,
+        "kioskSuccessResetSeconds": kiosk_success_reset_seconds,
+        "kioskErrorResetSeconds": kiosk_error_reset_seconds,
+        "defaultKioskSuccessResetSeconds": DEFAULT_KIOSK_SUCCESS_RESET_SECONDS,
+        "defaultKioskErrorResetSeconds": DEFAULT_KIOSK_ERROR_RESET_SECONDS,
         "createdAt": _iso(clinic.created_at),
     }
 
@@ -1758,6 +1776,7 @@ def update_clinic_profile(
     updated_prefix = False
     updated_summary = False
     updated_early_buffer = False
+    updated_kiosk_reset = False
 
     clean_prefix: str | None = None
     if "tokenPrefix" in fields_set:
@@ -1787,6 +1806,16 @@ def update_clinic_profile(
                 },
             )
         updated_early_buffer = True
+    if "kioskSuccessResetSeconds" in fields_set or "kioskErrorResetSeconds" in fields_set:
+        if ctx.branch is not None:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "Only clinic administrators can update Check-In Kiosk auto-reset wait times.",
+                    "code": "CLINIC_ADMIN_ONLY",
+                },
+            )
+        updated_kiosk_reset = True
 
     if ctx.branch is not None:
         if updated_prefix:
@@ -1823,11 +1852,25 @@ def update_clinic_profile(
             if payload.earlyQueueStartBufferMinutes is None
             else int(payload.earlyQueueStartBufferMinutes)
         )
+    if "kioskSuccessResetSeconds" in fields_set:
+        ctx.clinic.kiosk_success_reset_seconds = (
+            DEFAULT_KIOSK_SUCCESS_RESET_SECONDS
+            if payload.kioskSuccessResetSeconds is None
+            else int(payload.kioskSuccessResetSeconds)
+        )
+    if "kioskErrorResetSeconds" in fields_set:
+        ctx.clinic.kiosk_error_reset_seconds = (
+            DEFAULT_KIOSK_ERROR_RESET_SECONDS
+            if payload.kioskErrorResetSeconds is None
+            else int(payload.kioskErrorResetSeconds)
+        )
     ctx.clinic.updated_at = utcnow()
     db.commit()
     db.refresh(ctx.clinic)
-    updated_count = sum([updated_prefix, updated_summary, updated_early_buffer])
-    if updated_count == 1 and updated_early_buffer:
+    updated_count = sum([updated_prefix, updated_summary, updated_early_buffer, updated_kiosk_reset])
+    if updated_count == 1 and updated_kiosk_reset:
+        msg = "Check-In Kiosk auto-reset wait times updated."
+    elif updated_count == 1 and updated_early_buffer:
         msg = "Early queue start buffer updated."
     elif updated_count == 1 and updated_summary:
         msg = "Daily summary preferences updated."

@@ -348,6 +348,14 @@ class ClinicRegistration(Base):
             "early_queue_start_buffer_minutes >= 0 AND early_queue_start_buffer_minutes <= 120",
             name="ck_clinic_registrations_early_queue_start_buffer_minutes",
         ),
+        CheckConstraint(
+            "kiosk_success_reset_seconds >= 2 AND kiosk_success_reset_seconds <= 60",
+            name="ck_clinic_registrations_kiosk_success_reset_seconds",
+        ),
+        CheckConstraint(
+            "kiosk_error_reset_seconds >= 2 AND kiosk_error_reset_seconds <= 60",
+            name="ck_clinic_registrations_kiosk_error_reset_seconds",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -371,6 +379,12 @@ class ClinicRegistration(Base):
     daily_summary_hour_ist: Mapped[int | None] = mapped_column(Integer, nullable=True)
     early_queue_start_buffer_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, default=30, server_default="30"
+    )
+    kiosk_success_reset_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=8, server_default="8"
+    )
+    kiosk_error_reset_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=6, server_default="6"
     )
     failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

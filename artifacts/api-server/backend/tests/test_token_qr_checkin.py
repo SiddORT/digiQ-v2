@@ -181,12 +181,90 @@ def test_endpoints_enforce_staff_scope_and_kiosk_branch(scope):
         app.dependency_overrides[require_clinic_session] = lambda: ctx
         assert client.post("/api/clinic-portal/queue/scan", json=body).json()["alreadyArrived"]
         base = f"/api/patient/public/{scope.clinic.slug}/kiosk"
-        assert client.get(base).json()["clinicName"] == "QR Test Clinic"
+        kiosk_default = client.get(base)
+        assert kiosk_default.status_code == 200
+        assert kiosk_default.json()["clinicName"] == "QR Test Clinic"
+        assert kiosk_default.json()["successResetSeconds"] == 8
+        assert kiosk_default.json()["errorResetSeconds"] == 6
         assert client.get(base + "?branch=invalid").status_code == 400
         assert client.post(base + "/scan", json={**body, "branchId": str(uuid.uuid4())}).status_code == 404
         result = client.post(base + "/scan", json={**body, "branchId": str(scope.branch.id)})
         assert result.status_code == 200 and result.json()["alreadyArrived"]
         assert "patientPhone" not in result.text and token.check_in_code not in result.text
+
+
+def test_kiosk_auto_reset_settings_validation_and_persistence(scope):
+    from fastapi import Depends
+    from sqlalchemy.orm import Session
+    from app.database import get_db
+
+    with TestClient(app) as client:
+        kiosk_url = f"/api/patient/public/{scope.clinic.slug}/kiosk"
+
+        # Defaults on a freshly created clinic
+        initial = client.get(kiosk_url)
+        assert initial.status_code == 200
+        assert initial.json()["successResetSeconds"] == 8
+        assert initial.json()["errorResetSeconds"] == 6
+
+        # Branch-scoped sessions cannot modify clinic-wide kiosk reset wait times
+        def _branch_ctx(db: Session = Depends(get_db)):
+            return SimpleNamespace(
+                clinic=db.get(ClinicRegistration, scope.clinic.id),
+                branch=db.get(ClinicBranch, scope.branch.id),
+            )
+
+        app.dependency_overrides[require_clinic_session] = _branch_ctx
+        denied = client.patch(
+            "/api/clinic-portal/profile",
+            json={"kioskSuccessResetSeconds": 12, "kioskErrorResetSeconds": 10},
+        )
+        assert denied.status_code == 403
+        assert denied.json()["code"] == "CLINIC_ADMIN_ONLY"
+
+        # Clinic admin can update wait times within bounds (2..60)
+        def _admin_ctx(db: Session = Depends(get_db)):
+            return SimpleNamespace(
+                clinic=db.get(ClinicRegistration, scope.clinic.id),
+                branch=None,
+            )
+
+        app.dependency_overrides[require_clinic_session] = _admin_ctx
+
+        assert client.patch("/api/clinic-portal/profile", json={"kioskSuccessResetSeconds": 1}).status_code == 400
+        assert client.patch("/api/clinic-portal/profile", json={"kioskSuccessResetSeconds": 61}).status_code == 400
+        assert client.patch("/api/clinic-portal/profile", json={"kioskErrorResetSeconds": 0}).status_code == 400
+        assert client.patch("/api/clinic-portal/profile", json={"kioskErrorResetSeconds": 120}).status_code == 400
+
+        updated = client.patch(
+            "/api/clinic-portal/profile",
+            json={"kioskSuccessResetSeconds": 15, "kioskErrorResetSeconds": 10},
+        )
+        assert updated.status_code == 200
+        body = updated.json()
+        assert body["message"] == "Check-In Kiosk auto-reset wait times updated."
+        assert body["clinic"]["kioskSuccessResetSeconds"] == 15
+        assert body["clinic"]["kioskErrorResetSeconds"] == 10
+        assert body["clinic"]["defaultKioskSuccessResetSeconds"] == 8
+        assert body["clinic"]["defaultKioskErrorResetSeconds"] == 6
+
+        # Public kiosk endpoint immediately serves the updated clinic values
+        refreshed = client.get(kiosk_url)
+        assert refreshed.status_code == 200
+        assert refreshed.json()["successResetSeconds"] == 15
+        assert refreshed.json()["errorResetSeconds"] == 10
+
+        # Passing null restores the defaults
+        restored = client.patch(
+            "/api/clinic-portal/profile",
+            json={"kioskSuccessResetSeconds": None, "kioskErrorResetSeconds": None},
+        )
+        assert restored.status_code == 200
+        assert restored.json()["clinic"]["kioskSuccessResetSeconds"] == 8
+        assert restored.json()["clinic"]["kioskErrorResetSeconds"] == 6
+        after_restore = client.get(kiosk_url)
+        assert after_restore.json()["successResetSeconds"] == 8
+        assert after_restore.json()["errorResetSeconds"] == 6
 
 
 def test_manual_issuance_includes_qr_email_variables(scope, monkeypatch):

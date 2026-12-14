@@ -292,6 +292,13 @@ export interface CreateSlotBookingPayload {
   consentAccepted?: boolean;
 }
 
+export interface KioskInfoResponse {
+  clinicName: string;
+  branchName: string | null;
+  successResetSeconds: number;
+  errorResetSeconds: number;
+}
+
 export interface CreateSlotBookingResponse {
   booking: QueueBookingItem;
   message: string;
@@ -448,7 +455,7 @@ export const patientApi = {
   },
 
   getKioskInfo: (slug: string, branchId?: string | null) =>
-    patientFetch<{ clinicName: string; branchName: string | null }>(
+    patientFetch<KioskInfoResponse>(
       `/public/${encodeURIComponent(slug)}/kiosk${branchId ? `?branch=${encodeURIComponent(branchId)}` : ''}`,
     ),
 

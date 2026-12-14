@@ -39,7 +39,11 @@ MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 from app.security import SlidingWindowRateLimiter
 from app.routers.clinic_queue import ScanTokenInput
-from app.services.arrival_scan_service import resolve_kiosk, scan_arrival
+from app.services.arrival_scan_service import (
+    resolve_kiosk,
+    resolve_kiosk_reset_seconds,
+    scan_arrival,
+)
 from app.services.clinic_queue_service import ClinicQueueError
 
 kiosk_scan_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60)
@@ -50,8 +54,13 @@ def kiosk_info(slug: str, branch: str | None = Query(default=None, max_length=64
                db: Session = Depends(get_db)):
     try:
         clinic, scoped_branch = resolve_kiosk(db, slug, branch)
-        return {"clinicName": clinic.clinic_name,
-                "branchName": scoped_branch.branch_name if scoped_branch else None}
+        success_reset_seconds, error_reset_seconds = resolve_kiosk_reset_seconds(clinic)
+        return {
+            "clinicName": clinic.clinic_name,
+            "branchName": scoped_branch.branch_name if scoped_branch else None,
+            "successResetSeconds": success_reset_seconds,
+            "errorResetSeconds": error_reset_seconds,
+        }
     except ClinicQueueError as exc:
         return JSONResponse(status_code=exc.status_code, content={"error": exc.message, "code": exc.code})
 

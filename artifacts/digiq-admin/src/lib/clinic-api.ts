@@ -163,6 +163,10 @@ export interface ClinicProfile {
   defaultDailySummaryHourIst?: number;
   earlyQueueStartBufferMinutes?: number;
   defaultEarlyQueueStartBufferMinutes?: number;
+  kioskSuccessResetSeconds?: number;
+  kioskErrorResetSeconds?: number;
+  defaultKioskSuccessResetSeconds?: number;
+  defaultKioskErrorResetSeconds?: number;
   createdAt: string | null;
 }
 
@@ -1177,6 +1181,8 @@ export const clinicApi = {
     dailySummaryEnabled?: boolean;
     dailySummaryHourIst?: number | null;
     earlyQueueStartBufferMinutes?: number | null;
+    kioskSuccessResetSeconds?: number | null;
+    kioskErrorResetSeconds?: number | null;
   }) =>
     clinicFetch<{ clinic: ClinicProfile; branch: ClinicBranch | null; message: string }>('/profile', {
       method: 'PATCH',
