@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'wouter';
 import {
+  ArrowUpRight,
   Building2,
   Calendar,
   CheckCircle2,
   Clock,
   Coins,
+  Gauge,
   LifeBuoy,
   Loader2,
   Mail,
@@ -76,6 +79,7 @@ interface SupportTicketThreadProps {
   canResolve?: boolean;
   canCreditTopup?: boolean;
   onOpenCreditTopup?: () => void;
+  clinicQuotaHref?: string;
 }
 
 function formatTopupCurrency(amount: number | null, currency?: string): string {
@@ -98,6 +102,7 @@ export function SupportTicketThread({
   canResolve = true,
   canCreditTopup = false,
   onOpenCreditTopup,
+  clinicQuotaHref,
 }: SupportTicketThreadProps) {
   const [replyText, setReplyText] = useState('');
   const [replyError, setReplyError] = useState<string | null>(null);
@@ -260,19 +265,42 @@ export function SupportTicketThread({
               </div>
 
               {viewerRole === 'super_admin' &&
-                ticket.topupRequest.status === 'pending' &&
-                canCreditTopup &&
-                onOpenCreditTopup && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={onOpenCreditTopup}
-                    data-testid="button-open-credit-topup"
-                    className="h-9 shrink-0 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-3.5 text-xs font-bold text-white shadow-sm hover:opacity-95"
-                  >
-                    <Coins className="mr-1.5 h-3.5 w-3.5" />
-                    Credit Top-Up
-                  </Button>
+                (Boolean(clinicQuotaHref) ||
+                  (ticket.topupRequest.status === 'pending' &&
+                    canCreditTopup &&
+                    Boolean(onOpenCreditTopup))) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {clinicQuotaHref && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        asChild
+                        data-testid="link-topup-clinic-plan-quota"
+                        className="h-9 shrink-0 rounded-xl border-[#C7DBFA] bg-white px-3 text-xs font-bold text-[#172C83] hover:bg-[#EAF3FF] hover:text-[#172C83]"
+                      >
+                        <Link href={clinicQuotaHref}>
+                          <Gauge className="mr-1.5 h-3.5 w-3.5 text-[#315CEB]" />
+                          Plan &amp; Quota
+                          <ArrowUpRight className="ml-1 h-3.5 w-3.5 text-[#315CEB]" />
+                        </Link>
+                      </Button>
+                    )}
+
+                    {ticket.topupRequest.status === 'pending' &&
+                      canCreditTopup &&
+                      onOpenCreditTopup && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={onOpenCreditTopup}
+                          data-testid="button-open-credit-topup"
+                          className="h-9 shrink-0 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-3.5 text-xs font-bold text-white shadow-sm hover:opacity-95"
+                        >
+                          <Coins className="mr-1.5 h-3.5 w-3.5" />
+                          Credit Top-Up
+                        </Button>
+                      )}
+                  </div>
                 )}
             </div>
 

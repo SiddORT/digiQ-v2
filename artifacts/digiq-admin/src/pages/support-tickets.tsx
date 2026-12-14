@@ -80,6 +80,7 @@ export default function SupportTicketsPage() {
   const { toast } = useToast();
   const canReplyTickets = can('support_tickets', 'edit');
   const canResolveTickets = can('support_tickets', 'status');
+  const canViewClinics = can('clinics', 'view');
   const canCreditTopup = can('clinics', 'edit');
   const [meta, setMeta] = useState<AdminSupportMetaResponse | null>(null);
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
@@ -615,6 +616,14 @@ export default function SupportTicketsPage() {
               canResolve={canResolveTickets}
               canCreditTopup={canCreditTopup}
               onOpenCreditTopup={() => openCreditTopupDialog(selectedTicket)}
+              clinicQuotaHref={
+                canViewClinics &&
+                selectedTicket.topupRequest &&
+                selectedTicket.requester.type === 'clinic' &&
+                selectedTicket.requester.id
+                  ? `/clinics/${encodeURIComponent(selectedTicket.requester.id)}?tab=plan-quota`
+                  : undefined
+              }
             />
           ) : (
             <SupportEmptySelection label="Select a patient or clinic system ticket to read the full thread, reply, or mark it resolved." />

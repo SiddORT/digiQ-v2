@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatDoctorName } from '@/lib/doctor-name';
-import { useLocation, useRoute } from 'wouter';
+import { useLocation, useRoute, useSearch } from 'wouter';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -90,6 +90,22 @@ import { cn } from '@/lib/utils';
 
 type ActiveTab = 'doctors' | 'queue' | 'history' | 'patients' | 'quota' | 'branches';
 
+const TAB_QUERY_ALIASES: Record<string, ActiveTab> = {
+  doctors: 'doctors',
+  queue: 'queue',
+  history: 'history',
+  patients: 'patients',
+  quota: 'quota',
+  'plan-quota': 'quota',
+  branches: 'branches',
+};
+
+function parseClinicDetailsTab(search: string): ActiveTab | null {
+  const raw = new URLSearchParams(search).get('tab')?.trim().toLowerCase();
+  if (!raw) return null;
+  return TAB_QUERY_ALIASES[raw] ?? null;
+}
+
 const CLINIC_STATUS_TONE: Record<string, Tone> = {
   active: 'active',
   pending: 'warning',
@@ -140,6 +156,7 @@ function getDoctorBranchTodayAvailability(doctor: ClinicDoctor, branchId: string
 export default function ClinicDetailsPage() {
   const [, params] = useRoute('/clinics/:clinicId');
   const [, setLocation] = useLocation();
+  const search = useSearch();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { can } = useAdminPermission();
@@ -147,7 +164,9 @@ export default function ClinicDetailsPage() {
   const canDownloadClinic = can('clinics', 'download');
   const clinicId = params?.clinicId ?? '';
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('doctors');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(
+    () => parseClinicDetailsTab(search) ?? 'doctors',
+  );
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
   const [quotaMonth, setQuotaMonth] = useState<string>(() => getTodayIsoLocal().slice(0, 7));
 
@@ -197,6 +216,21 @@ export default function ClinicDetailsPage() {
     () => (activeBranchId ? branches.find((b) => b.id === activeBranchId) ?? null : null),
     [branches, activeBranchId],
   );
+
+  // Sync tab with ?tab= query parameter (e.g. ?tab=plan-quota)
+  useEffect(() => {
+    const requestedTab = parseClinicDetailsTab(search);
+    if (requestedTab) {
+      setActiveTab(requestedTab);
+    }
+  }, [search]);
+
+  // Fall back to doctors if ?tab=branches is requested for an individual clinic
+  useEffect(() => {
+    if (clinic && !isGroup && activeTab === 'branches') {
+      setActiveTab('doctors');
+    }
+  }, [clinic, isGroup, activeTab]);
 
   // Reset branch/doctor filters if clinic changes
   useEffect(() => {
