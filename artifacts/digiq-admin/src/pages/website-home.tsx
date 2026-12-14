@@ -252,7 +252,8 @@ export default function WebsiteHomePage() {
   );
 
   const activePlans = plansData?.items ?? [];
-  const allActivePlans = allPlansData?.items ?? activePlans;
+  const allActivePlans = allPlansData?.items ?? [];
+  const hasActivePlans = allActivePlans.length > 0;
 
   const submitMutation = useMutation({
     mutationFn: submitPublicEnquiry,
@@ -371,9 +372,11 @@ export default function WebsiteHomePage() {
             <a href="#roadmap" data-testid="nav-link-roadmap" className="whitespace-nowrap transition-colors hover:text-[#172C83]">
               Roadmap
             </a>
-            <a href="#pricing" className="whitespace-nowrap transition-colors hover:text-[#172C83]">
-              Pricing & Plans
-            </a>
+            {hasActivePlans && (
+              <a href="#pricing" data-testid="nav-link-pricing" className="whitespace-nowrap transition-colors hover:text-[#172C83]">
+                Pricing & Plans
+              </a>
+            )}
             <a href="#enquire" className="whitespace-nowrap transition-colors hover:text-[#172C83]">
               Enquire
             </a>
@@ -482,9 +485,11 @@ export default function WebsiteHomePage() {
                 <a href="#roadmap" onClick={() => setMobileMenuOpen(false)} data-testid="mobile-nav-link-roadmap" className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
                   Roadmap
                 </a>
-                <a href="#pricing" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
-                  Pricing & Plans
-                </a>
+                {hasActivePlans && (
+                  <a href="#pricing" onClick={() => setMobileMenuOpen(false)} data-testid="mobile-nav-link-pricing" className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
+                    Pricing & Plans
+                  </a>
+                )}
                 <a href="#enquire" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 hover:bg-[#EEF5FF]">
                   Enquire
                 </a>
@@ -646,7 +651,8 @@ export default function WebsiteHomePage() {
         <RoadmapShowcase />
 
         {/* Live Pricing & Plans Section */}
-        <section id="pricing" className="section-pricing-band scroll-mt-20 py-16 lg:py-24" data-testid="section-pricing">
+        {hasActivePlans && (
+          <section id="pricing" className="section-pricing-band scroll-mt-20 py-16 lg:py-24" data-testid="section-pricing">
           <div className="mx-auto max-w-[1380px] px-4 sm:px-6 lg:px-10 xl:px-14">
             <motion.div {...fadeUp} className="flex flex-col items-start justify-between gap-6 lg:flex-row lg:items-end">
               <div className="max-w-2xl">
@@ -953,7 +959,8 @@ export default function WebsiteHomePage() {
               )}
             </div>
           </div>
-        </section>
+          </section>
+        )}
 
         {/* Approved Reviews Circular Carousel */}
         <FeedbackCarouselSection />
@@ -1339,7 +1346,9 @@ export default function WebsiteHomePage() {
             <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2.5 text-xs font-semibold text-[#4A5975] md:justify-end">
               <a href="#features" className="hover:text-[#172C83]">Features</a>
               <a href="#roadmap" data-testid="footer-link-roadmap" className="hover:text-[#172C83]">Roadmap</a>
-              <a href="#pricing" className="hover:text-[#172C83]">Pricing</a>
+              {hasActivePlans && (
+                <a href="#pricing" data-testid="footer-link-pricing" className="hover:text-[#172C83]">Pricing</a>
+              )}
               <a href="#enquire" className="hover:text-[#172C83]">Enquire</a>
               <Link href="/register-clinic" className="hover:text-[#172C83]">Register Clinic</Link>
               <Link href="/guest-booking" className="hover:text-[#172C83]">Guest Booking</Link>
