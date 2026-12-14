@@ -16,6 +16,8 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   LayoutDashboard,
   ListOrdered,
@@ -48,7 +50,10 @@ import {
   Globe,
 } from 'lucide-react';
 import { DigiQLogo } from '@/components/brand-logo';
-import { SESSION_REASON_PRESETS } from '@/components/clinic-queue-workspace';
+import {
+  isFinishedQueueTokenStatus,
+  SESSION_REASON_PRESETS,
+} from '@/components/clinic-queue-workspace';
 import { DigiQFeedbackModal } from '@/components/digiq-feedback-modal';
 import { DoctorOpdAnalytics } from '@/components/doctor-opd-analytics';
 import {
@@ -102,6 +107,7 @@ import { formatDoctorName } from '@/lib/doctor-name';
 
 import { Checkbox } from '@/components/ui/checkbox';
 import { formatEarlyQueueStartCopy, formatSlotRange, getTodayIsoIst } from '@/lib/schedule-utils';
+import { cn } from '@/lib/utils';
 
 import { QueueCloseCancelOptions } from '@/components/queue-close-cancel-options';
 import { PriorityCallInDialog } from '@/components/priority-call-in-dialog';
@@ -235,6 +241,7 @@ export default function DoctorPortalPage() {
   // Live OPD state
   const [opdDate, setOpdDate] = useState<string>(() => getTodayIsoIst());
   const [selectedSlotId, setSelectedSlotId] = useState<string>('');
+  const [hideFinishedTokens, setHideFinishedTokens] = useState(false);
   const [queueData, setQueueData] = useState<ClinicSlotQueueResponse | null>(null);
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [mutatingTokenId, setMutatingTokenId] = useState<string | null>(null);
@@ -1520,6 +1527,12 @@ export default function DoctorPortalPage() {
                             (a, b) =>
                               a.queuePosition - b.queuePosition || a.tokenNumber - b.tokenNumber,
                           )[0] ?? null;
+                      const finishedTokensCount = queueData.tokens.filter((tok) =>
+                        isFinishedQueueTokenStatus(tok.status),
+                      ).length;
+                      const visibleQueueTokens = hideFinishedTokens
+                        ? queueData.tokens.filter((tok) => !isFinishedQueueTokenStatus(tok.status))
+                        : queueData.tokens;
                       const inactiveSessionTooltip =
                         queueData.session.status === 'paused'
                           ? 'Queue is paused — resume the queue before progressing tokens'
@@ -2047,6 +2060,33 @@ export default function DoctorPortalPage() {
                           <Panel
                             title="Slot Queue Tokens"
                             subtitle={`${queueData.tokens.length} token${queueData.tokens.length === 1 ? '' : 's'} · Capacity ${queueData.capacity.activeCount}/${queueData.capacity.totalSpots}`}
+                            actions={
+                              queueData.tokens.length > 0 ? (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  aria-pressed={hideFinishedTokens}
+                                  onClick={() => setHideFinishedTokens((prev) => !prev)}
+                                  className={cn(
+                                    'h-8 rounded-xl text-xs font-semibold transition-colors',
+                                    hideFinishedTokens
+                                      ? 'border-[#315CEB]/40 bg-[#EAF0FE] text-[#172C83] hover:bg-[#DCE7FD]'
+                                      : 'border-[#DCE6F7] text-[#4A5975] hover:border-[#B6CBF0] hover:text-[#172C83]',
+                                  )}
+                                  data-testid="button-doctor-toggle-finished-tokens"
+                                >
+                                  {hideFinishedTokens ? (
+                                    <Eye className="mr-1.5 h-3.5 w-3.5" />
+                                  ) : (
+                                    <EyeOff className="mr-1.5 h-3.5 w-3.5" />
+                                  )}
+                                  {hideFinishedTokens
+                                    ? `Show finished (${finishedTokensCount})`
+                                    : `Hide finished (${finishedTokensCount})`}
+                                </Button>
+                              ) : undefined
+                            }
                             bodyClass={queueData.tokens.length > 0 ? 'px-4 sm:px-5' : undefined}
                           >
                             {queueData.tokens.length === 0 ? (
@@ -2055,9 +2095,37 @@ export default function DoctorPortalPage() {
                                 title="No tokens booked for this slot"
                                 description="Patient bookings from QR codes, online portal, or clinic reception will appear here."
                               />
+                            ) : visibleQueueTokens.length === 0 ? (
+                              <div
+                                className="my-4 flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-dashed border-[#DCE6F7] bg-[#FAFBFD] px-6 py-8 text-center"
+                                data-testid="doctor-finished-tokens-hidden-empty"
+                              >
+                                <p className="text-sm font-semibold text-[#172B4D]">
+                                  All {finishedTokensCount} token
+                                  {finishedTokensCount === 1 ? '' : 's'} in this slot are completed
+                                  or cancelled
+                                </p>
+                                <p className="max-w-md text-xs text-[#718096]">
+                                  Finished tokens are currently hidden to keep active queue actions
+                                  in view.
+                                </p>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setHideFinishedTokens(false)}
+                                  className="mt-1 h-8 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+                                  data-testid="button-doctor-expand-finished-tokens"
+                                >
+                                  <Eye className="mr-1.5 h-3.5 w-3.5" />
+                                  Show {finishedTokensCount} hidden finished token
+                                  {finishedTokensCount === 1 ? '' : 's'}
+                                </Button>
+                              </div>
                             ) : (
-                              <div className="divide-y divide-[#EEF2FA]">
-                                {queueData.tokens.map((t) => {
+                              <>
+                                <div className="divide-y divide-[#EEF2FA]">
+                                  {visibleQueueTokens.map((t) => {
                                   const busy = mutatingTokenId === t.id;
                                   const isWaiting = ['booked', 'checked_in', 'missed'].includes(t.status);
                                   const isCheckedIn = t.status === 'checked_in';
@@ -2300,7 +2368,31 @@ export default function DoctorPortalPage() {
                                     </div>
                                   );
                                 })}
-                              </div>
+                                </div>
+                                {hideFinishedTokens && finishedTokensCount > 0 && (
+                                  <div
+                                    className="my-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6ECF7] bg-[#FAFBFD] px-3.5 py-2.5 text-xs text-[#5F6F86]"
+                                    data-testid="doctor-hidden-finished-tokens-banner"
+                                  >
+                                    <span>
+                                      <strong className="font-semibold text-[#172B4D]">
+                                        {finishedTokensCount}
+                                      </strong>{' '}
+                                      completed or cancelled token
+                                      {finishedTokensCount === 1 ? '' : 's'} hidden
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setHideFinishedTokens(false)}
+                                      className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#315CEB] hover:text-[#172C83] hover:underline"
+                                      data-testid="button-doctor-show-hidden-finished-tokens"
+                                    >
+                                      <Eye className="h-3.5 w-3.5" />
+                                      Show finished
+                                    </button>
+                                  </div>
+                                )}
+                              </>
                             )}
                           </Panel>
                         </>

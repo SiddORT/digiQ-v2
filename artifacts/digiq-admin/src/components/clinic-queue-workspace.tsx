@@ -13,6 +13,8 @@ import {
   Copy,
   DoorOpen,
   ExternalLink,
+  Eye,
+  EyeOff,
   Footprints,
   Globe,
   ListOrdered,
@@ -214,6 +216,10 @@ const SESSION_META: Record<
   },
 };
 
+export function isFinishedQueueTokenStatus(status: QueueTokenStatus | string): boolean {
+  return status === 'completed' || status === 'cancelled' || status === 'no_show';
+}
+
 export const SESSION_REASON_PRESETS: Record<'pause' | 'stop' | 'end', string[]> = {
   pause: [
     'Doctor attending an urgent emergency case',
@@ -288,6 +294,7 @@ export function ClinicQueueWorkspace({
     () => initialSelection?.slotId || '',
   );
   const [showEndedSlots, setShowEndedSlots] = useState(false);
+  const [hideFinishedTokens, setHideFinishedTokens] = useState(false);
   const hasManualSelectionRef = useRef<boolean>(
     Boolean(initialSelection?.doctorId || initialSelection?.slotId),
   );
@@ -506,6 +513,19 @@ export function ClinicQueueWorkspace({
         (t) => t.status === 'booked' || t.status === 'checked_in' || t.status === 'missed',
       ),
     [queueData],
+  );
+
+  const finishedTokensCount = useMemo(
+    () => (queueData?.tokens || []).filter((t) => isFinishedQueueTokenStatus(t.status)).length,
+    [queueData],
+  );
+
+  const visibleQueueTokens = useMemo(
+    () =>
+      hideFinishedTokens
+        ? (queueData?.tokens || []).filter((t) => !isFinishedQueueTokenStatus(t.status))
+        : queueData?.tokens || [],
+    [queueData, hideFinishedTokens],
   );
 
   const todayIso = getTodayIsoIst();
@@ -2799,32 +2819,61 @@ export function ClinicQueueWorkspace({
             title={`Registered Queue Tokens (${queueData.tokens.length})`}
             subtitle="Tokens are ordered by live consultation sequence. First miss moves a patient back by 3 tokens; second miss cancels automatically."
             actions={
-              canEdit ? (
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={isQueueClosed}
-                    onClick={() => openManualTokenModal('phone')}
-                    className="h-8 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
-                    data-testid="button-add-phone-token"
-                  >
-                    <Phone className="mr-1.5 h-3.5 w-3.5" />
-                    Phone Booking
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={isQueueClosed}
-                    onClick={() => openManualTokenModal('walk_in')}
-                    className="h-8 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
-                    data-testid="button-add-walkin-token"
-                  >
-                    <Footprints className="mr-1.5 h-3.5 w-3.5" />
-                    Walk-in Token
-                  </Button>
+              queueData.tokens.length > 0 || canEdit ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {queueData.tokens.length > 0 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-pressed={hideFinishedTokens}
+                      onClick={() => setHideFinishedTokens((prev) => !prev)}
+                      className={cn(
+                        'h-8 rounded-xl text-xs font-semibold transition-colors',
+                        hideFinishedTokens
+                          ? 'border-[#315CEB]/40 bg-[#EAF0FE] text-[#172C83] hover:bg-[#DCE7FD]'
+                          : 'border-[#DCE6F7] text-[#4A5975] hover:border-[#B6CBF0] hover:text-[#172C83]',
+                      )}
+                      data-testid="button-toggle-finished-tokens"
+                    >
+                      {hideFinishedTokens ? (
+                        <Eye className="mr-1.5 h-3.5 w-3.5" />
+                      ) : (
+                        <EyeOff className="mr-1.5 h-3.5 w-3.5" />
+                      )}
+                      {hideFinishedTokens
+                        ? `Show finished (${finishedTokensCount})`
+                        : `Hide finished (${finishedTokensCount})`}
+                    </Button>
+                  )}
+                  {canEdit && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isQueueClosed}
+                        onClick={() => openManualTokenModal('phone')}
+                        className="h-8 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
+                        data-testid="button-add-phone-token"
+                      >
+                        <Phone className="mr-1.5 h-3.5 w-3.5" />
+                        Phone Booking
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isQueueClosed}
+                        onClick={() => openManualTokenModal('walk_in')}
+                        className="h-8 rounded-xl border-[#DCE6F7] text-xs font-semibold text-[#172C83]"
+                        data-testid="button-add-walkin-token"
+                      >
+                        <Footprints className="mr-1.5 h-3.5 w-3.5" />
+                        Walk-in Token
+                      </Button>
+                    </>
+                  )}
                 </div>
               ) : undefined
             }
@@ -2848,19 +2897,41 @@ export function ClinicQueueWorkspace({
                   </Button>
                 )}
               </div>
+            ) : visibleQueueTokens.length === 0 ? (
+              <div
+                className="m-4 flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-dashed border-[#DCE6F7] bg-[#FAFBFD] px-6 py-8 text-center sm:m-5"
+                data-testid="finished-tokens-hidden-empty"
+              >
+                <p className="text-sm font-semibold text-[#172B4D]">
+                  All {finishedTokensCount} token{finishedTokensCount === 1 ? '' : 's'} in this slot
+                  are completed or cancelled
+                </p>
+                <p className="max-w-md text-xs text-[#718096]">
+                  Finished tokens are currently hidden to keep active queue actions in view.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setHideFinishedTokens(false)}
+                  className="mt-1 h-8 rounded-xl border-[#DCE6F7] bg-white text-xs font-semibold text-[#172C83] hover:bg-[#EAF3FF]"
+                  data-testid="button-expand-finished-tokens"
+                >
+                  <Eye className="mr-1.5 h-3.5 w-3.5" />
+                  Show {finishedTokensCount} hidden finished token
+                  {finishedTokensCount === 1 ? '' : 's'}
+                </Button>
+              </div>
             ) : (
               <div className="space-y-2.5" data-testid="queue-tokens-list">
-                {queueData.tokens.map((token) => {
+                {visibleQueueTokens.map((token) => {
                   const statusMeta = TOKEN_STATUS_META[token.status] || TOKEN_STATUS_META.booked;
                   const isWaiting =
                     token.status === 'booked' ||
                     token.status === 'checked_in' ||
                     token.status === 'missed';
                   const isInConsult = token.status === 'in_consultation';
-                  const isTerminal =
-                    token.status === 'completed' ||
-                    token.status === 'cancelled' ||
-                    token.status === 'no_show';
+                  const isTerminal = isFinishedQueueTokenStatus(token.status);
                   const isBusy = actioningTokenId === token.id;
                   const isEarliestArrived =
                     token.status === 'checked_in' && earliestArrivedToken?.id === token.id;
@@ -3232,6 +3303,28 @@ export function ClinicQueueWorkspace({
                     </div>
                   );
                 })}
+                {hideFinishedTokens && finishedTokensCount > 0 && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6ECF7] bg-[#FAFBFD] px-3.5 py-2.5 text-xs text-[#5F6F86]"
+                    data-testid="hidden-finished-tokens-banner"
+                  >
+                    <span>
+                      <strong className="font-semibold text-[#172B4D]">
+                        {finishedTokensCount}
+                      </strong>{' '}
+                      completed or cancelled token{finishedTokensCount === 1 ? '' : 's'} hidden
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setHideFinishedTokens(false)}
+                      className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#315CEB] hover:text-[#172C83] hover:underline"
+                      data-testid="button-show-hidden-finished-tokens"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Show finished
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </Panel>
