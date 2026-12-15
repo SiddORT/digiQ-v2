@@ -142,6 +142,7 @@ function Router() {
         <Route path="/clinic-reset-password" component={ClinicResetPasswordPage} />
         <Route path="/clinic-portal/doctors/new" component={ClinicPortalPage} />
         <Route path="/clinic-portal/doctors/:doctorId/edit" component={ClinicPortalPage} />
+        <Route path="/clinic-portal/plan-topups/logs" component={ClinicPortalPage} />
         <Route path="/clinic-portal/:section" component={ClinicPortalPage} />
         <Route path="/clinic-portal" component={ClinicPortalPage} />
         <Route path="/doctor-login" component={DoctorLoginPage} />

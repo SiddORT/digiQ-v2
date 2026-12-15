@@ -90,6 +90,7 @@ import {
   type ClinicQuotaUsageResponse,
 } from '@/components/quota-usage-card';
 import { ClinicDeliveryLogsPanel } from '@/components/clinic-delivery-logs-panel';
+import { ClinicPlanTopupsView } from '@/components/clinic-plan-topups-view';
 import { EmptyState, Panel, StatCard, StatusPill } from '@/components/kit';
 import { Button } from '@/components/ui/button';
 import {
@@ -424,12 +425,14 @@ export default function ClinicPortalPage() {
   const [isSupportRoute] = useRoute('/clinic-portal/support');
   const [isFeedbackRoute] = useRoute('/clinic-portal/feedback');
   const [isFrontDeskRoute] = useRoute('/clinic-portal/front-desk');
+  const [isPlanTopupsLogsRoute] = useRoute('/clinic-portal/plan-topups/logs');
   const [isPlanTopupsRoute] = useRoute('/clinic-portal/plan-topups');
   const [isSettingsRoute] = useRoute('/clinic-portal/settings');
   const [isChangePasswordRoute] = useRoute('/clinic-portal/change-password');
   const editDoctorId = isEditDoctorRoute ? (editDoctorParams?.doctorId ?? null) : null;
   const isDoctorFormRoute = isAddDoctorRoute || isEditDoctorRoute;
   const isDoctorsSection = isDoctorsListRoute || isDoctorFormRoute;
+  const isPlanTopupsSection = isPlanTopupsRoute || isPlanTopupsLogsRoute;
   const { toast } = useToast();
 
   const [me, setMe] = useState<ClinicMeResponse | null>(null);
@@ -442,6 +445,7 @@ export default function ClinicPortalPage() {
   const [loadingQuota, setLoadingQuota] = useState(false);
   const [topupDialogOpen, setTopupDialogOpen] = useState(false);
   const [topupDialogChannel, setTopupDialogChannel] = useState<'sms' | 'email'>('sms');
+  const [topupDialogPackId, setTopupDialogPackId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!me) return;
@@ -1806,7 +1810,7 @@ export default function ClinicPortalPage() {
     !isSupportRoute &&
     !isFeedbackRoute &&
     !isFrontDeskRoute &&
-    !isPlanTopupsRoute &&
+    !isPlanTopupsSection &&
     !isSettingsRoute &&
     !isChangePasswordRoute;
 
@@ -1968,7 +1972,7 @@ export default function ClinicPortalPage() {
           key: 'plan-topups',
           label: 'Plan & Top-Ups',
           icon: CreditCard,
-          active: isPlanTopupsRoute,
+          active: isPlanTopupsSection,
           onClick: () => setLocation('/clinic-portal/plan-topups'),
           badge:
             (quotaUsage ?? me.quotaUsage)?.activeAlerts?.length
@@ -2062,13 +2066,21 @@ export default function ClinicPortalPage() {
                   subtitle:
                     'Create username/password logins for reception staff and assign specific doctors whose live queues they can manage.',
                 }
+            : isPlanTopupsLogsRoute
+              ? {
+                  title: 'SMS & Email Delivery Logs',
+                  subtitle:
+                    isBranchSession && scopedBranch
+                      ? `Shared SMS & Email delivery logs for ${clinic.clinicName}.`
+                      : 'Inspect every SMS and Email dispatched for your clinic, filter by channel or status, and review delivery outcomes.',
+                }
             : isPlanTopupsRoute
               ? {
                   title: 'Plan & Top-Ups',
                   subtitle:
                     isBranchSession && scopedBranch
                       ? `Shared messaging quota and plan details for ${clinic.clinicName} (read-only on branch login).`
-                      : 'Review your subscription plan, monthly SMS & Email usage, available top-up packs, and credit history.',
+                      : 'Review your current plan, browse available plans and top-up packs, and inspect top-up history.',
                 }
             : isSettingsRoute
               ? {
@@ -2116,7 +2128,7 @@ export default function ClinicPortalPage() {
                   };
 
   const effectiveQuotaUsage = quotaUsage ?? me.quotaUsage ?? null;
-  const openTopupRequestDialog = (defaultChannel?: 'sms' | 'email') => {
+  const openTopupRequestDialog = (defaultChannel?: 'sms' | 'email', packId?: string | null) => {
     if (isBranchSession) return;
     const resolvedChannel: 'sms' | 'email' =
       defaultChannel ??
@@ -2124,6 +2136,7 @@ export default function ClinicPortalPage() {
       effectiveQuotaUsage?.activeAlerts[0]?.channel ??
       'sms';
     setTopupDialogChannel(resolvedChannel);
+    setTopupDialogPackId(packId ?? null);
     setTopupDialogOpen(true);
   };
 
@@ -3753,23 +3766,48 @@ export default function ClinicPortalPage() {
           onSubmitPassword={(payload) => changeClinicPassword(payload, me.csrfToken)}
           onUnauthorized={() => setLocation('/clinic-login')}
         />
-      ) : isPlanTopupsRoute ? (
-        <div className="space-y-6" data-testid="clinic-plan-topups-view">
-          <QuotaUsageSection
-            quotaUsage={effectiveQuotaUsage}
-            loading={loadingQuota && !effectiveQuotaUsage}
-            selectedMonth={quotaMonth}
-            onMonthChange={setQuotaMonth}
-            mode="clinic"
-            isBranchSession={isBranchSession}
-            onRequestTopup={!isBranchSession ? openTopupRequestDialog : undefined}
-            onViewSupportTickets={() => setLocation('/clinic-portal/support')}
-          />
+      ) : isPlanTopupsLogsRoute ? (
+        <div className="space-y-4" data-testid="clinic-plan-topups-logs-view">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE6F7] bg-white/95 px-4 py-3 shadow-xs">
+            <div className="flex items-center gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setLocation('/clinic-portal/plan-topups')}
+                data-testid="button-back-to-plan-topups"
+                className="h-9 rounded-xl border-[#DCE6F7] bg-white px-3 text-xs font-bold text-[#172C83] hover:bg-[#EEF4FF]"
+              >
+                <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+                Back to Plan &amp; Top-Ups
+              </Button>
+              <div className="hidden h-5 w-px bg-[#DCE6F7] sm:block" />
+              <div className="text-xs text-[#5F6F86]">
+                Showing clinic-wide SMS &amp; Email delivery logs for{' '}
+                <span className="font-bold text-[#172B4D]">
+                  {effectiveQuotaUsage?.usageMonthLabel || quotaMonth}
+                </span>
+              </div>
+            </div>
+          </div>
           <ClinicDeliveryLogsPanel
             selectedMonth={quotaMonth}
             onMonthChange={setQuotaMonth}
           />
         </div>
+      ) : isPlanTopupsRoute ? (
+        <ClinicPlanTopupsView
+          clinic={clinic}
+          stats={me.stats}
+          quotaUsage={effectiveQuotaUsage}
+          loading={loadingQuota && !effectiveQuotaUsage}
+          selectedMonth={quotaMonth}
+          onMonthChange={setQuotaMonth}
+          isBranchSession={isBranchSession}
+          onRequestTopup={!isBranchSession ? openTopupRequestDialog : undefined}
+          onOpenDeliveryLogs={() => setLocation('/clinic-portal/plan-topups/logs')}
+          onViewSupportTickets={() => setLocation('/clinic-portal/support')}
+        />
       ) : (
       <div className="space-y-5">
         {/* Welcome / Onboarding Banner */}
@@ -4869,6 +4907,7 @@ export default function ClinicPortalPage() {
         quotaUsage={effectiveQuotaUsage}
         selectedMonth={quotaMonth}
         initialChannel={topupDialogChannel}
+        initialPackId={topupDialogPackId}
         onSubmit={async (payload) => {
           const res = await clinicApi.requestQuotaTopup(payload);
           toast({

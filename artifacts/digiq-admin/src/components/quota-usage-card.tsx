@@ -337,6 +337,7 @@ export function RequestTopupDialog({
   quotaUsage,
   selectedMonth,
   initialChannel = 'sms',
+  initialPackId = null,
   onSubmit,
   onViewSupportTickets,
 }: {
@@ -345,6 +346,7 @@ export function RequestTopupDialog({
   quotaUsage: ClinicQuotaUsageResponse | null | undefined;
   selectedMonth: string;
   initialChannel?: 'sms' | 'email';
+  initialPackId?: string | null;
   onSubmit: (payload: RequestTopupSubmitPayload) => Promise<RequestTopupSubmitResult | void>;
   onViewSupportTickets?: () => void;
 }) {
@@ -362,19 +364,25 @@ export function RequestTopupDialog({
   const allPacks = quotaUsage?.plan?.topupPacks ?? [];
   const channelPacks = allPacks.filter((p) => p.channel === channel);
 
-  // Reset form when dialog opens or initialChannel changes
+  // Reset form when dialog opens or initialChannel/initialPackId changes
   useEffect(() => {
     if (!open) return;
     setChannel(initialChannel);
     const initialChannelPacks = (quotaUsage?.plan?.topupPacks ?? []).filter(
       (p) => p.channel === initialChannel,
     );
-    setSelectionMode(initialChannelPacks.length > 0 ? initialChannelPacks[0].id : 'custom');
+    const matchedPack =
+      initialPackId && initialChannelPacks.some((p) => p.id === initialPackId)
+        ? initialPackId
+        : null;
+    setSelectionMode(
+      matchedPack ?? (initialChannelPacks.length > 0 ? initialChannelPacks[0].id : 'custom'),
+    );
     setCustomQty('500');
     setNote('');
     setErrorMsg(null);
     setSubmittedTicket(null);
-  }, [open, initialChannel, quotaUsage?.plan?.id]);
+  }, [open, initialChannel, initialPackId, quotaUsage?.plan?.id]);
 
   function handleChannelSwitch(nextChannel: 'sms' | 'email') {
     setChannel(nextChannel);
@@ -705,7 +713,7 @@ export function RequestTopupDialog({
   );
 }
 
-function ChannelMeterCard({ metrics }: { metrics: ChannelQuotaMetrics }) {
+export function ChannelMeterCard({ metrics }: { metrics: ChannelQuotaMetrics }) {
   const isSms = metrics.channel === 'sms';
   const Icon = isSms ? MessageSquare : Mail;
   const label = isSms ? 'SMS Messages' : 'Email Messages';
