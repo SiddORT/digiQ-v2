@@ -568,6 +568,54 @@ def serialize_clinic_queue_token(
     }
 
 
+def _phone_lookup_candidates(raw_phone: str | None) -> list[str]:
+    stripped = (raw_phone or "").strip()
+    if not stripped:
+        return []
+    candidates: list[str] = []
+
+    def _add(val: str | None) -> None:
+        if val and val not in candidates:
+            candidates.append(val)
+
+    _add(stripped)
+    try:
+        _add(normalize_phone(stripped))
+    except Exception:
+        pass
+    digits = re.sub(r"\D+", "", stripped)
+    if digits:
+        _add(digits)
+        if len(digits) == 10:
+            _add(f"+91{digits}")
+            _add(f"91{digits}")
+            _add(f"0{digits}")
+        elif len(digits) == 11 and digits.startswith("0"):
+            local10 = digits[1:]
+            _add(local10)
+            _add(f"+91{local10}")
+            _add(f"91{local10}")
+        elif len(digits) == 12 and digits.startswith("91"):
+            local10 = digits[2:]
+            _add(f"+{digits}")
+            _add(local10)
+            _add(f"0{local10}")
+        elif len(digits) > 10:
+            _add(f"+{digits}")
+    return candidates
+
+
+def _lookup_patient_by_phone(db: Session, raw_phone: str | None) -> PatientAccount | None:
+    candidates = _phone_lookup_candidates(raw_phone)
+    if not candidates:
+        return None
+    return db.scalar(
+        select(PatientAccount)
+        .where(PatientAccount.phone.in_(candidates))
+        .order_by(PatientAccount.email.is_(None), PatientAccount.updated_at.desc())
+    )
+
+
 def _resolve_booking_patient_email(
     db: Session,
     booking: QueueBooking,
@@ -582,10 +630,12 @@ def _resolve_booking_patient_email(
         patient = booking.patient if "patient" in booking.__dict__ else None
     if patient is None and booking.patient_id:
         patient = db.get(PatientAccount, booking.patient_id)
-    if patient is None:
-        patient = db.scalar(select(PatientAccount).where(PatientAccount.phone == booking.patient_phone))
     if patient is not None and patient.email and patient.email.strip():
         return patient.email.strip()
+    if booking.patient_phone:
+        by_phone = _lookup_patient_by_phone(db, booking.patient_phone)
+        if by_phone is not None and by_phone.email and by_phone.email.strip():
+            return by_phone.email.strip()
     return None
 
 
@@ -2329,6 +2379,7 @@ def update_queue_token_action(
                 owner_name=booking.patient_name,
                 to_phone=booking.patient_phone,
                 send_email=False,
+                clinic_id=str(clinic.id),
                 variables={
                     "patient_name": booking.patient_name,
                     "token_code": booking.token_code,
@@ -2347,6 +2398,7 @@ def update_queue_token_action(
                 owner_name=booking.patient_name,
                 to_email=patient_email,
                 to_phone=booking.patient_phone,
+                clinic_id=str(clinic.id),
                 variables={
                     "patient_name": booking.patient_name,
                     "token_code": booking.token_code,
@@ -2367,6 +2419,7 @@ def update_queue_token_action(
                     owner_name=booking.patient_name,
                     to_email=patient_email,
                     to_phone=booking.patient_phone,
+                    clinic_id=str(clinic.id),
                     variables={
                         "patient_name": booking.patient_name,
                         "token_code": booking.token_code,
@@ -2390,6 +2443,7 @@ def update_queue_token_action(
                     owner_name=booking.patient_name,
                     to_email=patient_email,
                     to_phone=booking.patient_phone,
+                    clinic_id=str(clinic.id),
                     variables={
                         "patient_name": booking.patient_name,
                         "token_code": booking.token_code,
@@ -2410,6 +2464,7 @@ def update_queue_token_action(
                 owner_name=booking.patient_name,
                 to_phone=booking.patient_phone,
                 send_email=False,
+                clinic_id=str(clinic.id),
                 variables={
                     "patient_name": booking.patient_name,
                     "token_code": booking.token_code,
@@ -2428,6 +2483,7 @@ def update_queue_token_action(
                 owner_name=booking.patient_name,
                 to_email=patient_email,
                 to_phone=booking.patient_phone,
+                clinic_id=str(clinic.id),
                 variables={
                     "patient_name": booking.patient_name,
                     "token_code": booking.token_code,
@@ -3175,6 +3231,7 @@ def update_queue_session_status(
                 owner_name=cinfo["patient_name"],
                 to_email=cinfo["patient_email"],
                 to_phone=cinfo["patient_phone"],
+                clinic_id=str(clinic.id),
                 variables={
                     "patient_name": cinfo["patient_name"],
                     "token_code": cinfo["token_code"],
@@ -3199,6 +3256,7 @@ def update_queue_session_status(
                 owner_name=wb.patient_name,
                 to_email=_resolve_booking_patient_email(db, wb),
                 to_phone=wb.patient_phone,
+                clinic_id=str(clinic.id),
                 variables={
                     "patient_name": wb.patient_name,
                     "token_code": wb.token_code,
@@ -3496,7 +3554,7 @@ def update_queue_session_room(
             linked_patient = (
                 db.get(PatientAccount, wb.patient_id)
                 if wb.patient_id
-                else db.scalar(select(PatientAccount).where(PatientAccount.phone == wb.patient_phone))
+                else _lookup_patient_by_phone(db, wb.patient_phone)
             )
             if linked_patient is not None:
                 notify_patient_opd_room_changed(
@@ -3516,6 +3574,7 @@ def update_queue_session_room(
                     owner_name=wb.patient_name,
                     to_email=_resolve_booking_patient_email(db, wb, linked_patient=linked_patient),
                     to_phone=wb.patient_phone,
+                    clinic_id=str(clinic.id),
                     variables={
                         "patient_name": wb.patient_name,
                         "token_code": wb.token_code,

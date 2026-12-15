@@ -46,18 +46,17 @@ def _submit_job(fn: Callable[..., None], *args: Any, label: str = "notification"
         return False
 
 
-def _deliver_batch(notifications: list[dict]) -> None:
+def _deliver_single(notification: dict) -> None:
     from app.services.notification_service import dispatch_template_notifications
 
     try:
         with SessionLocal() as db:
-            for notification in notifications:
-                try:
-                    # Re-check current channel/template status at delivery time.
-                    dispatch_template_notifications(db, **notification)
-                except Exception:
-                    db.rollback()
-                    logger.exception("Background notification delivery failed")
+            try:
+                # Re-check current channel/template status at delivery time.
+                dispatch_template_notifications(db, **notification)
+            except Exception:
+                db.rollback()
+                logger.exception("Background notification delivery failed")
     finally:
         _finish_job()
 
@@ -65,7 +64,11 @@ def _deliver_batch(notifications: list[dict]) -> None:
 def enqueue_template_notifications(notifications: list[dict]) -> bool:
     if not notifications:
         return True
-    return _submit_job(_deliver_batch, list(notifications), label="template-notification")
+    queued_all = True
+    for notification in notifications:
+        if not _submit_job(_deliver_single, dict(notification), label="template-notification"):
+            queued_all = False
+    return queued_all
 
 
 def _deliver_support_ticket_alerts(kwargs: dict[str, Any]) -> None:

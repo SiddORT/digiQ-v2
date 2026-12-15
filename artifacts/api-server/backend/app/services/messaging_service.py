@@ -3409,9 +3409,18 @@ def render_template_text(text: str | None, variables: dict[str, str]) -> str:
                 raw,
                 flags=re.IGNORECASE,
             )
+    def _replace_var(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key in variables:
+            return str(variables[key])
+        normalized_key = key.replace("-", "_")
+        if normalized_key in variables:
+            return str(variables[normalized_key])
+        return match.group(0)
+
     return re.sub(
-        r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}",
-        lambda m: str(variables.get(m.group(1), m.group(0))),
+        r"\{\{\s*([a-zA-Z0-9_-]+)\s*\}\}",
+        _replace_var,
         raw,
     )
 
@@ -3775,6 +3784,8 @@ def send_template_sms(
     digits = re.sub(r"\D+", "", to_phone.strip())
     if len(digits) == 10:
         country_code, mobile = "91", digits
+    elif len(digits) == 11 and digits.startswith("0"):
+        country_code, mobile = "91", digits[1:]
     elif len(digits) > 10:
         country_code, mobile = digits[:-10], digits[-10:]
     else:

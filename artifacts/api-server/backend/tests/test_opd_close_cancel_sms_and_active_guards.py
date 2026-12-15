@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import email as email_lib
+import json
 import secrets
+import smtplib
 import sys
+import threading
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
@@ -18,6 +24,7 @@ from app.main import app
 from app.models import (
     ClinicDoctor,
     ClinicDoctorSlot,
+    ClinicMonthlyMessagingUsage,
     ClinicRegistration,
     CommunicationChannelSetting,
     CommunicationLog,
@@ -180,9 +187,15 @@ def _login_doctor(client: TestClient, phone: str, password: str):
 
 def _cleanup_seed(seed: dict):
     with SessionLocal() as db:
+        db.execute(delete(CommunicationLog).where(CommunicationLog.clinic_id == seed["clinic_id"]))
         db.execute(
             delete(CommunicationLog).where(
                 CommunicationLog.recipient.in_(seed["patient_phones"] + seed["patient_emails"])
+            )
+        )
+        db.execute(
+            delete(ClinicMonthlyMessagingUsage).where(
+                ClinicMonthlyMessagingUsage.clinic_id == seed["clinic_id"]
             )
         )
         db.execute(delete(InAppNotification).where(InAppNotification.clinic_id == seed["clinic_id"]))
@@ -580,3 +593,569 @@ def test_stop_and_end_queue_cancel_all_selected_and_none_with_isolated_sms(monke
                     tpl.is_active = orig
             db.commit()
         _cleanup_seed(seed)
+
+
+@contextmanager
+def _active_messaging_channels_and_templates():
+    """Temporarily ensure SMTP/SMS channels and stop-queue templates are active, restoring exact state on exit."""
+    tpl_keys = (
+        ("sms", "appointment_cancelled_by_clinic"),
+        ("email", "appointment_cancelled_by_clinic"),
+        ("sms", "opd_session_status_changed"),
+        ("email", "opd_session_status_changed"),
+    )
+    orig_channels: dict[str, dict | None] = {}
+    orig_tpl_states: dict[tuple[str, str], bool] = {}
+
+    with SessionLocal() as db:
+        ensure_default_templates(db)
+        for ch_key, cfg, sec in (
+            (
+                "smtp",
+                {
+                    "host": "smtp.isolated.test",
+                    "port": 587,
+                    "encryption": "starttls",
+                    "username": "noreply@isolated.test",
+                    "fromName": "DigiQ Test",
+                    "fromEmail": "noreply@isolated.test",
+                },
+                {"password": "test-smtp-password"},
+            ),
+            (
+                "sms",
+                {
+                    "apiBaseUrl": "https://sms.isolated.test/SendSMS",
+                    "senderId": "DIGIQ",
+                },
+                {
+                    "bearerToken": "test-bearer-token",
+                    "clientKey": "test-client-key",
+                    "apiKey": "test-api-key",
+                },
+            ),
+        ):
+            row = db.get(CommunicationChannelSetting, ch_key)
+            if row is None:
+                orig_channels[ch_key] = None
+                db.add(
+                    CommunicationChannelSetting(
+                        channel=ch_key,
+                        enabled=True,
+                        config_json=json.dumps(cfg),
+                        secret_json=json.dumps(sec),
+                    )
+                )
+            else:
+                orig_channels[ch_key] = {
+                    "enabled": row.enabled,
+                    "config_json": row.config_json,
+                    "secret_json": row.secret_json,
+                }
+                row.enabled = True
+                row.config_json = json.dumps(cfg)
+                row.secret_json = json.dumps(sec)
+
+        for ch, key in tpl_keys:
+            tpl = db.scalar(
+                select(CommunicationTemplate).where(
+                    CommunicationTemplate.channel == ch,
+                    CommunicationTemplate.template_key == key,
+                )
+            )
+            assert tpl is not None
+            orig_tpl_states[(ch, key)] = tpl.is_active
+            tpl.is_active = True
+        db.commit()
+
+    try:
+        yield
+    finally:
+        with SessionLocal() as db:
+            for ch_key, snap in orig_channels.items():
+                row = db.get(CommunicationChannelSetting, ch_key)
+                if snap is None:
+                    if row is not None:
+                        db.delete(row)
+                elif row is not None:
+                    row.enabled = snap["enabled"]
+                    row.config_json = snap["config_json"]
+                    row.secret_json = snap["secret_json"]
+            for (ch, key), orig in orig_tpl_states.items():
+                tpl = db.scalar(
+                    select(CommunicationTemplate).where(
+                        CommunicationTemplate.channel == ch,
+                        CommunicationTemplate.template_key == key,
+                    )
+                )
+                if tpl is not None:
+                    tpl.is_active = orig
+            db.commit()
+
+
+def _extract_email_text_and_html(raw_mime: str) -> tuple[str, str]:
+    parsed = email_lib.message_from_string(raw_mime)
+    subject = str(parsed.get("Subject") or "")
+    body_parts: list[str] = []
+    if parsed.is_multipart():
+        for part in parsed.walk():
+            if part.get_content_type() in ("text/plain", "text/html"):
+                payload = part.get_payload(decode=True)
+                if payload:
+                    body_parts.append(payload.decode("utf-8", errors="replace"))
+    else:
+        payload = parsed.get_payload(decode=True)
+        if payload:
+            body_parts.append(payload.decode("utf-8", errors="replace"))
+    return subject, "\n".join(body_parts)
+
+
+def test_doctor_portal_stop_queue_selected_cancel_sends_sms_and_email_with_clinic_logs_and_phone_email_resolution(
+    monkeypatch,
+):
+    """Doctor Portal Stop Queue with cancelMode='selected' delivers SMS & Email through real template rendering,
+    resolves patient emails across booking/account/normalized phone, and attributes Communication Logs & quota to the clinic."""
+    suffix = secrets.token_hex(4)
+    lock = threading.Lock()
+    captured_emails: list[dict] = []
+    captured_sms: list[dict] = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=15, context=None):
+            self.host = host
+            self.port = port
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def ehlo(self):
+            return (250, b"OK")
+
+        def starttls(self, context=None):
+            return (220, b"Ready")
+
+        def login(self, user, password):
+            return (235, b"OK")
+
+        def sendmail(self, from_addr, to_addrs, msg_str):
+            subject, body = _extract_email_text_and_html(msg_str)
+            with lock:
+                captured_emails.append(
+                    {
+                        "from": from_addr,
+                        "to": list(to_addrs),
+                        "subject": subject,
+                        "body": body,
+                    }
+                )
+            return {}
+
+    class FakeHttpxResponse:
+        status_code = 200
+        text = '{"Success": true}'
+
+        def json(self):
+            return {"Success": True, "Message": "Queued"}
+
+    class FakeHttpxClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            with lock:
+                captured_sms.append({"url": url, "payload": dict(json or {}), "headers": dict(headers or {})})
+            return FakeHttpxResponse()
+
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", FakeSMTP)
+    monkeypatch.setattr(messaging_service.httpx, "Client", FakeHttpxClient)
+
+    with SessionLocal() as db:
+        seed = _seed_clinic_doctor_and_tokens(db, suffix=suffix, num_tokens=5)
+        b1_id, b2_id, b3_id, b4_id, b5_id = seed["booking_ids"]
+        p1_phone, p2_phone, p3_phone, p4_phone, p5_phone = seed["patient_phones"]
+        p1_email, p2_email, p3_email, p4_email, p5_email = seed["patient_emails"]
+
+        # b2: explicit booking.patient_email, unlinked (patient_id=None)
+        db_b2 = db.get(QueueBooking, b2_id)
+        db_b2.patient_id = None
+        db_b2.patient_email = f"direct-booking-b2-{suffix}@example.com"
+        b2_expected_email = db_b2.patient_email
+
+        # b3: linked patient_id with PatientAccount.email, booking.patient_email=None
+        db_b3 = db.get(QueueBooking, b3_id)
+        db_b3.patient_email = None
+        b3_expected_email = p3_email
+
+        # b4: walk-in with patient_id=None, booking.patient_email=None, 10-digit unprefixed phone matching +91 PatientAccount
+        db_b4 = db.get(QueueBooking, b4_id)
+        db_b4.patient_id = None
+        db_b4.patient_email = None
+        db_b4.patient_phone = p4_phone[-10:]  # 10-digit local phone, whereas PatientAccount.phone is +91...
+        b4_expected_email = p4_email
+        db.commit()
+
+    with _active_messaging_channels_and_templates():
+        try:
+            clinic_client = TestClient(app)
+            _login_clinic(clinic_client, seed["clinic_phone"], seed["clinic_password"])
+
+            doctor_client = TestClient(app)
+            _login_doctor(doctor_client, seed["doctor_phone"], seed["doctor_password"])
+
+            # Start queue & move b1 into consultation
+            assert doctor_client.post(
+                "/api/doctor-portal/queue/session/status",
+                json={
+                    "clinicDoctorId": str(seed["doctor_id"]),
+                    "bookingDate": seed["today"].isoformat(),
+                    "slotId": str(seed["slot_today_id"]),
+                    "action": "start",
+                },
+            ).status_code == 200
+            assert doctor_client.post(
+                f"/api/doctor-portal/queue/tokens/{b1_id}/action",
+                json={"action": "start_consultation"},
+            ).status_code == 200
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
+
+            # Clear startup/called logs and captures so we assert strictly on the Stop Queue action
+            with SessionLocal() as db:
+                db.execute(delete(CommunicationLog).where(CommunicationLog.clinic_id == seed["clinic_id"]))
+                db.execute(
+                    delete(ClinicMonthlyMessagingUsage).where(
+                        ClinicMonthlyMessagingUsage.clinic_id == seed["clinic_id"]
+                    )
+                )
+                db.commit()
+            captured_emails.clear()
+            captured_sms.clear()
+
+            # Doctor Portal Stop Queue with cancelMode="selected" -> cancel b2, b3, b4; leave b5 waiting
+            r_stop = doctor_client.post(
+                "/api/doctor-portal/queue/session/status",
+                json={
+                    "clinicDoctorId": str(seed["doctor_id"]),
+                    "bookingDate": seed["today"].isoformat(),
+                    "slotId": str(seed["slot_today_id"]),
+                    "action": "stop",
+                    "reason": "Doctor called to OT",
+                    "cancelMode": "selected",
+                    "cancelBookingIds": [str(b2_id), str(b3_id), str(b4_id)],
+                },
+            )
+            assert r_stop.status_code == 200, r_stop.text
+            body = r_stop.json()
+            assert body["session"]["status"] == "stopped"
+            assert body["cancelledCount"] == 3
+            assert set(body["cancelledTokenCodes"]) == {"G-02", "G-03", "G-04"}
+
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
+
+            # Assert SMS payloads via KIT HTTP transport
+            sms_by_mobile = {m["payload"]["mobile"]: m["payload"] for m in captured_sms}
+            assert len(captured_sms) == 4, f"Expected 4 SMS (3 cancelled + 1 waiting), got {captured_sms}"
+            for phone, code, idx in (
+                (p2_phone, "G-02", 2),
+                (p3_phone, "G-03", 3),
+                (p4_phone, "G-04", 4),
+            ):
+                mobile10 = phone[-10:]
+                assert mobile10 in sms_by_mobile, f"Missing cancellation SMS for {code} ({mobile10})"
+                payload = sms_by_mobile[mobile10]
+                assert payload["countryCode"] == "91"
+                assert "{{" not in payload["message"], f"Unrendered placeholder in SMS: {payload['message']}"
+                assert "Doctor called to OT" in payload["message"]
+                assert "cancelled" in payload["message"].lower()
+                assert (code in payload["message"]) or (f"Patient {idx} {suffix}" in payload["message"])
+
+            # Unselected b5 receives ONLY opd_session_status_changed SMS
+            b5_sms = [m["payload"] for m in captured_sms if m["payload"]["mobile"] == p5_phone[-10:]]
+            assert len(b5_sms) == 1
+            assert "G-05" in b5_sms[0]["message"]
+            assert "Stopped" in b5_sms[0]["message"]
+            assert "Doctor called to OT" in b5_sms[0]["message"]
+            assert "cancelled" not in b5_sms[0]["message"].lower()
+
+            # b1 (in_consultation) receives neither SMS nor Email
+            assert p1_phone[-10:] not in sms_by_mobile
+
+            # Assert Email payloads via SMTP transport
+            email_by_to = {m["to"][0]: m for m in captured_emails}
+            assert len(captured_emails) == 4, f"Expected 4 Emails (3 cancelled + 1 waiting), got {captured_emails}"
+            for expected_addr, code in (
+                (b2_expected_email, "G-02"),
+                (b3_expected_email, "G-03"),
+                (b4_expected_email, "G-04"),
+            ):
+                assert expected_addr in email_by_to, f"Missing cancellation Email for {code} ({expected_addr})"
+                em = email_by_to[expected_addr]
+                assert code in em["subject"]
+                assert "Cancelled" in em["subject"]
+                assert "Doctor called to OT" in em["body"]
+
+            # Unselected b5 receives ONLY opd_session_status_changed Email
+            b5_emails = [m for m in captured_emails if m["to"][0] == p5_email]
+            assert len(b5_emails) == 1
+            assert "Stopped" in b5_emails[0]["subject"]
+            assert "G-05" in b5_emails[0]["body"]
+            assert "Doctor called to OT" in b5_emails[0]["body"]
+            assert p1_email not in email_by_to
+
+            # Assert Communication Logs are attributed to clinic_id and quota is metered
+            with SessionLocal() as db:
+                logs = list(
+                    db.scalars(
+                        select(CommunicationLog).where(CommunicationLog.clinic_id == seed["clinic_id"])
+                    ).all()
+                )
+                assert len(logs) == 8
+                assert all(log.status == "sent" for log in logs)
+                cancel_sms_logs = [
+                    l for l in logs if l.channel == "sms" and l.template_key == "appointment_cancelled_by_clinic"
+                ]
+                cancel_email_logs = [
+                    l for l in logs if l.channel == "email" and l.template_key == "appointment_cancelled_by_clinic"
+                ]
+                status_sms_logs = [
+                    l for l in logs if l.channel == "sms" and l.template_key == "opd_session_status_changed"
+                ]
+                status_email_logs = [
+                    l for l in logs if l.channel == "email" and l.template_key == "opd_session_status_changed"
+                ]
+                assert len(cancel_sms_logs) == 3
+                assert len(cancel_email_logs) == 3
+                assert len(status_sms_logs) == 1
+                assert len(status_email_logs) == 1
+
+                usage = db.scalar(
+                    select(ClinicMonthlyMessagingUsage).where(
+                        ClinicMonthlyMessagingUsage.clinic_id == seed["clinic_id"]
+                    )
+                )
+                assert usage is not None
+                assert usage.sms_sent_count == 4
+                assert usage.email_sent_count == 4
+
+            # Verify Clinic Portal SMS & Email Delivery Logs endpoint surfaces all 8 clinic-attributed entries
+            r_logs = clinic_client.get("/api/clinic-portal/communication-logs?pageSize=20")
+            assert r_logs.status_code == 200, r_logs.text
+            logs_body = r_logs.json()
+            assert logs_body["total"] == 8
+            returned_keys = {(item["channel"], item["templateKey"]) for item in logs_body["items"]}
+            assert returned_keys == {
+                ("sms", "appointment_cancelled_by_clinic"),
+                ("email", "appointment_cancelled_by_clinic"),
+                ("sms", "opd_session_status_changed"),
+                ("email", "opd_session_status_changed"),
+            }
+        finally:
+            _cleanup_seed(seed)
+
+
+def test_clinic_portal_stop_queue_selected_cancel_isolates_slow_or_failing_recipient(monkeypatch):
+    """Clinic Portal Stop Queue with cancelMode='selected' delivers to healthy recipients immediately even when
+    one selected patient's SMTP/SMS gateway is slow and fails, logging both sent and failed deliveries under the clinic."""
+    suffix = secrets.token_hex(4)
+    lock = threading.Lock()
+    fault_armed = threading.Event()
+    release_slow = threading.Event()
+    healthy_done = threading.Event()
+    captured_emails: list[dict] = []
+    captured_sms: list[dict] = []
+
+    with SessionLocal() as db:
+        seed = _seed_clinic_doctor_and_tokens(db, suffix=suffix, num_tokens=4)
+        b1_id, b2_id, b3_id, b4_id = seed["booking_ids"]
+        p1_phone, p2_phone, p3_phone, p4_phone = seed["patient_phones"]
+        p1_email, p2_email, p3_email, p4_email = seed["patient_emails"]
+
+    slow_email = p2_email
+    slow_mobile10 = p2_phone[-10:]
+    healthy_emails = {p3_email, p4_email}
+    healthy_mobiles = {p3_phone[-10:], p4_phone[-10:]}
+
+    def _check_healthy_done():
+        sent_e = {m["to"][0] for m in captured_emails}
+        sent_s = {m["payload"]["mobile"] for m in captured_sms}
+        if healthy_emails.issubset(sent_e) and healthy_mobiles.issubset(sent_s):
+            healthy_done.set()
+
+    class IsolatedSMTP:
+        def __init__(self, host, port, timeout=15, context=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def ehlo(self):
+            return (250, b"OK")
+
+        def starttls(self, context=None):
+            return (220, b"Ready")
+
+        def login(self, user, password):
+            return (235, b"OK")
+
+        def sendmail(self, from_addr, to_addrs, msg_str):
+            recipient = to_addrs[0]
+            if fault_armed.is_set() and recipient == slow_email:
+                release_slow.wait(timeout=5.0)
+                raise TimeoutError("Simulated SMTP gateway timeout")
+            subject, body = _extract_email_text_and_html(msg_str)
+            with lock:
+                captured_emails.append({"to": list(to_addrs), "subject": subject, "body": body})
+                if fault_armed.is_set():
+                    _check_healthy_done()
+            return {}
+
+    class FakeHttpxResponse:
+        status_code = 200
+        text = '{"Success": true}'
+
+        def json(self):
+            return {"Success": True}
+
+    class IsolatedHttpxClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def post(self, url, json=None, headers=None):
+            payload = dict(json or {})
+            if fault_armed.is_set() and payload.get("mobile") == slow_mobile10:
+                release_slow.wait(timeout=5.0)
+                raise httpx.ReadTimeout("Simulated KIT SMS gateway timeout")
+            with lock:
+                captured_sms.append({"url": url, "payload": payload})
+                if fault_armed.is_set():
+                    _check_healthy_done()
+            return FakeHttpxResponse()
+
+    monkeypatch.setattr(smtplib, "SMTP", IsolatedSMTP)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", IsolatedSMTP)
+    monkeypatch.setattr(messaging_service.httpx, "Client", IsolatedHttpxClient)
+
+    with _active_messaging_channels_and_templates():
+        try:
+            clinic_client = TestClient(app)
+            _login_clinic(clinic_client, seed["clinic_phone"], seed["clinic_password"])
+
+            # Start queue and put b1 in consultation
+            assert clinic_client.post(
+                "/api/clinic-portal/queue/session/status",
+                json={
+                    "doctorId": str(seed["doctor_id"]),
+                    "bookingDate": seed["today"].isoformat(),
+                    "slotId": str(seed["slot_today_id"]),
+                    "action": "start",
+                },
+            ).status_code == 200
+            assert clinic_client.post(
+                f"/api/clinic-portal/queue/tokens/{b1_id}/action",
+                json={"action": "start_consultation"},
+            ).status_code == 200
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
+
+            with SessionLocal() as db:
+                db.execute(delete(CommunicationLog).where(CommunicationLog.clinic_id == seed["clinic_id"]))
+                db.execute(
+                    delete(ClinicMonthlyMessagingUsage).where(
+                        ClinicMonthlyMessagingUsage.clinic_id == seed["clinic_id"]
+                    )
+                )
+                db.commit()
+            captured_emails.clear()
+            captured_sms.clear()
+            healthy_done.clear()
+            release_slow.clear()
+            fault_armed.set()
+
+            # Clinic Portal Stop Queue with cancelMode="selected" -> cancel b2 (slow/failing) and b3 (healthy); b4 stays waiting
+            r_stop = clinic_client.post(
+                "/api/clinic-portal/queue/session/status",
+                json={
+                    "doctorId": str(seed["doctor_id"]),
+                    "bookingDate": seed["today"].isoformat(),
+                    "slotId": str(seed["slot_today_id"]),
+                    "action": "stop",
+                    "reason": "Power outage",
+                    "cancelMode": "selected",
+                    "cancelBookingIds": [str(b2_id), str(b3_id)],
+                },
+            )
+            assert r_stop.status_code == 200, r_stop.text
+            assert r_stop.json()["cancelledCount"] == 2
+
+            # Healthy recipients (b3 cancelled + b4 waiting) MUST finish BEFORE b2 is released
+            assert healthy_done.wait(timeout=3.0), (
+                "Healthy recipients were blocked behind the slow/failing recipient!"
+            )
+
+            # Now release b2 so its timeout failure completes and logs cleanly
+            release_slow.set()
+            assert notification_jobs.wait_for_pending_notifications(timeout=5.0)
+
+            # Verify b3 got appointment_cancelled_by_clinic SMS + Email, b4 got opd_session_status_changed SMS + Email
+            b3_sms = [m["payload"] for m in captured_sms if m["payload"]["mobile"] == p3_phone[-10:]]
+            b4_sms = [m["payload"] for m in captured_sms if m["payload"]["mobile"] == p4_phone[-10:]]
+            assert len(b3_sms) == 1
+            assert "{{" not in b3_sms[0]["message"]
+            assert "Power outage" in b3_sms[0]["message"]
+            assert "cancelled" in b3_sms[0]["message"].lower()
+            assert len(b4_sms) == 1 and "G-04" in b4_sms[0]["message"] and "Stopped" in b4_sms[0]["message"]
+
+            b3_emails = [m for m in captured_emails if m["to"][0] == p3_email]
+            b4_emails = [m for m in captured_emails if m["to"][0] == p4_email]
+            assert len(b3_emails) == 1 and "Cancelled" in b3_emails[0]["subject"]
+            assert len(b4_emails) == 1 and "Stopped" in b4_emails[0]["subject"]
+
+            # Verify Communication Logs record both sent (b3, b4) and failed (b2) with clinic_id
+            with SessionLocal() as db:
+                logs = list(
+                    db.scalars(
+                        select(CommunicationLog).where(CommunicationLog.clinic_id == seed["clinic_id"])
+                    ).all()
+                )
+                assert len(logs) == 6
+                b2_logs = [l for l in logs if l.recipient in (p2_phone, p2_email)]
+                assert len(b2_logs) == 2
+                assert all(l.status == "failed" and l.template_key == "appointment_cancelled_by_clinic" for l in b2_logs)
+
+                b3_logs = [l for l in logs if l.recipient in (p3_phone, p3_email)]
+                assert len(b3_logs) == 2
+                assert all(l.status == "sent" and l.template_key == "appointment_cancelled_by_clinic" for l in b3_logs)
+
+                b4_logs = [l for l in logs if l.recipient in (p4_phone, p4_email)]
+                assert len(b4_logs) == 2
+                assert all(l.status == "sent" and l.template_key == "opd_session_status_changed" for l in b4_logs)
+
+                # Quota only counts sent deliveries (2 SMS + 2 Email), not failed ones
+                usage = db.scalar(
+                    select(ClinicMonthlyMessagingUsage).where(
+                        ClinicMonthlyMessagingUsage.clinic_id == seed["clinic_id"]
+                    )
+                )
+                assert usage is not None
+                assert usage.sms_sent_count == 2
+                assert usage.email_sent_count == 2
+        finally:
+            release_slow.set()
+            _cleanup_seed(seed)
