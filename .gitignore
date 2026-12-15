@@ -13,3 +13,4 @@ build/
 .pytest_cache/
 .pythonlibs/
 /deploy-scripts/
+/artifacts/digiq-launch-video/
