@@ -25,6 +25,9 @@ from app.services.support_ticket_service import (
     list_clinic_system_tickets,
     list_patient_target_clinics,
     list_patient_tickets,
+    reopen_admin_ticket,
+    reopen_clinic_ticket,
+    reopen_patient_ticket,
     reply_admin_ticket,
     reply_clinic_ticket,
     reply_patient_ticket,
@@ -175,6 +178,19 @@ def patient_resolve_ticket(
         return _error_response(exc)
 
 
+@router.post("/patient/support/tickets/{ticket_id}/reopen")
+def patient_reopen_ticket(
+    ticket_id: str,
+    ctx: PatientAuthContext = Depends(require_patient_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        ticket = reopen_patient_ticket(db, patient=ctx.patient, ticket_id_raw=ticket_id)
+        return {"ticket": ticket, "message": "Ticket reopened."}
+    except SupportTicketError as exc:
+        return _error_response(exc)
+
+
 # ---------------------------------------------------------------------------
 # Clinic Portal Support Endpoints (branch-scoped for branch sessions)
 # ---------------------------------------------------------------------------
@@ -317,6 +333,24 @@ def clinic_resolve_ticket(
         return _error_response(exc)
 
 
+@router.post("/clinic-portal/support/tickets/{ticket_id}/reopen")
+def clinic_reopen_ticket(
+    ticket_id: str,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        ticket = reopen_clinic_ticket(
+            db,
+            clinic=ctx.clinic,
+            branch=ctx.branch,
+            ticket_id_raw=ticket_id,
+        )
+        return {"ticket": ticket, "message": "Ticket reopened."}
+    except SupportTicketError as exc:
+        return _error_response(exc)
+
+
 # ---------------------------------------------------------------------------
 # Super Admin Support Endpoints
 # ---------------------------------------------------------------------------
@@ -414,6 +448,25 @@ def admin_resolve_ticket(
             scoped_clinic_ids=scoped_ids,
         )
         return {"ticket": ticket, "message": "Ticket marked as resolved."}
+    except SupportTicketError as exc:
+        return _error_response(exc)
+
+
+@router.post("/admin/support/tickets/{ticket_id}/reopen")
+def admin_reopen_ticket(
+    ticket_id: str,
+    ctx: AuthContext = Depends(require_permission("support_tickets", "status")),
+    db: Session = Depends(get_db),
+):
+    try:
+        scoped_ids = get_scoped_clinic_ids(db, ctx.user)
+        ticket = reopen_admin_ticket(
+            db,
+            admin_user=ctx.user,
+            ticket_id_raw=ticket_id,
+            scoped_clinic_ids=scoped_ids,
+        )
+        return {"ticket": ticket, "message": "Ticket reopened."}
     except SupportTicketError as exc:
         return _error_response(exc)
 

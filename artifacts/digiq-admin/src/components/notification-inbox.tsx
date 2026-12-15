@@ -85,7 +85,8 @@ function buildCompactDetails(item: InAppNotificationItem): {
   const isSupport =
     item.eventType === 'support_ticket_created' ||
     item.eventType === 'support_ticket_replied' ||
-    item.eventType === 'support_ticket_resolved';
+    item.eventType === 'support_ticket_resolved' ||
+    item.eventType === 'support_ticket_reopened';
 
   const isClinicEvent =
     item.eventType === 'clinic_registered' ||

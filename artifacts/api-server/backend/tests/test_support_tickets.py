@@ -43,6 +43,7 @@ from app.routers import clinic_portal as portal_router  # noqa: E402
 from app.services import notification_service  # noqa: E402
 from app.services.messaging_service import DeliveryResult, ensure_default_templates  # noqa: E402
 from app.security import (  # noqa: E402
+    clinic_login_rate_limiter as security_clinic_login_rate_limiter,
     generate_csrf_token,
     generate_session_token,
     hash_password,
@@ -92,6 +93,7 @@ def _cleanup() -> None:
                         "support_ticket_created",
                         "support_ticket_replied",
                         "support_ticket_resolved",
+                        "support_ticket_reopened",
                     ]
                 ),
             )
@@ -133,11 +135,13 @@ def clean_state(monkeypatch):
         lambda *args, **kwargs: DeliveryResult(attempted=False, sent=False, reason="test-isolated"),
     )
     portal_router.clinic_login_rate_limiter.reset()
+    security_clinic_login_rate_limiter.reset()
     _cleanup()
     yield
     notification_jobs.wait_for_pending_notifications(timeout=5.0)
     _cleanup()
     portal_router.clinic_login_rate_limiter.reset()
+    security_clinic_login_rate_limiter.reset()
 
 
 def _seed_clinic(
@@ -1476,3 +1480,361 @@ def test_super_admin_lists_replies_resolves_and_scopes_clinic_directed_patient_t
     }
     assert {"support_ticket_replied", "support_ticket_resolved"}.issubset(ba_events)
 
+
+# ---------------------------------------------------------------------------
+# 6. Reopening Resolved Tickets (Patient, Clinic, Super Admin) & Permissions
+# ---------------------------------------------------------------------------
+
+
+def test_reopen_resolved_tickets_across_patient_clinic_and_admin_flows():
+    clinic = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}0020",
+        email="reopen-clinic@digiq-test.in",
+        clinic_name="ReopenCare Group",
+        slug="reopencare-group",
+        clinic_type="group",
+    )
+    branch_a = _seed_branch(
+        clinic_id=clinic.id, branch_name="HSR Layout", login_id="RC-HSR-1", is_primary=True
+    )
+    _, p_tok, p_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0020", full_name="Meera Krishnan", email="meera@test.in"
+    )
+    p_client, p_hdr = _patient_client(p_tok, p_csrf)
+    ba_client, ba_hdr = _clinic_login("RC-HSR-1")
+    admin_tok, admin_csrf = _create_superadmin_session()
+    a_client, a_hdr = _admin_client(admin_tok, admin_csrf)
+
+    # 1. Patient-to-Clinic ticket: resolve -> patient reopens -> replies work -> clinic resolves & reopens
+    p2c = p_client.post(
+        "/api/patient/support/tickets",
+        headers=p_hdr,
+        json={
+            "targetType": "clinic",
+            "categoryKey": "queue_wait_time",
+            "subject": "Follow-up on token queue",
+            "description": "Initial question about morning queue delay.",
+            "clinicId": str(clinic.id),
+            "branchId": str(branch_a.id),
+        },
+    ).json()["ticket"]
+
+    assert (
+        p_client.post(f"/api/patient/support/tickets/{p2c['id']}/resolve", headers=p_hdr).status_code
+        == 200
+    )
+    # Blocked while resolved
+    assert (
+        ba_client.post(
+            f"/api/clinic-portal/support/tickets/{p2c['id']}/replies",
+            headers=ba_hdr,
+            json={"message": "Should fail while resolved"},
+        ).status_code
+        == 400
+    )
+
+    # Patient reopens ticket
+    reopened_p = p_client.post(
+        f"/api/patient/support/tickets/{p2c['id']}/reopen", headers=p_hdr
+    )
+    assert reopened_p.status_code == 200, reopened_p.text
+    tkt = reopened_p.json()["ticket"]
+    assert tkt["status"] == "open"
+    assert tkt["resolvedAt"] is None
+    assert tkt["resolvedByType"] is None
+    assert tkt["resolvedByLabel"] is None
+
+    # Clinic receives in-app notification for reopen
+    ba_notifs = ba_client.get("/api/clinic-portal/notifications?status=unread").json()["items"]
+    assert any(
+        n["eventType"] == "support_ticket_reopened"
+        and (n.get("metadata") or {}).get("ticketId") == p2c["id"]
+        and (n.get("metadata") or {}).get("linkTarget") == "/clinic-portal/support"
+        for n in ba_notifs
+    )
+
+    # Both parties can immediately reply after reopen
+    c_reply = ba_client.post(
+        f"/api/clinic-portal/support/tickets/{p2c['id']}/replies",
+        headers=ba_hdr,
+        json={"message": "We are checking your token slot now."},
+    )
+    assert c_reply.status_code == 201
+    assert c_reply.json()["ticket"]["status"] == "replied"
+
+    # Idempotency: reopening a non-resolved ('replied') ticket keeps status unchanged
+    idem = p_client.post(f"/api/patient/support/tickets/{p2c['id']}/reopen", headers=p_hdr)
+    assert idem.status_code == 200
+    assert idem.json()["ticket"]["status"] == "replied"
+
+    p_reply = p_client.post(
+        f"/api/patient/support/tickets/{p2c['id']}/replies",
+        headers=p_hdr,
+        json={"message": "Thank you for checking!"},
+    )
+    assert p_reply.status_code == 201
+    assert p_reply.json()["ticket"]["status"] == "open"
+
+    # Clinic resolves then reopens -> Patient receives in-app notification with direct ticket link
+    assert (
+        ba_client.post(
+            f"/api/clinic-portal/support/tickets/{p2c['id']}/resolve", headers=ba_hdr
+        ).status_code
+        == 200
+    )
+    reopened_c = ba_client.post(
+        f"/api/clinic-portal/support/tickets/{p2c['id']}/reopen", headers=ba_hdr
+    )
+    assert reopened_c.status_code == 200, reopened_c.text
+    assert reopened_c.json()["ticket"]["status"] == "open"
+    assert reopened_c.json()["ticket"]["resolvedAt"] is None
+
+    p_notifs = p_client.get("/api/patient/notifications?status=unread").json()["items"]
+    assert any(
+        n["eventType"] == "support_ticket_reopened"
+        and (n.get("metadata") or {}).get("ticketId") == p2c["id"]
+        and (n.get("metadata") or {}).get("linkTarget")
+        == f"/my-tokens?tab=support&ticket={p2c['id']}"
+        for n in p_notifs
+    )
+
+    # 2. Patient-to-System ticket: Super Admin resolves -> reopens -> replies work
+    p2s = p_client.post(
+        "/api/patient/support/tickets",
+        headers=p_hdr,
+        json={
+            "targetType": "system",
+            "categoryKey": "login_otp",
+            "subject": "OTP delivery intermittent",
+            "description": "Sometimes OTP takes more than a minute.",
+        },
+    ).json()["ticket"]
+
+    assert (
+        a_client.post(f"/api/admin/support/tickets/{p2s['id']}/resolve", headers=a_hdr).status_code
+        == 200
+    )
+    reopened_a = a_client.post(
+        f"/api/admin/support/tickets/{p2s['id']}/reopen", headers=a_hdr
+    )
+    assert reopened_a.status_code == 200, reopened_a.text
+    assert reopened_a.json()["ticket"]["status"] == "open"
+    assert reopened_a.json()["ticket"]["resolvedAt"] is None
+
+    p_notifs2 = p_client.get("/api/patient/notifications?status=unread").json()["items"]
+    assert any(
+        n["eventType"] == "support_ticket_reopened"
+        and (n.get("metadata") or {}).get("ticketId") == p2s["id"]
+        and (n.get("metadata") or {}).get("linkTarget")
+        == f"/my-tokens?tab=support&ticket={p2s['id']}"
+        for n in p_notifs2
+    )
+
+    assert (
+        a_client.post(
+            f"/api/admin/support/tickets/{p2s['id']}/replies",
+            headers=a_hdr,
+            json={"message": "Reopening to confirm OTP speed after gateway tweak."},
+        ).status_code
+        == 201
+    )
+
+    # 3. Clinic-to-System ticket: Super Admin resolves -> Clinic reopens -> Super Admin notified
+    c2s = ba_client.post(
+        "/api/clinic-portal/support/system-tickets",
+        headers=ba_hdr,
+        json={
+            "categoryKey": "queue_token_system",
+            "subject": "TV display refresh lag",
+            "description": "Queue display lags by 15 seconds on clinic lobby TV.",
+        },
+    ).json()["ticket"]
+
+    assert (
+        a_client.post(f"/api/admin/support/tickets/{c2s['id']}/resolve", headers=a_hdr).status_code
+        == 200
+    )
+    reopened_c2s = ba_client.post(
+        f"/api/clinic-portal/support/tickets/{c2s['id']}/reopen", headers=ba_hdr
+    )
+    assert reopened_c2s.status_code == 200, reopened_c2s.text
+    assert reopened_c2s.json()["ticket"]["status"] == "open"
+
+    admin_notifs = a_client.get("/api/admin/notifications?pageSize=50").json()["items"]
+    assert any(
+        n["eventType"] == "support_ticket_reopened"
+        and (n.get("metadata") or {}).get("ticketId") == c2s["id"]
+        and (n.get("metadata") or {}).get("linkTarget") == f"/support-tickets?ticket={c2s['id']}"
+        for n in admin_notifs
+    )
+
+    # Super Admin resolves again and reopens -> Clinic receives reopen notification
+    assert (
+        a_client.post(f"/api/admin/support/tickets/{c2s['id']}/resolve", headers=a_hdr).status_code
+        == 200
+    )
+    assert (
+        a_client.post(f"/api/admin/support/tickets/{c2s['id']}/reopen", headers=a_hdr).status_code
+        == 200
+    )
+    ba_notifs2 = ba_client.get("/api/clinic-portal/notifications?status=unread").json()["items"]
+    assert any(
+        n["eventType"] == "support_ticket_reopened"
+        and (n.get("metadata") or {}).get("ticketId") == c2s["id"]
+        and (n.get("metadata") or {}).get("linkTarget") == "/clinic-portal/support"
+        for n in ba_notifs2
+    )
+
+
+def test_reopen_ticket_authorization_and_permission_enforcement():
+    clinic = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}0021",
+        email="reopen-auth@digiq-test.in",
+        clinic_name="AuthScope Clinic",
+        slug="authscope-reopen",
+        clinic_type="group",
+    )
+    branch_a = _seed_branch(
+        clinic_id=clinic.id, branch_name="Branch A", login_id="AS-BA-1", is_primary=True
+    )
+    _branch_b = _seed_branch(
+        clinic_id=clinic.id, branch_name="Branch B", login_id="AS-BB-2", is_primary=False
+    )
+    _, p1_tok, p1_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0021", full_name="Owner Patient"
+    )
+    _, p2_tok, p2_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0022", full_name="Other Patient"
+    )
+    p1_client, p1_hdr = _patient_client(p1_tok, p1_csrf)
+    p2_client, p2_hdr = _patient_client(p2_tok, p2_csrf)
+    bb_client, bb_hdr = _clinic_login("AS-BB-2")
+
+    p2c = p1_client.post(
+        "/api/patient/support/tickets",
+        headers=p1_hdr,
+        json={
+            "targetType": "clinic",
+            "categoryKey": "appointment_slot",
+            "subject": "Scoped clinic ticket",
+            "description": "Testing cross-branch and cross-patient reopen isolation.",
+            "clinicId": str(clinic.id),
+            "branchId": str(branch_a.id),
+        },
+    ).json()["ticket"]
+    assert (
+        p1_client.post(
+            f"/api/patient/support/tickets/{p2c['id']}/resolve", headers=p1_hdr
+        ).status_code
+        == 200
+    )
+
+    p2s = p1_client.post(
+        "/api/patient/support/tickets",
+        headers=p1_hdr,
+        json={
+            "targetType": "system",
+            "categoryKey": "account_profile",
+            "subject": "System ticket for RBAC test",
+            "description": "Testing support_tickets status permission enforcement.",
+        },
+    ).json()["ticket"]
+    assert (
+        p1_client.post(
+            f"/api/patient/support/tickets/{p2s['id']}/resolve", headers=p1_hdr
+        ).status_code
+        == 200
+    )
+
+    # Unauthenticated reopen requests are rejected
+    anon = TestClient(app)
+    assert anon.post(f"/api/patient/support/tickets/{p2c['id']}/reopen").status_code == 401
+    assert anon.post(f"/api/clinic-portal/support/tickets/{p2c['id']}/reopen").status_code == 401
+    assert anon.post(f"/api/admin/support/tickets/{p2s['id']}/reopen").status_code == 401
+
+    # Cross-patient reopen -> 404
+    assert (
+        p2_client.post(
+            f"/api/patient/support/tickets/{p2c['id']}/reopen", headers=p2_hdr
+        ).status_code
+        == 404
+    )
+
+    # Cross-branch reopen -> 404
+    assert (
+        bb_client.post(
+            f"/api/clinic-portal/support/tickets/{p2c['id']}/reopen", headers=bb_hdr
+        ).status_code
+        == 404
+    )
+
+    # Admin without support_tickets/status permission -> 403
+    db = SessionLocal()
+    created_role_id = None
+    created_admin_id = None
+    try:
+        role = AdminRole(
+            role_name="support_viewer_no_status_test",
+            description="Can view and reply to tickets but cannot resolve/reopen",
+        )
+        db.add(role)
+        db.flush()
+        created_role_id = role.id
+        db.add(
+            AdminRolePermission(
+                role_id=role.id,
+                module_key="support_tickets",
+                can_view=True,
+                can_add=False,
+                can_edit=True,
+                can_status=False,
+                can_download=False,
+            )
+        )
+        limited_admin = AdminUser(
+            name="Limited Support Agent",
+            email="limited-reopen-test@digiq.local",
+            password_hash=hash_password(STRONG_PW),
+            role_id=role.id,
+            status="active",
+        )
+        db.add(limited_admin)
+        db.flush()
+        created_admin_id = limited_admin.id
+
+        raw_token = generate_session_token()
+        csrf_token = generate_csrf_token()
+        db.add(
+            AdminSession(
+                admin_user_id=limited_admin.id,
+                session_token_hash=hash_session_token(raw_token),
+                csrf_token=csrf_token,
+                device_name="pytest",
+                browser="pytest",
+                operating_system="Linux",
+                ip_address="127.0.0.1",
+                expires_at=utcnow() + timedelta(hours=2),
+                status="active",
+            )
+        )
+        db.commit()
+
+        limited_client, limited_hdr = _admin_client(raw_token, csrf_token)
+        assert limited_client.get(f"/api/admin/support/tickets/{p2s['id']}").status_code == 200
+        assert (
+            limited_client.post(
+                f"/api/admin/support/tickets/{p2s['id']}/reopen", headers=limited_hdr
+            ).status_code
+            == 403
+        )
+    finally:
+        if created_admin_id is not None:
+            db.execute(delete(AdminSession).where(AdminSession.admin_user_id == created_admin_id))
+            db.execute(delete(AdminUser).where(AdminUser.id == created_admin_id))
+        if created_role_id is not None:
+            db.execute(
+                delete(AdminRolePermission).where(AdminRolePermission.role_id == created_role_id)
+            )
+            db.execute(delete(AdminRole).where(AdminRole.id == created_role_id))
+        db.commit()
+        db.close()

@@ -273,6 +273,13 @@ export const patientSupportApi = {
       `/tickets/${encodeURIComponent(ticketId)}/resolve`,
       { method: 'POST' },
     ),
+
+  reopenTicket: (ticketId: string) =>
+    supportFetch<{ ticket: SupportTicketItem; message: string }>(
+      'patient',
+      `/tickets/${encodeURIComponent(ticketId)}/reopen`,
+      { method: 'POST' },
+    ),
 };
 
 export const clinicSupportApi = {
@@ -329,6 +336,13 @@ export const clinicSupportApi = {
       `/tickets/${encodeURIComponent(ticketId)}/resolve`,
       { method: 'POST' },
     ),
+
+  reopenTicket: (ticketId: string) =>
+    supportFetch<{ ticket: SupportTicketItem; message: string }>(
+      'clinic',
+      `/tickets/${encodeURIComponent(ticketId)}/reopen`,
+      { method: 'POST' },
+    ),
 };
 
 export const adminSupportApi = {
@@ -375,6 +389,13 @@ export const adminSupportApi = {
     supportFetch<{ ticket: SupportTicketItem; message: string }>(
       'admin',
       `/tickets/${encodeURIComponent(ticketId)}/resolve`,
+      { method: 'POST' },
+    ),
+
+  reopenTicket: (ticketId: string) =>
+    supportFetch<{ ticket: SupportTicketItem; message: string }>(
+      'admin',
+      `/tickets/${encodeURIComponent(ticketId)}/reopen`,
       { method: 'POST' },
     ),
 

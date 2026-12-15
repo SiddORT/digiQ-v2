@@ -213,6 +213,8 @@ export function getEventLabel(eventType: string): string {
       return 'Ticket Reply';
     case 'support_ticket_resolved':
       return 'Ticket Resolved';
+    case 'support_ticket_reopened':
+      return 'Ticket Reopened';
     case 'daily_summary_failed':
       return 'Summary Delivery Failed';
     default:
@@ -228,6 +230,7 @@ export function getEventTone(
     case 'support_ticket_resolved':
       return 'success';
     case 'clinic_status_changed':
+    case 'support_ticket_reopened':
       return 'warning';
     case 'clinic_branch_added':
     case 'appointment_booked_manual':

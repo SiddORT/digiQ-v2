@@ -52,6 +52,7 @@ EVENT_OPD_ROOM_CHANGED = "opd_room_changed"
 EVENT_SUPPORT_TICKET_CREATED = "support_ticket_created"
 EVENT_SUPPORT_TICKET_REPLIED = "support_ticket_replied"
 EVENT_SUPPORT_TICKET_RESOLVED = "support_ticket_resolved"
+EVENT_SUPPORT_TICKET_REOPENED = "support_ticket_reopened"
 
 EVENT_DAILY_SUMMARY_FAILED = "daily_summary_failed"
 EVENT_CLINIC_TRIAL_EXPIRING = "clinic_trial_expiring"

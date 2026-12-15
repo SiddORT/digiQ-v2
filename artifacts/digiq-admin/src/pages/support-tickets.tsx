@@ -110,6 +110,7 @@ export default function SupportTicketsPage() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [reopening, setReopening] = useState(false);
 
   const syncUrlParams = useCallback(
     (nextTopup: TopupFilter, nextTicketId: string | null) => {
@@ -252,6 +253,28 @@ export default function SupportTicketsPage() {
       await loadTickets(true);
     } finally {
       setResolving(false);
+    }
+  }
+
+  async function handleReopen() {
+    if (!selectedTicket) return;
+    setReopening(true);
+    try {
+      const res = await adminSupportApi.reopenTicket(selectedTicket.id);
+      setSelectedTicket(res.ticket);
+      await loadTickets(true);
+      toast({
+        title: 'Ticket reopened',
+        description: res.message || `Ticket ${res.ticket.ticketNumber} is open for replies again.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: 'Could not reopen ticket',
+        description: err?.message || 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setReopening(false);
     }
   }
 
@@ -719,10 +742,13 @@ export default function SupportTicketsPage() {
               viewerRole="super_admin"
               onSendReply={handleSendReply}
               onResolve={handleResolve}
+              onReopen={handleReopen}
               sendingReply={sendingReply}
               resolving={resolving}
+              reopening={reopening}
               canReply={canReplyTickets}
               canResolve={canResolveTickets}
+              canReopen={canResolveTickets}
               canCreditTopup={canCreditTopup}
               onOpenCreditTopup={() => openCreditTopupDialog(selectedTicket)}
               clinicQuotaHref={

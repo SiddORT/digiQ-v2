@@ -14,6 +14,7 @@ import {
   MailOpen,
   MessageSquareReply,
   Network,
+  RotateCcw,
   ShieldAlert,
   Stethoscope,
   UserPlus,
@@ -60,6 +61,8 @@ export function NotificationEventIcon({
       return <MessageSquareReply className={cn('h-4 w-4 text-[#0D9488]', className)} />;
     case 'support_ticket_resolved':
       return <CheckCircle2 className={cn('h-4 w-4 text-[#16A34A]', className)} />;
+    case 'support_ticket_reopened':
+      return <RotateCcw className={cn('h-4 w-4 text-[#D97706]', className)} />;
     case 'daily_summary_failed':
       return <AlertTriangle className={cn('h-4 w-4 text-[#DC2626]', className)} />;
     default:
@@ -73,6 +76,7 @@ export function getEventIconBg(eventType: string): string {
     case 'support_ticket_resolved':
       return 'bg-[#DCFCE7] border-[#BBF7D0]';
     case 'clinic_status_changed':
+    case 'support_ticket_reopened':
       return 'bg-[#FEF3C7] border-[#FDE68A]';
     case 'clinic_branch_added':
     case 'appointment_booked_manual':

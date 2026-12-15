@@ -28,6 +28,7 @@ from app.services.notification_jobs import (
 )
 from app.services.notification_service import (
     EVENT_SUPPORT_TICKET_CREATED,
+    EVENT_SUPPORT_TICKET_REOPENED,
     EVENT_SUPPORT_TICKET_REPLIED,
     EVENT_SUPPORT_TICKET_RESOLVED,
     SCOPE_CLINIC,
@@ -802,6 +803,50 @@ def resolve_patient_ticket(
     return serialize_ticket(loaded, include_replies=True)
 
 
+def reopen_patient_ticket(
+    db: Session, *, patient: PatientAccount, ticket_id_raw: str
+) -> dict[str, Any]:
+    ticket = _get_patient_ticket_or_404(db, patient=patient, ticket_id_raw=ticket_id_raw)
+    if ticket.status != "resolved":
+        return serialize_ticket(ticket, include_replies=True)
+
+    now = utcnow()
+    ticket.status = "open"
+    ticket.resolved_at = None
+    ticket.resolved_by_type = None
+    ticket.resolved_by_label = None
+    ticket.updated_at = now
+
+    if ticket.target_type == "clinic" and ticket.target_clinic_id is not None:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=ticket.target_clinic_id,
+            branch_id=ticket.target_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REOPENED,
+            title=f"Ticket {ticket.ticket_number} reopened by patient",
+            message=f"{patient.full_name} reopened \"{ticket.subject}\".",
+            ticket=ticket,
+            link_target="/clinic-portal/support",
+            extra_metadata={"patientName": patient.full_name},
+        )
+    else:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_SUPER_ADMIN,
+            event_type=EVENT_SUPPORT_TICKET_REOPENED,
+            title=f"Ticket {ticket.ticket_number} reopened by patient",
+            message=f"{patient.full_name} reopened \"{ticket.subject}\".",
+            ticket=ticket,
+            link_target=_admin_support_ticket_link_target(ticket),
+            extra_metadata={"patientName": patient.full_name},
+        )
+
+    db.commit()
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)
+
+
 # ---------------------------------------------------------------------------
 # Clinic & Clinic Group / Branch Support Operations
 # ---------------------------------------------------------------------------
@@ -1244,6 +1289,61 @@ def resolve_clinic_ticket(
     return serialize_ticket(loaded, include_replies=True)
 
 
+def reopen_clinic_ticket(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None,
+    ticket_id_raw: str,
+) -> dict[str, Any]:
+    ticket = _get_clinic_scoped_ticket_or_404(
+        db, clinic=clinic, branch=branch, ticket_id_raw=ticket_id_raw
+    )
+    if ticket.status != "resolved":
+        return serialize_ticket(ticket, include_replies=True)
+
+    actor_label = _clinic_actor_label(clinic, branch)
+    now = utcnow()
+    ticket.status = "open"
+    ticket.resolved_at = None
+    ticket.resolved_by_type = None
+    ticket.resolved_by_label = None
+    ticket.updated_at = now
+
+    if ticket.target_type == "clinic" and ticket.requester_patient_id is not None:
+        link_target = f"/my-tokens?tab=support&ticket={ticket.id}"
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_PATIENT,
+            patient_id=ticket.requester_patient_id,
+            clinic_id=clinic.id,
+            branch_id=ticket.target_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REOPENED,
+            title=f"Ticket {ticket.ticket_number} reopened by {actor_label}",
+            message=f"Your query \"{ticket.subject}\" has been reopened.",
+            ticket=ticket,
+            link_target=link_target,
+            extra_metadata={"clinicName": clinic.clinic_name},
+        )
+    else:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_SUPER_ADMIN,
+            clinic_id=clinic.id,
+            branch_id=branch.id if branch else ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REOPENED,
+            title=f"Ticket {ticket.ticket_number} reopened by {actor_label}",
+            message=f"{actor_label} reopened \"{ticket.subject}\".",
+            ticket=ticket,
+            link_target=_admin_support_ticket_link_target(ticket),
+            extra_metadata={"clinicName": clinic.clinic_name},
+        )
+
+    db.commit()
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)
+
+
 # ---------------------------------------------------------------------------
 # Super Admin Support Operations (all system-targeted tickets)
 # ---------------------------------------------------------------------------
@@ -1594,6 +1694,69 @@ def resolve_admin_ticket(
     db.commit()
     if external_alert_kwargs is not None:
         enqueue_support_ticket_external_alerts(**external_alert_kwargs)
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    return serialize_ticket(loaded, include_replies=True)
+
+
+def reopen_admin_ticket(
+    db: Session,
+    *,
+    admin_user: AdminUser,
+    ticket_id_raw: str,
+    scoped_clinic_ids: set[uuid.UUID] | None = None,
+) -> dict[str, Any]:
+    ticket = _get_admin_system_ticket_or_404(
+        db, ticket_id_raw=ticket_id_raw, scoped_clinic_ids=scoped_clinic_ids
+    )
+    if ticket.status != "resolved":
+        return serialize_ticket(ticket, include_replies=True)
+
+    now = utcnow()
+    ticket.status = "open"
+    ticket.resolved_at = None
+    ticket.resolved_by_type = None
+    ticket.resolved_by_label = None
+    ticket.updated_at = now
+
+    if ticket.requester_type == "patient" and ticket.requester_patient_id is not None:
+        link_target = f"/my-tokens?tab=support&ticket={ticket.id}"
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_PATIENT,
+            patient_id=ticket.requester_patient_id,
+            event_type=EVENT_SUPPORT_TICKET_REOPENED,
+            title=f"Ticket {ticket.ticket_number} reopened",
+            message=f"DigiQ Support reopened your ticket \"{ticket.subject}\".",
+            ticket=ticket,
+            link_target=link_target,
+        )
+        if ticket.target_type == "clinic" and ticket.target_clinic_id is not None:
+            _notify_ticket_event(
+                db,
+                recipient_scope=SCOPE_CLINIC,
+                clinic_id=ticket.target_clinic_id,
+                branch_id=ticket.target_branch_id,
+                event_type=EVENT_SUPPORT_TICKET_REOPENED,
+                title=f"Ticket {ticket.ticket_number} reopened",
+                message=f"DigiQ Support reopened \"{ticket.subject}\".",
+                ticket=ticket,
+                link_target="/clinic-portal/support",
+            )
+    elif ticket.requester_type == "clinic" and ticket.requester_clinic_id is not None:
+        link_target = "/clinic-portal/support"
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=ticket.requester_clinic_id,
+            branch_id=ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REOPENED,
+            title=f"Ticket {ticket.ticket_number} reopened",
+            message=f"DigiQ Support reopened your ticket \"{ticket.subject}\".",
+            ticket=ticket,
+            link_target=link_target,
+        )
+
+    db.commit()
     loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(loaded, include_replies=True)
 

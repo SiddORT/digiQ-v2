@@ -33,6 +33,7 @@ import {
   SupportTicketThread,
   TicketStatusBadge,
 } from '@/components/support-ticket-thread';
+import { useToast } from '@/hooks/use-toast';
 import { formatRelativeTime } from '@/lib/notifications-api';
 import type { QueueBookingItem } from '@/lib/patient-api';
 import {
@@ -58,6 +59,7 @@ export function PatientSupportView({
   initialTicketId = null,
   onSummaryChange,
 }: PatientSupportViewProps) {
+  const { toast } = useToast();
   const [meta, setMeta] = useState<PatientSupportMetaResponse | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(true);
   const [tickets, setTickets] = useState<SupportTicketItem[]>([]);
@@ -73,6 +75,7 @@ export function PatientSupportView({
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [reopening, setReopening] = useState(false);
 
   // Create Ticket Dialog State
   const [createOpen, setCreateOpen] = useState(false);
@@ -267,6 +270,28 @@ export function PatientSupportView({
     }
   }
 
+  async function handleReopen() {
+    if (!selectedTicket) return;
+    setReopening(true);
+    try {
+      const res = await patientSupportApi.reopenTicket(selectedTicket.id);
+      setSelectedTicket(res.ticket);
+      await loadTickets(true);
+      toast({
+        title: 'Ticket reopened',
+        description: res.message || `Ticket ${res.ticket.ticketNumber} is open for replies again.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: 'Could not reopen ticket',
+        description: err?.message || 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setReopening(false);
+    }
+  }
+
   return (
     <section className="space-y-5" data-testid="patient-support-view">
       {/* Header & Quick Actions */}
@@ -440,8 +465,10 @@ export function PatientSupportView({
               viewerRole="patient"
               onSendReply={handleSendReply}
               onResolve={handleResolve}
+              onReopen={handleReopen}
               sendingReply={sendingReply}
               resolving={resolving}
+              reopening={reopening}
             />
           ) : (
             <SupportEmptySelection />

@@ -12,6 +12,7 @@ import {
   Loader2,
   Mail,
   MessageSquare,
+  RotateCcw,
   Send,
   ShieldCheck,
   Smartphone,
@@ -73,10 +74,13 @@ interface SupportTicketThreadProps {
   viewerRole: 'patient' | 'clinic' | 'super_admin';
   onSendReply: (message: string) => Promise<void>;
   onResolve: () => Promise<void>;
+  onReopen?: () => Promise<void>;
   sendingReply?: boolean;
   resolving?: boolean;
+  reopening?: boolean;
   canReply?: boolean;
   canResolve?: boolean;
+  canReopen?: boolean;
   canCreditTopup?: boolean;
   onOpenCreditTopup?: () => void;
   clinicQuotaHref?: string;
@@ -96,10 +100,13 @@ export function SupportTicketThread({
   viewerRole,
   onSendReply,
   onResolve,
+  onReopen,
   sendingReply = false,
   resolving = false,
+  reopening = false,
   canReply = true,
   canResolve = true,
+  canReopen,
   canCreditTopup = false,
   onOpenCreditTopup,
   clinicQuotaHref,
@@ -108,6 +115,7 @@ export function SupportTicketThread({
   const [replyError, setReplyError] = useState<string | null>(null);
 
   const isResolved = ticket.status === 'resolved';
+  const allowReopen = (canReopen ?? canResolve) && Boolean(onReopen);
   const replies = ticket.replies ?? [];
 
   async function handleSubmit(e: FormEvent) {
@@ -490,15 +498,35 @@ export function SupportTicketThread({
         {/* Resolved banner */}
         {isResolved && (
           <div
-            className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900"
+            className="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 sm:flex-row sm:items-center sm:justify-between"
             data-testid="ticket-resolved-banner"
           >
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-            <div>
-              <span className="font-bold">Ticket Resolved</span>
-              {ticket.resolvedByLabel ? ` by ${ticket.resolvedByLabel}` : ''}
-              {ticket.resolvedAt ? ` · ${formatRelativeTime(ticket.resolvedAt)}` : ''}. This thread is closed for further replies.
+            <div className="flex items-start gap-2.5">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <div>
+                <span className="font-bold">Ticket Resolved</span>
+                {ticket.resolvedByLabel ? ` by ${ticket.resolvedByLabel}` : ''}
+                {ticket.resolvedAt ? ` · ${formatRelativeTime(ticket.resolvedAt)}` : ''}. This thread is closed for further replies.
+              </div>
             </div>
+            {allowReopen && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={reopening}
+                onClick={onReopen}
+                data-testid="button-reopen-ticket"
+                className="h-8 shrink-0 self-start rounded-lg border-amber-300 bg-white text-xs font-bold text-amber-800 hover:bg-amber-50 hover:text-amber-900 sm:self-auto"
+              >
+                {reopening ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                )}
+                Reopen Ticket
+              </Button>
+            )}
           </div>
         )}
       </div>

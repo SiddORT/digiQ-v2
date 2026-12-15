@@ -45,6 +45,8 @@ import {
 } from '@/lib/support-api';
 import { cn } from '@/lib/utils';
 
+import { useToast } from '@/hooks/use-toast';
+
 interface ClinicSupportViewProps {
   clinicName: string;
   branchName?: string | null;
@@ -54,6 +56,7 @@ const EMPTY_SUMMARY: TicketSummaryCounts = { total: 0, open: 0, replied: 0, reso
 
 export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewProps) {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [activeSubTab, setActiveSubTab] = useState<'patient' | 'system'>('patient');
   const [meta, setMeta] = useState<ClinicSupportMetaResponse | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(true);
@@ -74,6 +77,7 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [reopening, setReopening] = useState(false);
 
   // Raise System Ticket Dialog
   const [createOpen, setCreateOpen] = useState(false);
@@ -232,6 +236,29 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
       queryClient.invalidateQueries({ queryKey: ['support', 'clinic', 'unread-count'] });
     } finally {
       setResolving(false);
+    }
+  }
+
+  async function handleReopen() {
+    if (!selectedTicket) return;
+    setReopening(true);
+    try {
+      const res = await clinicSupportApi.reopenTicket(selectedTicket.id);
+      setSelectedTicket(res.ticket);
+      await loadData(true);
+      queryClient.invalidateQueries({ queryKey: ['support', 'clinic', 'unread-count'] });
+      toast({
+        title: 'Ticket reopened',
+        description: res.message || `Ticket ${res.ticket.ticketNumber} is open for replies again.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: 'Could not reopen ticket',
+        description: err?.message || 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setReopening(false);
     }
   }
 
@@ -478,8 +505,10 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
               viewerRole="clinic"
               onSendReply={handleSendReply}
               onResolve={handleResolve}
+              onReopen={handleReopen}
               sendingReply={sendingReply}
               resolving={resolving}
+              reopening={reopening}
             />
           ) : (
             <SupportEmptySelection />
