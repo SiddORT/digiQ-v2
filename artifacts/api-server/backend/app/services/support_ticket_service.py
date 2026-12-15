@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, and_, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import (
@@ -846,6 +846,7 @@ def _filter_ticket_rows(
                 t.requester_patient.phone if t.requester_patient else "",
                 t.requester_clinic.clinic_name if t.requester_clinic else "",
                 t.requester_branch.branch_name if t.requester_branch else "",
+                t.target_clinic.clinic_name if t.target_clinic else "",
                 t.target_branch.branch_name if t.target_branch else "",
             ]
             if q in " ".join(haystack_parts).lower():
@@ -1275,6 +1276,16 @@ def _is_credited_topup_ticket(ticket: SupportTicket) -> bool:
     return topup is not None and topup.get("status") == "credited"
 
 
+def _admin_visible_ticket_clause():
+    return or_(
+        SupportTicket.target_type == "system",
+        and_(
+            SupportTicket.target_type == "clinic",
+            SupportTicket.requester_type == "patient",
+        ),
+    )
+
+
 def list_admin_system_tickets(
     db: Session,
     *,
@@ -1292,7 +1303,7 @@ def list_admin_system_tickets(
 
     base_rows = db.scalars(
         _ticket_query_with_relations()
-        .where(SupportTicket.target_type == "system")
+        .where(_admin_visible_ticket_clause())
         .order_by(SupportTicket.updated_at.desc(), SupportTicket.created_at.desc())
     ).all()
 
@@ -1344,7 +1355,7 @@ def _get_admin_system_ticket_or_404(
     ticket = db.scalar(
         _ticket_query_with_relations().where(
             SupportTicket.id == ticket_uuid,
-            SupportTicket.target_type == "system",
+            _admin_visible_ticket_clause(),
         )
     )
     if ticket is None:
@@ -1430,6 +1441,18 @@ def reply_admin_ticket(
                 "link_target": link_target,
                 "reply_message": clean_msg,
             }
+        if ticket.target_type == "clinic" and ticket.target_clinic_id is not None:
+            _notify_ticket_event(
+                db,
+                recipient_scope=SCOPE_CLINIC,
+                clinic_id=ticket.target_clinic_id,
+                branch_id=ticket.target_branch_id,
+                event_type=EVENT_SUPPORT_TICKET_REPLIED,
+                title=f"DigiQ Support replied to {ticket.ticket_number}",
+                message=f"DigiQ Support replied on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+                ticket=ticket,
+                link_target="/clinic-portal/support",
+            )
     elif ticket.requester_type == "clinic" and ticket.requester_clinic_id is not None:
         link_target = "/clinic-portal/support"
         _notify_ticket_event(
@@ -1521,6 +1544,18 @@ def resolve_admin_ticket(
                 "category_label": ticket.category_label,
                 "link_target": link_target,
             }
+        if ticket.target_type == "clinic" and ticket.target_clinic_id is not None:
+            _notify_ticket_event(
+                db,
+                recipient_scope=SCOPE_CLINIC,
+                clinic_id=ticket.target_clinic_id,
+                branch_id=ticket.target_branch_id,
+                event_type=EVENT_SUPPORT_TICKET_RESOLVED,
+                title=f"Ticket {ticket.ticket_number} marked resolved",
+                message=f"DigiQ Support marked \"{ticket.subject}\" as resolved.",
+                ticket=ticket,
+                link_target="/clinic-portal/support",
+            )
     elif ticket.requester_type == "clinic" and ticket.requester_clinic_id is not None:
         link_target = "/clinic-portal/support"
         _notify_ticket_event(

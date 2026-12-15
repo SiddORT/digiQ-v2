@@ -329,6 +329,7 @@ def admin_support_meta(
     catalog = get_category_catalog()
     return {
         "categories": {
+            "patientToClinic": catalog["patientToClinic"],
             "patientToSystem": catalog["patientToSystem"],
             "clinicToSystem": catalog["clinicToSystem"],
         }

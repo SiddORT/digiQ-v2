@@ -155,6 +155,7 @@ export interface ClinicSupportMetaResponse {
 
 export interface AdminSupportMetaResponse {
   categories: {
+    patientToClinic: SupportCategoryOption[];
     patientToSystem: SupportCategoryOption[];
     clinicToSystem: SupportCategoryOption[];
   };

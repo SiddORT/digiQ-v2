@@ -215,12 +215,16 @@ export default function SupportTicketsPage() {
   const categoryOptions = useMemo(() => {
     if (!meta) return [];
     const merged = new Map<string, string>();
+    const patientCategories = [
+      ...(meta.categories.patientToClinic ?? []),
+      ...meta.categories.patientToSystem,
+    ];
     const list =
       sourceFilter === 'patient'
-        ? meta.categories.patientToSystem
+        ? patientCategories
         : sourceFilter === 'clinic'
           ? meta.categories.clinicToSystem
-          : [...meta.categories.patientToSystem, ...meta.categories.clinicToSystem];
+          : [...patientCategories, ...meta.categories.clinicToSystem];
     for (const c of list) {
       if (!merged.has(c.key)) merged.set(c.key, c.label);
     }
@@ -353,7 +357,7 @@ export default function SupportTicketsPage() {
     <div className="space-y-6" data-testid="admin-support-tickets-page">
       <PageHeader
         title="Support Tickets"
-        description="Manage all system support queries raised by patients, clinics, and clinic groups."
+        description="Manage all support queries raised by patients, clinics, and clinic groups."
         actions={
           <Button
             type="button"
@@ -373,7 +377,7 @@ export default function SupportTicketsPage() {
       {/* Summary KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
-          label="Total System Tickets"
+          label="Total Support Tickets"
           value={summary.total}
           hint={`${summary.fromPatients} patients · ${summary.fromClinics} clinics`}
           icon={<LifeBuoy className="h-5 w-5" />}
@@ -562,7 +566,7 @@ export default function SupportTicketsPage() {
               ? `Pending Top-Up Requests (${tickets.length})`
               : topupFilter === 'credited'
                 ? `Credited Top-Up Requests (${tickets.length})`
-                : `System Tickets (${tickets.length})`}
+                : `Support Tickets (${tickets.length})`}
           </div>
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-14 text-xs text-[#718096]">
@@ -586,7 +590,7 @@ export default function SupportTicketsPage() {
                   ? 'All clinic SMS and Email top-up requests have been fulfilled or resolved.'
                   : topupFilter === 'credited'
                     ? 'Fulfilled clinic SMS and Email top-up requests will appear here once credited.'
-                    : 'System support tickets from patients and clinics will appear here.'}
+                    : 'Support tickets from patients and clinics will appear here.'}
               </p>
             </div>
           ) : (
@@ -640,6 +644,32 @@ export default function SupportTicketsPage() {
                       </span>
                       <span>·</span>
                       <span>{t.categoryLabel}</span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <span
+                        data-testid={`admin-ticket-target-${t.id}`}
+                        className={cn(
+                          'inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold',
+                          t.targetType === 'system'
+                            ? 'bg-indigo-50 text-indigo-700'
+                            : 'bg-teal-50 text-teal-700',
+                        )}
+                      >
+                        {t.targetType === 'system' ? (
+                          <>
+                            <LifeBuoy className="h-2.5 w-2.5 shrink-0" />
+                            <span>DigiQ System</span>
+                          </>
+                        ) : (
+                          <>
+                            <Building2 className="h-2.5 w-2.5 shrink-0" />
+                            <span className="truncate">
+                              {t.target.clinicName || 'Clinic'}
+                              {t.target.branchName ? ` · ${t.target.branchName}` : ''}
+                            </span>
+                          </>
+                        )}
+                      </span>
                     </div>
                     {t.topupRequest && (
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -705,7 +735,7 @@ export default function SupportTicketsPage() {
               }
             />
           ) : (
-            <SupportEmptySelection label="Select a patient or clinic system ticket to read the full thread, reply, or mark it resolved." />
+            <SupportEmptySelection label="Select a patient or clinic support ticket to read the full thread, reply, or mark it resolved." />
           )}
         </Panel>
       </div>

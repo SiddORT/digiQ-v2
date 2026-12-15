@@ -24,6 +24,8 @@ from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
     AdminRole,
+    AdminRoleClinic,
+    AdminRolePermission,
     AdminSession,
     AdminUser,
     ClinicBranch,
@@ -105,6 +107,12 @@ def _cleanup() -> None:
             db.execute(delete(ClinicRegistration).where(ClinicRegistration.id.in_(clinic_ids)))
         if patient_ids:
             db.execute(delete(PatientAccount).where(PatientAccount.id.in_(patient_ids)))
+        db.execute(
+            delete(AdminUser).where(AdminUser.email.like("support-scoped-%@digiq-test.in"))
+        )
+        db.execute(
+            delete(AdminRole).where(AdminRole.role_name.like("support_scoped_test_%"))
+        )
         db.commit()
     finally:
         db.close()
@@ -246,6 +254,62 @@ def _create_superadmin_session() -> tuple[str, str]:
             )
             db.add(admin)
             db.flush()
+
+        raw_token = generate_session_token()
+        csrf_token = generate_csrf_token()
+        session = AdminSession(
+            admin_user_id=admin.id,
+            session_token_hash=hash_session_token(raw_token),
+            csrf_token=csrf_token,
+            device_name="pytest",
+            browser="pytest",
+            operating_system="Linux",
+            ip_address="127.0.0.1",
+            expires_at=utcnow() + timedelta(hours=4),
+            status="active",
+        )
+        db.add(session)
+        db.commit()
+        return raw_token, csrf_token
+    finally:
+        db.close()
+
+
+def _create_scoped_admin_session(clinic_ids: list, *, suffix: str) -> tuple[str, str]:
+    db = SessionLocal()
+    try:
+        role = AdminRole(
+            role_name=f"support_scoped_test_{suffix}",
+            description="Scoped support admin for tests",
+            status="active",
+            clinic_scope_type="custom",
+        )
+        db.add(role)
+        db.flush()
+
+        db.add(
+            AdminRolePermission(
+                role_id=role.id,
+                module_key="support_tickets",
+                can_view=True,
+                can_add=False,
+                can_edit=True,
+                can_status=True,
+                can_download=False,
+            )
+        )
+        for cid in clinic_ids:
+            db.add(AdminRoleClinic(role_id=role.id, clinic_id=cid))
+
+        admin = AdminUser(
+            name=f"Scoped Admin {suffix}",
+            email=f"support-scoped-{suffix}@digiq-test.in",
+            password_hash=hash_password(STRONG_PW),
+            role_id=role.id,
+            status="active",
+        )
+        db.add(admin)
+        db.flush()
 
         raw_token = generate_session_token()
         csrf_token = generate_csrf_token()
@@ -1207,3 +1271,208 @@ def test_clinic_support_unread_admin_replies_and_branch_scoping():
     assert bb_resolve.json()["ticket"]["unreadAdminReplyCount"] == 0
     assert bb_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
     assert grp_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+
+
+# ---------------------------------------------------------------------------
+# 5. Super Admin & Scoped Admin Access to Clinic-Directed Patient Tickets
+# ---------------------------------------------------------------------------
+
+
+def test_super_admin_lists_replies_resolves_and_scopes_clinic_directed_patient_tickets():
+    clinic_a = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}0021",
+        email="support-scope-a@digiq-test.in",
+        clinic_name="Lotus Multispeciality",
+        slug="lotus-multispeciality-support",
+        clinic_type="group",
+    )
+    branch_a = _seed_branch(
+        clinic_id=clinic_a.id,
+        branch_name="Jayanagar",
+        login_id="LM-JAYA-1",
+        is_primary=True,
+    )
+    clinic_b = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}0022",
+        email="support-scope-b@digiq-test.in",
+        clinic_name="Horizon Dental Care",
+        slug="horizon-dental-support",
+        clinic_type="individual",
+    )
+
+    _, p_tok, p_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0021",
+        full_name="Ananya Verma",
+        email="ananya@digiq-test.in",
+    )
+    p_client, p_hdr = _patient_client(p_tok, p_csrf)
+    ba_client, _ba_hdr = _clinic_login("LM-JAYA-1")
+    ca_client, ca_hdr = _clinic_login(clinic_a.phone)
+    admin_tok, admin_csrf = _create_superadmin_session()
+    a_client, a_hdr = _admin_client(admin_tok, admin_csrf)
+
+    scoped_tok, scoped_csrf = _create_scoped_admin_session([clinic_a.id], suffix="clinic-a")
+    sa_client, sa_hdr = _admin_client(scoped_tok, scoped_csrf)
+
+    # 1. Admin metadata includes patientToClinic, patientToSystem, and clinicToSystem
+    meta_res = a_client.get("/api/admin/support/meta")
+    assert meta_res.status_code == 200, meta_res.text
+    cats = meta_res.json()["categories"]
+    assert any(c["key"] == "queue_wait_time" for c in cats["patientToClinic"])
+    assert any(c["key"] == "login_otp" for c in cats["patientToSystem"])
+    assert any(c["key"] == "queue_token_system" for c in cats["clinicToSystem"])
+
+    baseline = a_client.get("/api/admin/support/tickets").json()["summary"]
+
+    # Create: (1) Patient -> Clinic A (Branch A), (2) Patient -> Clinic B, (3) Patient -> System, (4) Clinic A -> System
+    p_to_a = p_client.post(
+        "/api/patient/support/tickets",
+        headers=p_hdr,
+        json={
+            "targetType": "clinic",
+            "categoryKey": "queue_wait_time",
+            "subject": "Waiting room delay at Lotus",
+            "description": "Token T-12 has been waiting 40 minutes at Jayanagar branch.",
+            "clinicId": str(clinic_a.id),
+            "branchId": str(branch_a.id),
+        },
+    ).json()["ticket"]
+
+    p_to_b = p_client.post(
+        "/api/patient/support/tickets",
+        headers=p_hdr,
+        json={
+            "targetType": "clinic",
+            "categoryKey": "doctor_availability",
+            "subject": "Dentist reschedule confirmation",
+            "description": "Checking if Dr. Rao is available in the afternoon slot.",
+            "clinicId": str(clinic_b.id),
+        },
+    ).json()["ticket"]
+
+    p_to_sys = p_client.post(
+        "/api/patient/support/tickets",
+        headers=p_hdr,
+        json={
+            "targetType": "system",
+            "categoryKey": "login_otp",
+            "subject": "OTP delay during login",
+            "description": "Login OTP arrived after 2 minutes.",
+        },
+    ).json()["ticket"]
+
+    c_to_sys = ca_client.post(
+        "/api/clinic-portal/support/system-tickets",
+        headers=ca_hdr,
+        json={
+            "categoryKey": "queue_token_system",
+            "subject": "Display board sync question",
+            "description": "Checking token display refresh interval.",
+        },
+    ).json()["ticket"]
+
+    # 2. Super Admin All & Patients tabs include clinic-directed patient tickets + accurate KPI summary
+    all_res = a_client.get("/api/admin/support/tickets?pageSize=100").json()
+    assert all_res["summary"]["total"] == baseline["total"] + 4
+    assert all_res["summary"]["open"] == baseline["open"] + 4
+    assert all_res["summary"]["fromPatients"] == baseline["fromPatients"] + 3
+    assert all_res["summary"]["fromClinics"] == baseline["fromClinics"] + 1
+    all_ids = {t["id"] for t in all_res["items"]}
+    assert {p_to_a["id"], p_to_b["id"], p_to_sys["id"], c_to_sys["id"]}.issubset(all_ids)
+
+    patients_res = a_client.get("/api/admin/support/tickets?source=patient&pageSize=100").json()
+    patient_ids = {t["id"] for t in patients_res["items"]}
+    assert {p_to_a["id"], p_to_b["id"], p_to_sys["id"]}.issubset(patient_ids)
+    assert c_to_sys["id"] not in patient_ids
+    lotus_row = next(t for t in patients_res["items"] if t["id"] == p_to_a["id"])
+    assert lotus_row["targetType"] == "clinic"
+    assert lotus_row["target"]["clinicName"] == "Lotus Multispeciality"
+    assert lotus_row["target"]["branchName"] == "Jayanagar"
+
+    # Category filter & search by target clinic name work for clinic-directed patient tickets
+    by_cat = a_client.get("/api/admin/support/tickets?source=patient&category=queue_wait_time").json()
+    assert any(t["id"] == p_to_a["id"] for t in by_cat["items"])
+    assert all(t["categoryKey"] == "queue_wait_time" for t in by_cat["items"])
+
+    by_clinic_search = a_client.get("/api/admin/support/tickets?search=Horizon+Dental").json()
+    assert any(t["id"] == p_to_b["id"] for t in by_clinic_search["items"])
+
+    # 3. Clinic-scoped admin sees ONLY Clinic A tickets (patient->Clinic A + Clinic A->system)
+    scoped_list = sa_client.get("/api/admin/support/tickets?pageSize=100").json()
+    scoped_ids = {t["id"] for t in scoped_list["items"]}
+    assert scoped_ids == {p_to_a["id"], c_to_sys["id"]}
+    assert scoped_list["summary"]["total"] == 2
+    assert scoped_list["summary"]["fromPatients"] == 1
+    assert scoped_list["summary"]["fromClinics"] == 1
+
+    # Scoped admin is blocked (403) from Clinic B's clinic-directed ticket and system-targeted patient ticket
+    for forbidden_id in (p_to_b["id"], p_to_sys["id"]):
+        assert sa_client.get(f"/api/admin/support/tickets/{forbidden_id}").status_code == 403
+        reply_403 = sa_client.post(
+            f"/api/admin/support/tickets/{forbidden_id}/replies",
+            headers=sa_hdr,
+            json={"message": "Should be denied"},
+        )
+        assert reply_403.status_code == 403
+        assert reply_403.json()["code"] == "CLINIC_OUT_OF_SCOPE"
+        assert (
+            sa_client.post(
+                f"/api/admin/support/tickets/{forbidden_id}/resolve",
+                headers=sa_hdr,
+            ).status_code
+            == 403
+        )
+
+    # Scoped admin CAN open Clinic A's clinic-directed patient ticket
+    scoped_detail = sa_client.get(f"/api/admin/support/tickets/{p_to_a['id']}")
+    assert scoped_detail.status_code == 200
+    assert scoped_detail.json()["ticket"]["target"]["clinicName"] == "Lotus Multispeciality"
+
+    # 4. Super Admin opens, replies to, and resolves clinic-directed patient ticket -> notifies patient & clinic branch
+    detail_res = a_client.get(f"/api/admin/support/tickets/{p_to_a['id']}")
+    assert detail_res.status_code == 200
+    assert detail_res.json()["ticket"]["id"] == p_to_a["id"]
+
+    reply_res = a_client.post(
+        f"/api/admin/support/tickets/{p_to_a['id']}/replies",
+        headers=a_hdr,
+        json={"message": "We coordinated with Lotus Jayanagar reception; your token is next."},
+    )
+    assert reply_res.status_code == 201, reply_res.text
+    assert reply_res.json()["ticket"]["status"] == "replied"
+    assert reply_res.json()["ticket"]["replies"][-1]["senderType"] == "super_admin"
+
+    # Summary counts update to reflect replied status
+    after_reply = a_client.get("/api/admin/support/tickets").json()["summary"]
+    assert after_reply["replied"] == baseline["replied"] + 1
+    assert after_reply["open"] == baseline["open"] + 3
+
+    resolve_res = a_client.post(
+        f"/api/admin/support/tickets/{p_to_a['id']}/resolve",
+        headers=a_hdr,
+    )
+    assert resolve_res.status_code == 200, resolve_res.text
+    assert resolve_res.json()["ticket"]["status"] == "resolved"
+    assert resolve_res.json()["ticket"]["resolvedByType"] == "super_admin"
+
+    after_resolve = a_client.get("/api/admin/support/tickets").json()["summary"]
+    assert after_resolve["resolved"] == baseline["resolved"] + 1
+
+    # Patient received reply and resolved notifications
+    p_notifs = p_client.get("/api/patient/notifications?status=unread").json()["items"]
+    p_events = {
+        n["eventType"]
+        for n in p_notifs
+        if (n.get("metadata") or {}).get("ticketId") == p_to_a["id"]
+    }
+    assert {"support_ticket_replied", "support_ticket_resolved"}.issubset(p_events)
+
+    # Target clinic branch received reply and resolved notifications
+    ba_notifs = ba_client.get("/api/clinic-portal/notifications?status=unread").json()["items"]
+    ba_events = {
+        n["eventType"]
+        for n in ba_notifs
+        if (n.get("metadata") or {}).get("ticketId") == p_to_a["id"]
+    }
+    assert {"support_ticket_replied", "support_ticket_resolved"}.issubset(ba_events)
+
