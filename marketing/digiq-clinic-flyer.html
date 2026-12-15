@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DigiQ — Clinic Marketing Flyer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 0;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    :root {
+      --navy-deep: #10235d;
+      --navy: #172c83;
+      --royal: #315ceb;
+      --sky: #087de5;
+      --teal: #0fa9bc;
+      --cyan: #12bfd0;
+      --tint: #eef5ff;
+      --tint-soft: #f6faff;
+      --ink: #172b4d;
+      --ink-muted: #4a5975;
+      --ink-subtle: #64748b;
+      --border: #d8e6fb;
+      --white: #ffffff;
+    }
+
+    html,
+    body {
+      width: 210mm;
+      background: #e5ecf6;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: var(--ink);
+    }
+
+    h1, h2, h3, .display-font {
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    .page {
+      position: relative;
+      width: 210mm;
+      height: 297mm;
+      background: var(--white);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      page-break-after: always;
+      break-after: page;
+    }
+
+    .page:last-child {
+      page-break-after: auto;
+      break-after: auto;
+    }
+
+    /* ============================================================
+       PAGE 1 — BRAND HERO + BEFORE/AFTER TRANSFORMATION + HIGHLIGHTS
+       ============================================================ */
+
+    .p1-accent-bar {
+      height: 5px;
+      width: 100%;
+      background: linear-gradient(90deg, var(--navy-deep) 0%, var(--royal) 52%, var(--cyan) 100%);
+      flex-shrink: 0;
+    }
+
+    .p1-bg-glow {
+      position: absolute;
+      top: 5px;
+      left: 0;
+      right: 0;
+      height: 118mm;
+      background:
+        radial-gradient(ellipse 68% 80% at 88% 14%, rgba(188, 238, 246, 0.42) 0%, rgba(188, 238, 246, 0) 68%),
+        radial-gradient(ellipse 60% 75% at 10% 10%, rgba(219, 234, 254, 0.55) 0%, rgba(219, 234, 254, 0) 70%),
+        linear-gradient(180deg, #f3f8ff 0%, #ffffff 100%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .p1-inner {
+      position: relative;
+      z-index: 1;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 11mm 14mm 10mm 14mm;
+    }
+
+    /* Header */
+    .p1-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 6mm;
+      border-bottom: 1px solid rgba(200, 220, 250, 0.75);
+    }
+
+    .p1-logo {
+      height: 21mm;
+      width: auto;
+      object-fit: contain;
+      display: block;
+    }
+
+    .p1-header-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2mm;
+    }
+
+    .pill-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid #c9defc;
+      font-size: 8.5pt;
+      font-weight: 700;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: var(--navy);
+      box-shadow: 0 4px 12px -6px rgba(23, 44, 131, 0.18);
+    }
+
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--cyan);
+      display: inline-block;
+    }
+
+    .p1-audience {
+      font-size: 8.5pt;
+      font-weight: 600;
+      color: var(--ink-subtle);
+      letter-spacing: 0.01em;
+    }
+
+    /* Hero Copy */
+    .p1-hero {
+      margin-top: 7.5mm;
+      text-align: center;
+      padding: 0 4mm;
+    }
+
+    .p1-headline {
+      font-size: 29pt;
+      font-weight: 800;
+      line-height: 1.09;
+      letter-spacing: -0.025em;
+      color: var(--navy-deep);
+    }
+
+    .p1-headline-accent {
+      color: var(--royal);
+    }
+
+    .p1-headline-teal {
+      color: var(--teal);
+    }
+
+    .p1-subhead {
+      margin: 3.6mm auto 0 auto;
+      max-width: 146mm;
+      font-size: 11.2pt;
+      font-weight: 500;
+      line-height: 1.48;
+      color: var(--ink-muted);
+    }
+
+    /* Before & After Visual Stage */
+    .ba-stage {
+      position: relative;
+      margin-top: 8.5mm;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6.5mm;
+      align-items: stretch;
+    }
+
+    .ba-card {
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      background: var(--white);
+      border: 1.5px solid var(--border);
+      box-shadow: 0 14px 32px -16px rgba(16, 35, 93, 0.22);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .ba-card.after {
+      border-color: #9ec5fb;
+      box-shadow: 0 18px 38px -14px rgba(49, 92, 235, 0.28);
+    }
+
+    .ba-photo-wrap {
+      position: relative;
+      width: 100%;
+      height: 102mm;
+      overflow: hidden;
+      background: #e8eef7;
+    }
+
+    .ba-photo-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      display: block;
+    }
+
+    .ba-card.before .ba-photo-wrap img {
+      filter: saturate(0.86) contrast(0.98);
+    }
+
+    .ba-badge {
+      position: absolute;
+      top: 11px;
+      left: 11px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 8pt;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      backdrop-filter: blur(8px);
+    }
+
+    .ba-badge.before {
+      background: rgba(30, 41, 59, 0.84);
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+    }
+
+    .ba-badge.after {
+      background: linear-gradient(90deg, var(--navy) 0%, var(--royal) 65%, var(--sky) 100%);
+      color: var(--white);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      box-shadow: 0 6px 16px -4px rgba(49, 92, 235, 0.55);
+    }
+
+    .ba-caption {
+      padding: 3.8mm 4.5mm 4.2mm 4.5mm;
+      background: var(--white);
+    }
+
+    .ba-card.before .ba-caption {
+      background: #fafbfd;
+    }
+
+    .ba-card.after .ba-caption {
+      background: linear-gradient(180deg, #f5f9ff 0%, #ffffff 100%);
+    }
+
+    .ba-caption-title {
+      font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+      font-size: 11pt;
+      font-weight: 800;
+      color: var(--navy-deep);
+      margin-bottom: 1.5mm;
+    }
+
+    .ba-card.before .ba-caption-title {
+      color: #334155;
+    }
+
+    .ba-points {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2mm 3.5mm;
+      font-size: 8.3pt;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .ba-point {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .ba-dot-muted {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #94a3b8;
+    }
+
+    .ba-dot-blue {
+      width: 5.5px;
+      height: 5.5px;
+      border-radius: 50%;
+      background: var(--teal);
+    }
+
+    .ba-arrow-hub {
+      position: absolute;
+      top: 47mm;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 5;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--navy) 0%, var(--royal) 55%, var(--cyan) 100%);
+      border: 3px solid var(--white);
+      box-shadow: 0 8px 20px -4px rgba(23, 44, 131, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--white);
+    }
+
+    /* Visual Highlights Grid */
+    .p1-highlights-section {
+      margin-top: 8.5mm;
+    }
+
+    .section-kicker-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4mm;
+    }
+
+    .section-kicker {
+      font-size: 8.2pt;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--sky);
+    }
+
+    .section-kicker-note {
+      font-size: 8.3pt;
+      font-weight: 600;
+      color: var(--ink-subtle);
+    }
+
+    .highlights-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4mm;
+    }
+
+    .highlight-card {
+      background: var(--tint-soft);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 4.5mm 4mm 4.5mm 4mm;
+      display: flex;
+      flex-direction: column;
+      gap: 2.4mm;
+    }
+
+    .highlight-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #e3efff 0%, #d4f4f9 100%);
+      border: 1px solid #c9e0fd;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--navy);
+    }
+
+    .highlight-title {
+      font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+      font-size: 9.8pt;
+      font-weight: 800;
+      color: var(--navy-deep);
+      line-height: 1.22;
+    }
+
+    .highlight-desc {
+      font-size: 8.1pt;
+      font-weight: 500;
+      line-height: 1.38;
+      color: var(--ink-muted);
+    }
+
+    /* Page 1 Footer */
+    .p1-footer {
+      margin-top: auto;
+      padding-top: 4.5mm;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 8.4pt;
+      font-weight: 600;
+      color: var(--ink-subtle);
+    }
+
+    .p1-footer-brand {
+      color: var(--navy);
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .p1-footer-next {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--royal);
+      font-weight: 700;
+    }
+
+    /* ============================================================
+       PAGE 2 — PATIENT JOURNEY + PRODUCT SCREENS + CTA FOOTER
+       ============================================================ */
+
+    .p2-inner {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 9mm 14mm 9.5mm 14mm;
+      background: linear-gradient(180deg, #f6faff 0%, #ffffff 28%, #ffffff 100%);
+    }
+
+    .p2-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      padding-bottom: 4mm;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .p2-eyebrow {
+      font-size: 8pt;
+      font-weight: 800;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      color: var(--sky);
+      margin-bottom: 1.2mm;
+    }
+
+    .p2-title {
+      font-size: 20pt;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--navy-deep);
+      line-height: 1.1;
+    }
+
+    .p2-title span {
+      color: var(--royal);
+    }
+
+    .p2-mini-logo {
+      height: 13.5mm;
+      width: auto;
+      object-fit: contain;
+      display: block;
+    }
+
+    /* 4-Step Patient Journey */
+    .journey-grid {
+      margin-top: 4.8mm;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4mm;
+    }
+
+    .journey-card {
+      background: var(--white);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      overflow: hidden;
+      box-shadow: 0 10px 24px -14px rgba(16, 35, 93, 0.2);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .journey-img-wrap {
+      position: relative;
+      width: 100%;
+      height: 39mm;
+      overflow: hidden;
+      background: var(--tint);
+    }
+
+    .journey-img-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .journey-step-pill {
+      position: absolute;
+      top: 7px;
+      left: 7px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(16, 35, 93, 0.88);
+      color: var(--white);
+      font-size: 7.4pt;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .journey-step-pill .step-num {
+      color: #6ee7f5;
+    }
+
+    .journey-body {
+      padding: 3.2mm 3.4mm 3.6mm 3.4mm;
+      display: flex;
+      flex-direction: column;
+      gap: 1.2mm;
+    }
+
+    .journey-heading {
+      font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+      font-size: 9.5pt;
+      font-weight: 800;
+      color: var(--navy-deep);
+      line-height: 1.2;
+    }
+
+    .journey-copy {
+      font-size: 7.8pt;
+      font-weight: 500;
+      color: var(--ink-muted);
+      line-height: 1.35;
+    }
+
+    /* Product Screens Showcase */
+    .screens-section {
+      margin-top: 5.5mm;
+    }
+
+    .screens-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 3.4mm;
+    }
+
+    .screens-title {
+      font-size: 13.5pt;
+      font-weight: 800;
+      color: var(--navy-deep);
+      letter-spacing: -0.015em;
+    }
+
+    .screens-sub {
+      font-size: 8.2pt;
+      font-weight: 600;
+      color: var(--ink-subtle);
+    }
+
+    .screens-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4mm 5mm;
+    }
+
+    .screen-card {
+      background: var(--tint-soft);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 2.6mm 2.6mm 3mm 2.6mm;
+      display: flex;
+      flex-direction: column;
+      gap: 2.2mm;
+      box-shadow: 0 8px 20px -14px rgba(16, 35, 93, 0.22);
+    }
+
+    .screen-frame {
+      width: 100%;
+      height: 45mm;
+      border-radius: 9px;
+      overflow: hidden;
+      border: 1px solid rgba(200, 220, 250, 0.9);
+      background: var(--white);
+    }
+
+    .screen-frame.dark {
+      background: #0b1636;
+      border-color: rgba(16, 35, 93, 0.35);
+    }
+
+    .screen-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top center;
+      display: block;
+    }
+
+    .screen-meta {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 3mm;
+      padding: 0 1mm;
+    }
+
+    .screen-name {
+      font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+      font-size: 9.2pt;
+      font-weight: 800;
+      color: var(--navy-deep);
+      white-space: nowrap;
+    }
+
+    .screen-tag {
+      font-size: 7.6pt;
+      font-weight: 600;
+      color: var(--ink-muted);
+      text-align: right;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Call to Action Banner */
+    .cta-banner {
+      margin-top: auto;
+      border-radius: 15px;
+      background: linear-gradient(125deg, #0d1f54 0%, #172c83 48%, #087de5 100%);
+      padding: 5.5mm 7mm;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6mm;
+      color: var(--white);
+      box-shadow: 0 14px 28px -12px rgba(23, 44, 131, 0.48);
+    }
+
+    .cta-left h3 {
+      font-size: 13.5pt;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+      line-height: 1.2;
+      color: var(--white);
+    }
+
+    .cta-left p {
+      margin-top: 1.4mm;
+      font-size: 8.6pt;
+      font-weight: 500;
+      color: rgba(235, 244, 255, 0.9);
+      line-height: 1.38;
+    }
+
+    .cta-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2mm;
+      flex-shrink: 0;
+    }
+
+    .cta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--white);
+      color: var(--navy-deep);
+      font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+      font-size: 9pt;
+      font-weight: 800;
+      padding: 6.5px 14px;
+      border-radius: 10px;
+      box-shadow: 0 6px 14px -4px rgba(10, 20, 60, 0.35);
+      white-space: nowrap;
+    }
+
+    .cta-sub-pill {
+      font-size: 7.6pt;
+      font-weight: 600;
+      color: #a5f3fc;
+      letter-spacing: 0.03em;
+    }
+
+    /* Attribution Footer */
+    .p2-footer {
+      margin-top: 4.5mm;
+      padding-top: 3.5mm;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4mm;
+    }
+
+    .p2-attribution {
+      display: flex;
+      align-items: center;
+      gap: 3mm;
+    }
+
+    .ort-logo {
+      height: 5.5mm;
+      width: auto;
+      object-fit: contain;
+      mix-blend-mode: multiply;
+      display: block;
+    }
+
+    .p2-attribution-text {
+      font-size: 8pt;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .p2-footer-right {
+      font-size: 7.8pt;
+      font-weight: 600;
+      color: var(--ink-subtle);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ==================== PAGE 1 ==================== -->
+  <section class="page" id="page-1">
+    <div class="p1-accent-bar"></div>
+    <div class="p1-bg-glow"></div>
+
+    <div class="p1-inner">
+      <!-- Header -->
+      <header class="p1-header">
+        <img
+          src="../artifacts/digiq-admin/public/digiq-logo.png"
+          alt="DigiQ Doctors — Know. Plan. Arrive. Consult."
+          class="p1-logo"
+        />
+        <div class="p1-header-right">
+          <div class="pill-eyebrow">
+            <span class="pill-dot"></span>
+            Smart OPD Queue &amp; Clinic OS
+          </div>
+          <div class="p1-audience">Built for Clinics, Doctors &amp; Multi-Branch Groups</div>
+        </div>
+      </header>
+
+      <!-- Hero Headline -->
+      <div class="p1-hero">
+        <h1 class="p1-headline">
+          From Crowded Lobbies to<br />
+          <span class="p1-headline-accent">Calm, On-Time</span> <span class="p1-headline-teal">Clinics</span>
+        </h1>
+        <p class="p1-subhead">
+          Replace stressful waiting rooms with effortless QR booking, live digital tokens, and automated WhatsApp &amp; SMS alerts — zero app downloads.
+        </p>
+      </div>
+
+      <!-- Large Before & After Visual Transformation -->
+      <div class="ba-stage">
+        <!-- Before Card -->
+        <article class="ba-card before">
+          <div class="ba-photo-wrap">
+            <img
+              src="../artifacts/digiq-admin/public/hero-clinic-before.jpg"
+              alt="Crowded clinic waiting room with long front-desk queues before DigiQ"
+            />
+            <span class="ba-badge before">Before DigiQ</span>
+          </div>
+          <div class="ba-caption">
+            <div class="ba-caption-title">Crowded Lobby &amp; Desk Overload</div>
+            <div class="ba-points">
+              <span class="ba-point"><span class="ba-dot-muted"></span>Long uncertain waits</span>
+              <span class="ba-point"><span class="ba-dot-muted"></span>Paper token registers</span>
+              <span class="ba-point"><span class="ba-dot-muted"></span>Repeated desk inquiries</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Center Transformation Arrow -->
+        <div class="ba-arrow-hub" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12h14"></path>
+            <path d="m12 5 7 7-7 7"></path>
+          </svg>
+        </div>
+
+        <!-- After Card -->
+        <article class="ba-card after">
+          <div class="ba-photo-wrap">
+            <img
+              src="../artifacts/digiq-admin/public/hero-clinic-after.jpg"
+              alt="Calm, modern clinic waiting room with QR standee and smooth patient consultation using DigiQ"
+            />
+            <span class="ba-badge after">With DigiQ</span>
+          </div>
+          <div class="ba-caption">
+            <div class="ba-caption-title">Calm Waiting Room &amp; On-Time Flow</div>
+            <div class="ba-points">
+              <span class="ba-point"><span class="ba-dot-blue"></span>30-sec QR check-in</span>
+              <span class="ba-point"><span class="ba-dot-blue"></span>Live token tracking</span>
+              <span class="ba-point"><span class="ba-dot-blue"></span>Unhurried consultations</span>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- 4 Scannable Visual Highlights -->
+      <div class="p1-highlights-section">
+        <div class="section-kicker-row">
+          <span class="section-kicker">Why Clinics Switch to DigiQ</span>
+          <span class="section-kicker-note">Zero hardware lock-in · Live in minutes</span>
+        </div>
+
+        <div class="highlights-grid">
+          <div class="highlight-card">
+            <div class="highlight-icon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="5" height="5" x="3" y="3" rx="1"></rect>
+                <rect width="5" height="5" x="16" y="3" rx="1"></rect>
+                <rect width="5" height="5" x="3" y="16" rx="1"></rect>
+                <path d="M21 16h-3a2 2 0 0 0-2 2v3"></path>
+                <path d="M21 21v.01"></path>
+                <path d="M12 7v3a2 2 0 0 1-2 2H7"></path>
+                <path d="M3 12h.01"></path>
+                <path d="M12 3h.01"></path>
+                <path d="M12 16v.01"></path>
+                <path d="M16 12h1"></path>
+                <path d="M21 12v.01"></path>
+                <path d="M12 21v-1"></path>
+              </svg>
+            </div>
+            <div class="highlight-title">QR Booking</div>
+            <div class="highlight-desc">Patients scan and book in under 30 seconds — no app required.</div>
+          </div>
+
+          <div class="highlight-card">
+            <div class="highlight-icon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+              </svg>
+            </div>
+            <div class="highlight-title">Turn Alerts</div>
+            <div class="highlight-desc">Timely WhatsApp, SMS &amp; email updates before a patient's turn.</div>
+          </div>
+
+          <div class="highlight-card">
+            <div class="highlight-icon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="20" height="14" x="2" y="3" rx="2"></rect>
+                <line x1="8" x2="16" y1="21" y2="21"></line>
+                <line x1="12" x2="12" y1="17" y2="21"></line>
+              </svg>
+            </div>
+            <div class="highlight-title">Live TV Queue</div>
+            <div class="highlight-desc">Clear "Now Serving" &amp; "Next Up" waiting room screens with audio.</div>
+          </div>
+
+          <div class="highlight-card">
+            <div class="highlight-icon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"></path>
+                <path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"></path>
+                <path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"></path>
+                <path d="M10 6h4"></path>
+                <path d="M10 10h4"></path>
+                <path d="M10 14h4"></path>
+                <path d="M10 18h4"></path>
+              </svg>
+            </div>
+            <div class="highlight-title">Multi-Branch OS</div>
+            <div class="highlight-desc">Dedicated portals for front desk, doctors &amp; clinic groups.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Page 1 Footer -->
+      <footer class="p1-footer">
+        <span class="p1-footer-brand">DigiQ · Know. Plan. Arrive. Consult.</span>
+        <span class="p1-footer-next">
+          See the 4-step journey &amp; live screens
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12h14"></path>
+            <path d="m12 5 7 7-7 7"></path>
+          </svg>
+        </span>
+      </footer>
+    </div>
+  </section>
+
+  <!-- ==================== PAGE 2 ==================== -->
+  <section class="page" id="page-2">
+    <div class="p1-accent-bar"></div>
+
+    <div class="p2-inner">
+      <!-- Page 2 Header -->
+      <header class="p2-header">
+        <div>
+          <div class="p2-eyebrow">The 4-Step Patient Journey</div>
+          <h2 class="p2-title">Know. Plan. <span>Arrive. Consult.</span></h2>
+        </div>
+        <img
+          src="../artifacts/digiq-admin/public/digiq-logo.png"
+          alt="DigiQ"
+          class="p2-mini-logo"
+        />
+      </header>
+
+      <!-- 4-Step Journey Photo Cards -->
+      <div class="journey-grid">
+        <article class="journey-card">
+          <div class="journey-img-wrap">
+            <img
+              src="../artifacts/digiq-admin/public/journey-know.jpg"
+              alt="Patient scanning clinic QR standee to check live doctor availability"
+              style="object-position: center center;"
+            />
+            <span class="journey-step-pill"><span class="step-num">01</span> Know</span>
+          </div>
+          <div class="journey-body">
+            <div class="journey-heading">Scan Clinic QR</div>
+            <div class="journey-copy">See real-time doctor slots with zero app download.</div>
+          </div>
+        </article>
+
+        <article class="journey-card">
+          <div class="journey-img-wrap">
+            <img
+              src="../artifacts/digiq-admin/public/journey-plan.jpg"
+              alt="Patient relaxing at home checking digital queue token and arrival time"
+              style="object-position: center 20%;"
+            />
+            <span class="journey-step-pill"><span class="step-num">02</span> Plan</span>
+          </div>
+          <div class="journey-body">
+            <div class="journey-heading">Get Live Token</div>
+            <div class="journey-copy">Smart arrival time calculated from live queue pace.</div>
+          </div>
+        </article>
+
+        <article class="journey-card">
+          <div class="journey-img-wrap">
+            <img
+              src="../artifacts/digiq-admin/public/journey-arrive.jpg"
+              alt="Patient arriving at a calm clinic right on time after receiving turn alert"
+              style="object-position: center 18%;"
+            />
+            <span class="journey-step-pill"><span class="step-num">03</span> Arrive</span>
+          </div>
+          <div class="journey-body">
+            <div class="journey-heading">Walk In On Time</div>
+            <div class="journey-copy">SMS &amp; WhatsApp alerts eliminate long lobby waits.</div>
+          </div>
+        </article>
+
+        <article class="journey-card">
+          <div class="journey-img-wrap">
+            <img
+              src="../artifacts/digiq-admin/public/journey-consult.jpg"
+              alt="Doctor consulting warmly with patient in a modern clinic cabin"
+              style="object-position: center 20%;"
+            />
+            <span class="journey-step-pill"><span class="step-num">04</span> Consult</span>
+          </div>
+          <div class="journey-body">
+            <div class="journey-heading">One-Click OPD</div>
+            <div class="journey-copy">Call next token in one click with live OPD tracking.</div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Product Screens Showcase -->
+      <div class="screens-section">
+        <div class="screens-header">
+          <h2 class="screens-title">Inside the DigiQ Platform</h2>
+          <span class="screens-sub">Connected screens for patients, waiting rooms, front desk &amp; doctors</span>
+        </div>
+
+        <div class="screens-grid">
+          <div class="screen-card">
+            <div class="screen-frame">
+              <img
+                src="../artifacts/digiq-admin/public/manual-screenshots/patient-qr-booking.jpg"
+                alt="DigiQ Express QR Patient Booking screen"
+              />
+            </div>
+            <div class="screen-meta">
+              <span class="screen-name">Express QR Booking</span>
+              <span class="screen-tag">Clinic → Doctor → Live Slot</span>
+            </div>
+          </div>
+
+          <div class="screen-card">
+            <div class="screen-frame dark">
+              <img
+                src="../artifacts/digiq-admin/public/manual-screenshots/waiting-room-tv-display.jpg"
+                alt="DigiQ Live OPD Queue Waiting Room TV Display"
+              />
+            </div>
+            <div class="screen-meta">
+              <span class="screen-name">Waiting Room TV Display</span>
+              <span class="screen-tag">Live "Now Serving" &amp; Audio</span>
+            </div>
+          </div>
+
+          <div class="screen-card">
+            <div class="screen-frame">
+              <img
+                src="../artifacts/digiq-admin/public/manual-screenshots/clinic-portal-login.jpg"
+                alt="DigiQ Clinic Operations Portal"
+              />
+            </div>
+            <div class="screen-meta">
+              <span class="screen-name">Clinic Portal</span>
+              <span class="screen-tag">QR Desk · Roster · Multi-Branch</span>
+            </div>
+          </div>
+
+          <div class="screen-card">
+            <div class="screen-frame">
+              <img
+                src="../artifacts/digiq-admin/public/manual-screenshots/doctor-portal-login.jpg"
+                alt="DigiQ Multi-Clinic Doctor Portal"
+              />
+            </div>
+            <div class="screen-meta">
+              <span class="screen-name">Doctor Portal</span>
+              <span class="screen-tag">One Login · All Clinics &amp; OPDs</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Call-to-Action Banner -->
+      <div class="cta-banner">
+        <div class="cta-left">
+          <h3>Ready to modernize your clinic's OPD?</h3>
+          <p>Go live in minutes with QR booking, live queues, TV displays, and clinic &amp; doctor portals.</p>
+        </div>
+        <div class="cta-actions">
+          <div class="cta-pill">
+            Book a Free Demo &amp; Onboarding
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12h14"></path>
+              <path d="m12 5 7 7-7 7"></path>
+            </svg>
+          </div>
+          <span class="cta-sub-pill">Individual Clinics · Polyclinics · Multi-Branch Groups</span>
+        </div>
+      </div>
+
+      <!-- Attribution Footer -->
+      <footer class="p2-footer">
+        <div class="p2-attribution">
+          <img
+            src="../artifacts/digiq-admin/public/onerooftech-logo.jpg"
+            alt="One Roof Technologies"
+            class="ort-logo"
+          />
+          <span class="p2-attribution-text">By One Roof Technologies Services Private Limited</span>
+        </div>
+        <div class="p2-footer-right">DigiQ Healthcare Operations Platform</div>
+      </footer>
+    </div>
+  </section>
+
+</body>
+</html>

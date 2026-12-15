@@ -1,0 +1,16 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "wFSgfB46WwhEzPsGwgIDm"
+uri = "file://marketing/DigiQ-Clinic-Marketing-Flyer.pdf"
+type = "pdf"
+title = "DigiQ Clinic Marketing Flyer (2-Page A4 PDF)"
+description = "Print-ready 2-page A4 visual marketing flyer pitching DigiQ to clinic owners and doctors, featuring before-and-after clinic transformation imagery, the 4-step patient journey, and key product screens."
+logical_id = "f6a6239b-c65e-4df8-97b1-4af9e5ed2831"
+content_hash = "sha256:6f6b8cee8eac71c52d2c0cdde9ac29e64442a14271b0782ab7215e54cf13455d"
+size = 4188533
+mtime_ms = 1797322776870
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:c9899b0e-160b-4606-8316-0aef9d36d890/f6a6239b-c65e-4df8-97b1-4af9e5ed2831/ea65f13b-a579-4db1-b786-3fcbf8e802e1"
+storage_version_token = "1797322830482207"
+content_type = "application/pdf"
