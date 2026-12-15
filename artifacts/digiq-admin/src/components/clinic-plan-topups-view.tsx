@@ -47,6 +47,7 @@ import {
   type ClinicQuotaUsageResponse,
   type TopupRequestChannelFilter,
   type TopupRequestStatusFilter,
+  PlanUsageHistoryCard,
 } from '@/components/quota-usage-card';
 import {
   ClinicPlanCostEstimatorBar,
@@ -699,6 +700,8 @@ export function ClinicPlanTopupsView({
             </span>
           </div>
         )}
+
+        <PlanUsageHistoryCard quotaUsage={quotaUsage} />
       </section>
 
       {/* =================================================================== */}

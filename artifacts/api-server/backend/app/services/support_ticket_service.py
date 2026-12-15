@@ -2520,6 +2520,7 @@ def assign_admin_ticket_plan(
 
     from app.services.clinic_quota_service import (
         add_billing_cycle,
+        archive_and_reset_monthly_usage_on_plan_change,
         evaluate_clinic_quota_alerts_for_month,
         format_date_ist,
         get_clinic_quota_usage,
@@ -2558,6 +2559,16 @@ def assign_admin_ticket_plan(
         )
 
     previous_plan_id = clinic.subscription_plan_id
+    previous_plan = db.get(SubscriptionPlan, previous_plan_id) if previous_plan_id else None
+    archive_and_reset_monthly_usage_on_plan_change(
+        db,
+        clinic=clinic,
+        previous_plan=previous_plan,
+        new_plan=plan,
+        admin_user_id=admin_user.id,
+        now=now,
+    )
+
     clinic.subscription_plan_id = plan.id
     clinic.plan_assigned_at = now
     clinic.plan_started_at = started_at

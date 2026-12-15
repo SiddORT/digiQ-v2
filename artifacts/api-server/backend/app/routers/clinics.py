@@ -50,6 +50,7 @@ from app.routers.clinic_registration import normalize_phone
 from app.services.audit_service import record_audit_log
 from app.services.clinic_quota_service import (
     add_billing_cycle,
+    archive_and_reset_monthly_usage_on_plan_change,
     compute_clinic_booking_lock,
     compute_clinic_plan_expiry_info,
     credit_clinic_topup,
@@ -925,12 +926,27 @@ def assign_clinic_subscription_plan(
 ) -> dict:
     clinic = _get_clinic_or_404(db, clinic_id, ctx)
 
+    previous_plan = (
+        db.get(SubscriptionPlan, clinic.subscription_plan_id)
+        if clinic.subscription_plan_id
+        else None
+    )
+
     if payload.planId is None or not payload.planId.strip():
+        now = utcnow()
+        archive_and_reset_monthly_usage_on_plan_change(
+            db,
+            clinic=clinic,
+            previous_plan=previous_plan,
+            new_plan=None,
+            admin_user_id=ctx.user.id,
+            now=now,
+        )
         clinic.subscription_plan_id = None
         clinic.plan_assigned_at = None
         clinic.plan_started_at = None
         clinic.plan_expires_at = None
-        clinic.updated_at = utcnow()
+        clinic.updated_at = now
         record_audit_log(
             db,
             action="CLINIC_PLAN_UNASSIGNED",
@@ -992,6 +1008,15 @@ def assign_clinic_subscription_plan(
                 "code": "INVALID_PLAN_EXPIRY",
             },
         )
+
+    archive_and_reset_monthly_usage_on_plan_change(
+        db,
+        clinic=clinic,
+        previous_plan=previous_plan,
+        new_plan=plan,
+        admin_user_id=ctx.user.id,
+        now=now,
+    )
 
     clinic.subscription_plan_id = plan.id
     clinic.plan_assigned_at = now

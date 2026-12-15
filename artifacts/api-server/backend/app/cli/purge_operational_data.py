@@ -80,6 +80,7 @@ CORE_OPERATIONAL_TABLES: tuple[str, ...] = (
     "clinic_trial_milestone_dispatches",
     "clinic_plan_expiry_milestone_dispatches",
     "clinic_monthly_messaging_usage",
+    "clinic_plan_usage_history",
     "clinic_messaging_topup_credits",
     "front_desk_users",
     "front_desk_doctor_assignments",

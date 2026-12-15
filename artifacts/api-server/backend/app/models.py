@@ -2423,6 +2423,62 @@ class ClinicMessagingTopupCredit(Base):
     credited_by_admin: Mapped["AdminUser | None"] = relationship("AdminUser")
 
 
+class ClinicPlanUsageHistory(Base):
+    __tablename__ = "clinic_plan_usage_history"
+    __table_args__ = (
+        CheckConstraint("sms_used >= 0", name="ck_clinic_plan_usage_history_sms_used"),
+        CheckConstraint("email_used >= 0", name="ck_clinic_plan_usage_history_email_used"),
+        CheckConstraint(
+            "transition_reason IN ('trial_converted', 'plan_changed', 'plan_renewed', 'plan_removed')",
+            name="ck_clinic_plan_usage_history_reason",
+        ),
+        Index("ix_clinic_plan_usage_history_clinic_created", "clinic_id", "created_at"),
+        Index("ix_clinic_plan_usage_history_clinic_month", "clinic_id", "usage_month"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clinic_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("clinic_registrations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    subscription_plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("subscription_plans.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    plan_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    plan_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pricing_model: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    is_free_trial: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    usage_month: Mapped[str] = mapped_column(String(7), nullable=False, index=True)
+    period_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    period_ended_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()")
+    )
+    sms_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    email_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    sms_quota: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    email_quota: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    transition_reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    changed_by_admin_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("admin_users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+
+    clinic: Mapped["ClinicRegistration"] = relationship("ClinicRegistration")
+    subscription_plan: Mapped["SubscriptionPlan | None"] = relationship("SubscriptionPlan")
+    changed_by_admin: Mapped["AdminUser | None"] = relationship("AdminUser")
+
+
+
 
 
 

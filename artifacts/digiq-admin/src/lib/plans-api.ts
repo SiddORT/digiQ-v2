@@ -734,20 +734,24 @@ export function computeDefaultExpiryDateInput(
   billingCycle: PlanBillingCycle | string | undefined,
   startDateStr?: string,
 ): string {
-  const base = startDateStr && /^\d{4}-\d{2}-\d{2}$/.test(startDateStr)
-    ? new Date(`${startDateStr}T00:00:00`)
-    : new Date();
+  const effectiveStart =
+    startDateStr && /^\d{4}-\d{2}-\d{2}$/.test(startDateStr)
+      ? startDateStr
+      : todayDateInputIst();
+  const [yStr, mStr, dStr] = effectiveStart.split('-');
+  const year = Number(yStr);
+  const monthIdx = Number(mStr) - 1;
+  const day = Number(dStr);
   const monthsToAdd = billingCycle === 'yearly' ? 12 : billingCycle === 'quarterly' ? 3 : 1;
-  const year = base.getFullYear();
-  const month = base.getMonth() + monthsToAdd;
-  const day = base.getDate();
-  const targetYear = year + Math.floor(month / 12);
-  const targetMonth = month % 12;
-  const lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const totalMonth = monthIdx + monthsToAdd;
+  const targetYear = year + Math.floor(totalMonth / 12);
+  const targetMonth = totalMonth % 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
   const clampedDay = Math.min(day, lastDay);
-  const yyyy = String(targetYear).padStart(4, '0');
-  const mm = String(targetMonth + 1).padStart(2, '0');
-  const dd = String(clampedDay).padStart(2, '0');
+  const inclusiveExpiry = new Date(Date.UTC(targetYear, targetMonth, clampedDay - 1));
+  const yyyy = String(inclusiveExpiry.getUTCFullYear()).padStart(4, '0');
+  const mm = String(inclusiveExpiry.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(inclusiveExpiry.getUTCDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
 }
 

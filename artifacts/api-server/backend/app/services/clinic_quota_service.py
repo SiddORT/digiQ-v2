@@ -27,6 +27,7 @@ from app.models import (
     ClinicMessagingTopupCredit,
     ClinicMonthlyMessagingUsage,
     ClinicPlanExpiryMilestoneDispatch,
+    ClinicPlanUsageHistory,
     ClinicRegistration,
     InAppNotification,
     SubscriptionPlan,
@@ -92,7 +93,7 @@ def format_date_ist(dt: datetime | None) -> str:
 
 
 def add_billing_cycle(start_dt: datetime, billing_cycle: str | None) -> datetime:
-    """Compute default plan expiry by adding the billing cycle in calendar months."""
+    """Compute default inclusive plan expiry (end-of-day IST, one day before the next cycle anniversary)."""
     aware = _ensure_tz(start_dt) or utcnow()
     cycle = (billing_cycle or "monthly").strip().lower()
     months_to_add = 12 if cycle == "yearly" else 3 if cycle == "quarterly" else 1
@@ -102,8 +103,9 @@ def add_billing_cycle(start_dt: datetime, billing_cycle: str | None) -> datetime
     target_month = (total_month % 12) + 1
     last_day = calendar.monthrange(target_year, target_month)[1]
     target_day = min(ist_dt.day, last_day)
-    target_ist = ist_dt.replace(year=target_year, month=target_month, day=target_day)
-    return target_ist.astimezone(timezone.utc)
+    anniversary_eod_ist = datetime(target_year, target_month, target_day, 23, 59, 59, tzinfo=IST)
+    inclusive_expiry_ist = anniversary_eod_ist - timedelta(days=1)
+    return inclusive_expiry_ist.astimezone(timezone.utc)
 
 
 def parse_plan_datetime_input(
@@ -182,7 +184,8 @@ def compute_clinic_plan_expiry_info(
         is_expired = True
         plan_status = "expired"
     else:
-        days_remaining = max(1, math.ceil(remaining_seconds / 86400.0))
+        inclusive_days = (expires_at.astimezone(IST).date() - ref_now.astimezone(IST).date()).days + 1
+        days_remaining = max(1, inclusive_days)
         is_expired = False
         plan_status = "expiring_soon" if days_remaining <= PLAN_EXPIRING_SOON_DAYS else "active"
 
@@ -917,6 +920,145 @@ def evaluate_clinic_quota_alerts_for_month(
     return triggered
 
 
+PLAN_USAGE_TRANSITION_LABELS: dict[str, str] = {
+    "trial_converted": "Upgraded from Trial",
+    "plan_changed": "Plan Changed",
+    "plan_renewed": "Plan Renewed",
+    "plan_removed": "Plan Removed",
+}
+
+
+def serialize_plan_usage_history(row: ClinicPlanUsageHistory) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "clinicId": str(row.clinic_id),
+        "subscriptionPlanId": str(row.subscription_plan_id) if row.subscription_plan_id else None,
+        "planName": row.plan_name,
+        "planCode": row.plan_code,
+        "pricingModel": row.pricing_model,
+        "isFreeTrial": bool(row.is_free_trial),
+        "usageMonth": row.usage_month,
+        "usageMonthLabel": format_usage_month_label(row.usage_month),
+        "periodStartedAt": _iso(row.period_started_at),
+        "periodEndedAt": _iso(row.period_ended_at),
+        "periodStartDateDisplay": format_date_ist(row.period_started_at) or None,
+        "periodEndDateDisplay": format_date_ist(row.period_ended_at) or None,
+        "smsUsed": int(row.sms_used),
+        "emailUsed": int(row.email_used),
+        "smsQuota": int(row.sms_quota) if row.sms_quota is not None else None,
+        "emailQuota": int(row.email_quota) if row.email_quota is not None else None,
+        "transitionReason": row.transition_reason,
+        "transitionReasonLabel": PLAN_USAGE_TRANSITION_LABELS.get(
+            row.transition_reason, "Plan Changed"
+        ),
+        "changedByAdminId": str(row.changed_by_admin_id) if row.changed_by_admin_id else None,
+        "createdAt": _iso(row.created_at),
+    }
+
+
+def archive_and_reset_monthly_usage_on_plan_change(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    previous_plan: SubscriptionPlan | None,
+    new_plan: SubscriptionPlan | None,
+    admin_user_id: uuid.UUID | None = None,
+    now: datetime | None = None,
+) -> ClinicPlanUsageHistory | None:
+    """
+    Archive the outgoing Free Trial or plan period's current-month SMS/Email usage
+    into clinic_plan_usage_history and reset the active month's metered counters
+    and alert timestamps to zero so prior usage does not count against the new plan.
+    """
+    ref_now = _ensure_tz(now) or utcnow()
+    usage_month = current_usage_month_ist(ref_now)
+
+    usage_row = db.scalar(
+        select(ClinicMonthlyMessagingUsage).where(
+            ClinicMonthlyMessagingUsage.clinic_id == clinic.id,
+            ClinicMonthlyMessagingUsage.usage_month == usage_month,
+        )
+    )
+    sms_used = int(usage_row.sms_sent_count) if usage_row else 0
+    email_used = int(usage_row.email_sent_count) if usage_row else 0
+
+    history_row: ClinicPlanUsageHistory | None = None
+
+    if previous_plan is not None:
+        if new_plan is None:
+            reason = "plan_removed"
+        elif new_plan.id == previous_plan.id:
+            reason = "plan_renewed"
+        else:
+            reason = "plan_changed"
+
+        is_fixed = previous_plan.pricing_model == "fixed_monthly_quota"
+        history_row = ClinicPlanUsageHistory(
+            clinic_id=clinic.id,
+            subscription_plan_id=previous_plan.id,
+            plan_name=previous_plan.name,
+            plan_code=previous_plan.plan_code,
+            pricing_model=previous_plan.pricing_model,
+            is_free_trial=False,
+            usage_month=usage_month,
+            period_started_at=clinic.plan_started_at or clinic.plan_assigned_at,
+            period_ended_at=ref_now,
+            sms_used=sms_used,
+            email_used=email_used,
+            sms_quota=(
+                int(previous_plan.monthly_sms_quota)
+                if is_fixed and previous_plan.monthly_sms_quota is not None
+                else None
+            ),
+            email_quota=(
+                int(previous_plan.monthly_email_quota)
+                if is_fixed and previous_plan.monthly_email_quota is not None
+                else None
+            ),
+            transition_reason=reason,
+            changed_by_admin_id=admin_user_id,
+            created_at=ref_now,
+        )
+        db.add(history_row)
+    else:
+        was_on_trial = (
+            clinic.trial_started_at is not None
+            or clinic.trial_status in ("active", "expired")
+        )
+        if was_on_trial or sms_used > 0 or email_used > 0:
+            reason = "trial_converted" if new_plan is not None else "plan_removed"
+            history_row = ClinicPlanUsageHistory(
+                clinic_id=clinic.id,
+                subscription_plan_id=None,
+                plan_name="Free Trial",
+                plan_code=None,
+                pricing_model="free_trial",
+                is_free_trial=True,
+                usage_month=usage_month,
+                period_started_at=clinic.trial_started_at or clinic.created_at,
+                period_ended_at=ref_now,
+                sms_used=sms_used,
+                email_used=email_used,
+                sms_quota=None,
+                email_quota=None,
+                transition_reason=reason,
+                changed_by_admin_id=admin_user_id,
+                created_at=ref_now,
+            )
+            db.add(history_row)
+
+    if usage_row is not None:
+        usage_row.sms_sent_count = 0
+        usage_row.email_sent_count = 0
+        usage_row.sms_warning_alert_sent_at = None
+        usage_row.sms_exceeded_alert_sent_at = None
+        usage_row.email_warning_alert_sent_at = None
+        usage_row.email_exceeded_alert_sent_at = None
+        usage_row.updated_at = ref_now
+
+    return history_row
+
+
 def reset_alert_flags_after_topup(
     db: Session,
     *,
@@ -1152,6 +1294,73 @@ def get_clinic_quota_usage(
         else []
     )
 
+    history_rows = list(
+        db.scalars(
+            select(ClinicPlanUsageHistory)
+            .where(ClinicPlanUsageHistory.clinic_id == clinic.id)
+            .order_by(
+                ClinicPlanUsageHistory.period_ended_at.desc(),
+                ClinicPlanUsageHistory.created_at.desc(),
+            )
+            .limit(50)
+        ).all()
+    )
+
+    if plan is not None:
+        current_period: dict[str, Any] = {
+            "planName": plan.name,
+            "planCode": plan.plan_code,
+            "pricingModel": plan.pricing_model,
+            "isFreeTrial": False,
+            "periodStartedAt": _iso(clinic.plan_started_at or clinic.plan_assigned_at),
+            "periodExpiresAt": _iso(clinic.plan_expires_at),
+            "periodStartDateDisplay": format_date_ist(
+                clinic.plan_started_at or clinic.plan_assigned_at
+            )
+            or None,
+            "periodExpiryDateDisplay": format_date_ist(clinic.plan_expires_at) or None,
+            "smsUsed": sms_metrics["used"],
+            "emailUsed": email_metrics["used"],
+            "smsQuota": sms_metrics["totalAllowance"],
+            "emailQuota": email_metrics["totalAllowance"],
+            "status": plan_expiry["planStatus"],
+        }
+    elif clinic.trial_started_at is not None or clinic.trial_status in ("active", "expired"):
+        current_period = {
+            "planName": "Free Trial",
+            "planCode": None,
+            "pricingModel": "free_trial",
+            "isFreeTrial": True,
+            "periodStartedAt": _iso(clinic.trial_started_at or clinic.created_at),
+            "periodExpiresAt": _iso(clinic.trial_ends_at),
+            "periodStartDateDisplay": format_date_ist(
+                clinic.trial_started_at or clinic.created_at
+            )
+            or None,
+            "periodExpiryDateDisplay": format_date_ist(clinic.trial_ends_at) or None,
+            "smsUsed": sms_metrics["used"],
+            "emailUsed": email_metrics["used"],
+            "smsQuota": None,
+            "emailQuota": None,
+            "status": "expired" if clinic.trial_status == "expired" else "active",
+        }
+    else:
+        current_period = {
+            "planName": "No Plan Assigned",
+            "planCode": None,
+            "pricingModel": None,
+            "isFreeTrial": False,
+            "periodStartedAt": _iso(clinic.created_at),
+            "periodExpiresAt": None,
+            "periodStartDateDisplay": format_date_ist(clinic.created_at) or None,
+            "periodExpiryDateDisplay": None,
+            "smsUsed": sms_metrics["used"],
+            "emailUsed": email_metrics["used"],
+            "smsQuota": None,
+            "emailQuota": None,
+            "status": "none",
+        }
+
     return {
         "clinicId": str(clinic.id),
         "clinicName": clinic.clinic_name,
@@ -1172,6 +1381,8 @@ def get_clinic_quota_usage(
         "activeAlerts": active_alerts,
         "topupCredits": [serialize_topup_credit(c) for c in credits],
         "topupRequests": topup_requests,
+        "currentPeriod": current_period,
+        "planUsageHistory": [serialize_plan_usage_history(r) for r in history_rows],
     }
 
 

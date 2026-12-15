@@ -7,6 +7,7 @@ import {
   CreditCard,
   ExternalLink,
   Gauge,
+  History,
   Info,
   Loader2,
   Lock,
@@ -136,6 +137,46 @@ export interface QuotaTopupRequestItem {
   matchesSelectedMonth?: boolean;
 }
 
+export interface QuotaCurrentPeriodSummary {
+  planName: string;
+  planCode: string | null;
+  pricingModel: string | null;
+  isFreeTrial: boolean;
+  periodStartedAt: string | null;
+  periodExpiresAt: string | null;
+  periodStartDateDisplay: string | null;
+  periodExpiryDateDisplay: string | null;
+  smsUsed: number;
+  emailUsed: number;
+  smsQuota: number | null;
+  emailQuota: number | null;
+  status: string;
+}
+
+export interface PlanUsageHistoryItem {
+  id: string;
+  clinicId: string;
+  subscriptionPlanId: string | null;
+  planName: string;
+  planCode: string | null;
+  pricingModel: string | null;
+  isFreeTrial: boolean;
+  usageMonth: string;
+  usageMonthLabel: string;
+  periodStartedAt: string | null;
+  periodEndedAt: string | null;
+  periodStartDateDisplay: string | null;
+  periodEndDateDisplay: string | null;
+  smsUsed: number;
+  emailUsed: number;
+  smsQuota: number | null;
+  emailQuota: number | null;
+  transitionReason: 'trial_converted' | 'plan_changed' | 'plan_renewed' | 'plan_removed' | string;
+  transitionReasonLabel: string;
+  changedByAdminId: string | null;
+  createdAt: string | null;
+}
+
 export interface ClinicQuotaUsageResponse {
   clinicId: string;
   clinicName: string;
@@ -150,6 +191,8 @@ export interface ClinicQuotaUsageResponse {
   activeAlerts: QuotaActiveAlert[];
   topupCredits: QuotaTopupCreditItem[];
   topupRequests?: QuotaTopupRequestItem[];
+  currentPeriod?: QuotaCurrentPeriodSummary;
+  planUsageHistory?: PlanUsageHistoryItem[];
 }
 
 export interface AssignablePlanOption {
@@ -181,6 +224,165 @@ function fmtShortDate(iso: string | null | undefined): string {
     month: 'short',
     year: 'numeric',
   });
+}
+
+export function PlanUsageHistoryCard({
+  quotaUsage,
+  className,
+}: {
+  quotaUsage: ClinicQuotaUsageResponse | null | undefined;
+  className?: string;
+}) {
+  if (!quotaUsage) return null;
+
+  const cp = quotaUsage.currentPeriod;
+  const currentName = cp?.planName ?? (quotaUsage.plan ? quotaUsage.plan.name : 'Free Trial');
+  const isFreeTrial = cp ? cp.isFreeTrial : !quotaUsage.plan;
+  const startDisplay =
+    cp?.periodStartDateDisplay ??
+    quotaUsage.planExpiry?.planStartDateDisplay ??
+    fmtShortDate(quotaUsage.plan?.planStartedAt || quotaUsage.plan?.assignedAt);
+  const endDisplay =
+    cp?.periodExpiryDateDisplay ??
+    quotaUsage.planExpiry?.planExpiryDateDisplay ??
+    (quotaUsage.plan?.planExpiresAt ? fmtShortDate(quotaUsage.plan.planExpiresAt) : null);
+  const smsUsed = cp?.smsUsed ?? quotaUsage.sms.used;
+  const emailUsed = cp?.emailUsed ?? quotaUsage.email.used;
+  const smsQuota = cp ? cp.smsQuota : quotaUsage.sms.totalAllowance;
+  const emailQuota = cp ? cp.emailQuota : quotaUsage.email.totalAllowance;
+  const status = cp?.status ?? quotaUsage.planExpiry?.planStatus ?? 'active';
+
+  return (
+    <div
+      data-testid="quota-plan-usage-history-section"
+      className={cn('rounded-2xl border border-[#DCE6F7] bg-white p-4 shadow-xs', className)}
+    >
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <History className="h-4 w-4 text-[#172C83]" />
+          <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#4A5975]">
+            Plan &amp; Usage History
+          </h4>
+        </div>
+        <span className="rounded-full bg-[#EEF4FF] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#172C83]">
+          {(quotaUsage.planUsageHistory?.length ?? 0) === 0
+            ? 'Active period'
+            : `${quotaUsage.planUsageHistory?.length ?? 0} archived`}
+        </span>
+      </div>
+
+      <div className="space-y-2.5">
+        <div
+          data-testid="plan-usage-history-current-row"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C7DAFA] bg-[#F8FAFF] px-3.5 py-3 text-xs"
+        >
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-extrabold text-[#172B4D]">{currentName}</span>
+              <span
+                className={cn(
+                  'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide',
+                  status === 'expired'
+                    ? 'bg-rose-100 text-rose-700'
+                    : isFreeTrial
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-emerald-100 text-emerald-700',
+                )}
+              >
+                {status === 'expired'
+                  ? 'Expired'
+                  : isFreeTrial
+                    ? 'Current · Free Trial'
+                    : 'Current Active'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#5F6F86]">
+              <span>
+                {startDisplay && startDisplay !== '—'
+                  ? endDisplay
+                    ? `${startDisplay} – ${endDisplay}`
+                    : `Started ${startDisplay}`
+                  : quotaUsage.usageMonthLabel}
+              </span>
+              <span>·</span>
+              <span>{quotaUsage.usageMonthLabel} live usage</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-800 tabular-nums ring-1 ring-sky-200/70">
+              <MessageSquare className="h-3 w-3 text-sky-600" />
+              SMS: {smsUsed.toLocaleString('en-IN')}
+              {smsQuota != null ? ` / ${smsQuota.toLocaleString('en-IN')}` : ''}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-800 tabular-nums ring-1 ring-indigo-200/70">
+              <Mail className="h-3 w-3 text-indigo-600" />
+              Email: {emailUsed.toLocaleString('en-IN')}
+              {emailQuota != null ? ` / ${emailQuota.toLocaleString('en-IN')}` : ''}
+            </span>
+          </div>
+        </div>
+
+        {!quotaUsage.planUsageHistory || quotaUsage.planUsageHistory.length === 0 ? (
+          <div
+            data-testid="plan-usage-history-empty"
+            className="rounded-xl border border-dashed border-[#DCE6F7] bg-[#FAFCFF] px-3.5 py-3 text-center text-[11.5px] text-[#718096]"
+          >
+            Previous Free Trial and past plan usage snapshots will be recorded here whenever a plan
+            is upgraded, switched, or renewed.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#EEF4FF] rounded-xl border border-[#EEF4FF] bg-white">
+            {quotaUsage.planUsageHistory.map((item) => (
+              <div
+                key={item.id}
+                data-testid="plan-usage-history-archived-row"
+                className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-[#172B4D]">{item.planName}</span>
+                    {item.isFreeTrial && (
+                      <span className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 ring-1 ring-amber-200/80">
+                        Free Trial
+                      </span>
+                    )}
+                    <span className="inline-flex items-center rounded-full bg-[#F1F5FB] px-2 py-0.5 text-[10px] font-bold text-[#4A5975]">
+                      {item.transitionReasonLabel}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#718096]">
+                    <span>
+                      {item.periodStartDateDisplay && item.periodEndDateDisplay
+                        ? `${item.periodStartDateDisplay} – ${item.periodEndDateDisplay}`
+                        : item.periodEndDateDisplay
+                          ? `Ended ${item.periodEndDateDisplay}`
+                          : item.usageMonthLabel}
+                    </span>
+                    <span>·</span>
+                    <span>{item.usageMonthLabel}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-[#334155] tabular-nums ring-1 ring-slate-200/80">
+                    <MessageSquare className="h-3 w-3 text-[#64748B]" />
+                    SMS: {item.smsUsed.toLocaleString('en-IN')}
+                    {item.smsQuota != null ? ` / ${item.smsQuota.toLocaleString('en-IN')}` : ''}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-[#334155] tabular-nums ring-1 ring-slate-200/80">
+                    <Mail className="h-3 w-3 text-[#64748B]" />
+                    Email: {item.emailUsed.toLocaleString('en-IN')}
+                    {item.emailQuota != null ? ` / ${item.emailQuota.toLocaleString('en-IN')}` : ''}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function QuotaAlertBanner({
@@ -1819,6 +2021,9 @@ export function QuotaUsageSection({
           )}
         </div>
       )}
+
+      {/* Plan & Usage History */}
+      <PlanUsageHistoryCard quotaUsage={quotaUsage} />
 
       {/* Top-up Credits Ledger */}
       {quotaUsage && (
