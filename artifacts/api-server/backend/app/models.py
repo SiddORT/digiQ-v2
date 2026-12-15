@@ -1552,6 +1552,9 @@ class SupportTicket(Base):
     resolved_by_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
     resolved_by_label: Mapped[str | None] = mapped_column(String(180), nullable=True)
     last_reply_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    clinic_last_read_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
     )

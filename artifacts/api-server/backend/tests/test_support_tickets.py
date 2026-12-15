@@ -1051,3 +1051,159 @@ def test_support_ticket_alerts_skip_disabled_channels_and_log_failures(monkeypat
         _set_template_active("email", "support_ticket_resolved", True)
         _restore_channel("smtp", prev_smtp)
         _restore_channel("sms", prev_sms)
+
+
+# ---------------------------------------------------------------------------
+# 5. Clinic Support Unread Admin Reply Count & Branch-Scoped Read Clearing
+# ---------------------------------------------------------------------------
+
+
+def test_clinic_support_unread_admin_replies_and_branch_scoping():
+    # Unauthenticated request rejected
+    anon = TestClient(app)
+    assert anon.get("/api/clinic-portal/support/unread-count").status_code == 401
+
+    clinic = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}0020",
+        email="support-unread-grp@digiq-test.in",
+        clinic_name="UnreadBadge Group",
+        slug="unreadbadge-support-grp",
+        clinic_type="group",
+    )
+    branch_a = _seed_branch(
+        clinic_id=clinic.id, branch_name="HSR Layout", login_id="UB-HSR-1", is_primary=True
+    )
+    branch_b = _seed_branch(
+        clinic_id=clinic.id, branch_name="Marathahalli", login_id="UB-MAR-2", is_primary=False
+    )
+
+    patient, p_tok, p_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0020", full_name="Neha Kulkarni"
+    )
+    p_client, p_hdr = _patient_client(p_tok, p_csrf)
+    ba_client, ba_hdr = _clinic_login("UB-HSR-1")
+    bb_client, bb_hdr = _clinic_login("UB-MAR-2")
+    grp_client, _grp_hdr = _clinic_login(clinic.phone)
+    admin_tok, admin_csrf = _create_superadmin_session()
+    a_client, a_hdr = _admin_client(admin_tok, admin_csrf)
+
+    # Initial unread counts are 0
+    assert ba_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+    assert bb_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+    assert grp_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+
+    # Incoming patient query to Branch A does NOT affect clinic support unread count
+    pt_res = p_client.post(
+        "/api/patient/support/tickets",
+        headers=p_hdr,
+        json={
+            "targetType": "clinic",
+            "categoryKey": "queue_wait_time",
+            "subject": "Waiting room question",
+            "description": "Is parking available near the reception gate?",
+            "clinicId": str(clinic.id),
+            "branchId": str(branch_a.id),
+        },
+    )
+    assert pt_res.status_code == 201, pt_res.text
+    assert ba_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+    assert grp_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+
+    # Branch A and Branch B each raise a system ticket
+    tkt_a = ba_client.post(
+        "/api/clinic-portal/support/system-tickets",
+        headers=ba_hdr,
+        json={
+            "categoryKey": "queue_token_system",
+            "subject": "Branch A kiosk printer",
+            "description": "Thermal printer needs paper size adjustment.",
+        },
+    ).json()["ticket"]
+    tkt_b = bb_client.post(
+        "/api/clinic-portal/support/system-tickets",
+        headers=bb_hdr,
+        json={
+            "categoryKey": "technical_bug",
+            "subject": "Branch B display refresh",
+            "description": "OPD screen refreshes slowly after token call.",
+        },
+    ).json()["ticket"]
+
+    assert ba_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+    assert bb_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+
+    # Super Admin sends two replies to Branch A's ticket and one reply to Branch B's ticket
+    assert (
+        a_client.post(
+            f"/api/admin/support/tickets/{tkt_a['id']}/replies",
+            headers=a_hdr,
+            json={"message": "Please share the printer model number."},
+        ).status_code
+        == 201
+    )
+    assert (
+        a_client.post(
+            f"/api/admin/support/tickets/{tkt_a['id']}/replies",
+            headers=a_hdr,
+            json={"message": "We also enabled 80mm layout on your account."},
+        ).status_code
+        == 201
+    )
+    assert (
+        a_client.post(
+            f"/api/admin/support/tickets/{tkt_b['id']}/replies",
+            headers=a_hdr,
+            json={"message": "Please clear browser cache on the OPD display."},
+        ).status_code
+        == 201
+    )
+
+    # Branch A sees 2, Branch B sees 1, Group sees 3
+    assert ba_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 2}
+    assert bb_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 1}
+    assert grp_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 3}
+
+    # System tickets list includes per-ticket unreadAdminReplyCount and summary.unreadAdminReplies
+    ba_list = ba_client.get("/api/clinic-portal/support/system-tickets").json()
+    assert ba_list["summary"]["unreadAdminReplies"] == 2
+    assert len(ba_list["tickets"]) == 1
+    assert ba_list["tickets"][0]["unreadAdminReplyCount"] == 2
+    prev_updated_at = ba_list["tickets"][0]["updatedAt"]
+
+    # Opening Branch A's ticket marks Branch A's admin replies as read without touching Branch B
+    ba_detail = ba_client.get(f"/api/clinic-portal/support/tickets/{tkt_a['id']}").json()["ticket"]
+    assert ba_detail["unreadAdminReplyCount"] == 0
+    assert ba_detail["updatedAt"] == prev_updated_at
+    assert ba_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+    assert bb_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 1}
+    assert grp_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 1}
+
+    # Super Admin sends a follow-up on Branch A -> Branch A unread becomes 1; replying clears it
+    assert (
+        a_client.post(
+            f"/api/admin/support/tickets/{tkt_a['id']}/replies",
+            headers=a_hdr,
+            json={"message": "Did the 80mm layout fix the issue?"},
+        ).status_code
+        == 201
+    )
+    assert ba_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 1}
+
+    ba_reply = ba_client.post(
+        f"/api/clinic-portal/support/tickets/{tkt_a['id']}/replies",
+        headers=ba_hdr,
+        json={"message": "Yes, prints cleanly now!"},
+    )
+    assert ba_reply.status_code == 201, ba_reply.text
+    assert ba_reply.json()["ticket"]["unreadAdminReplyCount"] == 0
+    assert ba_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+
+    # Branch B resolving its ticket clears its unread count to 0 (without needing to GET detail first)
+    bb_resolve = bb_client.post(
+        f"/api/clinic-portal/support/tickets/{tkt_b['id']}/resolve",
+        headers=bb_hdr,
+    )
+    assert bb_resolve.status_code == 200, bb_resolve.text
+    assert bb_resolve.json()["ticket"]["unreadAdminReplyCount"] == 0
+    assert bb_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}
+    assert grp_client.get("/api/clinic-portal/support/unread-count").json() == {"unreadCount": 0}

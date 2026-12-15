@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Headphones,
   LifeBuoy,
@@ -52,6 +53,7 @@ interface ClinicSupportViewProps {
 const EMPTY_SUMMARY: TicketSummaryCounts = { total: 0, open: 0, replied: 0, resolved: 0 };
 
 export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewProps) {
+  const queryClient = useQueryClient();
   const [activeSubTab, setActiveSubTab] = useState<'patient' | 'system'>('patient');
   const [meta, setMeta] = useState<ClinicSupportMetaResponse | null>(null);
   const [loadingMeta, setLoadingMeta] = useState(true);
@@ -101,6 +103,11 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
         setPatientSummary(pRes.summary);
         setSystemTickets(sRes.tickets);
         setSystemSummary(sRes.summary);
+        if (typeof sRes.summary.unreadAdminReplies === 'number') {
+          queryClient.setQueryData(['support', 'clinic', 'unread-count'], {
+            unreadCount: sRes.summary.unreadAdminReplies,
+          });
+        }
       } catch (err: any) {
         setError(err?.message || 'Unable to load support tickets.');
       } finally {
@@ -108,20 +115,39 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
         setRefreshing(false);
       }
     },
-    [activeSubTab, statusFilter, search],
+    [activeSubTab, statusFilter, search, queryClient],
   );
 
-  const loadDetail = useCallback(async (id: string) => {
-    setLoadingDetail(true);
-    try {
-      const res = await clinicSupportApi.getTicket(id);
-      setSelectedTicket(res.ticket);
-    } catch {
-      setSelectedTicket(null);
-    } finally {
-      setLoadingDetail(false);
-    }
-  }, []);
+  const loadDetail = useCallback(
+    async (id: string) => {
+      setLoadingDetail(true);
+      try {
+        const res = await clinicSupportApi.getTicket(id);
+        setSelectedTicket(res.ticket);
+        if (res.ticket.requesterType === 'clinic' && res.ticket.targetType === 'system') {
+          setSystemTickets((prev) =>
+            prev.map((item) =>
+              item.id === id ? { ...item, unreadAdminReplyCount: 0 } : item,
+            ),
+          );
+          clinicSupportApi
+            .getUnreadCount()
+            .then(({ unreadCount }) => {
+              setSystemSummary((prev) => ({ ...prev, unreadAdminReplies: unreadCount }));
+              queryClient.setQueryData(['support', 'clinic', 'unread-count'], { unreadCount });
+            })
+            .catch(() => {
+              queryClient.invalidateQueries({ queryKey: ['support', 'clinic', 'unread-count'] });
+            });
+        }
+      } catch {
+        setSelectedTicket(null);
+      } finally {
+        setLoadingDetail(false);
+      }
+    },
+    [queryClient],
+  );
 
   useEffect(() => {
     clinicSupportApi
@@ -190,6 +216,7 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
       const res = await clinicSupportApi.replyTicket(selectedTicket.id, message);
       setSelectedTicket(res.ticket);
       await loadData(true);
+      queryClient.invalidateQueries({ queryKey: ['support', 'clinic', 'unread-count'] });
     } finally {
       setSendingReply(false);
     }
@@ -202,6 +229,7 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
       const res = await clinicSupportApi.resolveTicket(selectedTicket.id);
       setSelectedTicket(res.ticket);
       await loadData(true);
+      queryClient.invalidateQueries({ queryKey: ['support', 'clinic', 'unread-count'] });
     } finally {
       setResolving(false);
     }
@@ -283,6 +311,15 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
               <span className="ml-1.5 shrink-0 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">
                 {systemSummary.total}
               </span>
+              {(systemSummary.unreadAdminReplies ?? 0) > 0 && (
+                <span
+                  data-testid="badge-clinic-system-support-unread"
+                  title={`${systemSummary.unreadAdminReplies} unread admin ${systemSummary.unreadAdminReplies === 1 ? 'reply' : 'replies'}`}
+                  className="ml-1.5 inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white tabular-nums shadow-xs"
+                >
+                  {systemSummary.unreadAdminReplies}
+                </span>
+              )}
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -354,6 +391,9 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
             <div className="max-h-[560px] divide-y divide-[#EEF2FA] overflow-y-auto">
               {currentList.map((t) => {
                 const isSelected = selectedTicketId === t.id;
+                const unreadAdminCount =
+                  activeSubTab === 'system' ? (t.unreadAdminReplyCount ?? 0) : 0;
+                const hasUnread = unreadAdminCount > 0;
                 return (
                   <button
                     key={t.id}
@@ -362,14 +402,36 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
                     data-testid={`clinic-ticket-row-${t.id}`}
                     className={cn(
                       'w-full px-4 py-3.5 text-left transition-colors',
-                      isSelected ? 'bg-[#EAF3FF]/70' : 'hover:bg-[#F8FAFE]',
+                      isSelected
+                        ? 'bg-[#EAF3FF]/70'
+                        : hasUnread
+                          ? 'bg-rose-50/45 hover:bg-rose-50/75'
+                          : 'hover:bg-[#F8FAFE]',
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] font-extrabold text-[#172C83]">
-                        {t.ticketNumber}
-                      </span>
-                      <TicketStatusBadge status={t.status} />
+                      <div className="flex items-center gap-2">
+                        {hasUnread && (
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full bg-rose-500"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="font-mono text-[11px] font-extrabold text-[#172C83]">
+                          {t.ticketNumber}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {hasUnread && (
+                          <span
+                            data-testid={`clinic-ticket-unread-badge-${t.id}`}
+                            className="inline-flex items-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white tabular-nums"
+                          >
+                            {unreadAdminCount} new
+                          </span>
+                        )}
+                        <TicketStatusBadge status={t.status} />
+                      </div>
                     </div>
                     <p className="mt-1.5 line-clamp-1 text-sm font-bold text-[#172B4D]">
                       {t.subject}

@@ -77,6 +77,7 @@ import {
   resolveIndiaState,
 } from '@/lib/india-locations';
 import { fetchUnreadCount } from '@/lib/notifications-api';
+import { clinicSupportApi } from '@/lib/support-api';
 import {
   DoctorScheduleEditor,
   type EditableSlot,
@@ -571,6 +572,15 @@ export default function ClinicPortalPage() {
     retry: false,
   });
   const clinicUnreadCount = clinicUnreadQuery.data?.unreadCount ?? 0;
+
+  const clinicSupportUnreadQuery = useQuery({
+    queryKey: ['support', 'clinic', 'unread-count'],
+    queryFn: () => clinicSupportApi.getUnreadCount(),
+    enabled: Boolean(me),
+    refetchInterval: 20_000,
+    retry: false,
+  });
+  const clinicSupportUnreadCount = clinicSupportUnreadQuery.data?.unreadCount ?? 0;
 
   const loadSession = useCallback(async () => {
     try {
@@ -1935,6 +1945,8 @@ export default function ClinicPortalPage() {
           icon: LifeBuoy,
           active: isSupportRoute,
           onClick: () => setLocation('/clinic-portal/support'),
+          badge: clinicSupportUnreadCount > 0 ? clinicSupportUnreadCount : undefined,
+          badgeTone: 'alert',
           testId: 'button-header-support',
           mobileTestId: 'mobile-button-header-support',
         },

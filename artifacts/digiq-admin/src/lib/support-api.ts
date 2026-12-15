@@ -98,6 +98,7 @@ export interface SupportTicketItem {
   } | null;
   topupRequest?: SupportTicketTopupRequest | null;
   replyCount: number;
+  unreadAdminReplyCount?: number;
   lastReplyAt: string | null;
   resolvedAt: string | null;
   resolvedByType: 'patient' | 'clinic' | 'super_admin' | null;
@@ -112,6 +113,7 @@ export interface TicketSummaryCounts {
   open: number;
   replied: number;
   resolved: number;
+  unreadAdminReplies?: number;
 }
 
 export interface AdminTicketSummaryCounts extends TicketSummaryCounts {
@@ -273,6 +275,8 @@ export const patientSupportApi = {
 };
 
 export const clinicSupportApi = {
+  getUnreadCount: () => supportFetch<{ unreadCount: number }>('clinic', '/unread-count'),
+
   getMeta: () => supportFetch<ClinicSupportMetaResponse>('clinic', '/meta'),
 
   listPatientTickets: (params: { status?: 'all' | TicketStatus; category?: string; search?: string } = {}) => {

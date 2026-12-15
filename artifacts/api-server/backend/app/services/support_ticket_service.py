@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import (
@@ -90,6 +90,46 @@ def _iso(dt: datetime | None) -> str | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.isoformat()
+
+
+def _normalize_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _is_clinic_system_ticket(ticket: SupportTicket) -> bool:
+    return ticket.requester_type == "clinic" and ticket.target_type == "system"
+
+
+def _unread_admin_reply_count_for_ticket(ticket: SupportTicket) -> int:
+    if not _is_clinic_system_ticket(ticket):
+        return 0
+    replies = ticket.replies or []
+    last_read = _normalize_utc(ticket.clinic_last_read_at)
+    count = 0
+    for r in replies:
+        if r.sender_type != "super_admin":
+            continue
+        reply_ts = _normalize_utc(r.created_at)
+        if last_read is None or (reply_ts is not None and reply_ts > last_read):
+            count += 1
+    return count
+
+
+def _clinic_read_timestamp(ticket: SupportTicket, now: datetime | None = None) -> datetime:
+    read_at = _normalize_utc(now or utcnow())
+    assert read_at is not None
+    for r in ticket.replies or []:
+        reply_ts = _normalize_utc(r.created_at)
+        if reply_ts is not None and reply_ts > read_at:
+            read_at = reply_ts
+    last_reply_ts = _normalize_utc(ticket.last_reply_at)
+    if last_reply_ts is not None and last_reply_ts > read_at:
+        read_at = last_reply_ts
+    return read_at
 
 
 def _parse_uuid(raw: str | None, *, field_name: str) -> uuid.UUID | None:
@@ -297,6 +337,7 @@ def serialize_ticket(ticket: SupportTicket, *, include_replies: bool = False) ->
         "booking": booking_summary,
         "topupRequest": _extract_topup_request(ticket),
         "replyCount": len(replies),
+        "unreadAdminReplyCount": _unread_admin_reply_count_for_ticket(ticket),
         "lastReplyAt": _iso(ticket.last_reply_at),
         "resolvedAt": _iso(ticket.resolved_at),
         "resolvedByType": ticket.resolved_by_type,
@@ -866,10 +907,41 @@ def list_clinic_system_tickets(
     ).all()
 
     filtered = _filter_ticket_rows(base_rows, status=status, category=category, search=search)
+    summary = _clinic_summary(base_rows)
+    summary["unreadAdminReplies"] = sum(
+        _unread_admin_reply_count_for_ticket(t) for t in base_rows
+    )
     return {
         "tickets": [serialize_ticket(t, include_replies=False) for t in filtered],
-        "summary": _clinic_summary(base_rows),
+        "summary": summary,
     }
+
+
+def get_clinic_support_unread_count(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None = None,
+) -> dict[str, int]:
+    clauses = [
+        SupportTicket.requester_type == "clinic",
+        SupportTicket.target_type == "system",
+        SupportTicket.requester_clinic_id == clinic.id,
+        SupportTicketReply.sender_type == "super_admin",
+        or_(
+            SupportTicket.clinic_last_read_at.is_(None),
+            SupportTicketReply.created_at > SupportTicket.clinic_last_read_at,
+        ),
+    ]
+    if branch is not None:
+        clauses.append(SupportTicket.requester_branch_id == branch.id)
+
+    unread_count = db.scalar(
+        select(func.count(SupportTicketReply.id))
+        .join(SupportTicket, SupportTicket.id == SupportTicketReply.ticket_id)
+        .where(*clauses)
+    )
+    return {"unreadCount": int(unread_count or 0)}
 
 
 def create_clinic_system_ticket(
@@ -897,6 +969,7 @@ def create_clinic_system_ticket(
         status="open",
         requester_clinic_id=clinic.id,
         requester_branch_id=branch.id if branch else None,
+        clinic_last_read_at=utcnow(),
         metadata_json=dict(metadata) if metadata else {},
     )
     db.add(ticket)
@@ -984,6 +1057,17 @@ def get_clinic_ticket_detail(
     ticket = _get_clinic_scoped_ticket_or_404(
         db, clinic=clinic, branch=branch, ticket_id_raw=ticket_id_raw
     )
+    if _is_clinic_system_ticket(ticket) and (
+        _unread_admin_reply_count_for_ticket(ticket) > 0 or ticket.clinic_last_read_at is None
+    ):
+        read_at = _clinic_read_timestamp(ticket)
+        db.execute(
+            update(SupportTicket)
+            .where(SupportTicket.id == ticket.id)
+            .values(clinic_last_read_at=read_at, updated_at=ticket.updated_at)
+        )
+        db.commit()
+        ticket = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
     return serialize_ticket(ticket, include_replies=True)
 
 
@@ -1017,6 +1101,8 @@ def reply_clinic_ticket(
     db.add(reply)
     ticket.last_reply_at = now
     ticket.updated_at = now
+    if _is_clinic_system_ticket(ticket):
+        ticket.clinic_last_read_at = _clinic_read_timestamp(ticket, now)
 
     external_alert_kwargs: dict[str, Any] | None = None
     if ticket.target_type == "clinic" and ticket.requester_patient_id is not None:
@@ -1085,6 +1171,15 @@ def resolve_clinic_ticket(
         db, clinic=clinic, branch=branch, ticket_id_raw=ticket_id_raw
     )
     if ticket.status == "resolved":
+        if _is_clinic_system_ticket(ticket) and _unread_admin_reply_count_for_ticket(ticket) > 0:
+            read_at = _clinic_read_timestamp(ticket)
+            db.execute(
+                update(SupportTicket)
+                .where(SupportTicket.id == ticket.id)
+                .values(clinic_last_read_at=read_at)
+            )
+            db.commit()
+            ticket = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
         return serialize_ticket(ticket, include_replies=True)
 
     actor_label = _clinic_actor_label(clinic, branch)
@@ -1094,6 +1189,8 @@ def resolve_clinic_ticket(
     ticket.resolved_by_type = "clinic"
     ticket.resolved_by_label = actor_label
     ticket.updated_at = now
+    if _is_clinic_system_ticket(ticket):
+        ticket.clinic_last_read_at = _clinic_read_timestamp(ticket, now)
 
     external_alert_kwargs: dict[str, Any] | None = None
     if ticket.target_type == "clinic" and ticket.requester_patient_id is not None:

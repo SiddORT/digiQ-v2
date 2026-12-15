@@ -17,6 +17,7 @@ from app.services.support_ticket_service import (
     credit_admin_ticket_topup,
     get_admin_ticket_detail,
     get_category_catalog,
+    get_clinic_support_unread_count,
     get_clinic_ticket_detail,
     get_patient_ticket_detail,
     list_admin_system_tickets,
@@ -177,6 +178,18 @@ def patient_resolve_ticket(
 # ---------------------------------------------------------------------------
 # Clinic Portal Support Endpoints (branch-scoped for branch sessions)
 # ---------------------------------------------------------------------------
+
+
+@router.get("/clinic-portal/support/unread-count")
+def clinic_support_unread_count(
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+) -> dict:
+    return get_clinic_support_unread_count(
+        db,
+        clinic=ctx.clinic,
+        branch=ctx.branch,
+    )
 
 
 @router.get("/clinic-portal/support/meta")
