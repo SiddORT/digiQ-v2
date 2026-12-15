@@ -986,6 +986,14 @@ def assign_clinic_subscription_plan(
                 "code": "PLAN_INACTIVE",
             },
         )
+    if plan.pricing_model == "free_plan":
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "The built-in Free Plan is automatically granted to newly registered clinics and cannot be assigned as a paid subscription.",
+                "code": "FREE_PLAN_NOT_ASSIGNABLE",
+            },
+        )
 
     now = utcnow()
     started_at = (

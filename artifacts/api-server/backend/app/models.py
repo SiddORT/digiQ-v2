@@ -1671,7 +1671,7 @@ class SubscriptionPlan(Base):
             name="ck_subscription_plans_target_type",
         ),
         CheckConstraint(
-            "pricing_model IN ('per_patient_tiered', 'fixed_monthly_quota')",
+            "pricing_model IN ('free_plan', 'per_patient_tiered', 'fixed_monthly_quota')",
             name="ck_subscription_plans_pricing_model",
         ),
         CheckConstraint(

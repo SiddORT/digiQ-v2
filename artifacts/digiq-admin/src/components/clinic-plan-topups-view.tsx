@@ -196,7 +196,7 @@ export function ClinicPlanTopupsView({
     fetchPublicPlans({ targetType: clinic.clinicType })
       .then((res) => {
         if (cancelled) return;
-        setPublicPlans(res.items ?? []);
+        setPublicPlans((res.items ?? []).filter((p) => p.pricingModel !== 'free_plan'));
         if (res.featureCatalog && res.featureCatalog.length > 0) {
           setFeatureCatalog(res.featureCatalog);
         }

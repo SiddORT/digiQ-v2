@@ -8,6 +8,7 @@ import {
   Calculator,
   Check,
   CreditCard,
+  Gift,
   Infinity as InfinityIcon,
   Mail,
   MessageCircle,
@@ -194,16 +195,22 @@ export default function PlanEditorPage() {
 
     if (isEditMode && existingPlan) {
       const model: PlanPricingModel =
-        existingPlan.pricingModel === 'fixed_monthly_quota'
-          ? 'fixed_monthly_quota'
-          : 'per_patient_tiered';
+        existingPlan.pricingModel === 'free_plan'
+          ? 'free_plan'
+          : existingPlan.pricingModel === 'fixed_monthly_quota'
+            ? 'fixed_monthly_quota'
+            : 'per_patient_tiered';
       setName(existingPlan.name);
       setPlanCode(existingPlan.planCode ?? '');
       setDescription(existingPlan.description ?? '');
       setTargetType(existingPlan.targetType);
       setPricingModel(model);
-      setBillingCycle(model === 'fixed_monthly_quota' ? 'monthly' : existingPlan.billingCycle);
-      setBaseAmount(String(existingPlan.baseAmount));
+      setBillingCycle(
+        model === 'fixed_monthly_quota' || model === 'free_plan'
+          ? 'monthly'
+          : existingPlan.billingCycle,
+      );
+      setBaseAmount(model === 'free_plan' ? '0' : String(existingPlan.baseAmount));
       setMonthlySmsQuota(
         existingPlan.monthlySmsQuota !== null && existingPlan.monthlySmsQuota !== undefined
           ? String(existingPlan.monthlySmsQuota)
@@ -555,6 +562,33 @@ export default function PlanEditorPage() {
       resolvedMaxDoctors = parsedDoctors;
     }
 
+    if (pricingModel === 'free_plan') {
+      saveMutation.mutate({
+        name: trimmedName,
+        planCode: planCode.trim() || null,
+        description: description.trim() || null,
+        targetType,
+        pricingModel: 'free_plan',
+        billingCycle: 'monthly',
+        baseAmount: 0,
+        monthlySmsQuota: null,
+        monthlyEmailQuota: null,
+        smsTopupPerUnitPrice: null,
+        emailTopupPerUnitPrice: null,
+        trialDays: parsedTrial ?? 30,
+        setupFee: 0,
+        maxClinics: resolvedMaxClinics,
+        maxDoctors: resolvedMaxDoctors,
+        features: selectedFeatures,
+        customHighlights,
+        isRecommended: false,
+        status,
+        patientTiers: [],
+        topupPacks: [],
+      });
+      return;
+    }
+
     if (pricingModel === 'fixed_monthly_quota') {
       const parsedSmsQuota = Number.parseInt(monthlySmsQuota, 10);
       if (monthlySmsQuota.trim() === '' || !Number.isFinite(parsedSmsQuota) || parsedSmsQuota < 0) {
@@ -811,9 +845,11 @@ export default function PlanEditorPage() {
               : 'Create Subscription Plan'
         }
         description={
-          pricingModel === 'fixed_monthly_quota'
-            ? 'Configure a predictable monthly INR subscription with included monthly SMS & Email quotas and configurable top-up packs and per-unit rates.'
-            : 'Configure SaaS base pricing, clinic and doctor limits, DigiQ module access, and tiered monthly per-patient slabs.'
+          pricingModel === 'free_plan'
+            ? 'Review or update the built-in Free Plan description, displayed accessible DigiQ modules, communication channels, and trial highlights.'
+            : pricingModel === 'fixed_monthly_quota'
+              ? 'Configure a predictable monthly INR subscription with included monthly SMS & Email quotas and configurable top-up packs and per-unit rates.'
+              : 'Configure SaaS base pricing, clinic and doctor limits, DigiQ module access, and tiered monthly per-patient slabs.'
         }
       />
 
@@ -854,6 +890,27 @@ export default function PlanEditorPage() {
             <Label className="mb-2 block text-xs font-semibold text-[#455E87]">
               Pricing Model *
             </Label>
+            {pricingModel === 'free_plan' ? (
+              <div
+                className="flex items-start gap-3 rounded-xl border border-emerald-300 bg-emerald-50/70 p-3.5"
+                data-testid="locked-pricing-model-free-plan"
+              >
+                <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-emerald-600 text-white">
+                  <Gift className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
+                    <span>Built-in Free Plan (₹0 · 30-Day Free Trial)</span>
+                    <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
+                      System Tier
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-snug text-emerald-800/90">
+                    Automatically assigned to every newly registered clinic. Pricing is locked at ₹0 with no paid patient tiers or monthly quota charges. You can update the displayed description, accessible modules, communication channels, and highlights below.
+                  </p>
+                </div>
+              </div>
+            ) : (
             <div className="grid gap-3 sm:grid-cols-2" data-testid="pricing-model-selector">
               <button
                 type="button"
@@ -923,6 +980,7 @@ export default function PlanEditorPage() {
                 </div>
               </button>
             </div>
+            )}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -983,7 +1041,17 @@ export default function PlanEditorPage() {
               <Label htmlFor="plan-cycle" className="text-xs font-semibold text-[#455E87]">
                 Billing Cycle *
               </Label>
-              {pricingModel === 'fixed_monthly_quota' ? (
+              {pricingModel === 'free_plan' ? (
+                <div
+                  className="flex h-10 items-center justify-between rounded-xl border border-dashed border-emerald-400/60 bg-emerald-50/50 px-3 text-xs font-semibold text-emerald-800"
+                  data-testid="locked-billing-cycle-free"
+                >
+                  <span>30-Day Trial</span>
+                  <span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-300/60">
+                    Free Plan
+                  </span>
+                </div>
+              ) : pricingModel === 'fixed_monthly_quota' ? (
                 <div
                   className="flex h-10 items-center justify-between rounded-xl border border-dashed border-[#0B8E9B]/50 bg-[#E8FAFC]/50 px-3 text-xs font-semibold text-[#0A7D8C]"
                   data-testid="locked-billing-cycle-monthly"
@@ -1024,18 +1092,21 @@ export default function PlanEditorPage() {
 
             <div className="space-y-1.5">
               <Label htmlFor="plan-base-amount" className="text-xs font-semibold text-[#455E87]">
-                {pricingModel === 'fixed_monthly_quota'
-                  ? 'Fixed Monthly Price (₹ INR) *'
-                  : 'Base Subscription Amount (₹ INR) *'}
+                {pricingModel === 'free_plan'
+                  ? 'Free Plan Price (₹ INR)'
+                  : pricingModel === 'fixed_monthly_quota'
+                    ? 'Fixed Monthly Price (₹ INR) *'
+                    : 'Base Subscription Amount (₹ INR) *'}
               </Label>
               <Input
                 id="plan-base-amount"
                 type="number"
                 min="0"
                 step="0.01"
-                value={baseAmount}
+                value={pricingModel === 'free_plan' ? '0' : baseAmount}
                 onChange={(e) => setBaseAmount(e.target.value)}
-                className="h-10 rounded-xl bg-white font-mono"
+                disabled={pricingModel === 'free_plan'}
+                className="h-10 rounded-xl bg-white font-mono disabled:bg-emerald-50/50 disabled:text-emerald-800"
                 required
                 data-testid="input-plan-base-amount"
               />
@@ -1067,10 +1138,11 @@ export default function PlanEditorPage() {
                 type="number"
                 min="0"
                 step="0.01"
-                value={setupFee}
+                value={pricingModel === 'free_plan' ? '0' : setupFee}
                 onChange={(e) => setSetupFee(e.target.value)}
+                disabled={pricingModel === 'free_plan'}
                 placeholder="0"
-                className="h-10 rounded-xl bg-white font-mono"
+                className="h-10 rounded-xl bg-white font-mono disabled:bg-emerald-50/50 disabled:text-emerald-800"
                 data-testid="input-plan-setup-fee"
               />
             </div>
@@ -1412,7 +1484,7 @@ export default function PlanEditorPage() {
         </Panel>
 
         {/* Section 3: Pricing Model-Specific Configuration */}
-        {pricingModel === 'fixed_monthly_quota' ? (
+        {pricingModel === 'free_plan' ? null : pricingModel === 'fixed_monthly_quota' ? (
           <Panel
             title="3. Monthly SMS & Email Quotas and Top-Up Pricing *"
             subtitle="Define included monthly SMS and Email allowances, optional per-unit overage rates, and fixed top-up packs"

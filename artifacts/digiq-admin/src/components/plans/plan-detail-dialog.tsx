@@ -14,6 +14,8 @@ import {
   MessageSquare,
   Radio,
   XCircle,
+  Gift,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   Dialog,
@@ -36,6 +38,7 @@ import {
   formatTopupPackSummary,
   formatUnitRateInr,
   isFixedMonthlyPlan,
+  isFreePlan,
   pricingModelLabel,
   splitCatalogByCategory,
   splitPlanFeatures,
@@ -80,7 +83,7 @@ export function PlanDetailDialog({
     () => new Map(featureCatalog.map((f) => [f.key, f])),
     [featureCatalog],
   );
-  const { communicationChannels: communicationCatalog } = useMemo(
+  const { modules: moduleCatalog, communicationChannels: communicationCatalog } = useMemo(
     () => splitCatalogByCategory(featureCatalog),
     [featureCatalog],
   );
@@ -88,19 +91,21 @@ export function PlanDetailDialog({
     () => (plan ? splitPlanFeatures(plan.features, featureCatalog) : { moduleKeys: [], communicationKeys: [] }),
     [plan, featureCatalog],
   );
+  const activeModuleSet = useMemo(() => new Set(moduleKeys), [moduleKeys]);
   const activeCommSet = useMemo(() => new Set(communicationKeys), [communicationKeys]);
 
+  const freePlan = isFreePlan(plan);
   const fixedMonthly = isFixedMonthlyPlan(plan);
 
   const estimate = useMemo(() => {
-    if (!plan || fixedMonthly) return null;
+    if (!plan || fixedMonthly || freePlan) return null;
     return calculateMonthlyEstimate(
       plan.baseAmount,
       plan.billingCycle,
       plan.patientTiers,
       patientVolume,
     );
-  }, [plan, fixedMonthly, patientVolume]);
+  }, [plan, fixedMonthly, freePlan, patientVolume]);
 
   const fixedEstimate = useMemo(() => {
     if (!plan || !fixedMonthly) return null;
@@ -139,12 +144,15 @@ export function PlanDetailDialog({
                   {targetTypeLabel(plan.targetType)}
                 </StatusPill>
                 <span
-                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                    fixedMonthly
-                      ? 'bg-[#E8FAFC] text-[#0A7D8C] ring-1 ring-[#0B8E9B]/25'
-                      : 'bg-[#EEF4FC] text-[#172C83] ring-1 ring-[#315CEB]/20'
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    freePlan
+                      ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-300/70'
+                      : fixedMonthly
+                        ? 'bg-[#E8FAFC] text-[#0A7D8C] ring-1 ring-[#0B8E9B]/25'
+                        : 'bg-[#EEF4FC] text-[#172C83] ring-1 ring-[#315CEB]/20'
                   }`}
                 >
+                  {freePlan && <Gift className="h-3 w-3" />}
                   {pricingModelLabel(plan.pricingModel)}
                 </span>
                 {plan.planCode && (
@@ -163,18 +171,29 @@ export function PlanDetailDialog({
               )}
             </div>
 
-            <div className="rounded-2xl border border-[#DCE6F7] bg-white px-4 py-3 text-right shadow-sm">
-              <div className="font-mono text-2xl font-extrabold text-[#172C83]">
+            <div
+              className={`rounded-2xl border bg-white px-4 py-3 text-right shadow-sm ${
+                freePlan ? 'border-emerald-200' : 'border-[#DCE6F7]'
+              }`}
+            >
+              <div
+                className={`font-mono text-2xl font-extrabold ${
+                  freePlan ? 'text-emerald-700' : 'text-[#172C83]'
+                }`}
+              >
                 {formatInr(plan.baseAmount)}
                 <span className="text-xs font-semibold text-[#718096]">
-                  {billingCycleShort(plan.billingCycle)}
+                  {freePlan
+                    ? ` / ${plan.trialDays ?? 30} days`
+                    : billingCycleShort(plan.billingCycle)}
                 </span>
               </div>
               <div className="mt-0.5 text-[11px] text-[#718096]">
-                {billingCycleLabel(plan.billingCycle)} billing
-                {plan.trialDays ? ` · ${plan.trialDays}-day trial` : ''}
+                {freePlan
+                  ? 'Built-in Free Trial · Auto-assigned on signup'
+                  : `${billingCycleLabel(plan.billingCycle)} billing${plan.trialDays ? ` · ${plan.trialDays}-day trial` : ''}`}
               </div>
-              {plan.setupFee !== null && plan.setupFee > 0 && (
+              {!freePlan && plan.setupFee !== null && plan.setupFee > 0 && (
                 <div className="mt-0.5 text-[11px] font-medium text-[#455E87]">
                   + {formatInr(plan.setupFee)} setup fee
                 </div>
@@ -215,8 +234,53 @@ export function PlanDetailDialog({
             </div>
           </div>
 
-          {/* Interactive Monthly Cost Estimator */}
-          {fixedMonthly && fixedEstimate ? (
+          {/* Free Trial Rules OR Interactive Monthly Cost Estimator */}
+          {freePlan ? (
+            <div
+              className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/70 to-white p-4"
+              data-testid="plan-detail-free-trial-rules"
+            >
+              <div className="mb-2.5 flex items-center gap-2 text-sm font-bold text-emerald-900">
+                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                Built-in 30-Day Free Trial Rules
+              </div>
+              <ul className="space-y-1.5 text-xs text-[#2E4268]">
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span>
+                    Automatically granted at <strong className="font-mono">₹0</strong> to every newly registered clinic upon signup.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span>
+                    Limited to{' '}
+                    <strong>
+                      {plan.maxClinics ?? 1} clinic/branch
+                    </strong>{' '}
+                    and{' '}
+                    <strong>
+                      {plan.maxDoctors ?? 1} doctor
+                    </strong>{' '}
+                    during the {plan.trialDays ?? 30}-day trial window.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span>
+                    Patient slot booking automatically locks after{' '}
+                    <strong>{plan.trialDays ?? 30} days</strong> until the clinic is upgraded to a paid subscription plan.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  <span>
+                    Cannot be manually assigned as a paid subscription — use <strong>Enable Plan for Clinic</strong> to enroll a clinic in a paid plan.
+                  </span>
+                </li>
+              </ul>
+            </div>
+          ) : fixedMonthly && fixedEstimate ? (
             <div
               className="rounded-2xl border border-[#BFEAEF] bg-gradient-to-br from-[#F0FBFD] to-white p-4"
               data-testid="plan-detail-fixed-estimator"
@@ -555,35 +619,87 @@ export function PlanDetailDialog({
           </div>
 
           {/* Included DigiQ Modules */}
-          <div>
-            <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#5A6B89]">
-              <Layers className="h-3.5 w-3.5 text-[#315CEB]" />
-              Included DigiQ Modules ({moduleKeys.length})
+          <div data-testid="plan-detail-modules">
+            <div className="mb-2 flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-[#5A6B89]">
+              <span className="flex items-center gap-2">
+                <Layers className="h-3.5 w-3.5 text-[#315CEB]" />
+                {freePlan
+                  ? `DigiQ Modules (${moduleKeys.length}/${moduleCatalog.length} accessible)`
+                  : `Included DigiQ Modules (${moduleKeys.length})`}
+              </span>
+              {freePlan && (
+                <span className="text-[11px] font-semibold normal-case text-[#64748B]">
+                  {moduleCatalog.length - moduleKeys.length} unavailable on Free Plan
+                </span>
+              )}
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              {moduleKeys.map((key) => {
-                const meta = featureMap.get(key);
-                return (
-                  <div
-                    key={key}
-                    className="flex items-start gap-2 rounded-xl border border-[#E6ECF7] bg-white px-3 py-2"
-                  >
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                    <div>
-                      <div className="text-xs font-semibold text-[#172B4D]">{meta?.label ?? key}</div>
-                      {meta?.description && (
-                        <div className="text-[11px] text-[#718096]">{meta.description}</div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              {freePlan
+                ? moduleCatalog.map((meta) => {
+                    const accessible = activeModuleSet.has(meta.key);
+                    return (
+                      <div
+                        key={meta.key}
+                        className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 ${
+                          accessible
+                            ? 'border-emerald-200 bg-emerald-50/35'
+                            : 'border-[#E6ECF7] bg-slate-50/75 opacity-75'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2">
+                          {accessible ? (
+                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                          ) : (
+                            <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                          )}
+                          <div>
+                            <div
+                              className={`text-xs font-semibold ${
+                                accessible ? 'text-[#172B4D]' : 'text-[#64748B] line-through'
+                              }`}
+                            >
+                              {meta.label}
+                            </div>
+                            {meta.description && (
+                              <div className="text-[11px] text-[#718096]">{meta.description}</div>
+                            )}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                            accessible
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-slate-200/80 text-slate-600'
+                          }`}
+                        >
+                          {accessible ? 'Included' : 'Unavailable'}
+                        </span>
+                      </div>
+                    );
+                  })
+                : moduleKeys.map((key) => {
+                    const meta = featureMap.get(key);
+                    return (
+                      <div
+                        key={key}
+                        className="flex items-start gap-2 rounded-xl border border-[#E6ECF7] bg-white px-3 py-2"
+                      >
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                        <div>
+                          <div className="text-xs font-semibold text-[#172B4D]">{meta?.label ?? key}</div>
+                          {meta?.description && (
+                            <div className="text-[11px] text-[#718096]">{meta.description}</div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
             </div>
 
             {plan.customHighlights.length > 0 && (
               <div className="mt-3 rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] p-3">
                 <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[#5A6B89]">
-                  Additional Highlights
+                  {freePlan ? 'Trial Highlights' : 'Additional Highlights'}
                 </div>
                 <ul className="space-y-1 text-xs text-[#172B4D]">
                   {plan.customHighlights.map((h, i) => (
@@ -597,8 +713,14 @@ export function PlanDetailDialog({
             )}
           </div>
 
-          {/* Quick reference: Quotas & Top-Ups OR Tiered Slabs */}
-          {fixedMonthly ? (
+          {/* Quick reference: Free Trial Summary OR Quotas & Top-Ups OR Tiered Slabs */}
+          {freePlan ? (
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 px-3.5 py-2.5 text-xs text-[#2E4268]">
+              <span className="font-semibold text-emerald-900">Trial Summary: </span>
+              ₹0 for {plan.trialDays ?? 30} days · {plan.maxClinics ?? 1} clinic ·{' '}
+              {plan.maxDoctors ?? 1} doctor · Auto-assigned on registration
+            </div>
+          ) : fixedMonthly ? (
             <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] px-3.5 py-2.5 text-xs text-[#5A6B89] space-y-1">
               <div>
                 <span className="font-semibold text-[#172B4D]">Included Monthly Quotas: </span>
@@ -631,10 +753,12 @@ export function PlanDetailDialog({
         </div>
 
         <DialogFooter className="shrink-0 gap-2 border-t border-[#E6ECF7] bg-[#F8FAFE]/70 px-6 py-3.5 sm:justify-end sm:space-x-0">
-          <Button variant="outline" className="rounded-xl" onClick={() => onDuplicate(plan)}>
-            <Copy className="mr-1.5 h-3.5 w-3.5" />
-            Duplicate
-          </Button>
+          {!freePlan && (
+            <Button variant="outline" className="rounded-xl" onClick={() => onDuplicate(plan)}>
+              <Copy className="mr-1.5 h-3.5 w-3.5" />
+              Duplicate
+            </Button>
+          )}
           <Button
             className="rounded-xl bg-[#172C83] text-white hover:bg-[#10235D]"
             onClick={() => {

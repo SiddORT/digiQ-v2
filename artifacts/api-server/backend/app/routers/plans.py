@@ -107,7 +107,7 @@ def _normalize_stored_features(raw_features: list[str] | None) -> list[str]:
     return sorted(set(expanded), key=lambda k: FEATURE_ORDER.get(k, 999))
 
 
-PricingModel = Literal["per_patient_tiered", "fixed_monthly_quota"]
+PricingModel = Literal["free_plan", "per_patient_tiered", "fixed_monthly_quota"]
 TopupChannel = Literal["sms", "email"]
 
 
@@ -272,8 +272,35 @@ def _validate_and_normalize_payload(payload: SubscriptionPlanInput) -> dict:
     monthly_email_quota: int | None = None
     sms_topup_per_unit_price: float | None = None
     email_topup_per_unit_price: float | None = None
+    resolved_billing_cycle = payload.billingCycle
+    resolved_base_amount = round(float(payload.baseAmount), 2)
+    resolved_setup_fee = (
+        round(float(payload.setupFee), 2) if payload.setupFee is not None else None
+    )
+    resolved_trial_days = payload.trialDays
 
-    if pricing_model == "fixed_monthly_quota":
+    if pricing_model == "free_plan":
+        if resolved_base_amount != 0:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "Free Plan base amount must be ₹0.",
+                    "code": "INVALID_FREE_PLAN_PRICE",
+                },
+            )
+        if resolved_setup_fee is not None and resolved_setup_fee != 0:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "Free Plan setup fee must be ₹0.",
+                    "code": "INVALID_FREE_PLAN_PRICE",
+                },
+            )
+        resolved_billing_cycle = "monthly"
+        resolved_setup_fee = 0.0
+        if resolved_trial_days is None:
+            resolved_trial_days = 30
+    elif pricing_model == "fixed_monthly_quota":
         if payload.billingCycle != "monthly":
             raise HTTPException(
                 status_code=400,
@@ -396,14 +423,14 @@ def _validate_and_normalize_payload(payload: SubscriptionPlanInput) -> dict:
         "description": _clean_optional_str(payload.description),
         "target_type": payload.targetType,
         "pricing_model": pricing_model,
-        "billing_cycle": payload.billingCycle,
-        "base_amount": round(float(payload.baseAmount), 2),
+        "billing_cycle": resolved_billing_cycle,
+        "base_amount": resolved_base_amount,
         "monthly_sms_quota": monthly_sms_quota,
         "monthly_email_quota": monthly_email_quota,
         "sms_topup_per_unit_price": sms_topup_per_unit_price,
         "email_topup_per_unit_price": email_topup_per_unit_price,
-        "trial_days": payload.trialDays,
-        "setup_fee": round(float(payload.setupFee), 2) if payload.setupFee is not None else None,
+        "trial_days": resolved_trial_days,
+        "setup_fee": resolved_setup_fee,
         "max_clinics": max_clinics,
         "max_doctors": max_doctors,
         "features_json": deduped_features,
@@ -530,7 +557,9 @@ def _check_uniqueness(
 def list_plans(
     status: Literal["all", "active", "inactive"] = Query(default="all"),
     targetType: Literal["all", "individual", "group", "both"] = Query(default="all"),
-    pricingModel: Literal["all", "per_patient_tiered", "fixed_monthly_quota"] = Query(default="all"),
+    pricingModel: Literal["all", "free_plan", "per_patient_tiered", "fixed_monthly_quota"] = Query(
+        default="all"
+    ),
     billingCycle: Literal["all", "monthly", "quarterly", "yearly"] = Query(default="all"),
     search: str | None = Query(default=None, max_length=120),
     _ctx: AuthContext = Depends(require_superadmin),
@@ -607,6 +636,14 @@ def list_plans(
         )
         or 0
     )
+    total_free_plan = (
+        db.scalar(
+            select(func.count(SubscriptionPlan.id)).where(
+                SubscriptionPlan.pricing_model == "free_plan"
+            )
+        )
+        or 0
+    )
 
     return {
         "items": [_serialize_plan(p) for p in items],
@@ -618,6 +655,7 @@ def list_plans(
             "groupEligible": int(total_group_eligible),
             "fixedMonthly": int(total_fixed_monthly),
             "perPatientTiered": int(total_tiered),
+            "freePlan": int(total_free_plan),
         },
         "featureCatalog": DIGIQ_FEATURE_CATALOG,
     }
@@ -626,7 +664,9 @@ def list_plans(
 @router.get("/public")
 def list_public_plans(
     targetType: Literal["all", "individual", "group", "both"] = Query(default="all"),
-    pricingModel: Literal["all", "per_patient_tiered", "fixed_monthly_quota"] = Query(default="all"),
+    pricingModel: Literal["all", "free_plan", "per_patient_tiered", "fixed_monthly_quota"] = Query(
+        default="all"
+    ),
     billingCycle: Literal["all", "monthly", "quarterly", "yearly"] = Query(default="all"),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -762,10 +802,14 @@ def create_plan(
     db.flush()
 
     pricing_detail = (
-        f"fixed monthly, {plan.monthly_sms_quota} SMS/mo, {plan.monthly_email_quota} Email/mo, "
-        f"{len(plan.topup_packs)} top-up pack(s)"
-        if plan.pricing_model == "fixed_monthly_quota"
-        else f"{len(plan.patient_tiers)} patient tier(s)"
+        f"free plan, {plan.trial_days or 0}-day trial"
+        if plan.pricing_model == "free_plan"
+        else (
+            f"fixed monthly, {plan.monthly_sms_quota} SMS/mo, {plan.monthly_email_quota} Email/mo, "
+            f"{len(plan.topup_packs)} top-up pack(s)"
+            if plan.pricing_model == "fixed_monthly_quota"
+            else f"{len(plan.patient_tiers)} patient tier(s)"
+        )
     )
     record_audit_log(
         db,
@@ -880,6 +924,14 @@ def duplicate_plan(
     db: Session = Depends(get_db),
 ) -> dict:
     source = _get_plan_or_404(db, plan_id)
+    if source.pricing_model == "free_plan":
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "The built-in Free Plan cannot be duplicated.",
+                "code": "FREE_PLAN_NOT_DUPLICABLE",
+            },
+        )
 
     # Generate unique copy name
     base_copy_name = f"{source.name} (Copy)"

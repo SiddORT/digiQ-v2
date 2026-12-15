@@ -48,7 +48,7 @@ export interface AssignedPlanSummary {
   name: string;
   planCode: string | null;
   targetType: 'individual' | 'group' | 'both';
-  pricingModel: 'per_patient_tiered' | 'fixed_monthly_quota';
+  pricingModel: 'free_plan' | 'per_patient_tiered' | 'fixed_monthly_quota';
   billingCycle: 'monthly' | 'quarterly' | 'yearly';
   currency: string;
   baseAmount: number;
@@ -199,7 +199,7 @@ export interface AssignablePlanOption {
   id: string;
   name: string;
   planCode: string | null;
-  pricingModel: 'per_patient_tiered' | 'fixed_monthly_quota';
+  pricingModel: 'free_plan' | 'per_patient_tiered' | 'fixed_monthly_quota';
   billingCycle: string;
   baseAmount: number;
   monthlySmsQuota: number | null;
@@ -1448,7 +1448,11 @@ export function QuotaUsageSection({
                   >
                     <option value="">No plan assigned</option>
                     {availablePlans
-                      .filter((p) => p.status === 'active' || p.id === currentPlanId)
+                      .filter(
+                        (p) =>
+                          (p.status === 'active' && p.pricingModel !== 'free_plan') ||
+                          p.id === currentPlanId,
+                      )
                       .map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}

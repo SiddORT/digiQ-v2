@@ -1286,6 +1286,12 @@ def create_clinic_system_ticket(
                 status_code=400,
                 code="PLAN_INACTIVE",
             )
+        if requested_plan.pricing_model == "free_plan":
+            raise SupportTicketError(
+                "The built-in Free Plan is automatically granted on registration and cannot be requested as a paid subscription.",
+                status_code=400,
+                code="FREE_PLAN_NOT_ASSIGNABLE",
+            )
 
         current_plan: SubscriptionPlan | None = None
         if clinic.subscription_plan_id is not None:
@@ -2516,6 +2522,12 @@ def assign_admin_ticket_plan(
             f"Subscription plan '{plan.name}' is inactive and cannot be assigned.",
             status_code=400,
             code="PLAN_INACTIVE",
+        )
+    if plan.pricing_model == "free_plan":
+        raise SupportTicketError(
+            "The built-in Free Plan is automatically granted to newly registered clinics and cannot be assigned as a paid subscription.",
+            status_code=400,
+            code="FREE_PLAN_NOT_ASSIGNABLE",
         )
 
     from app.services.clinic_quota_service import (

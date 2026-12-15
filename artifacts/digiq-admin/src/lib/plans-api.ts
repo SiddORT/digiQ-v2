@@ -1,7 +1,7 @@
 import { adminApiUrl } from '@/lib/auth';
 
 export type PlanTargetType = 'individual' | 'group' | 'both';
-export type PlanPricingModel = 'per_patient_tiered' | 'fixed_monthly_quota';
+export type PlanPricingModel = 'free_plan' | 'per_patient_tiered' | 'fixed_monthly_quota';
 export type TopupChannel = 'sms' | 'email';
 export type PlanBillingCycle = 'monthly' | 'quarterly' | 'yearly';
 export type PlanStatus = 'active' | 'inactive';
@@ -71,6 +71,7 @@ export interface PlanListResponse {
     groupEligible: number;
     fixedMonthly?: number;
     perPatientTiered?: number;
+    freePlan?: number;
   };
   featureCatalog: FeatureCatalogItem[];
 }
@@ -413,6 +414,12 @@ export function formatUnitRateInr(amount: number): string {
   }).format(rounded4);
 }
 
+export function isFreePlan(
+  plan: Pick<SubscriptionPlan, 'pricingModel'> | null | undefined,
+): boolean {
+  return plan?.pricingModel === 'free_plan';
+}
+
 export function isFixedMonthlyPlan(
   plan: Pick<SubscriptionPlan, 'pricingModel'> | null | undefined,
 ): boolean {
@@ -420,6 +427,7 @@ export function isFixedMonthlyPlan(
 }
 
 export function pricingModelLabel(model: PlanPricingModel): string {
+  if (model === 'free_plan') return 'Free Plan';
   return model === 'fixed_monthly_quota' ? 'Fixed Monthly' : 'Per-Patient Tiered';
 }
 

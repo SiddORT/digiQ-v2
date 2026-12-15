@@ -588,3 +588,211 @@ def test_fixed_monthly_plan_validation_crud_duplicate_and_public_catalog():
     assert len(duplicated["topupPacks"]) == 2
     assert duplicated["topupPacks"][0]["label"] == "1K SMS Pack"
     assert duplicated["topupPacks"][1]["quantity"] == 10000
+
+
+def test_free_plan_seeded_filtering_validation_and_assignment_rejection():
+    _cleanup_test_plans()
+    client, csrf = _login_client()
+    headers = {"X-CSRF-Token": csrf}
+
+    # 1. Seeded Free Plan appears at the top of the catalog with accurate summary counts
+    all_res = client.get("/api/plans")
+    assert all_res.status_code == 200, all_res.text
+    all_body = all_res.json()
+    assert all_body["summary"]["freePlan"] >= 1
+    assert all_body["summary"]["active"] + all_body["summary"]["inactive"] == all_body["summary"]["total"]
+    assert len(all_body["items"]) >= 4
+
+    top_plan = all_body["items"][0]
+    assert top_plan["pricingModel"] == "free_plan"
+    assert top_plan["name"] == "Free Plan"
+    assert top_plan["planCode"] == "DIGIQ-FREE"
+    assert top_plan["baseAmount"] == 0.0
+    assert top_plan["trialDays"] == 30
+    assert top_plan["maxClinics"] == 1
+    assert top_plan["maxDoctors"] == 1
+    assert top_plan["patientTiers"] == []
+    assert top_plan["topupPacks"] == []
+    assert "queue_token_management" in top_plan["features"]
+    assert "online_qr_booking" in top_plan["features"]
+    assert "doctor_portal_scheduling" in top_plan["features"]
+    assert "patient_portal" in top_plan["features"]
+    assert "email_notifications" in top_plan["features"]
+    assert "multi_branch_management" not in top_plan["features"]
+    assert "sms_notifications" not in top_plan["features"]
+    assert "waba_notifications" not in top_plan["features"]
+
+    # 2. Filter by pricingModel=free_plan returns only Free Plan records
+    free_res = client.get("/api/plans?pricingModel=free_plan")
+    assert free_res.status_code == 200, free_res.text
+    free_items = free_res.json()["items"]
+    assert len(free_items) >= 1
+    assert all(p["pricingModel"] == "free_plan" for p in free_items)
+    assert any(p["id"] == top_plan["id"] for p in free_items)
+
+    # 3. Validation: non-zero baseAmount or setupFee rejected for free_plan
+    bad_base = client.post(
+        "/api/plans",
+        json={
+            "name": f"{TEST_PLAN_PREFIX} Paid Free",
+            "planCode": "T80-FREE-BAD",
+            "description": "Invalid non-zero free plan",
+            "targetType": "individual",
+            "pricingModel": "free_plan",
+            "billingCycle": "monthly",
+            "baseAmount": 499,
+            "trialDays": 30,
+            "setupFee": 0,
+            "maxClinics": 1,
+            "maxDoctors": 1,
+            "features": ["queue_token_management"],
+            "customHighlights": [],
+            "isRecommended": False,
+            "status": "active",
+            "patientTiers": [],
+            "topupPacks": [],
+        },
+        headers=headers,
+    )
+    assert bad_base.status_code == 400
+    assert bad_base.json()["code"] == "INVALID_FREE_PLAN_PRICE"
+
+    bad_setup = client.post(
+        "/api/plans",
+        json={
+            "name": f"{TEST_PLAN_PREFIX} Paid Setup Free",
+            "planCode": "T80-FREE-SETUP",
+            "description": "Invalid setup fee on free plan",
+            "targetType": "individual",
+            "pricingModel": "free_plan",
+            "billingCycle": "monthly",
+            "baseAmount": 0,
+            "trialDays": 30,
+            "setupFee": 100,
+            "maxClinics": 1,
+            "maxDoctors": 1,
+            "features": ["queue_token_management"],
+            "customHighlights": [],
+            "isRecommended": False,
+            "status": "active",
+            "patientTiers": [],
+            "topupPacks": [],
+        },
+        headers=headers,
+    )
+    assert bad_setup.status_code == 400
+    assert bad_setup.json()["code"] == "INVALID_FREE_PLAN_PRICE"
+
+    # 4. Updating a free_plan's accessible modules and description works without tiers/quotas
+    orig_desc = top_plan["description"]
+    orig_features = list(top_plan["features"])
+    upd_payload = {
+        "name": top_plan["name"],
+        "planCode": top_plan["planCode"],
+        "description": "Updated Free Plan description for trial visibility.",
+        "targetType": top_plan["targetType"],
+        "pricingModel": "free_plan",
+        "billingCycle": "monthly",
+        "baseAmount": 0,
+        "monthlySmsQuota": None,
+        "monthlyEmailQuota": None,
+        "smsTopupPerUnitPrice": None,
+        "emailTopupPerUnitPrice": None,
+        "trialDays": 30,
+        "setupFee": 0,
+        "maxClinics": 1,
+        "maxDoctors": 1,
+        "features": sorted(set(orig_features + ["analytics_reports_export"])),
+        "customHighlights": list(top_plan["customHighlights"]),
+        "isRecommended": False,
+        "status": top_plan["status"],
+        "patientTiers": [],
+        "topupPacks": [],
+    }
+    try:
+        upd_res = client.put(f"/api/plans/{top_plan['id']}", json=upd_payload, headers=headers)
+        assert upd_res.status_code == 200, upd_res.text
+        updated = upd_res.json()["plan"]
+        assert updated["description"] == "Updated Free Plan description for trial visibility."
+        assert "analytics_reports_export" in updated["features"]
+        assert updated["patientTiers"] == []
+        assert updated["topupPacks"] == []
+    finally:
+        # Restore original seeded Free Plan values
+        client.put(
+            f"/api/plans/{top_plan['id']}",
+            json={
+                **upd_payload,
+                "description": orig_desc,
+                "features": orig_features,
+            },
+            headers=headers,
+        )
+
+    # 5. Free Plan cannot be duplicated
+    dup_free = client.post(f"/api/plans/{top_plan['id']}/duplicate", headers=headers)
+    assert dup_free.status_code == 400, dup_free.text
+    assert dup_free.json()["code"] == "FREE_PLAN_NOT_DUPLICABLE"
+
+    # 6. Free Plan cannot be assigned as a paid clinic subscription or requested via support tickets
+    clinics_res = client.get("/api/clinics?limit=1")
+    assert clinics_res.status_code == 200
+    clinic_items = clinics_res.json().get("items") or []
+    if clinic_items:
+        clinic_id = clinic_items[0]["id"]
+        assign_res = client.put(
+            f"/api/clinics/{clinic_id}/plan",
+            json={"planId": top_plan["id"]},
+            headers=headers,
+        )
+        assert assign_res.status_code == 400, assign_res.text
+        assert assign_res.json()["code"] == "FREE_PLAN_NOT_ASSIGNABLE"
+
+        from app.models import ClinicRegistration, SupportTicket
+        from app.services.support_ticket_service import (
+            SupportTicketError,
+            assign_admin_ticket_plan,
+            create_clinic_system_ticket,
+        )
+
+        db = SessionLocal()
+        try:
+            clinic_obj = db.get(ClinicRegistration, clinic_id)
+            admin_obj = db.scalar(select(AdminUser).where(AdminUser.role_id == 1))
+            if clinic_obj is not None:
+                with pytest.raises(SupportTicketError) as req_exc:
+                    create_clinic_system_ticket(
+                        db,
+                        clinic=clinic_obj,
+                        category_key="onboarding_billing",
+                        subject="Request Free Plan",
+                        description="Attempting to request built-in Free Plan.",
+                        requested_plan_id_raw=top_plan["id"],
+                    )
+                assert req_exc.value.code == "FREE_PLAN_NOT_ASSIGNABLE"
+
+                if admin_obj is not None:
+                    ticket = SupportTicket(
+                        ticket_number=f"TKT-FREE-{secrets.token_hex(4).upper()}",
+                        requester_type="clinic",
+                        target_type="system",
+                        requester_clinic_id=clinic_obj.id,
+                        category_key="onboarding_billing",
+                        category_label="Onboarding / Billing",
+                        subject="Test Free Plan Guard",
+                        description="Test guard for assign_admin_ticket_plan.",
+                        status="open",
+                    )
+                    db.add(ticket)
+                    db.flush()
+                    with pytest.raises(SupportTicketError) as assign_exc:
+                        assign_admin_ticket_plan(
+                            db,
+                            admin_user=admin_obj,
+                            ticket_id_raw=str(ticket.id),
+                            plan_id=top_plan["id"],
+                        )
+                    assert assign_exc.value.code == "FREE_PLAN_NOT_ASSIGNABLE"
+                    db.rollback()
+        finally:
+            db.close()

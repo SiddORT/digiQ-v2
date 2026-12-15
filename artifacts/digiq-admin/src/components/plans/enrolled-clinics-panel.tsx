@@ -79,7 +79,7 @@ export function EnableClinicPlanDialog({
   const qc = useQueryClient();
 
   const activePlans = useMemo(
-    () => plans.filter((p) => p.status === 'active'),
+    () => plans.filter((p) => p.status === 'active' && p.pricingModel !== 'free_plan'),
     [plans],
   );
 

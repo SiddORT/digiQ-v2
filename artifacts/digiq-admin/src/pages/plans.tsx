@@ -27,6 +27,9 @@ import {
   Radio,
   UserCheck,
   Users,
+  Eye,
+  Gift,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   PageHeader,
@@ -73,6 +76,7 @@ import {
   formatTopupPackSummary,
   formatUnitRateInr,
   isFixedMonthlyPlan,
+  isFreePlan,
   patchPlanStatus,
   pricingModelLabel,
   splitCatalogByCategory,
@@ -462,6 +466,7 @@ export default function PlansPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Models</SelectItem>
+                <SelectItem value="free_plan">Free Plan</SelectItem>
                 <SelectItem value="per_patient_tiered">Per-Patient Tiered</SelectItem>
                 <SelectItem value="fixed_monthly_quota">Fixed Monthly</SelectItem>
               </SelectContent>
@@ -590,6 +595,7 @@ export default function PlansPage() {
         >
           {items.map((plan) => {
             const isInactive = plan.status === 'inactive';
+            const freePlan = isFreePlan(plan);
             return (
               <article
                 key={plan.id}
@@ -597,18 +603,22 @@ export default function PlansPage() {
                 className={`glass-card rise relative flex flex-col overflow-hidden transition-all duration-200 hover:-translate-y-0.5 ${
                   plan.isRecommended
                     ? 'ring-2 ring-[#315CEB]/55 shadow-[0_14px_34px_-16px_rgba(49,92,235,0.45)]'
-                    : ''
+                    : freePlan
+                      ? 'ring-1 ring-emerald-300/70'
+                      : ''
                 } ${isInactive ? 'opacity-80' : ''}`}
               >
                 {/* Top accent bar */}
                 <div
                   className="h-1.5 w-full"
                   style={{
-                    background: plan.isRecommended
-                      ? 'linear-gradient(90deg,#172C83,#315CEB,#12BFD0)'
-                      : plan.targetType === 'group'
-                        ? 'linear-gradient(90deg,#172C83,#4F46E5)'
-                        : 'linear-gradient(90deg,#0B8E9B,#12BFD0)',
+                    background: freePlan
+                      ? 'linear-gradient(90deg,#059669,#10B981,#14B8A6)'
+                      : plan.isRecommended
+                        ? 'linear-gradient(90deg,#172C83,#315CEB,#12BFD0)'
+                        : plan.targetType === 'group'
+                          ? 'linear-gradient(90deg,#172C83,#4F46E5)'
+                          : 'linear-gradient(90deg,#0B8E9B,#12BFD0)',
                   }}
                 />
 
@@ -627,11 +637,14 @@ export default function PlansPage() {
                       <span
                         data-testid={`badge-plan-model-${plan.id}`}
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${
-                          isFixedMonthlyPlan(plan)
-                            ? 'bg-[#E8FAFC] text-[#0A7D8C] ring-[#0B8E9B]/30'
-                            : 'bg-[#EEF4FC] text-[#172C83] ring-[#315CEB]/20'
+                          freePlan
+                            ? 'bg-emerald-50 text-emerald-700 ring-emerald-300/70'
+                            : isFixedMonthlyPlan(plan)
+                              ? 'bg-[#E8FAFC] text-[#0A7D8C] ring-[#0B8E9B]/30'
+                              : 'bg-[#EEF4FC] text-[#172C83] ring-[#315CEB]/20'
                         }`}
                       >
+                        {freePlan && <Gift className="h-2.5 w-2.5" />}
                         {pricingModelLabel(plan.pricingModel)}
                       </span>
                       {plan.isRecommended && (
@@ -664,27 +677,41 @@ export default function PlansPage() {
                   )}
 
                   {/* Pricing Hero */}
-                  <div className="mt-4 rounded-2xl border border-[#E6ECF7] bg-gradient-to-br from-[#F7FAFF] to-white px-4 py-3.5">
-                    <div className="flex items-baseline gap-1">
-                      <span className="font-mono text-3xl font-extrabold tracking-tight text-[#172C83]">
+                  <div
+                    className={`mt-4 rounded-2xl border px-4 py-3.5 ${
+                      freePlan
+                        ? 'border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 to-white'
+                        : 'border-[#E6ECF7] bg-gradient-to-br from-[#F7FAFF] to-white'
+                    }`}
+                  >
+                    <div className="flex items-baseline gap-1.5">
+                      <span
+                        className={`font-mono text-3xl font-extrabold tracking-tight ${
+                          freePlan ? 'text-emerald-700' : 'text-[#172C83]'
+                        }`}
+                      >
                         {formatInr(plan.baseAmount)}
                       </span>
                       <span className="text-xs font-semibold text-[#718096]">
-                        {billingCycleShort(plan.billingCycle)}
+                        {freePlan
+                          ? `/ ${plan.trialDays ?? 30}-day trial`
+                          : billingCycleShort(plan.billingCycle)}
                       </span>
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[#5A6B89]">
                       <span>
-                        {isFixedMonthlyPlan(plan)
-                          ? 'Fixed monthly subscription'
-                          : `${billingCycleLabel(plan.billingCycle)} base fee`}
+                        {freePlan
+                          ? 'Auto-assigned on clinic registration'
+                          : isFixedMonthlyPlan(plan)
+                            ? 'Fixed monthly subscription'
+                            : `${billingCycleLabel(plan.billingCycle)} base fee`}
                       </span>
-                      {plan.trialDays !== null && plan.trialDays > 0 && (
+                      {!freePlan && plan.trialDays !== null && plan.trialDays > 0 && (
                         <span className="font-semibold text-emerald-700">
                           · {plan.trialDays}-day free trial
                         </span>
                       )}
-                      {plan.setupFee !== null && plan.setupFee > 0 && (
+                      {!freePlan && plan.setupFee !== null && plan.setupFee > 0 && (
                         <span>· {formatInr(plan.setupFee)} setup</span>
                       )}
                     </div>
@@ -714,8 +741,40 @@ export default function PlansPage() {
                     </div>
                   </div>
 
-                  {/* Pricing model breakdown: Fixed Monthly Quotas & Top-Ups OR Per-Patient Tiers */}
-                  {isFixedMonthlyPlan(plan) ? (
+                  {/* Pricing model breakdown: Free Trial Rules OR Fixed Monthly Quotas & Top-Ups OR Per-Patient Tiers */}
+                  {freePlan ? (
+                    <div
+                      className="mt-3.5 rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3"
+                      data-testid={`card-plan-free-trial-${plan.id}`}
+                    >
+                      <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-emerald-800">
+                        <span className="flex items-center gap-1">
+                          <ShieldCheck className="h-3 w-3 text-emerald-600" />
+                          Free Trial Rules
+                        </span>
+                        <span className="font-mono">{plan.trialDays ?? 30} days</span>
+                      </div>
+                      <ul className="space-y-1 text-[11px] text-[#2E4268]">
+                        <li className="flex items-start gap-1.5">
+                          <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                          <span>Auto-assigned on clinic signup at ₹0</span>
+                        </li>
+                        <li className="flex items-start gap-1.5">
+                          <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                          <span>
+                            Capped at {formatLimit(plan.maxClinics, 'branch', 'branches')} &amp;{' '}
+                            {formatLimit(plan.maxDoctors, 'doctor', 'doctors')}
+                          </span>
+                        </li>
+                        <li className="flex items-start gap-1.5">
+                          <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                          <span>
+                            Booking locks after {plan.trialDays ?? 30} days until upgraded
+                          </span>
+                        </li>
+                      </ul>
+                    </div>
+                  ) : isFixedMonthlyPlan(plan) ? (
                     <div
                       className="mt-3.5 rounded-xl border border-[#BFEAEF] bg-[#F4FCFD] p-3"
                       data-testid={`card-plan-quotas-${plan.id}`}
@@ -859,33 +918,67 @@ export default function PlansPage() {
 
                         {/* Enabled DigiQ Modules */}
                         <div className="mt-4 flex-1">
-                          <div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
-                            <Layers className="h-3 w-3 text-[#315CEB]" />
-                            DigiQ Modules ({moduleKeys.length})
-                          </div>
-                          <ul className="space-y-1.5">
-                            {moduleKeys.slice(0, 6).map((key) => (
-                              <li key={key} className="flex items-center gap-2 text-xs text-[#2E4268]">
-                                <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-600">
-                                  <Check className="h-2.5 w-2.5" />
-                                </span>
-                                <span className="truncate">{featureLabelMap.get(key) ?? key}</span>
-                              </li>
-                            ))}
-                            {moduleKeys.length > 6 && (
-                              <li className="pl-6 text-[11px] font-semibold text-[#315CEB]">
-                                +{moduleKeys.length - 6} more DigiQ modules
-                              </li>
+                          <div className="mb-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#5A6B89]">
+                            <span className="flex items-center gap-1.5">
+                              <Layers className="h-3 w-3 text-[#315CEB]" />
+                              DigiQ Modules ({moduleKeys.length}/{moduleCatalog.length})
+                            </span>
+                            {freePlan && (
+                              <span className="font-semibold text-[#64748B]">
+                                {moduleCatalog.length - moduleKeys.length} unavailable
+                              </span>
                             )}
-                            {plan.customHighlights.slice(0, 2).map((h, i) => (
-                              <li key={`hl-${i}`} className="flex items-center gap-2 text-xs text-[#455E87]">
-                                <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-[#E3F8FA] text-[#0B8E9B]">
-                                  <Sparkles className="h-2.5 w-2.5" />
-                                </span>
-                                <span className="truncate">{h}</span>
-                              </li>
-                            ))}
-                          </ul>
+                          </div>
+                          {freePlan ? (
+                            <ul className="space-y-1.5" data-testid={`card-plan-modules-${plan.id}`}>
+                              {moduleCatalog.map((mod) => {
+                                const accessible = moduleKeys.includes(mod.key);
+                                return (
+                                  <li
+                                    key={mod.key}
+                                    className={`flex items-center gap-2 text-xs ${
+                                      accessible ? 'text-[#2E4268]' : 'text-[#94A3B8] line-through'
+                                    }`}
+                                  >
+                                    {accessible ? (
+                                      <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-600">
+                                        <Check className="h-2.5 w-2.5" />
+                                      </span>
+                                    ) : (
+                                      <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-400">
+                                        <X className="h-2.5 w-2.5" />
+                                      </span>
+                                    )}
+                                    <span className="truncate">{mod.label}</span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          ) : (
+                            <ul className="space-y-1.5">
+                              {moduleKeys.slice(0, 6).map((key) => (
+                                <li key={key} className="flex items-center gap-2 text-xs text-[#2E4268]">
+                                  <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-600">
+                                    <Check className="h-2.5 w-2.5" />
+                                  </span>
+                                  <span className="truncate">{featureLabelMap.get(key) ?? key}</span>
+                                </li>
+                              ))}
+                              {moduleKeys.length > 6 && (
+                                <li className="pl-6 text-[11px] font-semibold text-[#315CEB]">
+                                  +{moduleKeys.length - 6} more DigiQ modules
+                                </li>
+                              )}
+                              {plan.customHighlights.slice(0, 2).map((h, i) => (
+                                <li key={`hl-${i}`} className="flex items-center gap-2 text-xs text-[#455E87]">
+                                  <span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-[#E3F8FA] text-[#0B8E9B]">
+                                    <Sparkles className="h-2.5 w-2.5" />
+                                  </span>
+                                  <span className="truncate">{h}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
                         </div>
                       </>
                     );
@@ -903,10 +996,19 @@ export default function PlansPage() {
                       className="h-8 rounded-lg px-2.5 text-xs font-semibold text-[#315CEB] hover:bg-[#EAF0FE]"
                       data-testid={`button-preview-plan-${plan.id}`}
                     >
-                      <Calculator className="mr-1 h-3.5 w-3.5" />
-                      Estimate
+                      {freePlan ? (
+                        <>
+                          <Eye className="mr-1 h-3.5 w-3.5" />
+                          Details
+                        </>
+                      ) : (
+                        <>
+                          <Calculator className="mr-1 h-3.5 w-3.5" />
+                          Estimate
+                        </>
+                      )}
                     </Button>
-                    {plan.status === 'active' && (
+                    {!freePlan && plan.status === 'active' && (
                       <Button
                         type="button"
                         variant="ghost"
@@ -937,18 +1039,20 @@ export default function PlansPage() {
                       <Pencil className="mr-1 h-3 w-3" />
                       Edit
                     </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={duplicateMutation.isPending}
-                      onClick={() => duplicateMutation.mutate(plan.id)}
-                      className="h-8 rounded-lg bg-white px-2 text-xs"
-                      title="Duplicate plan"
-                      data-testid={`button-duplicate-plan-${plan.id}`}
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </Button>
+                    {!freePlan && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={duplicateMutation.isPending}
+                        onClick={() => duplicateMutation.mutate(plan.id)}
+                        className="h-8 rounded-lg bg-white px-2 text-xs"
+                        title="Duplicate plan"
+                        data-testid={`button-duplicate-plan-${plan.id}`}
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
@@ -1000,10 +1104,12 @@ export default function PlansPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EEF2FA]">
-                {items.map((plan) => (
+                {items.map((plan) => {
+                  const freePlan = isFreePlan(plan);
+                  return (
                   <tr
                     key={plan.id}
-                    className="transition-colors hover:bg-[#F7FAFF]"
+                    className={`transition-colors hover:bg-[#F7FAFF] ${freePlan ? 'bg-emerald-50/25' : ''}`}
                     data-testid={`row-plan-${plan.id}`}
                   >
                     <td className="px-4 py-3.5">
@@ -1018,12 +1124,15 @@ export default function PlansPage() {
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <span
-                          className={`inline-flex rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
-                            isFixedMonthlyPlan(plan)
-                              ? 'bg-[#E8FAFC] text-[#0A7D8C]'
-                              : 'bg-[#EEF4FC] text-[#172C83]'
+                          className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                            freePlan
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : isFixedMonthlyPlan(plan)
+                                ? 'bg-[#E8FAFC] text-[#0A7D8C]'
+                                : 'bg-[#EEF4FC] text-[#172C83]'
                           }`}
                         >
+                          {freePlan && <Gift className="h-2.5 w-2.5" />}
                           {pricingModelLabel(plan.pricingModel)}
                         </span>
                         {plan.planCode && (
@@ -1041,15 +1150,16 @@ export default function PlansPage() {
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-3.5">
-                      <div className="font-mono font-bold text-[#172C83]">
+                      <div className={`font-mono font-bold ${freePlan ? 'text-emerald-700' : 'text-[#172C83]'}`}>
                         {formatInr(plan.baseAmount)}
                         <span className="font-sans text-[11px] font-normal text-[#718096]">
-                          {billingCycleShort(plan.billingCycle)}
+                          {freePlan ? ` / ${plan.trialDays ?? 30}d` : billingCycleShort(plan.billingCycle)}
                         </span>
                       </div>
                       <div className="text-[11px] text-[#718096]">
-                        {billingCycleLabel(plan.billingCycle)}
-                        {plan.trialDays ? ` · ${plan.trialDays}d trial` : ''}
+                        {freePlan
+                          ? 'Auto-assigned on signup'
+                          : `${billingCycleLabel(plan.billingCycle)}${plan.trialDays ? ` · ${plan.trialDays}d trial` : ''}`}
                       </div>
                     </td>
 
@@ -1065,7 +1175,18 @@ export default function PlansPage() {
                     </td>
 
                     <td className="px-4 py-3.5">
-                      {isFixedMonthlyPlan(plan) ? (
+                      {freePlan ? (
+                        <div className="space-y-1 text-[11px]">
+                          <div className="flex flex-wrap gap-1">
+                            <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800">
+                              Auto-assigned on signup
+                            </span>
+                            <span className="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
+                              Locks after {plan.trialDays ?? 30}d
+                            </span>
+                          </div>
+                        </div>
+                      ) : isFixedMonthlyPlan(plan) ? (
                         <div className="space-y-1">
                           <div className="flex flex-wrap gap-1">
                             <span className="inline-flex items-center gap-1 rounded-md border border-[#DCE6F7] bg-[#F8FAFE] px-2 py-0.5 font-mono text-[11px] text-[#172B4D]">
@@ -1118,24 +1239,28 @@ export default function PlansPage() {
                           plan.features,
                           featureCatalog,
                         );
+                        const activeCommSet = new Set(communicationKeys);
                         return (
                           <div className="space-y-1.5">
                             <span className="inline-block rounded-lg bg-[#EAF0FE] px-2 py-0.5 font-mono text-xs font-semibold text-[#172C83]">
                               {moduleKeys.length}/{moduleCatalog.length} modules
                             </span>
                             <div className="flex flex-wrap gap-1">
-                              {communicationKeys.length > 0 ? (
-                                communicationKeys.map((key) => (
+                              {communicationCatalog.map((ch) => {
+                                const active = activeCommSet.has(ch.key);
+                                return (
                                   <span
-                                    key={key}
-                                    className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
+                                    key={ch.key}
+                                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      active
+                                        ? 'bg-emerald-50 text-emerald-700'
+                                        : 'bg-slate-100 text-slate-400 line-through'
+                                    }`}
                                   >
-                                    {communicationShortLabel(key)}
+                                    {communicationShortLabel(ch.key)}
                                   </span>
-                                ))
-                              ) : (
-                                <span className="text-[10px] text-[#94A3B8]">No channels</span>
-                              )}
+                                );
+                              })}
                             </div>
                           </div>
                         );
@@ -1156,9 +1281,13 @@ export default function PlansPage() {
                           size="sm"
                           onClick={() => setPreviewPlan(plan)}
                           className="h-8 rounded-lg px-2 text-xs text-[#315CEB] hover:bg-[#EAF0FE]"
-                          title="Preview & estimate monthly cost"
+                          title={freePlan ? 'View Free Plan details & accessible features' : 'Preview & estimate monthly cost'}
                         >
-                          <Calculator className="h-3.5 w-3.5" />
+                          {freePlan ? (
+                            <Eye className="h-3.5 w-3.5" />
+                          ) : (
+                            <Calculator className="h-3.5 w-3.5" />
+                          )}
                         </Button>
                         <Button
                           type="button"
@@ -1170,17 +1299,19 @@ export default function PlansPage() {
                           <Pencil className="mr-1 h-3 w-3" />
                           Edit
                         </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={duplicateMutation.isPending}
-                          onClick={() => duplicateMutation.mutate(plan.id)}
-                          className="h-8 rounded-lg px-2 text-xs"
-                          title="Duplicate plan"
-                        >
-                          <Copy className="h-3.5 w-3.5" />
-                        </Button>
+                        {!freePlan && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={duplicateMutation.isPending}
+                            onClick={() => duplicateMutation.mutate(plan.id)}
+                            className="h-8 rounded-lg px-2 text-xs"
+                            title="Duplicate plan"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="outline"
@@ -1197,7 +1328,8 @@ export default function PlansPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
