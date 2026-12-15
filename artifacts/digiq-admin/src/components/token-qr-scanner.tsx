@@ -314,19 +314,19 @@ export function TokenQrScanner({
             autoComplete="off"
             spellCheck={false}
             disabled={busy}
-            className={cn('rounded-xl border-[#CBE0FA] bg-white font-mono text-xs', isLarge && 'h-12 text-sm')}
+            className={cn('min-w-0 flex-1 rounded-xl border-[#CBE0FA] bg-white font-mono text-xs', isLarge && 'h-12 text-sm')}
             data-testid={`${testIdPrefix}-input`}
           />
           <Button
             type="submit"
             disabled={busy || !trimmedManual}
             className={cn(
-              'rounded-xl bg-gradient-to-r from-[#172C83] to-[#087DE5] text-xs font-bold text-white hover:opacity-95',
+              'shrink-0 whitespace-nowrap rounded-xl bg-gradient-to-r from-[#172C83] to-[#087DE5] text-xs font-bold text-white hover:opacity-95',
               isLarge && 'h-12 px-5 text-sm',
             )}
             data-testid={`${testIdPrefix}-submit`}
           >
-            {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Check In'}
+            {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Mark as Arrived'}
           </Button>
         </div>
 
