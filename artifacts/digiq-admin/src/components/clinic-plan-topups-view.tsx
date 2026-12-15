@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Building2,
+  Calculator,
   Calendar,
   Check,
   CheckCircle2,
@@ -47,6 +48,14 @@ import {
   type TopupRequestChannelFilter,
   type TopupRequestStatusFilter,
 } from '@/components/quota-usage-card';
+import {
+  ClinicPlanCostEstimatorBar,
+  computePlanCardMonthlyEstimate,
+  DEFAULT_ESTIMATOR_INPUTS,
+  PlanCardEstimateCallout,
+  type PlanCardCostEstimate,
+  type PlanCostEstimateInputs,
+} from '@/components/plans/clinic-plan-cost-estimator';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -144,6 +153,35 @@ export function ClinicPlanTopupsView({
   const [plansReloadTick, setPlansReloadTick] = useState(0);
   const [selectedBillingCycle, setSelectedBillingCycle] = useState<'all' | PlanBillingCycle>('all');
 
+  // Optional monthly cost estimator state (pre-seeded from current month usage when available)
+  const [estimatorOpen, setEstimatorOpen] = useState(false);
+  const [hasEditedEstimatorUsage, setHasEditedEstimatorUsage] = useState(false);
+  const [estimatorPrefilledFromUsage, setEstimatorPrefilledFromUsage] = useState(() =>
+    Boolean(quotaUsage && (quotaUsage.sms.used > 0 || quotaUsage.email.used > 0)),
+  );
+  const [estimatorInputs, setEstimatorInputs] = useState<PlanCostEstimateInputs>(() => {
+    if (quotaUsage && (quotaUsage.sms.used > 0 || quotaUsage.email.used > 0)) {
+      return {
+        projectedPatients: DEFAULT_ESTIMATOR_INPUTS.projectedPatients,
+        projectedSms: quotaUsage.sms.used,
+        projectedEmail: quotaUsage.email.used,
+      };
+    }
+    return { ...DEFAULT_ESTIMATOR_INPUTS };
+  });
+
+  useEffect(() => {
+    if (!quotaUsage || hasEditedEstimatorUsage) return;
+    if (quotaUsage.sms.used > 0 || quotaUsage.email.used > 0) {
+      setEstimatorInputs((prev) => ({
+        ...prev,
+        projectedSms: quotaUsage.sms.used,
+        projectedEmail: quotaUsage.email.used,
+      }));
+      setEstimatorPrefilledFromUsage(true);
+    }
+  }, [quotaUsage?.usageMonth, quotaUsage?.sms.used, quotaUsage?.email.used, hasEditedEstimatorUsage]);
+
   // Drawer top-up request history filters
   const [requestStatusFilter, setRequestStatusFilter] =
     useState<TopupRequestStatusFilter>('all');
@@ -206,6 +244,58 @@ export function ClinicPlanTopupsView({
     if (effectiveBillingCycle === 'all') return publicPlans;
     return publicPlans.filter((plan) => plan.billingCycle === effectiveBillingCycle);
   }, [publicPlans, effectiveBillingCycle]);
+
+  const currentEstimatorUsage = useMemo(
+    () =>
+      quotaUsage
+        ? {
+            smsUsed: quotaUsage.sms.used,
+            emailUsed: quotaUsage.email.used,
+            monthLabel: quotaUsage.usageMonthLabel || selectedMonth,
+          }
+        : null,
+    [quotaUsage, selectedMonth],
+  );
+
+  const handleEstimatorInputsChange = (patch: Partial<PlanCostEstimateInputs>) => {
+    setEstimatorInputs((prev) => ({ ...prev, ...patch }));
+    if (patch.projectedSms !== undefined || patch.projectedEmail !== undefined) {
+      setHasEditedEstimatorUsage(true);
+      setEstimatorPrefilledFromUsage(false);
+    }
+  };
+
+  const handleUseCurrentUsageForEstimator = () => {
+    if (!quotaUsage) return;
+    setEstimatorInputs((prev) => ({
+      ...prev,
+      projectedSms: quotaUsage.sms.used,
+      projectedEmail: quotaUsage.email.used,
+    }));
+    setHasEditedEstimatorUsage(false);
+    setEstimatorPrefilledFromUsage(true);
+  };
+
+  const { planEstimatesById, lowestEstimatePlanId } = useMemo(() => {
+    const map = new Map<string, PlanCardCostEstimate>();
+    if (!estimatorOpen) {
+      return { planEstimatesById: map, lowestEstimatePlanId: null as string | null };
+    }
+    let bestId: string | null = null;
+    let bestTotal = Number.POSITIVE_INFINITY;
+    for (const plan of visiblePublicPlans) {
+      const estimate = computePlanCardMonthlyEstimate(plan, estimatorInputs);
+      map.set(plan.id, estimate);
+      if (!estimate.hasUncoveredOverage && estimate.totalMonthlyEstimate < bestTotal) {
+        bestTotal = estimate.totalMonthlyEstimate;
+        bestId = plan.id;
+      }
+    }
+    return {
+      planEstimatesById: map,
+      lowestEstimatePlanId: visiblePublicPlans.length >= 2 ? bestId : null,
+    };
+  }, [estimatorOpen, visiblePublicPlans, estimatorInputs]);
 
   const currentPlan = quotaUsage?.plan ?? null;
   const planExpiry = quotaUsage?.planExpiry ?? clinic.planExpiry ?? null;
@@ -639,6 +729,26 @@ export function ClinicPlanTopupsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {!loadingPlans && !plansError && publicPlans.length > 0 && (
+              <Button
+                type="button"
+                variant={estimatorOpen ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setEstimatorOpen((prev) => !prev)}
+                aria-expanded={estimatorOpen}
+                data-testid="button-toggle-cost-estimator"
+                className={cn(
+                  'h-8 rounded-xl px-3 text-xs font-bold',
+                  estimatorOpen
+                    ? 'bg-[#172C83] text-white hover:bg-[#102165]'
+                    : 'border-[#C7DAFA] bg-[#F8FAFF] text-[#172C83] hover:bg-[#EEF4FF]',
+                )}
+              >
+                <Calculator className="mr-1.5 h-3.5 w-3.5" />
+                {estimatorOpen ? 'Hide Cost Estimator' : 'Compare Monthly Costs'}
+              </Button>
+            )}
+
             {!loadingPlans && !plansError && availableBillingCycles.length > 1 && (
               <div
                 className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE6F7] bg-[#F6F9FF] p-1"
@@ -685,6 +795,16 @@ export function ClinicPlanTopupsView({
             )}
           </div>
         </div>
+
+        {estimatorOpen && !loadingPlans && !plansError && publicPlans.length > 0 && (
+          <ClinicPlanCostEstimatorBar
+            inputs={estimatorInputs}
+            onChange={handleEstimatorInputsChange}
+            currentUsage={currentEstimatorUsage}
+            prefilledFromUsage={estimatorPrefilledFromUsage}
+            onUseCurrentUsage={handleUseCurrentUsageForEstimator}
+          />
+        )}
 
         {loadingPlans ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -734,6 +854,7 @@ export function ClinicPlanTopupsView({
               const sortedTiers = [...(plan.patientTiers ?? [])].sort(
                 (a, b) => (a.tierOrder ?? a.minPatients) - (b.tierOrder ?? b.minPatients),
               );
+              const planEstimate = estimatorOpen ? planEstimatesById.get(plan.id) ?? null : null;
 
               return (
                 <div
@@ -814,6 +935,16 @@ export function ClinicPlanTopupsView({
                         )}
                       </div>
                     </div>
+
+                    {/* Estimated Monthly Total (when estimator is active) */}
+                    {planEstimate && (
+                      <PlanCardEstimateCallout
+                        plan={plan}
+                        estimate={planEstimate}
+                        projectedPatients={estimatorInputs.projectedPatients}
+                        isLowestEstimate={lowestEstimatePlanId === plan.id}
+                      />
+                    )}
 
                     {/* Included Quotas OR Patient Tiers */}
                     {isFixed ? (
