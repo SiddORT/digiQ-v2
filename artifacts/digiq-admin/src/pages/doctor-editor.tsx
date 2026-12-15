@@ -46,6 +46,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import {
+  adminApiUrl,
   adminFetchJson,
   asApiError,
   errorMessage,
@@ -69,9 +70,9 @@ import type { SpecializationItem } from '@/pages/specializations';
 import type { ClinicRegistrationItem } from '@/pages/clinics';
 import type { AdminDoctorItem, DoctorStatus } from '@/pages/doctors';
 
-const DOCTORS_API = `${import.meta.env.BASE_URL}api/doctors`;
-const SPECIALIZATIONS_API = `${import.meta.env.BASE_URL}api/specializations`;
-const CLINICS_API = `${import.meta.env.BASE_URL}api/clinics`;
+const DOCTORS_API = adminApiUrl('/doctors');
+const SPECIALIZATIONS_API = adminApiUrl('/specializations');
+const CLINICS_API = adminApiUrl('/clinics');
 
 const COUNTRY_CODES = [
   { code: '+91', label: 'India (+91)' },

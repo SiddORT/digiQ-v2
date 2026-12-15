@@ -17,7 +17,7 @@ import {
   Shield,
   X,
 } from 'lucide-react';
-import { adminFetchJson, errorMessage } from '@/lib/auth';
+import { adminApiUrl, adminFetchJson, errorMessage } from '@/lib/auth';
 import {
   exportApiDocsPdf,
   type AdminOpenApiDocResponse,
@@ -175,7 +175,7 @@ export function ApiDocsView() {
   const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
 
-  const apiUrl = `${import.meta.env.BASE_URL}api/admin/documentation/openapi`;
+  const apiUrl = adminApiUrl('/admin/documentation/openapi');
   const { data, isLoading, isError, error, refetch } = useQuery<AdminOpenApiDocResponse>({
     queryKey: ['admin-documentation-openapi'],
     queryFn: () =>

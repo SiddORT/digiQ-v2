@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
 import { useAdminPermission } from '@/components/app-shell';
-import { fmtDateTime } from '@/lib/auth';
+import { adminApiUrl, fmtDateTime } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
 type ChannelKey = 'sms' | 'waba' | 'smtp';
@@ -59,7 +59,7 @@ interface CommunicationSettingsResponse {
   smtp: SmtpSettings;
 }
 
-const API_BASE = `${import.meta.env.BASE_URL}api/communication-settings`;
+const API_BASE = adminApiUrl('/communication-settings');
 const QUERY_KEY = ['communication-settings'] as const;
 
 function readCsrfCookie(): string | null {

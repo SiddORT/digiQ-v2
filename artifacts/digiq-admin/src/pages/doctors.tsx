@@ -54,6 +54,7 @@ import {
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import {
+  adminApiUrl,
   adminFetchJson,
   errorMessage,
   isUnauthorized,
@@ -132,9 +133,9 @@ interface DoctorListResponse {
   };
 }
 
-const DOCTORS_API = `${import.meta.env.BASE_URL}api/doctors`;
-const SPECIALIZATIONS_API = `${import.meta.env.BASE_URL}api/specializations`;
-const CLINICS_API = `${import.meta.env.BASE_URL}api/clinics`;
+const DOCTORS_API = adminApiUrl('/doctors');
+const SPECIALIZATIONS_API = adminApiUrl('/specializations');
+const CLINICS_API = adminApiUrl('/clinics');
 
 async function fetchDoctors(params: {
   status: string;

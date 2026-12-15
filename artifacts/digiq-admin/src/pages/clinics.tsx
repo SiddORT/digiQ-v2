@@ -53,6 +53,7 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import {
+  adminApiUrl,
   adminFetchJson,
   errorMessage,
   fmtDateTime,
@@ -100,7 +101,7 @@ interface ClinicListResponse {
   };
 }
 
-const API_BASE = `${import.meta.env.BASE_URL}api/clinics`;
+const API_BASE = adminApiUrl('/clinics');
 
 async function fetchClinics(params: {
   clinicType: string;

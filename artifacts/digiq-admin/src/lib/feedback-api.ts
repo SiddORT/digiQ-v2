@@ -1,4 +1,4 @@
-import { adminFetchJson, buildAdminApiError, NETWORK_ERROR_MESSAGE } from '@/lib/auth';
+import { adminApiUrl, adminFetchJson, buildAdminApiError, NETWORK_ERROR_MESSAGE } from '@/lib/auth';
 
 export type FeedbackRole = 'patient' | 'clinic' | 'doctor';
 export type FeedbackAuthorRole = FeedbackRole;
@@ -344,8 +344,8 @@ export interface AdminFeedbackListParams {
   pageSize?: number;
 }
 
-const ADMIN_FEEDBACK_BASE = `${import.meta.env.BASE_URL}api/admin/feedback`;
-const PUBLIC_FEEDBACK_URL = `${import.meta.env.BASE_URL}api/public/feedback`;
+const ADMIN_FEEDBACK_BASE = adminApiUrl('/admin/feedback');
+const PUBLIC_FEEDBACK_URL = adminApiUrl('/public/feedback');
 
 export function fetchAdminFeedbackSummary(): Promise<FeedbackRatingSummary> {
   return adminFetchJson<FeedbackRatingSummary>(

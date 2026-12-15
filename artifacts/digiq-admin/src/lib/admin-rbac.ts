@@ -1,4 +1,4 @@
-import { triggerUnauthorized } from '@/lib/auth';
+import { adminApiUrl, triggerUnauthorized } from '@/lib/auth';
 
 export type AdminActionKey = 'view' | 'add' | 'edit' | 'status' | 'download';
 
@@ -108,8 +108,6 @@ export function hasAdminPermission(
   return Boolean(admin.permissions?.[moduleKey]?.[action]);
 }
 
-const API_BASE = `${import.meta.env.BASE_URL}api`;
-
 function readCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null;
   const match = document.cookie.match(/(?:^|;\s*)digiq_csrf_token=([^;]+)/);
@@ -147,7 +145,7 @@ async function adminFetch<T>(
     if (csrf) headers.set('X-CSRF-Token', csrf);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(adminApiUrl(path), {
     ...rest,
     headers,
     credentials: 'include',

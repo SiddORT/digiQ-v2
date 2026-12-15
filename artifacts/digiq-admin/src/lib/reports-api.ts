@@ -1,4 +1,4 @@
-import { adminFetchJson, buildAdminApiError, NETWORK_ERROR_MESSAGE } from '@/lib/auth';
+import { adminApiUrl, adminFetchJson, buildAdminApiError, NETWORK_ERROR_MESSAGE } from '@/lib/auth';
 
 export type DatePreset = 'today' | 'last_7_days' | 'last_30_days' | 'this_month' | 'custom';
 export type GranularityOption = 'auto' | 'daily' | 'weekly' | 'monthly';
@@ -321,7 +321,7 @@ export interface FeedbackReportResponse {
   }>;
 }
 
-const API_BASE = `${import.meta.env.BASE_URL}api/reports`;
+const API_BASE = adminApiUrl('/reports');
 
 function buildQuery(params: ReportFilterParams, extra?: Record<string, string | undefined>): string {
   const qs = new URLSearchParams();

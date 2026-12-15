@@ -47,6 +47,7 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import {
+  adminApiUrl,
   adminFetchJson,
   errorMessage,
   fmtDateTime,
@@ -87,7 +88,7 @@ interface SeedSpecializationsResponse {
   message: string;
 }
 
-const API_BASE = `${import.meta.env.BASE_URL}api/specializations`;
+const API_BASE = adminApiUrl('/specializations');
 
 async function seedDefaultSpecializations(): Promise<SeedSpecializationsResponse> {
   return adminFetchJson<SeedSpecializationsResponse>(

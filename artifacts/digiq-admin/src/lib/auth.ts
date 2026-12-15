@@ -104,11 +104,58 @@ export function buildAdminApiError(
   return err;
 }
 
+function getDefaultBaseUrl(): string {
+  const envBase =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as ImportMeta & { env?: { BASE_URL?: string } }).env?.BASE_URL
+      : undefined;
+  return envBase || '/';
+}
+
+/**
+ * Resolve a Super Admin API path against Vite's BASE_URL and the `/api` prefix.
+ * Accepts relative paths such as `/clinics/free-trials` or `clinics/free-trials`
+ * and is idempotent if the path already includes the base URL and/or `/api` prefix.
+ */
+export function adminApiUrl(path: string, baseUrl: string = getDefaultBaseUrl()): string {
+  const trimmed = path.trim();
+  if (/^([a-z][a-z\d+\-.]*:)?\/\//i.test(trimmed)) {
+    throw new Error(`adminApiUrl expects a relative API path, got "${path}"`);
+  }
+
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  const apiBase = `${normalizedBase}api`;
+
+  if (
+    trimmed === apiBase ||
+    trimmed.startsWith(`${apiBase}/`) ||
+    trimmed.startsWith(`${apiBase}?`)
+  ) {
+    return trimmed;
+  }
+
+  let rest = trimmed;
+  if (normalizedBase !== '/' && rest.startsWith(normalizedBase)) {
+    rest = rest.slice(normalizedBase.length);
+  }
+  rest = rest.replace(/^\/+/, '');
+  if (rest === 'api') {
+    rest = '';
+  } else if (rest.startsWith('api/') || rest.startsWith('api?')) {
+    rest = rest.slice(3);
+  }
+
+  if (!rest) return apiBase;
+  if (rest.startsWith('?') || rest.startsWith('/')) return `${apiBase}${rest}`;
+  return `${apiBase}/${rest}`;
+}
+
 export async function adminFetchJson<T>(
-  url: string,
+  pathOrUrl: string,
   init: RequestInit = {},
   fallbackError = 'Something went wrong. Please try again.',
 ): Promise<T> {
+  const url = adminApiUrl(pathOrUrl);
   const method = (init.method ?? 'GET').toUpperCase();
   const needsCsrf = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
   const headers = new Headers(init.headers);

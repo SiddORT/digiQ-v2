@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { fmtDateTime } from '@/lib/auth';
+import { adminApiUrl, fmtDateTime } from '@/lib/auth';
 
 interface CommunicationLogItem {
   id: string;
@@ -42,7 +42,7 @@ interface CommunicationLogsResponse {
   };
 }
 
-const API_BASE = `${import.meta.env.BASE_URL}api/communication-logs`;
+const API_BASE = adminApiUrl('/communication-logs');
 
 async function fetchCommunicationLogs(params: {
   channel: string;

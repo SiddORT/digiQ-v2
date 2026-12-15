@@ -1,3 +1,4 @@
+import { adminApiUrl } from '@/lib/auth';
 import type { FeatureCatalogItem, SubscriptionPlan } from '@/lib/plans-api';
 
 export type EnquiryStatus = 'new' | 'in_review' | 'replied' | 'converted' | 'closed';
@@ -105,9 +106,9 @@ export interface PublicEnquirySubmitResponse {
   message: string;
 }
 
-const PUBLIC_PLANS_URL = `${import.meta.env.BASE_URL}api/plans/public`;
-const PUBLIC_ENQUIRIES_URL = `${import.meta.env.BASE_URL}api/public/enquiries`;
-const ADMIN_ENQUIRIES_URL = `${import.meta.env.BASE_URL}api/enquiries`;
+const PUBLIC_PLANS_URL = adminApiUrl('/plans/public');
+const PUBLIC_ENQUIRIES_URL = adminApiUrl('/public/enquiries');
+const ADMIN_ENQUIRIES_URL = adminApiUrl('/enquiries');
 
 function readCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null;

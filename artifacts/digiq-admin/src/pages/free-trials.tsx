@@ -40,6 +40,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
+  adminApiUrl,
   adminFetchJson,
   errorMessage,
   fmtDateTime,
@@ -78,7 +79,7 @@ interface FreeTrialListResponse {
   };
 }
 
-const CLINICS_API_BASE = `${import.meta.env.BASE_URL}api/clinics`;
+const CLINICS_API_BASE = adminApiUrl('/clinics');
 
 const TRIAL_STATUS_META: Record<
   'active' | 'expiring_soon' | 'expired',

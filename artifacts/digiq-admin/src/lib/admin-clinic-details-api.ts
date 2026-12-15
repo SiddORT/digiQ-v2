@@ -1,3 +1,4 @@
+import { adminApiUrl } from '@/lib/auth';
 import {
   ClinicApiError,
   type ClinicBranch,
@@ -26,7 +27,7 @@ import type {
   QuotaTopupCreditItem,
 } from '@/components/quota-usage-card';
 
-const ADMIN_CLINICS_API = `${import.meta.env.BASE_URL}api/clinics`;
+const ADMIN_CLINICS_API = adminApiUrl('/clinics');
 
 function readAdminCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null;

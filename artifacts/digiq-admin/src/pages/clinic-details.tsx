@@ -72,7 +72,7 @@ import {
   createAdminDoctorUnavailabilityApi,
   type AdminClinicDetailsResponse,
 } from '@/lib/admin-clinic-details-api';
-import { fmtDateTime } from '@/lib/auth';
+import { adminApiUrl, fmtDateTime } from '@/lib/auth';
 import type {
   ClinicBranch,
   ClinicDoctor,
@@ -320,7 +320,7 @@ export default function ClinicDetailsPage() {
   const plansListQuery = useQuery({
     queryKey: ['admin-assignable-plans'],
     queryFn: async (): Promise<AssignablePlanOption[]> => {
-      const res = await fetch(`${import.meta.env.BASE_URL}api/plans`, {
+      const res = await fetch(adminApiUrl('/plans'), {
         credentials: 'include',
       });
       if (!res.ok) return [];

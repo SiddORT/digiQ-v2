@@ -1,4 +1,4 @@
-import { adminFetchJson } from '@/lib/auth';
+import { adminApiUrl, adminFetchJson } from '@/lib/auth';
 export {
   extractTemplatePlaceholders,
   findUnrecognizedPlaceholders,
@@ -24,7 +24,7 @@ export interface CommunicationTemplateItem {
   updatedAt: string | null;
 }
 
-export const COMMUNICATION_TEMPLATES_API = `${import.meta.env.BASE_URL}api/communication-templates`;
+export const COMMUNICATION_TEMPLATES_API = adminApiUrl('/communication-templates');
 
 export const SAMPLE_TEMPLATE_VALUES: Record<string, string> = {
   clinic_name: 'Apex Care Clinic',

@@ -1,3 +1,5 @@
+import { adminApiUrl } from '@/lib/auth';
+
 export type PlanTargetType = 'individual' | 'group' | 'both';
 export type PlanPricingModel = 'per_patient_tiered' | 'fixed_monthly_quota';
 export type TopupChannel = 'sms' | 'email';
@@ -237,7 +239,7 @@ export function communicationShortLabel(key: string): string {
   return key;
 }
 
-const API_BASE = `${import.meta.env.BASE_URL}api/plans`;
+const API_BASE = adminApiUrl('/plans');
 
 function readCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null;
@@ -721,7 +723,7 @@ export async function fetchAssignableClinics(search?: string): Promise<Assignabl
   qs.set('pageSize', '100');
   if (search && search.trim()) qs.set('search', search.trim());
   const res = await requestJson<{ items: AssignableClinicSummary[] }>(
-    `${import.meta.env.BASE_URL}api/clinics?${qs.toString()}`,
+    adminApiUrl(`/clinics?${qs.toString()}`),
     { credentials: 'include' },
     'Failed to load clinics list.',
   );

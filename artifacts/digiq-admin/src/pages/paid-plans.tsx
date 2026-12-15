@@ -56,6 +56,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useToast } from '@/hooks/use-toast';
 import {
+  adminApiUrl,
   adminFetchJson,
   asApiError,
   errorMessage,
@@ -65,7 +66,7 @@ import {
 } from '@/lib/auth';
 import type { ClinicBookingLockInfo, ClinicPlanExpiryInfo } from '@/lib/clinic-api';
 
-const CLINICS_API_BASE = `${import.meta.env.BASE_URL}api/clinics`;
+const CLINICS_API_BASE = adminApiUrl('/clinics');
 
 interface ReminderMilestoneDispatch {
   milestoneDays: number;
