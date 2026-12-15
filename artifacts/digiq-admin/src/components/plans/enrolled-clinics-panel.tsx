@@ -421,111 +421,113 @@ function QuickCreditTopupDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-md rounded-2xl border-[#DCE6F7] p-0 overflow-hidden"
+        className="flex max-h-[min(90vh,calc(100dvh-2rem))] max-w-md flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F7] p-0 sm:rounded-2xl sm:p-0"
         data-testid="dialog-quick-credit-topup"
       >
-        <div className="border-b border-[#EEF4FF] bg-gradient-to-r from-[#F6F9FF] to-[#EEF4FF] px-6 py-4">
-          <DialogHeader>
-            <DialogTitle className="text-base font-extrabold text-[#172B4D]">
+        <div className="shrink-0 border-b border-[#EEF4FF] bg-gradient-to-r from-[#F6F9FF] to-[#EEF4FF] py-4 pl-6 pr-12">
+          <DialogHeader className="text-left">
+            <DialogTitle className="text-base font-extrabold leading-snug text-[#172B4D]">
               Credit Top-Up — {clinicItem?.clinicName}
             </DialogTitle>
-            <DialogDescription className="text-xs text-[#5F6F86]">
+            <DialogDescription className="mt-0.5 text-xs text-[#5F6F86]">
               Crediting a top-up for {clinicItem?.usageMonthLabel || selectedMonth} immediately restores remaining allowance and unlocks bookings.
             </DialogDescription>
           </DialogHeader>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5 px-6 py-5">
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <Label className="mb-1 block text-xs font-bold text-[#172B4D]">Channel</Label>
-              <select
-                value={channel}
-                onChange={(e) => {
-                  const next = e.target.value as 'sms' | 'email';
-                  setChannel(next);
-                  const packs = (clinicItem?.plan?.topupPacks ?? []).filter((p) => p.channel === next);
-                  setPackId(packs[0]?.id ?? '');
-                }}
-                className="h-9 w-full rounded-xl border border-[#DCE6F7] bg-white px-3 text-xs font-semibold"
-                data-testid="select-quick-topup-channel"
-              >
-                <option value="sms">SMS Top-Up</option>
-                <option value="email">Email Top-Up</option>
-              </select>
-            </div>
-            <div>
-              <Label className="mb-1 block text-xs font-bold text-[#172B4D]">Pack / Custom</Label>
-              <select
-                value={packId}
-                onChange={(e) => setPackId(e.target.value)}
-                className="h-9 w-full rounded-xl border border-[#DCE6F7] bg-white px-3 text-xs font-semibold"
-                data-testid="select-quick-topup-pack"
-              >
-                <option value="">Custom quantity</option>
-                {channelPacks.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label || `${p.quantity.toLocaleString('en-IN')} ${p.channel.toUpperCase()}`} ({formatInr(p.price)})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {!packId && (
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-6 py-5">
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <Label className="mb-1 block text-xs font-bold text-[#172B4D]">Quantity</Label>
-                <Input
-                  type="number"
-                  min={1}
-                  required
-                  value={customQty}
-                  onChange={(e) => setCustomQty(e.target.value)}
-                  className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold"
-                  data-testid="input-quick-topup-qty"
-                />
+                <Label className="mb-1 block text-xs font-bold text-[#172B4D]">Channel</Label>
+                <select
+                  value={channel}
+                  onChange={(e) => {
+                    const next = e.target.value as 'sms' | 'email';
+                    setChannel(next);
+                    const packs = (clinicItem?.plan?.topupPacks ?? []).filter((p) => p.channel === next);
+                    setPackId(packs[0]?.id ?? '');
+                  }}
+                  className="h-9 w-full rounded-xl border border-[#DCE6F7] bg-white px-3 text-xs font-semibold"
+                  data-testid="select-quick-topup-channel"
+                >
+                  <option value="sms">SMS Top-Up</option>
+                  <option value="email">Email Top-Up</option>
+                </select>
               </div>
               <div>
-                <Label className="mb-1 block text-xs font-bold text-[#172B4D]">Amount (₹, opt.)</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={customAmount}
-                  onChange={(e) => setCustomAmount(e.target.value)}
-                  placeholder="e.g. 250"
-                  className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold"
-                />
+                <Label className="mb-1 block text-xs font-bold text-[#172B4D]">Pack / Custom</Label>
+                <select
+                  value={packId}
+                  onChange={(e) => setPackId(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-[#DCE6F7] bg-white px-3 text-xs font-semibold"
+                  data-testid="select-quick-topup-pack"
+                >
+                  <option value="">Custom quantity</option>
+                  {channelPacks.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label || `${p.quantity.toLocaleString('en-IN')} ${p.channel.toUpperCase()}`} ({formatInr(p.price)})
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
-          )}
 
-          <div>
-            <Label className="mb-1 block text-xs font-bold text-[#172B4D]">Note (optional)</Label>
-            <Input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Invoice #2026-104 or urgent unlock"
-              className="h-9 rounded-xl border-[#DCE6F7] text-xs"
-              data-testid="input-quick-topup-note"
-            />
+            {!packId && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <Label className="mb-1 block text-xs font-bold text-[#172B4D]">Quantity</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    required
+                    value={customQty}
+                    onChange={(e) => setCustomQty(e.target.value)}
+                    className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                    data-testid="input-quick-topup-qty"
+                  />
+                </div>
+                <div>
+                  <Label className="mb-1 block text-xs font-bold text-[#172B4D]">Amount (₹, opt.)</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={customAmount}
+                    onChange={(e) => setCustomAmount(e.target.value)}
+                    placeholder="e.g. 250"
+                    className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <Label className="mb-1 block text-xs font-bold text-[#172B4D]">Note (optional)</Label>
+              <Input
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="e.g. Invoice #2026-104 or urgent unlock"
+                className="h-9 rounded-xl border-[#DCE6F7] text-xs"
+                data-testid="input-quick-topup-note"
+              />
+            </div>
+
+            {formError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                {formError}
+              </div>
+            )}
           </div>
 
-          {formError && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
-              {formError}
-            </div>
-          )}
-
-          <DialogFooter className="gap-2 pt-1 sm:justify-end">
+          <DialogFooter className="shrink-0 gap-2 border-t border-[#EEF4FF] bg-white px-6 py-4 sm:justify-end sm:space-x-0">
             <Button
               type="button"
               variant="outline"
               onClick={() => onOpenChange(false)}
               disabled={creditMutation.isPending}
-              className="rounded-xl text-xs font-bold"
+              className="rounded-xl border-[#DCE6F7] text-xs font-bold"
             >
               Cancel
             </Button>

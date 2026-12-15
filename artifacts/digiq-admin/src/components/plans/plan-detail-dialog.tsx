@@ -121,8 +121,8 @@ export function PlanDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto rounded-2xl border-[#DCE6F7] p-0">
-        <DialogHeader className="border-b border-[#E6ECF7] bg-gradient-to-r from-[#F4F8FF] via-white to-[#F2FBFC] px-6 py-5">
+      <DialogContent className="flex max-h-[min(90vh,calc(100dvh-2rem))] max-w-3xl flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F7] p-0 sm:rounded-2xl sm:p-0">
+        <DialogHeader className="shrink-0 border-b border-[#E6ECF7] bg-gradient-to-r from-[#F4F8FF] via-white to-[#F2FBFC] py-5 pl-6 pr-12 text-left">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <div className="mb-1.5 flex flex-wrap items-center gap-2">
@@ -183,7 +183,7 @@ export function PlanDetailDialog({
           </div>
         </DialogHeader>
 
-        <div className="space-y-5 px-6 py-5">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
           {/* Capacity strip */}
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="rounded-xl border border-[#E6ECF7] bg-[#F8FAFE] p-3">
@@ -630,7 +630,7 @@ export function PlanDetailDialog({
           )}
         </div>
 
-        <DialogFooter className="border-t border-[#E6ECF7] bg-[#F8FAFE]/70 px-6 py-3.5">
+        <DialogFooter className="shrink-0 gap-2 border-t border-[#E6ECF7] bg-[#F8FAFE]/70 px-6 py-3.5 sm:justify-end sm:space-x-0">
           <Button variant="outline" className="rounded-xl" onClick={() => onDuplicate(plan)}>
             <Copy className="mr-1.5 h-3.5 w-3.5" />
             Duplicate
