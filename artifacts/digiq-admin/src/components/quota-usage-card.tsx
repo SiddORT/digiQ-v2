@@ -438,16 +438,16 @@ export function RequestTopupDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-lg rounded-2xl border-[#DCE6F7] p-0 overflow-hidden"
+        className="flex max-h-[90dvh] max-w-lg flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F7] p-0 sm:rounded-2xl sm:p-0"
         data-testid="dialog-request-topup"
       >
-        <div className="border-b border-[#EEF4FF] bg-gradient-to-r from-[#F6F9FF] to-[#EEF4FF] px-6 py-4">
-          <DialogHeader>
+        <div className="shrink-0 border-b border-[#EEF4FF] bg-gradient-to-r from-[#F6F9FF] to-[#EEF4FF] py-4 pl-6 pr-12">
+          <DialogHeader className="text-left">
             <div className="flex items-center gap-2.5">
-              <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-[#172C83] to-[#087DE5] text-white shadow-xs">
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#172C83] to-[#087DE5] text-white shadow-xs">
                 <PlusCircle className="h-4.5 w-4.5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <DialogTitle className="text-base font-extrabold text-[#172B4D]">
                   Request Messaging Top-Up Pack
                 </DialogTitle>
@@ -461,31 +461,33 @@ export function RequestTopupDialog({
         </div>
 
         {submittedTicket ? (
-          <div className="space-y-4 px-6 py-6" data-testid="topup-request-success">
-            <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
-              <div className="space-y-1">
-                <div className="text-sm font-extrabold text-emerald-950">
-                  Top-Up Request Submitted
-                </div>
-                <p className="text-xs font-medium text-emerald-900/90">
-                  {submittedTicket.message}
-                </p>
-                {submittedTicket.ticketNumber && (
-                  <div className="pt-1">
-                    <span
-                      className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200"
-                      data-testid="topup-request-ticket-number"
-                    >
-                      <Ticket className="h-3 w-3" />
-                      {submittedTicket.ticketNumber}
-                    </span>
+          <div className="flex min-h-0 flex-1 flex-col" data-testid="topup-request-success">
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+              <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4">
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                <div className="space-y-1">
+                  <div className="text-sm font-extrabold text-emerald-950">
+                    Top-Up Request Submitted
                   </div>
-                )}
+                  <p className="text-xs font-medium text-emerald-900/90">
+                    {submittedTicket.message}
+                  </p>
+                  {submittedTicket.ticketNumber && (
+                    <div className="pt-1">
+                      <span
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200"
+                        data-testid="topup-request-ticket-number"
+                      >
+                        <Ticket className="h-3 w-3" />
+                        {submittedTicket.ticketNumber}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
-            <DialogFooter className="gap-2 sm:justify-end">
+            <DialogFooter className="shrink-0 gap-2 border-t border-[#EEF4FF] bg-[#F8FAFF]/60 px-6 py-3.5 sm:justify-end sm:space-x-0">
               {onViewSupportTickets && (
                 <Button
                   type="button"
@@ -508,8 +510,9 @@ export function RequestTopupDialog({
             </DialogFooter>
           </div>
         ) : (
-          <form onSubmit={handleFormSubmit} className="space-y-4 px-6 py-5">
-            {/* Channel selector */}
+          <form onSubmit={handleFormSubmit} className="flex min-h-0 flex-1 flex-col">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
+              {/* Channel selector */}
             <div>
               <label className="mb-1.5 block text-xs font-bold text-[#172B4D]">
                 1. Choose Messaging Channel
@@ -681,8 +684,9 @@ export function RequestTopupDialog({
                 {errorMsg}
               </div>
             )}
+            </div>
 
-            <DialogFooter className="gap-2 pt-1 sm:justify-end">
+            <DialogFooter className="shrink-0 gap-2 border-t border-[#EEF4FF] bg-[#F8FAFF]/60 px-6 py-3.5 sm:justify-end sm:space-x-0">
               <Button
                 type="button"
                 variant="outline"
