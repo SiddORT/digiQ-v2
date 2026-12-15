@@ -162,20 +162,20 @@ export function EnableClinicPlanDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-w-lg rounded-2xl border-[#DCE6F7] p-0 overflow-hidden"
+        className="flex max-h-[min(90vh,calc(100dvh-2rem))] max-w-lg flex-col gap-0 overflow-hidden rounded-2xl border-[#DCE6F7] p-0 sm:rounded-2xl sm:p-0"
         data-testid="dialog-enable-clinic-plan"
       >
-        <div className="border-b border-[#EEF4FF] bg-gradient-to-r from-[#F6F9FF] to-[#EEF4FF] px-6 py-4">
-          <DialogHeader>
-            <div className="flex items-center gap-2.5">
-              <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-[#172C83] to-[#087DE5] text-white shadow-xs">
+        <div className="shrink-0 border-b border-[#EEF4FF] bg-gradient-to-r from-[#F6F9FF] to-[#EEF4FF] py-4 pl-6 pr-12">
+          <DialogHeader className="text-left">
+            <div className="flex items-start gap-2.5">
+              <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[#172C83] to-[#087DE5] text-white shadow-xs">
                 <CreditCard className="h-4.5 w-4.5" />
               </div>
-              <div>
-                <DialogTitle className="text-base font-extrabold text-[#172B4D]">
+              <div className="min-w-0">
+                <DialogTitle className="text-base font-extrabold leading-snug text-[#172B4D]">
                   {initialClinic ? `Renew / Update Plan — ${initialClinic.clinicName}` : 'Enable Plan for Clinic'}
                 </DialogTitle>
-                <DialogDescription className="text-xs text-[#5F6F86]">
+                <DialogDescription className="mt-0.5 text-xs text-[#5F6F86]">
                   Assign or renew a subscription plan with an explicit expiry date. Bookings unlock immediately on renewal.
                 </DialogDescription>
               </div>
@@ -183,7 +183,8 @@ export function EnableClinicPlanDialog({
           </DialogHeader>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
           {/* Clinic selector */}
           {!initialClinic && (
             <div className="space-y-1.5">
@@ -297,8 +298,9 @@ export function EnableClinicPlanDialog({
               {formError}
             </div>
           )}
+          </div>
 
-          <DialogFooter className="gap-2 pt-1 sm:justify-end">
+          <DialogFooter className="shrink-0 gap-2 border-t border-[#EEF4FF] bg-white px-6 py-4 sm:justify-end sm:space-x-0">
             <Button
               type="button"
               variant="outline"
