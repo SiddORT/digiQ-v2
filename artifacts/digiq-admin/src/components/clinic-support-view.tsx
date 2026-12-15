@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Headphones,
@@ -47,14 +47,28 @@ import { cn } from '@/lib/utils';
 
 import { useToast } from '@/hooks/use-toast';
 
+export interface SupportTicketPrefill {
+  key: string;
+  categoryKey?: string;
+  subject: string;
+  description: string;
+}
+
 interface ClinicSupportViewProps {
   clinicName: string;
   branchName?: string | null;
+  initialTicketPrefill?: SupportTicketPrefill | null;
+  onConsumeTicketPrefill?: () => void;
 }
 
 const EMPTY_SUMMARY: TicketSummaryCounts = { total: 0, open: 0, replied: 0, resolved: 0 };
 
-export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewProps) {
+export function ClinicSupportView({
+  clinicName,
+  branchName,
+  initialTicketPrefill = null,
+  onConsumeTicketPrefill,
+}: ClinicSupportViewProps) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [activeSubTab, setActiveSubTab] = useState<'patient' | 'system'>('patient');
@@ -86,6 +100,7 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
   const [description, setDescription] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const lastAppliedPrefillKeyRef = useRef<string | null>(null);
 
   const loadData = useCallback(
     async (silent = false) => {
@@ -159,12 +174,39 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
       .then((res) => {
         setMeta(res);
         if (res.categories.clinicToSystem.length > 0) {
-          setCategoryKey((prev) => prev || res.categories.clinicToSystem[0].key);
+          setCategoryKey((prev) => {
+            if (prev && res.categories.clinicToSystem.some((c) => c.key === prev)) {
+              return prev;
+            }
+            return res.categories.clinicToSystem[0].key;
+          });
         }
       })
       .catch(() => {})
       .finally(() => setLoadingMeta(false));
   }, []);
+
+  useEffect(() => {
+    if (!initialTicketPrefill) return;
+    if (lastAppliedPrefillKeyRef.current === initialTicketPrefill.key) return;
+    lastAppliedPrefillKeyRef.current = initialTicketPrefill.key;
+
+    setActiveSubTab('system');
+    if (initialTicketPrefill.categoryKey) {
+      const availableCategories = meta?.categories.clinicToSystem ?? [];
+      if (
+        availableCategories.length === 0 ||
+        availableCategories.some((c) => c.key === initialTicketPrefill.categoryKey)
+      ) {
+        setCategoryKey(initialTicketPrefill.categoryKey);
+      }
+    }
+    setSubject(initialTicketPrefill.subject);
+    setDescription(initialTicketPrefill.description);
+    setFormError(null);
+    setCreateOpen(true);
+    onConsumeTicketPrefill?.();
+  }, [initialTicketPrefill, meta, onConsumeTicketPrefill]);
 
   useEffect(() => {
     loadData();
@@ -294,6 +336,8 @@ export function ClinicSupportView({ clinicName, branchName }: ClinicSupportViewP
             type="button"
             size="sm"
             onClick={() => {
+              setSubject('');
+              setDescription('');
               setFormError(null);
               setCreateOpen(true);
             }}

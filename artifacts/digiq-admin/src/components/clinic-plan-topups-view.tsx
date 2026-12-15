@@ -95,6 +95,16 @@ function fmtShortDate(iso: string | null | undefined): string {
   });
 }
 
+export interface PlanEnquiryContext {
+  planId: string;
+  planName: string;
+  planCode: string | null;
+  billingCycle: SubscriptionPlan['billingCycle'];
+  isSwitch: boolean;
+  currentPlanName?: string | null;
+  currentPlanCode?: string | null;
+}
+
 export interface ClinicPlanTopupsViewProps {
   clinic: ClinicMeResponse['clinic'];
   stats?: ClinicStats | null;
@@ -106,6 +116,7 @@ export interface ClinicPlanTopupsViewProps {
   onRequestTopup?: (defaultChannel?: 'sms' | 'email', packId?: string | null) => void;
   onOpenDeliveryLogs: () => void;
   onViewSupportTickets: () => void;
+  onEnquirePlan?: (context: PlanEnquiryContext) => void;
 }
 
 export function ClinicPlanTopupsView({
@@ -119,6 +130,7 @@ export function ClinicPlanTopupsView({
   onRequestTopup,
   onOpenDeliveryLogs,
   onViewSupportTickets,
+  onEnquirePlan,
 }: ClinicPlanTopupsViewProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -859,7 +871,21 @@ export function ClinicPlanTopupsView({
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={onViewSupportTickets}
+                        onClick={() => {
+                          if (onEnquirePlan) {
+                            onEnquirePlan({
+                              planId: plan.id,
+                              planName: plan.name,
+                              planCode: plan.planCode ?? null,
+                              billingCycle: plan.billingCycle,
+                              isSwitch: Boolean(currentPlan),
+                              currentPlanName: currentPlan?.name ?? null,
+                              currentPlanCode: currentPlan?.planCode ?? null,
+                            });
+                          } else {
+                            onViewSupportTickets();
+                          }
+                        }}
                         data-testid={`button-enquire-plan-${plan.id}`}
                         className="h-9 w-full rounded-xl border-[#C7DAFA] bg-white text-xs font-bold text-[#172C83] hover:bg-[#EEF4FF]"
                       >

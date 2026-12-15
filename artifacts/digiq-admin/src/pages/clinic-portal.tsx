@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useLocation, useRoute } from 'wouter';
+import { Link, useLocation, useRoute, useSearch } from 'wouter';
 import {
   AlertCircle,
   AlertTriangle,
@@ -58,7 +58,10 @@ import { ClinicPatientsView } from '@/components/clinic-patients-view';
 import { TokensBookingsView } from '@/components/tokens-bookings-view';
 import { ClinicQrCard } from '@/components/clinic-qr-card';
 import { ClinicReportsView } from '@/components/clinic-reports-view';
-import { ClinicSupportView } from '@/components/clinic-support-view';
+import {
+  ClinicSupportView,
+  type SupportTicketPrefill,
+} from '@/components/clinic-support-view';
 import { DailySummaryPreferencesCard } from '@/components/daily-summary-preferences-card';
 import { EarlyQueueStartPreferencesCard } from '@/components/early-queue-start-preferences-card';
 import { KioskResetPreferencesCard } from '@/components/kiosk-reset-preferences-card';
@@ -90,7 +93,11 @@ import {
   type ClinicQuotaUsageResponse,
 } from '@/components/quota-usage-card';
 import { ClinicDeliveryLogsPanel } from '@/components/clinic-delivery-logs-panel';
-import { ClinicPlanTopupsView } from '@/components/clinic-plan-topups-view';
+import {
+  ClinicPlanTopupsView,
+  type PlanEnquiryContext,
+} from '@/components/clinic-plan-topups-view';
+import { billingCycleLabel, type PlanBillingCycle } from '@/lib/plans-api';
 import { EmptyState, Panel, StatCard, StatusPill } from '@/components/kit';
 import { Button } from '@/components/ui/button';
 import {
@@ -413,8 +420,70 @@ const EMPTY_BRANCH_FORM: BranchFormState = {
   status: 'active',
 };
 
+function normalizeBillingCycle(raw: string | null): PlanBillingCycle {
+  if (raw === 'yearly' || raw === 'quarterly' || raw === 'monthly') {
+    return raw;
+  }
+  return 'monthly';
+}
+
+function buildPlanSupportTicketPrefill(searchString: string): SupportTicketPrefill | null {
+  if (!searchString) return null;
+  const params = new URLSearchParams(searchString);
+  const intent = params.get('intent');
+  if (intent !== 'plan_switch' && intent !== 'plan_enquiry') return null;
+
+  const planName = params.get('planName')?.trim();
+  if (!planName) return null;
+
+  const planCode = params.get('planCode')?.trim() || null;
+  const billingCycle = normalizeBillingCycle(params.get('billingCycle'));
+  const cycleLabel = billingCycleLabel(billingCycle);
+  const currentPlanName = params.get('currentPlanName')?.trim() || null;
+  const currentPlanCode = params.get('currentPlanCode')?.trim() || null;
+
+  const planLabel = planCode ? `${planName} (${planCode})` : planName;
+  const currentPlanLabel = currentPlanName
+    ? currentPlanCode
+      ? `${currentPlanName} (${currentPlanCode})`
+      : currentPlanName
+    : null;
+
+  const isSwitch = intent === 'plan_switch';
+  const subject = (
+    isSwitch
+      ? `Plan Switch Request: ${planLabel} (${cycleLabel})`
+      : `Plan Enquiry: ${planLabel} (${cycleLabel})`
+  ).slice(0, 200);
+
+  const description = isSwitch
+    ? [
+        'Hello DigiQ Support,',
+        '',
+        `We would like to request a plan switch to the ${planLabel} plan (${cycleLabel} billing cycle).`,
+        ...(currentPlanLabel ? [`Current plan: ${currentPlanLabel}.`] : []),
+        '',
+        'Please share the next steps, effective date, and billing details for switching our clinic to this plan.',
+      ].join('\n')
+    : [
+        'Hello DigiQ Support,',
+        '',
+        `We would like to enquire about activating the ${planLabel} plan (${cycleLabel} billing cycle) for our clinic.`,
+        '',
+        'Please share the onboarding, pricing, and activation details for this plan.',
+      ].join('\n');
+
+  return {
+    key: searchString,
+    categoryKey: 'onboarding_billing',
+    subject,
+    description,
+  };
+}
+
 export default function ClinicPortalPage() {
   const [location, setLocation] = useLocation();
+  const searchString = useSearch();
   const [isAddDoctorRoute] = useRoute('/clinic-portal/doctors/new');
   const [isEditDoctorRoute, editDoctorParams] = useRoute('/clinic-portal/doctors/:doctorId/edit');
   const [isDoctorsListRoute] = useRoute('/clinic-portal/doctors');
@@ -478,6 +547,29 @@ export default function ClinicPortalPage() {
     return 'dashboard';
   });
   const [queueSelection, setQueueSelection] = useState<QueueWorkspaceInitialSelection | null>(null);
+
+  const supportTicketPrefill = useMemo(
+    () => (isSupportRoute ? buildPlanSupportTicketPrefill(searchString) : null),
+    [isSupportRoute, searchString],
+  );
+
+  const handleConsumeSupportTicketPrefill = useCallback(() => {
+    setLocation('/clinic-portal/support', { replace: true });
+  }, [setLocation]);
+
+  const handleEnquirePlan = useCallback(
+    (context: PlanEnquiryContext) => {
+      const params = new URLSearchParams();
+      params.set('intent', context.isSwitch ? 'plan_switch' : 'plan_enquiry');
+      params.set('planName', context.planName);
+      if (context.planCode) params.set('planCode', context.planCode);
+      if (context.billingCycle) params.set('billingCycle', context.billingCycle);
+      if (context.currentPlanName) params.set('currentPlanName', context.currentPlanName);
+      if (context.currentPlanCode) params.set('currentPlanCode', context.currentPlanCode);
+      setLocation(`/clinic-portal/support?${params.toString()}`);
+    },
+    [setLocation],
+  );
 
   const handleOpenQueueSlot = useCallback(
     (selection: OpenQueueSlotRequest) => {
@@ -3468,6 +3560,8 @@ export default function ClinicPortalPage() {
         <ClinicSupportView
           clinicName={clinic.clinicName}
           branchName={scopedBranch?.branchName ?? null}
+          initialTicketPrefill={supportTicketPrefill}
+          onConsumeTicketPrefill={handleConsumeSupportTicketPrefill}
         />
       ) : isFeedbackRoute ? (
         <PortalFeedbackSection
@@ -3807,6 +3901,7 @@ export default function ClinicPortalPage() {
           onRequestTopup={!isBranchSession ? openTopupRequestDialog : undefined}
           onOpenDeliveryLogs={() => setLocation('/clinic-portal/plan-topups/logs')}
           onViewSupportTickets={() => setLocation('/clinic-portal/support')}
+          onEnquirePlan={handleEnquirePlan}
         />
       ) : (
       <div className="space-y-5">
