@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -1588,6 +1589,18 @@ class SupportTicket(Base):
         cascade="all, delete-orphan",
         order_by="SupportTicketReply.created_at",
     )
+    all_attachments: Mapped[list["SupportTicketAttachment"]] = relationship(
+        "SupportTicketAttachment",
+        back_populates="ticket",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    attachments: Mapped[list["SupportTicketAttachment"]] = relationship(
+        "SupportTicketAttachment",
+        primaryjoin="and_(SupportTicket.id == SupportTicketAttachment.ticket_id, SupportTicketAttachment.reply_id.is_(None))",
+        order_by="SupportTicketAttachment.created_at",
+        viewonly=True,
+    )
 
 
 class SupportTicketReply(Base):
@@ -1612,6 +1625,42 @@ class SupportTicketReply(Base):
     )
 
     ticket: Mapped["SupportTicket"] = relationship("SupportTicket", back_populates="replies")
+    attachments: Mapped[list["SupportTicketAttachment"]] = relationship(
+        "SupportTicketAttachment",
+        back_populates="reply",
+        cascade="all, delete-orphan",
+        order_by="SupportTicketAttachment.created_at",
+    )
+
+
+class SupportTicketAttachment(Base):
+    __tablename__ = "support_ticket_attachments"
+    __table_args__ = (
+        Index("ix_support_ticket_attachments_ticket_reply", "ticket_id", "reply_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("support_tickets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    reply_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("support_ticket_replies.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    file_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+
+    ticket: Mapped["SupportTicket"] = relationship("SupportTicket", back_populates="all_attachments")
+    reply: Mapped["SupportTicketReply | None"] = relationship(
+        "SupportTicketReply", back_populates="attachments"
+    )
 
 
 class SubscriptionPlan(Base):

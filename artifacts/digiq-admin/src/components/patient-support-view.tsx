@@ -32,6 +32,7 @@ import {
   SupportEmptySelection,
   SupportTicketThread,
   TicketStatusBadge,
+  SupportAttachmentPicker,
 } from '@/components/support-ticket-thread';
 import { useToast } from '@/hooks/use-toast';
 import { formatRelativeTime } from '@/lib/notifications-api';
@@ -86,6 +87,8 @@ export function PatientSupportView({
   const [categoryKey, setCategoryKey] = useState<string>('');
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
+  const [createFiles, setCreateFiles] = useState<File[]>([]);
+  const [createFilesError, setCreateFilesError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -200,6 +203,8 @@ export function PatientSupportView({
     setFormError(null);
     setSubject('');
     setDescription('');
+    setCreateFiles([]);
+    setCreateFilesError(null);
     setBookingId('none');
     if (meta) {
       const cats = targetType === 'clinic' ? meta.categories.clinic : meta.categories.system;
@@ -226,16 +231,21 @@ export function PatientSupportView({
     }
     setSubmitting(true);
     try {
-      const res = await patientSupportApi.createTicket({
-        targetType,
-        categoryKey: effectiveCategoryKey,
-        subject: subject.trim(),
-        description: description.trim(),
-        clinicId: targetType === 'clinic' ? effectiveClinicId : null,
-        branchId: targetType === 'clinic' && branchId !== 'none' ? branchId : null,
-        bookingId: bookingId !== 'none' ? bookingId : null,
-      });
+      const res = await patientSupportApi.createTicket(
+        {
+          targetType,
+          categoryKey: effectiveCategoryKey,
+          subject: subject.trim(),
+          description: description.trim(),
+          clinicId: targetType === 'clinic' ? effectiveClinicId : null,
+          branchId: targetType === 'clinic' && branchId !== 'none' ? branchId : null,
+          bookingId: bookingId !== 'none' ? bookingId : null,
+        },
+        createFiles,
+      );
       setCreateOpen(false);
+      setCreateFiles([]);
+      setCreateFilesError(null);
       await loadTickets(true);
       setSelectedTicketId(res.ticket.id);
       setSelectedTicket(res.ticket);
@@ -246,11 +256,11 @@ export function PatientSupportView({
     }
   }
 
-  async function handleSendReply(message: string) {
+  async function handleSendReply(message: string, files: File[]) {
     if (!selectedTicket) return;
     setSendingReply(true);
     try {
-      const res = await patientSupportApi.replyTicket(selectedTicket.id, message);
+      const res = await patientSupportApi.replyTicket(selectedTicket.id, message, files);
       setSelectedTicket(res.ticket);
       await loadTickets(true);
     } finally {
@@ -658,6 +668,19 @@ export function PatientSupportView({
                 required
                 className="rounded-xl"
                 data-testid="input-ticket-description"
+              />
+            </div>
+
+            {/* Optional Attachments */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-[#172B4D]">Attachments (optional)</Label>
+              <SupportAttachmentPicker
+                files={createFiles}
+                onChange={setCreateFiles}
+                error={createFilesError}
+                onErrorChange={setCreateFilesError}
+                disabled={submitting}
+                testIdPrefix="patient-ticket-attachment"
               />
             </div>
 

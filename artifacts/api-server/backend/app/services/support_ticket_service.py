@@ -2,12 +2,14 @@ import math
 import re
 import secrets
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select, and_, update
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, defer, joinedload, selectinload
 
 from app.models import (
     AdminUser,
@@ -18,6 +20,7 @@ from app.models import (
     SubscriptionPlan,
     SubscriptionPlanTopupPack,
     SupportTicket,
+    SupportTicketAttachment,
     SupportTicketReply,
     utcnow,
 )
@@ -158,6 +161,157 @@ def _generate_ticket_number(db: Session) -> str:
     return f"TKT-{uuid.uuid4().hex[:8].upper()}"
 
 
+MAX_ATTACHMENTS_PER_MESSAGE = 5
+MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024  # 5 MB
+ALLOWED_ATTACHMENT_TYPES: frozenset[str] = frozenset(
+    {
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/gif",
+        "application/pdf",
+    }
+)
+EXTENSION_TO_MIME: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".pdf": "application/pdf",
+}
+MIME_TO_DEFAULT_EXT: dict[str, str] = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "application/pdf": ".pdf",
+}
+
+
+@dataclass(frozen=True)
+class ValidatedAttachment:
+    file_name: str
+    content_type: str
+    file_size: int
+    content: bytes
+
+
+def _sanitize_filename(raw_name: str | None, content_type: str) -> str:
+    candidate = (raw_name or "").replace("\\", "/")
+    base = PurePosixPath(candidate).name if candidate else ""
+    base = re.sub(r"[\x00-\x1f\x7f\"<>|:*?]+", "_", base).strip(" .")
+    if not base:
+        ext = MIME_TO_DEFAULT_EXT.get(content_type, "")
+        return f"attachment{ext}"
+    if len(base) > 200:
+        stem = PurePosixPath(base).stem[:180]
+        suffix = PurePosixPath(base).suffix[:20]
+        base = f"{stem}{suffix}" or f"attachment{MIME_TO_DEFAULT_EXT.get(content_type, '')}"
+    return base
+
+
+def validate_attachment_payloads(
+    raw_files: list[tuple[str | None, str | None, bytes]] | None,
+) -> list[ValidatedAttachment]:
+    if not raw_files:
+        return []
+    if len(raw_files) > MAX_ATTACHMENTS_PER_MESSAGE:
+        raise SupportTicketError(
+            f"You can attach up to {MAX_ATTACHMENTS_PER_MESSAGE} files at a time.",
+            status_code=400,
+            code="TOO_MANY_ATTACHMENTS",
+        )
+
+    validated: list[ValidatedAttachment] = []
+    for raw_name, raw_mime, data in raw_files:
+        display_name = PurePosixPath((raw_name or "file").replace("\\", "/")).name or "file"
+        mime = (raw_mime or "").split(";", 1)[0].strip().lower()
+        if mime == "image/jpg":
+            mime = "image/jpeg"
+        ext = PurePosixPath(display_name).suffix.lower()
+        if not mime or mime == "application/octet-stream":
+            mime = EXTENSION_TO_MIME.get(ext, "")
+
+        if mime not in ALLOWED_ATTACHMENT_TYPES:
+            raise SupportTicketError(
+                f"'{display_name}' is not a supported file type. Allowed formats: PNG, JPG, WebP, GIF, and PDF.",
+                status_code=400,
+                code="INVALID_ATTACHMENT_TYPE",
+            )
+        if not data:
+            raise SupportTicketError(
+                f"'{display_name}' is empty and cannot be attached.",
+                status_code=400,
+                code="ATTACHMENT_EMPTY",
+            )
+        if len(data) > MAX_ATTACHMENT_BYTES:
+            raise SupportTicketError(
+                f"'{display_name}' exceeds the 5 MB file size limit.",
+                status_code=400,
+                code="ATTACHMENT_TOO_LARGE",
+            )
+        safe_name = _sanitize_filename(display_name, mime)
+        validated.append(
+            ValidatedAttachment(
+                file_name=safe_name,
+                content_type=mime,
+                file_size=len(data),
+                content=data,
+            )
+        )
+    return validated
+
+
+def _validate_reply_message(message: str | None, *, has_attachments: bool) -> str:
+    clean = (message or "").strip()
+    if not clean:
+        if has_attachments:
+            return ""
+        raise SupportTicketError(
+            "Please enter a message or attach at least one file.",
+            status_code=400,
+            code="VALIDATION_ERROR",
+        )
+    if len(clean) > 4000:
+        raise SupportTicketError(
+            "Reply cannot exceed 4000 characters.",
+            status_code=400,
+            code="VALIDATION_ERROR",
+        )
+    return clean
+
+
+def _reply_preview_text(clean_msg: str, attachment_count: int) -> str:
+    if clean_msg:
+        return clean_msg
+    return f"Sent {attachment_count} attachment{'s' if attachment_count != 1 else ''}"
+
+
+def _persist_attachments(
+    db: Session,
+    *,
+    ticket_id: uuid.UUID,
+    reply_id: uuid.UUID | None,
+    attachments: list[ValidatedAttachment] | None,
+    created_at: datetime,
+) -> None:
+    if not attachments:
+        return
+    for att in attachments:
+        db.add(
+            SupportTicketAttachment(
+                ticket_id=ticket_id,
+                reply_id=reply_id,
+                file_name=att.file_name,
+                content_type=att.content_type,
+                file_size=att.file_size,
+                content=att.content,
+                created_at=created_at,
+            )
+        )
+
+
 def _ticket_query_with_relations():
     return (
         select(SupportTicket)
@@ -169,9 +323,25 @@ def _ticket_query_with_relations():
             joinedload(SupportTicket.target_clinic),
             joinedload(SupportTicket.target_branch),
             joinedload(SupportTicket.booking).joinedload(QueueBooking.doctor),
-            selectinload(SupportTicket.replies),
+            selectinload(SupportTicket.attachments).defer(SupportTicketAttachment.content),
+            selectinload(SupportTicket.replies)
+            .selectinload(SupportTicketReply.attachments)
+            .defer(SupportTicketAttachment.content),
         )
     )
+
+
+def _serialize_attachment(att: SupportTicketAttachment) -> dict[str, Any]:
+    return {
+        "id": str(att.id),
+        "ticketId": str(att.ticket_id),
+        "replyId": str(att.reply_id) if att.reply_id else None,
+        "fileName": att.file_name,
+        "contentType": att.content_type,
+        "fileSize": att.file_size,
+        "isImage": att.content_type.startswith("image/"),
+        "createdAt": _iso(att.created_at),
+    }
 
 
 def _serialize_reply(reply: SupportTicketReply) -> dict[str, Any]:
@@ -181,6 +351,7 @@ def _serialize_reply(reply: SupportTicketReply) -> dict[str, Any]:
         "senderType": reply.sender_type,
         "senderLabel": reply.sender_label,
         "message": reply.message,
+        "attachments": [_serialize_attachment(a) for a in (reply.attachments or [])],
         "createdAt": _iso(reply.created_at),
     }
 
@@ -400,6 +571,7 @@ def serialize_ticket(ticket: SupportTicket, *, include_replies: bool = False) ->
         },
         "booking": booking_summary,
         "topupRequest": _extract_topup_request(ticket),
+        "attachmentCount": len(ticket.attachments or []),
         "planRequest": _extract_plan_request(ticket),
         "replyCount": len(replies),
         "unreadAdminReplyCount": _unread_admin_reply_count_for_ticket(ticket),
@@ -411,6 +583,7 @@ def serialize_ticket(ticket: SupportTicket, *, include_replies: bool = False) ->
         "updatedAt": _iso(ticket.updated_at),
     }
     if include_replies:
+        data["attachments"] = [_serialize_attachment(a) for a in (ticket.attachments or [])]
         data["replies"] = [_serialize_reply(r) for r in replies]
     return data
 
@@ -561,6 +734,7 @@ def create_patient_ticket(
     clinic_id_raw: str | None = None,
     branch_id_raw: str | None = None,
     booking_id_raw: str | None = None,
+    attachments: list[ValidatedAttachment] | None = None,
 ) -> dict[str, Any]:
     if target_type not in ("clinic", "system"):
         raise SupportTicketError("Invalid ticket target.", status_code=400, code="INVALID_TARGET")
@@ -627,6 +801,7 @@ def create_patient_ticket(
                 code="BOOKING_NOT_FOUND",
             )
 
+    now = utcnow()
     ticket = SupportTicket(
         ticket_number=_generate_ticket_number(db),
         requester_type="patient",
@@ -640,9 +815,18 @@ def create_patient_ticket(
         target_clinic_id=target_clinic.id if target_clinic else None,
         target_branch_id=target_branch.id if target_branch else None,
         booking_id=booking.id if booking else None,
+        created_at=now,
+        updated_at=now,
     )
     db.add(ticket)
     db.flush()
+    _persist_attachments(
+        db,
+        ticket_id=ticket.id,
+        reply_id=None,
+        attachments=attachments,
+        created_at=now,
+    )
 
     if target_type == "clinic" and target_clinic is not None:
         branch_suffix = f" · {target_branch.branch_name}" if target_branch else ""
@@ -767,7 +951,12 @@ def get_patient_ticket_detail(
 
 
 def reply_patient_ticket(
-    db: Session, *, patient: PatientAccount, ticket_id_raw: str, message: str
+    db: Session,
+    *,
+    patient: PatientAccount,
+    ticket_id_raw: str,
+    message: str,
+    attachments: list[ValidatedAttachment] | None = None,
 ) -> dict[str, Any]:
     ticket = _get_patient_ticket_or_404(db, patient=patient, ticket_id_raw=ticket_id_raw)
     if ticket.status == "resolved":
@@ -776,7 +965,9 @@ def reply_patient_ticket(
             status_code=400,
             code="TICKET_RESOLVED",
         )
-    clean_msg = _validate_text(message, field_label="Reply", min_len=1, max_len=4000)
+    att_list = attachments or []
+    clean_msg = _validate_reply_message(message, has_attachments=bool(att_list))
+    preview_msg = _reply_preview_text(clean_msg, len(att_list))
     now = utcnow()
     reply = SupportTicketReply(
         ticket_id=ticket.id,
@@ -786,6 +977,14 @@ def reply_patient_ticket(
         created_at=now,
     )
     db.add(reply)
+    db.flush()
+    _persist_attachments(
+        db,
+        ticket_id=ticket.id,
+        reply_id=reply.id,
+        attachments=att_list,
+        created_at=now,
+    )
     ticket.status = "open"
     ticket.last_reply_at = now
     ticket.updated_at = now
@@ -798,7 +997,7 @@ def reply_patient_ticket(
             branch_id=ticket.target_branch_id,
             event_type=EVENT_SUPPORT_TICKET_REPLIED,
             title=f"Patient replied on {ticket.ticket_number}",
-            message=f"{patient.full_name} replied on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            message=f"{patient.full_name} replied on \"{ticket.subject}\": \"{preview_msg[:160]}\"",
             ticket=ticket,
             link_target="/clinic-portal/support",
             extra_metadata={
@@ -812,7 +1011,7 @@ def reply_patient_ticket(
             recipient_scope=SCOPE_SUPER_ADMIN,
             event_type=EVENT_SUPPORT_TICKET_REPLIED,
             title=f"Patient replied on {ticket.ticket_number}",
-            message=f"{patient.full_name} replied on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            message=f"{patient.full_name} replied on \"{ticket.subject}\": \"{preview_msg[:160]}\"",
             ticket=ticket,
             link_target=_admin_support_ticket_link_target(ticket),
             extra_metadata={"patientName": patient.full_name},
@@ -1065,6 +1264,7 @@ def create_clinic_system_ticket(
     metadata: dict[str, Any] | None = None,
     requested_plan_id_raw: str | None = None,
     plan_request_type: str | None = None,
+    attachments: list[ValidatedAttachment] | None = None,
 ) -> dict[str, Any]:
     clean_cat_key, clean_cat_label = _validate_category("clinic_to_system", category_key)
     clean_subject = _validate_text(subject, field_label="Subject", min_len=3, max_len=200)
@@ -1121,6 +1321,7 @@ def create_clinic_system_ticket(
             "assignedPlanExpiryDisplay": None,
         }
 
+    now = utcnow()
     ticket = SupportTicket(
         ticket_number=_generate_ticket_number(db),
         requester_type="clinic",
@@ -1132,11 +1333,20 @@ def create_clinic_system_ticket(
         status="open",
         requester_clinic_id=clinic.id,
         requester_branch_id=branch.id if branch else None,
-        clinic_last_read_at=utcnow(),
+        clinic_last_read_at=now,
         metadata_json=resolved_metadata,
+        created_at=now,
+        updated_at=now,
     )
     db.add(ticket)
     db.flush()
+    _persist_attachments(
+        db,
+        ticket_id=ticket.id,
+        reply_id=None,
+        attachments=attachments,
+        created_at=now,
+    )
 
     actor_label = _clinic_actor_label(clinic, branch)
     _notify_ticket_event(
@@ -1241,6 +1451,7 @@ def reply_clinic_ticket(
     branch: ClinicBranch | None,
     ticket_id_raw: str,
     message: str,
+    attachments: list[ValidatedAttachment] | None = None,
 ) -> dict[str, Any]:
     ticket = _get_clinic_scoped_ticket_or_404(
         db, clinic=clinic, branch=branch, ticket_id_raw=ticket_id_raw
@@ -1251,7 +1462,9 @@ def reply_clinic_ticket(
             status_code=400,
             code="TICKET_RESOLVED",
         )
-    clean_msg = _validate_text(message, field_label="Reply", min_len=1, max_len=4000)
+    att_list = attachments or []
+    clean_msg = _validate_reply_message(message, has_attachments=bool(att_list))
+    preview_msg = _reply_preview_text(clean_msg, len(att_list))
     actor_label = _clinic_actor_label(clinic, branch)
     now = utcnow()
     reply = SupportTicketReply(
@@ -1262,6 +1475,14 @@ def reply_clinic_ticket(
         created_at=now,
     )
     db.add(reply)
+    db.flush()
+    _persist_attachments(
+        db,
+        ticket_id=ticket.id,
+        reply_id=reply.id,
+        attachments=att_list,
+        created_at=now,
+    )
     ticket.last_reply_at = now
     ticket.updated_at = now
     if _is_clinic_system_ticket(ticket):
@@ -1280,7 +1501,7 @@ def reply_clinic_ticket(
             branch_id=ticket.target_branch_id,
             event_type=EVENT_SUPPORT_TICKET_REPLIED,
             title=f"{actor_label} replied to {ticket.ticket_number}",
-            message=f"New reply on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            message=f"New reply on \"{ticket.subject}\": \"{preview_msg[:160]}\"",
             ticket=ticket,
             link_target=link_target,
             extra_metadata={"clinicName": clinic.clinic_name},
@@ -1298,7 +1519,7 @@ def reply_clinic_ticket(
                 "ticket_subject": ticket.subject,
                 "category_label": ticket.category_label,
                 "link_target": link_target,
-                "reply_message": clean_msg,
+                "reply_message": preview_msg,
             }
     else:
         # Clinic following up on its system ticket to Super Admin
@@ -1310,7 +1531,7 @@ def reply_clinic_ticket(
             branch_id=branch.id if branch else ticket.requester_branch_id,
             event_type=EVENT_SUPPORT_TICKET_REPLIED,
             title=f"{actor_label} replied on {ticket.ticket_number}",
-            message=f"Follow-up on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            message=f"Follow-up on \"{ticket.subject}\": \"{preview_msg[:160]}\"",
             ticket=ticket,
             link_target=_admin_support_ticket_link_target(ticket),
             extra_metadata={"clinicName": clinic.clinic_name},
@@ -1605,6 +1826,7 @@ def reply_admin_ticket(
     ticket_id_raw: str,
     message: str,
     scoped_clinic_ids: set[uuid.UUID] | None = None,
+    attachments: list[ValidatedAttachment] | None = None,
 ) -> dict[str, Any]:
     ticket = _get_admin_system_ticket_or_404(
         db, ticket_id_raw=ticket_id_raw, scoped_clinic_ids=scoped_clinic_ids
@@ -1615,7 +1837,9 @@ def reply_admin_ticket(
             status_code=400,
             code="TICKET_RESOLVED",
         )
-    clean_msg = _validate_text(message, field_label="Reply", min_len=1, max_len=4000)
+    att_list = attachments or []
+    clean_msg = _validate_reply_message(message, has_attachments=bool(att_list))
+    preview_msg = _reply_preview_text(clean_msg, len(att_list))
     actor_label = admin_user.name or "DigiQ Support"
     now = utcnow()
     reply = SupportTicketReply(
@@ -1626,6 +1850,14 @@ def reply_admin_ticket(
         created_at=now,
     )
     db.add(reply)
+    db.flush()
+    _persist_attachments(
+        db,
+        ticket_id=ticket.id,
+        reply_id=reply.id,
+        attachments=att_list,
+        created_at=now,
+    )
     ticket.status = "replied"
     ticket.last_reply_at = now
     ticket.updated_at = now
@@ -1639,7 +1871,7 @@ def reply_admin_ticket(
             patient_id=ticket.requester_patient_id,
             event_type=EVENT_SUPPORT_TICKET_REPLIED,
             title=f"DigiQ Support replied to {ticket.ticket_number}",
-            message=f"New reply on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            message=f"New reply on \"{ticket.subject}\": \"{preview_msg[:160]}\"",
             ticket=ticket,
             link_target=link_target,
         )
@@ -1656,7 +1888,7 @@ def reply_admin_ticket(
                 "ticket_subject": ticket.subject,
                 "category_label": ticket.category_label,
                 "link_target": link_target,
-                "reply_message": clean_msg,
+                "reply_message": preview_msg,
             }
         if ticket.target_type == "clinic" and ticket.target_clinic_id is not None:
             _notify_ticket_event(
@@ -1679,7 +1911,7 @@ def reply_admin_ticket(
             branch_id=ticket.requester_branch_id,
             event_type=EVENT_SUPPORT_TICKET_REPLIED,
             title=f"DigiQ Support replied to {ticket.ticket_number}",
-            message=f"New reply on \"{ticket.subject}\": \"{clean_msg[:160]}\"",
+            message=f"New reply on \"{ticket.subject}\": \"{preview_msg[:160]}\"",
             ticket=ticket,
             link_target=link_target,
         )
@@ -1703,7 +1935,7 @@ def reply_admin_ticket(
                 "ticket_subject": ticket.subject,
                 "category_label": ticket.category_label,
                 "link_target": link_target,
-                "reply_message": clean_msg,
+                "reply_message": preview_msg,
             }
 
     db.commit()
@@ -2171,6 +2403,28 @@ def credit_admin_ticket_topup(
     }
 
 
+# ---------------------------------------------------------------------------
+# Scoped Attachment Downloads
+# ---------------------------------------------------------------------------
+
+
+def _load_ticket_attachment_or_404(
+    db: Session, *, ticket_id: uuid.UUID, attachment_id_raw: str
+) -> SupportTicketAttachment:
+    attachment_uuid = _parse_uuid(attachment_id_raw, field_name="attachmentId")
+    attachment = db.scalar(
+        select(SupportTicketAttachment).where(
+            SupportTicketAttachment.id == attachment_uuid,
+            SupportTicketAttachment.ticket_id == ticket_id,
+        )
+    )
+    if attachment is None:
+        raise SupportTicketError(
+            "Attachment not found.", status_code=404, code="ATTACHMENT_NOT_FOUND"
+        )
+    return attachment
+
+
 def assign_admin_ticket_plan(
     db: Session,
     *,
@@ -2513,3 +2767,47 @@ def assign_admin_ticket_plan(
             f"(valid until {expiry_display}){action_suffix}."
         ),
     }
+
+
+def get_patient_ticket_attachment(
+    db: Session,
+    *,
+    patient: PatientAccount,
+    ticket_id_raw: str,
+    attachment_id_raw: str,
+) -> SupportTicketAttachment:
+    ticket = _get_patient_ticket_or_404(db, patient=patient, ticket_id_raw=ticket_id_raw)
+    return _load_ticket_attachment_or_404(
+        db, ticket_id=ticket.id, attachment_id_raw=attachment_id_raw
+    )
+
+
+def get_clinic_ticket_attachment(
+    db: Session,
+    *,
+    clinic: ClinicRegistration,
+    branch: ClinicBranch | None,
+    ticket_id_raw: str,
+    attachment_id_raw: str,
+) -> SupportTicketAttachment:
+    ticket = _get_clinic_scoped_ticket_or_404(
+        db, clinic=clinic, branch=branch, ticket_id_raw=ticket_id_raw
+    )
+    return _load_ticket_attachment_or_404(
+        db, ticket_id=ticket.id, attachment_id_raw=attachment_id_raw
+    )
+
+
+def get_admin_ticket_attachment(
+    db: Session,
+    *,
+    ticket_id_raw: str,
+    attachment_id_raw: str,
+    scoped_clinic_ids: set[uuid.UUID] | None = None,
+) -> SupportTicketAttachment:
+    ticket = _get_admin_system_ticket_or_404(
+        db, ticket_id_raw=ticket_id_raw, scoped_clinic_ids=scoped_clinic_ids
+    )
+    return _load_ticket_attachment_or_404(
+        db, ticket_id=ticket.id, attachment_id_raw=attachment_id_raw
+    )

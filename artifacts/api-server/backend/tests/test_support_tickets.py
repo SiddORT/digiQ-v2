@@ -123,6 +123,7 @@ def _cleanup() -> None:
 
 @pytest.fixture(autouse=True)
 def clean_state(monkeypatch):
+    from app import security as app_security
     from app.services import notification_jobs
 
     monkeypatch.setattr(
@@ -2108,3 +2109,266 @@ def test_plan_switch_ticket_metadata_and_admin_direct_plan_assignment():
             db.commit()
         finally:
             db.close()
+
+
+# ---------------------------------------------------------------------------
+# 6. Support Ticket Creation & Reply Attachments + Validation + Authorization
+# ---------------------------------------------------------------------------
+
+SAMPLE_PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+SAMPLE_PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+
+
+def test_support_ticket_creation_and_reply_attachments_end_to_end():
+    clinic = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}0020",
+        email="attach-clinic@digiq-test.in",
+        clinic_name="AttachCare Group",
+        slug="attachcare-group",
+        clinic_type="group",
+    )
+    branch_a = _seed_branch(
+        clinic_id=clinic.id, branch_name="Jayanagar", login_id="AC-JAYA-1", is_primary=True
+    )
+    branch_b = _seed_branch(
+        clinic_id=clinic.id, branch_name="Hebbal", login_id="AC-HEBB-2", is_primary=False
+    )
+
+    patient1, p1_tok, p1_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0020", full_name="Ananya Rao", email="ananya@digiq-test.in"
+    )
+    patient2, p2_tok, p2_csrf = _seed_patient_and_session(
+        phone=f"{PATIENT_PHONE_PREFIX}0021", full_name="Vikram Joshi"
+    )
+
+    p1_client, p1_hdr = _patient_client(p1_tok, p1_csrf)
+    p2_client, _p2_hdr = _patient_client(p2_tok, p2_csrf)
+    ba_client, ba_hdr = _clinic_login("AC-JAYA-1")
+    bb_client, _bb_hdr = _clinic_login("AC-HEBB-2")
+    admin_tok, admin_csrf = _create_superadmin_session()
+    a_client, a_hdr = _admin_client(admin_tok, admin_csrf)
+
+    # 1. Patient raises a clinic ticket WITH PNG + PDF attachments via multipart/form-data
+    create_res = p1_client.post(
+        "/api/patient/support/tickets",
+        headers=p1_hdr,
+        data={
+            "targetType": "clinic",
+            "categoryKey": "appointment_slot",
+            "subject": "Screenshot of slot error",
+            "description": "Attaching screenshot and receipt PDF from today's visit.",
+            "clinicId": str(clinic.id),
+            "branchId": str(branch_a.id),
+        },
+        files=[
+            ("files", ("error-screen.png", SAMPLE_PNG, "image/png")),
+            ("files", ("receipt.pdf", SAMPLE_PDF, "application/pdf")),
+        ],
+    )
+    assert create_res.status_code == 201, create_res.text
+    ticket = create_res.json()["ticket"]
+    assert ticket["attachmentCount"] == 2
+    assert len(ticket["attachments"]) == 2
+    png_att = next(a for a in ticket["attachments"] if a["fileName"] == "error-screen.png")
+    pdf_att = next(a for a in ticket["attachments"] if a["fileName"] == "receipt.pdf")
+    assert png_att["isImage"] is True
+    assert png_att["contentType"] == "image/png"
+    assert png_att["fileSize"] == len(SAMPLE_PNG)
+    assert png_att["replyId"] is None
+    assert pdf_att["isImage"] is False
+    assert pdf_att["contentType"] == "application/pdf"
+    assert pdf_att["fileSize"] == len(SAMPLE_PDF)
+
+    # Patient and scoped Branch A can view inline and download attachments with safe headers
+    dl_png = p1_client.get(
+        f"/api/patient/support/tickets/{ticket['id']}/attachments/{png_att['id']}"
+    )
+    assert dl_png.status_code == 200
+    assert dl_png.content == SAMPLE_PNG
+    assert dl_png.headers["content-type"].startswith("image/png")
+    assert dl_png.headers["x-content-type-options"] == "nosniff"
+    assert "inline" in dl_png.headers["content-disposition"]
+
+    dl_pdf = ba_client.get(
+        f"/api/clinic-portal/support/tickets/{ticket['id']}/attachments/{pdf_att['id']}?download=true"
+    )
+    assert dl_pdf.status_code == 200
+    assert dl_pdf.content == SAMPLE_PDF
+    assert dl_pdf.headers["content-type"].startswith("application/pdf")
+    assert "attachment" in dl_pdf.headers["content-disposition"]
+
+    # 2. Clinic replies with text + image attachment
+    c_reply = ba_client.post(
+        f"/api/clinic-portal/support/tickets/{ticket['id']}/replies",
+        headers=ba_hdr,
+        data={"message": "Here is the updated slot confirmation."},
+        files=[("files", ("confirm.png", SAMPLE_PNG, "image/png"))],
+    )
+    assert c_reply.status_code == 201, c_reply.text
+    c_reply_item = c_reply.json()["ticket"]["replies"][0]
+    assert len(c_reply_item["attachments"]) == 1
+    assert c_reply_item["attachments"][0]["replyId"] == c_reply_item["id"]
+    c_att_id = c_reply_item["attachments"][0]["id"]
+
+    # Patient can download the clinic's reply attachment
+    p_dl_reply = p1_client.get(
+        f"/api/patient/support/tickets/{ticket['id']}/attachments/{c_att_id}"
+    )
+    assert p_dl_reply.status_code == 200
+    assert p_dl_reply.content == SAMPLE_PNG
+
+    # 3. Patient posts an attachment-only reply (empty message text)
+    p_att_only = p1_client.post(
+        f"/api/patient/support/tickets/{ticket['id']}/replies",
+        headers=p1_hdr,
+        data={"message": ""},
+        files=[("files", ("followup.pdf", SAMPLE_PDF, "application/pdf"))],
+    )
+    assert p_att_only.status_code == 201, p_att_only.text
+    p_reply_item = p_att_only.json()["ticket"]["replies"][1]
+    assert p_reply_item["message"] == ""
+    assert len(p_reply_item["attachments"]) == 1
+    assert p_reply_item["attachments"][0]["fileName"] == "followup.pdf"
+
+    # 4. Clinic raises a system ticket WITH attachment; Super Admin downloads & replies with attachment
+    sys_res = ba_client.post(
+        "/api/clinic-portal/support/system-tickets",
+        headers=ba_hdr,
+        data={
+            "categoryKey": "technical_bug",
+            "subject": "Kiosk print layout issue",
+            "description": "Attached a PDF export showing the misaligned token header.",
+        },
+        files=[("files", ("kiosk-slip.pdf", SAMPLE_PDF, "application/pdf"))],
+    )
+    assert sys_res.status_code == 201, sys_res.text
+    sys_tkt = sys_res.json()["ticket"]
+    assert len(sys_tkt["attachments"]) == 1
+    sys_att_id = sys_tkt["attachments"][0]["id"]
+
+    admin_dl = a_client.get(
+        f"/api/admin/support/tickets/{sys_tkt['id']}/attachments/{sys_att_id}"
+    )
+    assert admin_dl.status_code == 200
+    assert admin_dl.content == SAMPLE_PDF
+
+    admin_reply = a_client.post(
+        f"/api/admin/support/tickets/{sys_tkt['id']}/replies",
+        headers=a_hdr,
+        data={"message": "Please verify with this fixed screenshot."},
+        files=[("files", ("fixed.png", SAMPLE_PNG, "image/png"))],
+    )
+    assert admin_reply.status_code == 201, admin_reply.text
+    admin_att_id = admin_reply.json()["ticket"]["replies"][0]["attachments"][0]["id"]
+
+    ba_dl_admin = ba_client.get(
+        f"/api/clinic-portal/support/tickets/{sys_tkt['id']}/attachments/{admin_att_id}"
+    )
+    assert ba_dl_admin.status_code == 200
+    assert ba_dl_admin.content == SAMPLE_PNG
+
+    # 5. Authorization & scope isolation on attachment downloads
+    anon = TestClient(app)
+    assert anon.get(f"/api/patient/support/tickets/{ticket['id']}/attachments/{png_att['id']}").status_code == 401
+    assert anon.get(f"/api/clinic-portal/support/tickets/{ticket['id']}/attachments/{png_att['id']}").status_code == 401
+    assert anon.get(f"/api/admin/support/tickets/{sys_tkt['id']}/attachments/{sys_att_id}").status_code == 401
+
+    # Cross-patient blocked
+    assert p2_client.get(
+        f"/api/patient/support/tickets/{ticket['id']}/attachments/{png_att['id']}"
+    ).status_code == 404
+
+    # Cross-branch blocked on both patient-to-clinic and clinic-to-system tickets
+    assert bb_client.get(
+        f"/api/clinic-portal/support/tickets/{ticket['id']}/attachments/{png_att['id']}"
+    ).status_code == 404
+    assert bb_client.get(
+        f"/api/clinic-portal/support/tickets/{sys_tkt['id']}/attachments/{sys_att_id}"
+    ).status_code == 404
+
+    # Mismatched ticket_id and attachment_id blocked
+    assert ba_client.get(
+        f"/api/clinic-portal/support/tickets/{sys_tkt['id']}/attachments/{png_att['id']}"
+    ).status_code == 404
+
+    # Super Admin can also view attachments on clinic-directed patient tickets
+    admin_patient_dl = a_client.get(
+        f"/api/admin/support/tickets/{ticket['id']}/attachments/{png_att['id']}"
+    )
+    assert admin_patient_dl.status_code == 200
+    assert admin_patient_dl.content == SAMPLE_PNG
+
+
+def test_support_ticket_attachment_validation_errors():
+    clinic = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}0022",
+        email="attach-val@digiq-test.in",
+        clinic_name="ValidateCare Clinic",
+        slug="validatecare-clinic",
+        clinic_type="individual",
+    )
+    c_client, c_hdr = _clinic_login(clinic.phone)
+
+    # Unsupported file type on ticket creation
+    bad_type_create = c_client.post(
+        "/api/clinic-portal/support/system-tickets",
+        headers=c_hdr,
+        data={
+            "categoryKey": "technical_bug",
+            "subject": "Bad file type test",
+            "description": "Trying to upload an HTML file.",
+        },
+        files=[("files", ("evil.html", b"<script>alert(1)</script>", "text/html"))],
+    )
+    assert bad_type_create.status_code == 400
+    assert bad_type_create.json()["code"] == "INVALID_ATTACHMENT_TYPE"
+
+    # Create a valid ticket first to test reply validation
+    tkt = c_client.post(
+        "/api/clinic-portal/support/system-tickets",
+        headers=c_hdr,
+        json={
+            "categoryKey": "technical_bug",
+            "subject": "Reply validation target",
+            "description": "Ticket used to test reply attachment validation rules.",
+        },
+    ).json()["ticket"]
+
+    # Empty message AND no files rejected
+    empty_reply = c_client.post(
+        f"/api/clinic-portal/support/tickets/{tkt['id']}/replies",
+        headers=c_hdr,
+        data={"message": "   "},
+    )
+    assert empty_reply.status_code == 400
+    assert empty_reply.json()["code"] == "VALIDATION_ERROR"
+
+    # Empty (0-byte) file rejected
+    empty_file = c_client.post(
+        f"/api/clinic-portal/support/tickets/{tkt['id']}/replies",
+        headers=c_hdr,
+        data={"message": "Empty file"},
+        files=[("files", ("blank.png", b"", "image/png"))],
+    )
+    assert empty_file.status_code == 400
+    assert empty_file.json()["code"] == "ATTACHMENT_EMPTY"
+
+    # Oversized file (> 5 MB) rejected
+    oversized = c_client.post(
+        f"/api/clinic-portal/support/tickets/{tkt['id']}/replies",
+        headers=c_hdr,
+        data={"message": "Too big"},
+        files=[("files", ("huge.png", b"A" * (5 * 1024 * 1024 + 10), "image/png"))],
+    )
+    assert oversized.status_code == 400
+    assert oversized.json()["code"] == "ATTACHMENT_TOO_LARGE"
+
+    # Too many files (> 5) rejected
+    too_many = c_client.post(
+        f"/api/clinic-portal/support/tickets/{tkt['id']}/replies",
+        headers=c_hdr,
+        data={"message": "Too many"},
+        files=[("files", (f"img-{i}.png", SAMPLE_PNG, "image/png")) for i in range(6)],
+    )
+    assert too_many.status_code == 400
+    assert too_many.json()["code"] == "TOO_MANY_ATTACHMENTS"

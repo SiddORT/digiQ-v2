@@ -7,12 +7,24 @@ export interface SupportCategoryOption {
   label: string;
 }
 
+export interface SupportTicketAttachmentItem {
+  id: string;
+  ticketId: string;
+  replyId: string | null;
+  fileName: string;
+  contentType: string;
+  fileSize: number;
+  isImage: boolean;
+  createdAt: string | null;
+}
+
 export interface SupportTicketReplyItem {
   id: string;
   ticketId: string;
   senderType: 'patient' | 'clinic' | 'super_admin';
   senderLabel: string;
   message: string;
+  attachments?: SupportTicketAttachmentItem[];
   createdAt: string | null;
 }
 
@@ -147,6 +159,8 @@ export interface SupportTicketItem {
     doctorName: string | null;
   } | null;
   topupRequest?: SupportTicketTopupRequest | null;
+  attachmentCount?: number;
+  attachments?: SupportTicketAttachmentItem[];
   planRequest?: SupportTicketPlanRequest | null;
   replyCount: number;
   unreadAdminReplyCount?: number;
@@ -221,7 +235,80 @@ export interface AdminSupportTicketListResponse {
   totalPages: number;
 }
 
-type SupportScope = 'patient' | 'clinic' | 'admin';
+export type SupportScope = 'patient' | 'clinic' | 'admin';
+
+export const SUPPORT_ATTACHMENT_MAX_FILES = 5;
+export const SUPPORT_ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+export const SUPPORT_ATTACHMENT_ACCEPT =
+  'image/png,image/jpeg,image/webp,image/gif,application/pdf,.png,.jpg,.jpeg,.webp,.gif,.pdf';
+
+const ALLOWED_ATTACHMENT_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+]);
+const ALLOWED_ATTACHMENT_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf']);
+
+export function formatAttachmentSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function validateAttachmentSelection(
+  existing: File[],
+  incoming: File[],
+): { files: File[]; error: string | null } {
+  const next = [...existing];
+  for (const file of incoming) {
+    if (next.length >= SUPPORT_ATTACHMENT_MAX_FILES) {
+      return {
+        files: next,
+        error: `You can attach up to ${SUPPORT_ATTACHMENT_MAX_FILES} files at a time.`,
+      };
+    }
+    const extIdx = file.name.lastIndexOf('.');
+    const ext = extIdx >= 0 ? file.name.slice(extIdx).toLowerCase() : '';
+    const mime = (file.type || '').toLowerCase();
+    const mimeOk = mime ? ALLOWED_ATTACHMENT_MIMES.has(mime) : ALLOWED_ATTACHMENT_EXTS.has(ext);
+    const extOk = ext ? ALLOWED_ATTACHMENT_EXTS.has(ext) : mimeOk;
+    if (!mimeOk && !extOk) {
+      return {
+        files: next,
+        error: `'${file.name}' is not a supported file type. Allowed formats: PNG, JPG, WebP, GIF, and PDF.`,
+      };
+    }
+    if (file.size === 0) {
+      return {
+        files: next,
+        error: `'${file.name}' is empty and cannot be attached.`,
+      };
+    }
+    if (file.size > SUPPORT_ATTACHMENT_MAX_BYTES) {
+      return {
+        files: next,
+        error: `'${file.name}' exceeds the 5 MB file size limit.`,
+      };
+    }
+    next.push(file);
+  }
+  return { files: next, error: null };
+}
+
+export function getSupportAttachmentUrl(
+  scope: SupportScope,
+  ticketId: string,
+  attachmentId: string,
+  download = false,
+): string {
+  const base = getBasePath(scope);
+  const qs = download ? '?download=true' : '';
+  return `${base}/tickets/${encodeURIComponent(ticketId)}/attachments/${encodeURIComponent(attachmentId)}${qs}`;
+}
 
 const CSRF_COOKIES: Record<SupportScope, string> = {
   patient: 'digiq_patient_csrf_token',
@@ -249,7 +336,8 @@ async function supportFetch<T>(
 ): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
   const headers = new Headers(options.headers || {});
-  if (options.body && !headers.has('Content-Type')) {
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  if (options.body && !isFormData && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
@@ -291,32 +379,58 @@ export const patientSupportApi = {
     );
   },
 
-  createTicket: (payload: {
-    targetType: TicketTargetType;
-    categoryKey: string;
-    subject: string;
-    description: string;
-    clinicId?: string | null;
-    branchId?: string | null;
-    bookingId?: string | null;
-  }) =>
-    supportFetch<{ ticket: SupportTicketItem; message: string }>('patient', '/tickets', {
+  createTicket: (
+    payload: {
+      targetType: TicketTargetType;
+      categoryKey: string;
+      subject: string;
+      description: string;
+      clinicId?: string | null;
+      branchId?: string | null;
+      bookingId?: string | null;
+    },
+    files?: File[],
+  ) => {
+    if (files && files.length > 0) {
+      const fd = new FormData();
+      fd.append('targetType', payload.targetType);
+      fd.append('categoryKey', payload.categoryKey);
+      fd.append('subject', payload.subject);
+      fd.append('description', payload.description);
+      if (payload.clinicId) fd.append('clinicId', payload.clinicId);
+      if (payload.branchId) fd.append('branchId', payload.branchId);
+      if (payload.bookingId) fd.append('bookingId', payload.bookingId);
+      for (const f of files) fd.append('files', f);
+      return supportFetch<{ ticket: SupportTicketItem; message: string }>('patient', '/tickets', {
+        method: 'POST',
+        body: fd,
+      });
+    }
+    return supportFetch<{ ticket: SupportTicketItem; message: string }>('patient', '/tickets', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+  },
 
   getTicket: (ticketId: string) =>
     supportFetch<{ ticket: SupportTicketItem }>('patient', `/tickets/${encodeURIComponent(ticketId)}`),
 
-  replyTicket: (ticketId: string, message: string) =>
-    supportFetch<{ ticket: SupportTicketItem; message: string }>(
-      'patient',
-      `/tickets/${encodeURIComponent(ticketId)}/replies`,
-      {
+  replyTicket: (ticketId: string, message: string, files?: File[]) => {
+    const path = `/tickets/${encodeURIComponent(ticketId)}/replies`;
+    if (files && files.length > 0) {
+      const fd = new FormData();
+      fd.append('message', message);
+      for (const f of files) fd.append('files', f);
+      return supportFetch<{ ticket: SupportTicketItem; message: string }>('patient', path, {
         method: 'POST',
-        body: JSON.stringify({ message }),
-      },
-    ),
+        body: fd,
+      });
+    }
+    return supportFetch<{ ticket: SupportTicketItem; message: string }>('patient', path, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    });
+  },
 
   resolveTicket: (ticketId: string) =>
     supportFetch<{ ticket: SupportTicketItem; message: string }>(
@@ -362,30 +476,58 @@ export const clinicSupportApi = {
     );
   },
 
-  createSystemTicket: (payload: {
-    categoryKey: string;
-    subject: string;
-    description: string;
-    requestedPlanId?: string | null;
-    planRequestType?: 'plan_switch' | 'plan_enquiry';
-  }) =>
-    supportFetch<{ ticket: SupportTicketItem; message: string }>('clinic', '/system-tickets', {
+  createSystemTicket: (
+    payload: {
+      categoryKey: string;
+      subject: string;
+      description: string;
+      requestedPlanId?: string | null;
+      planRequestType?: 'plan_switch' | 'plan_enquiry';
+    },
+    files?: File[],
+  ) => {
+    if (files && files.length > 0) {
+      const fd = new FormData();
+      fd.append('categoryKey', payload.categoryKey);
+      fd.append('subject', payload.subject);
+      fd.append('description', payload.description);
+      if (payload.requestedPlanId) fd.append('requestedPlanId', payload.requestedPlanId);
+      if (payload.planRequestType) fd.append('planRequestType', payload.planRequestType);
+      for (const f of files) fd.append('files', f);
+      return supportFetch<{ ticket: SupportTicketItem; message: string }>(
+        'clinic',
+        '/system-tickets',
+        {
+          method: 'POST',
+          body: fd,
+        },
+      );
+    }
+    return supportFetch<{ ticket: SupportTicketItem; message: string }>('clinic', '/system-tickets', {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    });
+  },
 
   getTicket: (ticketId: string) =>
     supportFetch<{ ticket: SupportTicketItem }>('clinic', `/tickets/${encodeURIComponent(ticketId)}`),
 
-  replyTicket: (ticketId: string, message: string) =>
-    supportFetch<{ ticket: SupportTicketItem; message: string }>(
-      'clinic',
-      `/tickets/${encodeURIComponent(ticketId)}/replies`,
-      {
+  replyTicket: (ticketId: string, message: string, files?: File[]) => {
+    const path = `/tickets/${encodeURIComponent(ticketId)}/replies`;
+    if (files && files.length > 0) {
+      const fd = new FormData();
+      fd.append('message', message);
+      for (const f of files) fd.append('files', f);
+      return supportFetch<{ ticket: SupportTicketItem; message: string }>('clinic', path, {
         method: 'POST',
-        body: JSON.stringify({ message }),
-      },
-    ),
+        body: fd,
+      });
+    }
+    return supportFetch<{ ticket: SupportTicketItem; message: string }>('clinic', path, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    });
+  },
 
   resolveTicket: (ticketId: string) =>
     supportFetch<{ ticket: SupportTicketItem; message: string }>(
@@ -432,15 +574,22 @@ export const adminSupportApi = {
   getTicket: (ticketId: string) =>
     supportFetch<{ ticket: SupportTicketItem }>('admin', `/tickets/${encodeURIComponent(ticketId)}`),
 
-  replyTicket: (ticketId: string, message: string) =>
-    supportFetch<{ ticket: SupportTicketItem; message: string }>(
-      'admin',
-      `/tickets/${encodeURIComponent(ticketId)}/replies`,
-      {
+  replyTicket: (ticketId: string, message: string, files?: File[]) => {
+    const path = `/tickets/${encodeURIComponent(ticketId)}/replies`;
+    if (files && files.length > 0) {
+      const fd = new FormData();
+      fd.append('message', message);
+      for (const f of files) fd.append('files', f);
+      return supportFetch<{ ticket: SupportTicketItem; message: string }>('admin', path, {
         method: 'POST',
-        body: JSON.stringify({ message }),
-      },
-    ),
+        body: fd,
+      });
+    }
+    return supportFetch<{ ticket: SupportTicketItem; message: string }>('admin', path, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    });
+  },
 
   resolveTicket: (ticketId: string) =>
     supportFetch<{ ticket: SupportTicketItem; message: string }>(

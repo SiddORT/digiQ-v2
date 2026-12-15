@@ -36,6 +36,7 @@ import {
   SupportEmptySelection,
   SupportTicketThread,
   TicketStatusBadge,
+  SupportAttachmentPicker,
 } from '@/components/support-ticket-thread';
 import { formatRelativeTime } from '@/lib/notifications-api';
 import {
@@ -103,6 +104,8 @@ export function ClinicSupportView({
   const [categoryKey, setCategoryKey] = useState('');
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
+  const [createFiles, setCreateFiles] = useState<File[]>([]);
+  const [createFilesError, setCreateFilesError] = useState<string | null>(null);
   const [requestedPlanId, setRequestedPlanId] = useState<string | null>(null);
   const [requestedPlanName, setRequestedPlanName] = useState<string | null>(null);
   const [planRequestType, setPlanRequestType] = useState<'plan_switch' | 'plan_enquiry' | undefined>(
@@ -249,17 +252,20 @@ export function ClinicSupportView({
     }
     setSubmitting(true);
     try {
-      const res = await clinicSupportApi.createSystemTicket({
-        categoryKey: effectiveCategoryKey,
-        subject: subject.trim(),
-        description: description.trim(),
-        ...(requestedPlanId
-          ? { requestedPlanId, planRequestType }
-          : {}),
-      });
+      const res = await clinicSupportApi.createSystemTicket(
+        {
+          categoryKey: effectiveCategoryKey,
+          subject: subject.trim(),
+          description: description.trim(),
+          ...(requestedPlanId ? { requestedPlanId, planRequestType } : {}),
+        },
+        createFiles,
+      );
       setCreateOpen(false);
       setSubject('');
       setDescription('');
+      setCreateFiles([]);
+      setCreateFilesError(null);
       setRequestedPlanId(null);
       setRequestedPlanName(null);
       setPlanRequestType(undefined);
@@ -274,11 +280,11 @@ export function ClinicSupportView({
     }
   }
 
-  async function handleSendReply(message: string) {
+  async function handleSendReply(message: string, files: File[]) {
     if (!selectedTicket) return;
     setSendingReply(true);
     try {
-      const res = await clinicSupportApi.replyTicket(selectedTicket.id, message);
+      const res = await clinicSupportApi.replyTicket(selectedTicket.id, message, files);
       setSelectedTicket(res.ticket);
       await loadData(true);
       queryClient.invalidateQueries({ queryKey: ['support', 'clinic', 'unread-count'] });
@@ -361,6 +367,8 @@ export function ClinicSupportView({
               setRequestedPlanName(null);
               setPlanRequestType(undefined);
               setFormError(null);
+              setCreateFiles([]);
+              setCreateFilesError(null);
               setCreateOpen(true);
             }}
             data-testid="button-clinic-new-system-ticket"
@@ -584,7 +592,7 @@ export function ClinicSupportView({
 
       {/* Raise System Ticket Dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="rounded-2xl sm:max-w-lg">
+        <DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="text-lg font-extrabold text-[#172B4D]">
               Raise System Support Ticket
@@ -678,6 +686,18 @@ export function ClinicSupportView({
                 required
                 className="rounded-xl"
                 data-testid="input-clinic-ticket-description"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-[#172B4D]">Attachments (optional)</Label>
+              <SupportAttachmentPicker
+                files={createFiles}
+                onChange={setCreateFiles}
+                error={createFilesError}
+                onErrorChange={setCreateFilesError}
+                disabled={submitting}
+                testIdPrefix="clinic-ticket-attachment"
               />
             </div>
 

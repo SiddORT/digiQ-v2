@@ -262,11 +262,11 @@ export default function SupportTicketsPage() {
     return Array.from(merged.entries()).map(([key, label]) => ({ key, label }));
   }, [meta, sourceFilter]);
 
-  async function handleSendReply(message: string) {
+  async function handleSendReply(message: string, files: File[]) {
     if (!selectedTicket) return;
     setSendingReply(true);
     try {
-      const res = await adminSupportApi.replyTicket(selectedTicket.id, message);
+      const res = await adminSupportApi.replyTicket(selectedTicket.id, message, files);
       setSelectedTicket(res.ticket);
       await loadTickets(true);
     } finally {

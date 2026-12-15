@@ -1,8 +1,8 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -35,7 +35,17 @@ from app.services.support_ticket_service import (
     resolve_admin_ticket,
     resolve_clinic_ticket,
     resolve_patient_ticket,
+    MAX_ATTACHMENT_BYTES,
+    MAX_ATTACHMENTS_PER_MESSAGE,
+    ValidatedAttachment,
+    get_admin_ticket_attachment,
+    get_clinic_ticket_attachment,
+    get_patient_ticket_attachment,
+    validate_attachment_payloads,
 )
+
+from urllib.parse import quote
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 router = APIRouter(tags=["support-tickets"])
 
@@ -85,6 +95,155 @@ def _error_response(exc: SupportTicketError) -> JSONResponse:
     )
 
 
+async def _extract_form_uploads(form) -> list[ValidatedAttachment]:
+    uploads: list[StarletteUploadFile] = []
+    for key in ("files", "file", "attachments"):
+        for item in form.getlist(key):
+            if isinstance(item, StarletteUploadFile):
+                uploads.append(item)
+    if not uploads:
+        return []
+    if len(uploads) > MAX_ATTACHMENTS_PER_MESSAGE:
+        raise SupportTicketError(
+            f"You can attach up to {MAX_ATTACHMENTS_PER_MESSAGE} files at a time.",
+            status_code=400,
+            code="TOO_MANY_ATTACHMENTS",
+        )
+    raw_files: list[tuple[str | None, str | None, bytes]] = []
+    for up in uploads:
+        data = await up.read(MAX_ATTACHMENT_BYTES + 1)
+        await up.close()
+        raw_files.append((up.filename, up.content_type, data))
+    return validate_attachment_payloads(raw_files)
+
+
+def _form_str(form, key: str) -> str | None:
+    val = form.get(key)
+    if isinstance(val, str):
+        cleaned = val.strip()
+        return cleaned if cleaned != "" else None
+    return None
+
+
+async def _parse_reply_request(request: Request) -> tuple[str, list[ValidatedAttachment]]:
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
+        form = await request.form()
+        raw_msg = form.get("message")
+        message = raw_msg if isinstance(raw_msg, str) else ""
+        attachments = await _extract_form_uploads(form)
+        return message, attachments
+
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise SupportTicketError(
+            "Invalid request payload.", status_code=400, code="INVALID_PAYLOAD"
+        ) from exc
+    if not isinstance(body, dict):
+        raise SupportTicketError("Invalid request payload.", status_code=400, code="INVALID_PAYLOAD")
+    raw_msg = body.get("message")
+    if raw_msg is None:
+        return "", []
+    if not isinstance(raw_msg, str):
+        raise SupportTicketError("Invalid reply message.", status_code=400, code="VALIDATION_ERROR")
+    return raw_msg, []
+
+
+async def _parse_patient_create_request(
+    request: Request,
+) -> tuple[CreatePatientTicketInput, list[ValidatedAttachment]]:
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
+        form = await request.form()
+        attachments = await _extract_form_uploads(form)
+        raw_data = {
+            "targetType": _form_str(form, "targetType") or "",
+            "categoryKey": _form_str(form, "categoryKey") or "",
+            "subject": (form.get("subject") if isinstance(form.get("subject"), str) else ""),
+            "description": (
+                form.get("description") if isinstance(form.get("description"), str) else ""
+            ),
+            "clinicId": _form_str(form, "clinicId"),
+            "branchId": _form_str(form, "branchId"),
+            "bookingId": _form_str(form, "bookingId"),
+        }
+        try:
+            payload = CreatePatientTicketInput.model_validate(raw_data)
+        except ValidationError as exc:
+            first_msg = exc.errors()[0].get("msg", "Invalid ticket input.") if exc.errors() else "Invalid ticket input."
+            raise SupportTicketError(first_msg, status_code=400, code="VALIDATION_ERROR") from exc
+        return payload, attachments
+
+    try:
+        body = await request.json()
+        payload = CreatePatientTicketInput.model_validate(body)
+    except ValidationError as exc:
+        first_msg = exc.errors()[0].get("msg", "Invalid ticket input.") if exc.errors() else "Invalid ticket input."
+        raise SupportTicketError(first_msg, status_code=400, code="VALIDATION_ERROR") from exc
+    except Exception as exc:
+        raise SupportTicketError(
+            "Invalid request payload.", status_code=400, code="INVALID_PAYLOAD"
+        ) from exc
+    return payload, []
+
+
+async def _parse_clinic_create_request(
+    request: Request,
+) -> tuple[CreateClinicSystemTicketInput, list[ValidatedAttachment]]:
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "multipart/form-data" in content_type or "application/x-www-form-urlencoded" in content_type:
+        form = await request.form()
+        attachments = await _extract_form_uploads(form)
+        raw_data = {
+            "categoryKey": _form_str(form, "categoryKey") or "",
+            "subject": (form.get("subject") if isinstance(form.get("subject"), str) else ""),
+            "description": (
+                form.get("description") if isinstance(form.get("description"), str) else ""
+            ),
+            "requestedPlanId": _form_str(form, "requestedPlanId"),
+            "planRequestType": _form_str(form, "planRequestType"),
+        }
+        try:
+            payload = CreateClinicSystemTicketInput.model_validate(raw_data)
+        except ValidationError as exc:
+            first_msg = exc.errors()[0].get("msg", "Invalid ticket input.") if exc.errors() else "Invalid ticket input."
+            raise SupportTicketError(first_msg, status_code=400, code="VALIDATION_ERROR") from exc
+        return payload, attachments
+
+    try:
+        body = await request.json()
+        payload = CreateClinicSystemTicketInput.model_validate(body)
+    except ValidationError as exc:
+        first_msg = exc.errors()[0].get("msg", "Invalid ticket input.") if exc.errors() else "Invalid ticket input."
+        raise SupportTicketError(first_msg, status_code=400, code="VALIDATION_ERROR") from exc
+    except Exception as exc:
+        raise SupportTicketError(
+            "Invalid request payload.", status_code=400, code="INVALID_PAYLOAD"
+        ) from exc
+    return payload, []
+
+
+def _attachment_response(attachment, *, download: bool = False) -> Response:
+    disposition = "attachment" if download else "inline"
+    ascii_fallback = "".join(
+        ch if 32 <= ord(ch) < 127 and ch not in {'"', "\\", ";"} else "_"
+        for ch in (attachment.file_name or "attachment")
+    ) or "attachment"
+    encoded_name = quote(attachment.file_name or "attachment", safe="")
+    headers = {
+        "Content-Disposition": f'{disposition}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{encoded_name}',
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=300",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    }
+    return Response(
+        content=attachment.content,
+        media_type=attachment.content_type,
+        headers=headers,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Patient Support Endpoints
 # ---------------------------------------------------------------------------
@@ -122,12 +281,13 @@ def patient_list_tickets(
 
 
 @router.post("/patient/support/tickets", status_code=201)
-def patient_create_ticket(
-    payload: CreatePatientTicketInput,
+async def patient_create_ticket(
+    request: Request,
     ctx: PatientAuthContext = Depends(require_patient_session),
     db: Session = Depends(get_db),
 ):
     try:
+        payload, attachments = await _parse_patient_create_request(request)
         ticket = create_patient_ticket(
             db,
             patient=ctx.patient,
@@ -138,6 +298,7 @@ def patient_create_ticket(
             clinic_id_raw=payload.clinicId,
             branch_id_raw=payload.branchId,
             booking_id_raw=payload.bookingId,
+            attachments=attachments,
         )
         return {"ticket": ticket, "message": f"Support ticket {ticket['ticketNumber']} created."}
     except SupportTicketError as exc:
@@ -157,19 +318,41 @@ def patient_get_ticket(
         return _error_response(exc)
 
 
-@router.post("/patient/support/tickets/{ticket_id}/replies", status_code=201)
-def patient_reply_ticket(
+@router.get("/patient/support/tickets/{ticket_id}/attachments/{attachment_id}")
+def patient_download_attachment(
     ticket_id: str,
-    payload: TicketReplyInput,
+    attachment_id: str,
+    download: bool = Query(default=False),
     ctx: PatientAuthContext = Depends(require_patient_session),
     db: Session = Depends(get_db),
 ):
     try:
+        attachment = get_patient_ticket_attachment(
+            db,
+            patient=ctx.patient,
+            ticket_id_raw=ticket_id,
+            attachment_id_raw=attachment_id,
+        )
+        return _attachment_response(attachment, download=download)
+    except SupportTicketError as exc:
+        return _error_response(exc)
+
+
+@router.post("/patient/support/tickets/{ticket_id}/replies", status_code=201)
+async def patient_reply_ticket(
+    ticket_id: str,
+    request: Request,
+    ctx: PatientAuthContext = Depends(require_patient_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        message, attachments = await _parse_reply_request(request)
         ticket = reply_patient_ticket(
             db,
             patient=ctx.patient,
             ticket_id_raw=ticket_id,
-            message=payload.message,
+            message=message,
+            attachments=attachments,
         )
         return {"ticket": ticket, "message": "Reply posted."}
     except SupportTicketError as exc:
@@ -269,12 +452,13 @@ def clinic_list_system_tickets(
 
 
 @router.post("/clinic-portal/support/system-tickets", status_code=201)
-def clinic_create_system_ticket(
-    payload: CreateClinicSystemTicketInput,
+async def clinic_create_system_ticket(
+    request: Request,
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ):
     try:
+        payload, attachments = await _parse_clinic_create_request(request)
         ticket = create_clinic_system_ticket(
             db,
             clinic=ctx.clinic,
@@ -284,6 +468,7 @@ def clinic_create_system_ticket(
             description=payload.description,
             requested_plan_id_raw=payload.requestedPlanId,
             plan_request_type=payload.planRequestType,
+            attachments=attachments,
         )
         return {"ticket": ticket, "message": f"Support ticket {ticket['ticketNumber']} created."}
     except SupportTicketError as exc:
@@ -308,20 +493,43 @@ def clinic_get_ticket(
         return _error_response(exc)
 
 
-@router.post("/clinic-portal/support/tickets/{ticket_id}/replies", status_code=201)
-def clinic_reply_ticket(
+@router.get("/clinic-portal/support/tickets/{ticket_id}/attachments/{attachment_id}")
+def clinic_download_attachment(
     ticket_id: str,
-    payload: TicketReplyInput,
+    attachment_id: str,
+    download: bool = Query(default=False),
     ctx: ClinicAuthContext = Depends(require_clinic_session),
     db: Session = Depends(get_db),
 ):
     try:
+        attachment = get_clinic_ticket_attachment(
+            db,
+            clinic=ctx.clinic,
+            branch=ctx.branch,
+            ticket_id_raw=ticket_id,
+            attachment_id_raw=attachment_id,
+        )
+        return _attachment_response(attachment, download=download)
+    except SupportTicketError as exc:
+        return _error_response(exc)
+
+
+@router.post("/clinic-portal/support/tickets/{ticket_id}/replies", status_code=201)
+async def clinic_reply_ticket(
+    ticket_id: str,
+    request: Request,
+    ctx: ClinicAuthContext = Depends(require_clinic_session),
+    db: Session = Depends(get_db),
+):
+    try:
+        message, attachments = await _parse_reply_request(request)
         ticket = reply_clinic_ticket(
             db,
             clinic=ctx.clinic,
             branch=ctx.branch,
             ticket_id_raw=ticket_id,
-            message=payload.message,
+            message=message,
+            attachments=attachments,
         )
         return {"ticket": ticket, "message": "Reply posted."}
     except SupportTicketError as exc:
@@ -425,21 +633,44 @@ def admin_get_ticket(
         return _error_response(exc)
 
 
-@router.post("/admin/support/tickets/{ticket_id}/replies", status_code=201)
-def admin_reply_ticket(
+@router.get("/admin/support/tickets/{ticket_id}/attachments/{attachment_id}")
+def admin_download_attachment(
     ticket_id: str,
-    payload: TicketReplyInput,
+    attachment_id: str,
+    download: bool = Query(default=False),
+    ctx: AuthContext = Depends(require_permission("support_tickets", "view")),
+    db: Session = Depends(get_db),
+):
+    try:
+        scoped_ids = get_scoped_clinic_ids(db, ctx.user)
+        attachment = get_admin_ticket_attachment(
+            db,
+            ticket_id_raw=ticket_id,
+            attachment_id_raw=attachment_id,
+            scoped_clinic_ids=scoped_ids,
+        )
+        return _attachment_response(attachment, download=download)
+    except SupportTicketError as exc:
+        return _error_response(exc)
+
+
+@router.post("/admin/support/tickets/{ticket_id}/replies", status_code=201)
+async def admin_reply_ticket(
+    ticket_id: str,
+    request: Request,
     ctx: AuthContext = Depends(require_permission("support_tickets", "edit")),
     db: Session = Depends(get_db),
 ):
     try:
+        message, attachments = await _parse_reply_request(request)
         scoped_ids = get_scoped_clinic_ids(db, ctx.user)
         ticket = reply_admin_ticket(
             db,
             admin_user=ctx.user,
             ticket_id_raw=ticket_id,
-            message=payload.message,
+            message=message,
             scoped_clinic_ids=scoped_ids,
+            attachments=attachments,
         )
         return {"ticket": ticket, "message": "Reply posted."}
     except SupportTicketError as exc:
