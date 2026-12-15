@@ -175,15 +175,21 @@ export default function CheckInKioskPage() {
                 >
                   <div className="flex items-center gap-3">
                     {feedback.res.alreadyArrived ? (
-                      <Info className="h-10 w-10 text-sky-500" />
+                      <Info className="h-10 w-10 shrink-0 text-sky-500" />
                     ) : (
-                      <CheckCircle2 className="h-10 w-10 text-emerald-500" />
+                      <CheckCircle2 className="h-10 w-10 shrink-0 text-emerald-500" />
                     )}
-                    <h2 className="text-3xl font-black">
-                      {feedback.res.alreadyArrived ? 'You are already checked in' : `Welcome, ${feedback.res.arrival.patientName.split(' ')[0]}`}
+                    <h2 className="text-3xl font-black" data-testid="text-kiosk-heading">
+                      {feedback.res.alreadyArrived
+                        ? feedback.res.message
+                        : `Welcome, ${feedback.res.arrival.patientName.split(' ')[0]}`}
                     </h2>
                   </div>
-                  <p className="mt-2 text-base text-[#4A5975]">{feedback.res.message}</p>
+                  {!feedback.res.alreadyArrived && (
+                    <p className="mt-2 text-base text-[#4A5975]" data-testid="text-kiosk-message">
+                      {feedback.res.message}
+                    </p>
+                  )}
                   <div className="mt-6 flex flex-wrap items-end gap-6">
                     <div>
                       <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#718096]">Your Token</div>
