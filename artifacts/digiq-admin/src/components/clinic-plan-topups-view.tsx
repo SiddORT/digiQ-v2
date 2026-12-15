@@ -37,6 +37,7 @@ import {
   splitPlanFeatures,
   targetTypeLabel,
   type FeatureCatalogItem,
+  type PlanBillingCycle,
   type SubscriptionPlan,
 } from '@/lib/plans-api';
 import {
@@ -141,6 +142,7 @@ export function ClinicPlanTopupsView({
   const [loadingPlans, setLoadingPlans] = useState(true);
   const [plansError, setPlansError] = useState<string | null>(null);
   const [plansReloadTick, setPlansReloadTick] = useState(0);
+  const [selectedBillingCycle, setSelectedBillingCycle] = useState<'all' | PlanBillingCycle>('all');
 
   // Drawer top-up request history filters
   const [requestStatusFilter, setRequestStatusFilter] =
@@ -185,6 +187,25 @@ export function ClinicPlanTopupsView({
     }
     return map;
   }, [featureCatalog]);
+
+  const availableBillingCycles = useMemo(() => {
+    const present = new Set<PlanBillingCycle>();
+    for (const plan of publicPlans) {
+      present.add(plan.billingCycle);
+    }
+    const order: PlanBillingCycle[] = ['monthly', 'quarterly', 'yearly'];
+    return order.filter((cycle) => present.has(cycle));
+  }, [publicPlans]);
+
+  const effectiveBillingCycle: 'all' | PlanBillingCycle =
+    selectedBillingCycle !== 'all' && !availableBillingCycles.includes(selectedBillingCycle)
+      ? 'all'
+      : selectedBillingCycle;
+
+  const visiblePublicPlans = useMemo(() => {
+    if (effectiveBillingCycle === 'all') return publicPlans;
+    return publicPlans.filter((plan) => plan.billingCycle === effectiveBillingCycle);
+  }, [publicPlans, effectiveBillingCycle]);
 
   const currentPlan = quotaUsage?.plan ?? null;
   const planExpiry = quotaUsage?.planExpiry ?? clinic.planExpiry ?? null;
@@ -617,11 +638,52 @@ export function ClinicPlanTopupsView({
             </div>
           </div>
 
-          {!loadingPlans && !plansError && publicPlans.length > 0 && (
-            <span className="rounded-full bg-[#EEF4FF] px-2.5 py-1 font-mono text-[11px] font-bold text-[#172C83]">
-              {publicPlans.length} active plan{publicPlans.length === 1 ? '' : 's'}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {!loadingPlans && !plansError && availableBillingCycles.length > 1 && (
+              <div
+                className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[#DCE6F7] bg-[#F6F9FF] p-1"
+                role="group"
+                aria-label="Filter plans by billing cycle"
+                data-testid="clinic-plans-cycle-filter"
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedBillingCycle('all')}
+                  data-testid="clinic-plans-cycle-all"
+                  className={cn(
+                    'rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors',
+                    effectiveBillingCycle === 'all'
+                      ? 'bg-[#172C83] text-white shadow-xs'
+                      : 'text-[#4A5975] hover:bg-white hover:text-[#172C83]',
+                  )}
+                >
+                  All Cycles
+                </button>
+                {availableBillingCycles.map((cycle) => (
+                  <button
+                    key={cycle}
+                    type="button"
+                    onClick={() => setSelectedBillingCycle(cycle)}
+                    data-testid={`clinic-plans-cycle-${cycle}`}
+                    className={cn(
+                      'rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors',
+                      effectiveBillingCycle === cycle
+                        ? 'bg-[#172C83] text-white shadow-xs'
+                        : 'text-[#4A5975] hover:bg-white hover:text-[#172C83]',
+                    )}
+                  >
+                    {billingCycleLabel(cycle)}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!loadingPlans && !plansError && visiblePublicPlans.length > 0 && (
+              <span className="rounded-full bg-[#EEF4FF] px-2.5 py-1 font-mono text-[11px] font-bold text-[#172C83]">
+                {visiblePublicPlans.length} active plan{visiblePublicPlans.length === 1 ? '' : 's'}
+              </span>
+            )}
+          </div>
         </div>
 
         {loadingPlans ? (
@@ -650,17 +712,18 @@ export function ClinicPlanTopupsView({
               Retry
             </Button>
           </div>
-        ) : publicPlans.length === 0 ? (
+        ) : visiblePublicPlans.length === 0 ? (
           <div
             data-testid="available-plans-empty"
             className="rounded-xl border border-dashed border-[#DCE6F7] bg-[#FAFCFF] px-4 py-6 text-center text-xs text-[#5F6F86]"
           >
-            No active public subscription plans are currently listed for your clinic type. Contact
-            DigiQ Support for custom plan options.
+            {effectiveBillingCycle !== 'all'
+              ? `No active ${billingCycleLabel(effectiveBillingCycle).toLowerCase()} plans are currently listed for your clinic type.`
+              : 'No active public subscription plans are currently listed for your clinic type. Contact DigiQ Support for custom plan options.'}
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {publicPlans.map((plan) => {
+            {visiblePublicPlans.map((plan) => {
               const isCurrent = Boolean(currentPlan && currentPlan.id === plan.id);
               const isFixed = plan.pricingModel === 'fixed_monthly_quota';
               const { moduleKeys, communicationKeys } = splitPlanFeatures(
