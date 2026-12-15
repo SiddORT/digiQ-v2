@@ -78,6 +78,8 @@ interface FreeTrialListResponse {
   };
 }
 
+const CLINICS_API_BASE = `${import.meta.env.BASE_URL}api/clinics`;
+
 const TRIAL_STATUS_META: Record<
   'active' | 'expiring_soon' | 'expired',
   { label: string; tone: Tone }
@@ -106,7 +108,9 @@ export default function FreeTrialsPage() {
       });
       if (search.trim()) params.set('search', search.trim());
       try {
-        return await adminFetchJson<FreeTrialListResponse>(`/clinics/free-trials?${params.toString()}`);
+        return await adminFetchJson<FreeTrialListResponse>(
+          `${CLINICS_API_BASE}/free-trials?${params.toString()}`,
+        );
       } catch (err) {
         if (isUnauthorized(err)) triggerUnauthorized();
         throw err;
