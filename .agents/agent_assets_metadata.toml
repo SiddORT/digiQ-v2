@@ -14,3 +14,10 @@ mtime_ms = 1797322776870
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:c9899b0e-160b-4606-8316-0aef9d36d890/f6a6239b-c65e-4df8-97b1-4af9e5ed2831/ea65f13b-a579-4db1-b786-3fcbf8e802e1"
 storage_version_token = "1797322830482207"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "M6GCMPhcZL4mLzTLcdajU"
+uri = "file://artifacts/digiq-launch-video/public/audio/bg_music.mp3"
+type = "audio"
+title = "background music"
+description = "Generated music: Corporate uplifting healthcare tech instrumental, 108 BPM. Opens tense and muted with ticking clock-like plucks for 5 seconds, then a bright release with warm piano, soft synth pads …"

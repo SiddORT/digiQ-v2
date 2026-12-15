@@ -1,0 +1,29 @@
+kind = "video"
+videoAspectRatio = "16:9"
+previewPath = "/digiq-launch-video/"
+title = "DigiQ Clinic Launch Video"
+description = "Short animated launch video for DigiQ showcasing the before-and-after clinic waiting room transformation, the 4-step Know. Plan. Arrive. Consult. patient journey, and live platform screens for WhatsApp, LinkedIn, and waiting-room displays."
+version = "1.0.0"
+id = "artifacts/digiq-launch-video"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/digiq-launch-video/" ]
+localPort = 20450
+
+[services.development]
+run = "pnpm --filter @workspace/digiq-launch-video run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/digiq-launch-video", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/digiq-launch-video/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "20450"
+BASE_PATH = "/digiq-launch-video/"
