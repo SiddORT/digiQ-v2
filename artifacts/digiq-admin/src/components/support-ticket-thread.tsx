@@ -8,6 +8,7 @@ import {
   Clock,
   Coins,
   Gauge,
+  Layers,
   LifeBuoy,
   Loader2,
   Mail,
@@ -83,7 +84,15 @@ interface SupportTicketThreadProps {
   canReopen?: boolean;
   canCreditTopup?: boolean;
   onOpenCreditTopup?: () => void;
+  canAssignPlan?: boolean;
+  onOpenAssignPlan?: () => void;
   clinicQuotaHref?: string;
+}
+
+function formatBillingCycleLabel(cycle: string | null | undefined): string {
+  if (cycle === 'yearly') return 'Yearly';
+  if (cycle === 'quarterly') return 'Quarterly';
+  return 'Monthly';
 }
 
 function formatTopupCurrency(amount: number | null, currency?: string): string {
@@ -109,6 +118,8 @@ export function SupportTicketThread({
   canReopen,
   canCreditTopup = false,
   onOpenCreditTopup,
+  canAssignPlan = false,
+  onOpenAssignPlan,
   clinicQuotaHref,
 }: SupportTicketThreadProps) {
   const [replyText, setReplyText] = useState('');
@@ -400,6 +411,212 @@ export function SupportTicketThread({
                     : ''}
                   {ticket.topupRequest.creditedAt
                     ? ` · ${formatRelativeTime(ticket.topupRequest.creditedAt)}`
+                    : ''}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Structured Plan Switch / Enquiry Request Card */}
+        {ticket.planRequest && (
+          <div
+            data-testid="ticket-plan-request-card"
+            className={cn(
+              'rounded-2xl border p-4',
+              ticket.planRequest.status === 'assigned'
+                ? 'border-emerald-200 bg-emerald-50/60'
+                : 'border-[#C7DBFA] bg-gradient-to-br from-[#F4F8FF] to-white',
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    'inline-flex h-7 w-7 items-center justify-center rounded-xl text-white',
+                    ticket.planRequest.status === 'assigned'
+                      ? 'bg-emerald-600'
+                      : 'bg-gradient-to-br from-[#172C83] to-[#315CEB]',
+                  )}
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                </span>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#172C83]">
+                      {ticket.planRequest.requestType === 'plan_switch'
+                        ? 'Plan Switch Request'
+                        : 'Plan Enquiry Request'}
+                    </span>
+                    <span
+                      data-testid="ticket-plan-status-badge"
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold',
+                        ticket.planRequest.status === 'assigned'
+                          ? 'border-emerald-200 bg-emerald-100 text-emerald-800'
+                          : 'border-amber-200 bg-amber-50 text-amber-800',
+                      )}
+                    >
+                      {ticket.planRequest.status === 'assigned' ? (
+                        <>
+                          <CheckCircle2 className="h-3 w-3" />
+                          Assigned
+                        </>
+                      ) : (
+                        <>
+                          <Clock className="h-3 w-3" />
+                          Pending Assignment
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  {ticket.planRequest.currentPlanName && (
+                    <p className="mt-0.5 text-[11px] font-medium text-[#5F6F86]">
+                      Current plan:{' '}
+                      <span className="font-semibold text-[#172B4D]">
+                        {ticket.planRequest.currentPlanName}
+                        {ticket.planRequest.currentPlanCode
+                          ? ` (${ticket.planRequest.currentPlanCode})`
+                          : ''}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {viewerRole === 'super_admin' &&
+                (Boolean(clinicQuotaHref) ||
+                  (ticket.planRequest.status === 'pending' &&
+                    canAssignPlan &&
+                    Boolean(onOpenAssignPlan))) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {clinicQuotaHref && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        asChild
+                        data-testid="link-plan-clinic-plan-quota"
+                        className="h-9 shrink-0 rounded-xl border-[#C7DBFA] bg-white px-3 text-xs font-bold text-[#172C83] hover:bg-[#EAF3FF] hover:text-[#172C83]"
+                      >
+                        <Link href={clinicQuotaHref}>
+                          <Gauge className="mr-1.5 h-3.5 w-3.5 text-[#315CEB]" />
+                          Plan &amp; Quota
+                          <ArrowUpRight className="ml-1 h-3.5 w-3.5 text-[#315CEB]" />
+                        </Link>
+                      </Button>
+                    )}
+
+                    {ticket.planRequest.status === 'pending' &&
+                      canAssignPlan &&
+                      onOpenAssignPlan && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={onOpenAssignPlan}
+                          data-testid="button-open-assign-plan"
+                          className="h-9 shrink-0 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-3.5 text-xs font-bold text-white shadow-sm hover:opacity-95"
+                        >
+                          <Layers className="mr-1.5 h-3.5 w-3.5" />
+                          {ticket.planRequest.requestType === 'plan_switch'
+                            ? 'Switch Plan'
+                            : 'Assign Plan'}
+                        </Button>
+                      )}
+                  </div>
+                )}
+            </div>
+
+            <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-xl border border-[#E2EAF7] bg-white px-3 py-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096]">
+                  Requested Plan
+                </div>
+                <div
+                  className="mt-1 text-xs font-extrabold text-[#172B4D]"
+                  data-testid="plan-meta-name"
+                >
+                  {ticket.planRequest.requestedPlanName}
+                </div>
+                {ticket.planRequest.requestedPlanCode && (
+                  <div className="truncate font-mono text-[10px] font-semibold text-[#5F6F86]">
+                    {ticket.planRequest.requestedPlanCode}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-[#E2EAF7] bg-white px-3 py-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096]">
+                  Billing Cycle
+                </div>
+                <div
+                  className="mt-1 inline-flex items-center gap-1 text-xs font-extrabold text-[#172B4D]"
+                  data-testid="plan-meta-cycle"
+                >
+                  <Calendar className="h-3 w-3 text-[#315CEB]" />
+                  {formatBillingCycleLabel(ticket.planRequest.billingCycle)}
+                </div>
+                <div className="truncate text-[10px] font-medium text-[#5F6F86]">
+                  {ticket.planRequest.pricingModel === 'fixed_monthly_quota'
+                    ? 'Fixed Monthly'
+                    : 'Tiered Per-Patient'}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E2EAF7] bg-white px-3 py-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096]">
+                  Base Price
+                </div>
+                <div
+                  className="mt-1 text-xs font-extrabold text-[#172B4D]"
+                  data-testid="plan-meta-price"
+                >
+                  {formatTopupCurrency(
+                    ticket.planRequest.baseAmount,
+                    ticket.planRequest.currency,
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E2EAF7] bg-white px-3 py-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#718096]">
+                  Monthly Quota
+                </div>
+                <div
+                  className="mt-1 text-xs font-extrabold text-[#172B4D]"
+                  data-testid="plan-meta-quota"
+                >
+                  {ticket.planRequest.pricingModel === 'fixed_monthly_quota'
+                    ? `${(ticket.planRequest.monthlySmsQuota ?? 0).toLocaleString('en-IN')} SMS · ${(ticket.planRequest.monthlyEmailQuota ?? 0).toLocaleString('en-IN')} Email`
+                    : 'Tiered usage'}
+                </div>
+              </div>
+            </div>
+
+            {ticket.planRequest.status === 'pending' &&
+              ticket.planRequest.clinicCurrentPlanId &&
+              ticket.planRequest.clinicCurrentPlanId === ticket.planRequest.requestedPlanId && (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs font-medium text-amber-900">
+                  This clinic is already on {ticket.planRequest.requestedPlanName}. Assigning it again will renew its billing cycle.
+                </div>
+              )}
+
+            {ticket.planRequest.status === 'assigned' && (
+              <div
+                data-testid="ticket-plan-assigned-banner"
+                className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-100/70 px-3 py-2 text-xs font-semibold text-emerald-900"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                <span>
+                  Assigned{' '}
+                  {ticket.planRequest.assignedPlanName || ticket.planRequest.requestedPlanName}
+                  {ticket.planRequest.assignedPlanExpiryDisplay
+                    ? ` (valid until ${ticket.planRequest.assignedPlanExpiryDisplay})`
+                    : ''}
+                  {ticket.planRequest.assignedByLabel
+                    ? ` by ${ticket.planRequest.assignedByLabel}`
+                    : ''}
+                  {ticket.planRequest.assignedAt
+                    ? ` · ${formatRelativeTime(ticket.planRequest.assignedAt)}`
                     : ''}
                 </span>
               </div>

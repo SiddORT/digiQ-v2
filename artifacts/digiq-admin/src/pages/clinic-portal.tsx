@@ -436,6 +436,7 @@ function buildPlanSupportTicketPrefill(searchString: string): SupportTicketPrefi
   const planName = params.get('planName')?.trim();
   if (!planName) return null;
 
+  const requestedPlanId = params.get('planId')?.trim() || null;
   const planCode = params.get('planCode')?.trim() || null;
   const billingCycle = normalizeBillingCycle(params.get('billingCycle'));
   const cycleLabel = billingCycleLabel(billingCycle);
@@ -478,6 +479,9 @@ function buildPlanSupportTicketPrefill(searchString: string): SupportTicketPrefi
     categoryKey: 'onboarding_billing',
     subject,
     description,
+    requestedPlanId,
+    requestedPlanName: `${planLabel} (${cycleLabel})`,
+    planRequestType: isSwitch ? 'plan_switch' : 'plan_enquiry',
   };
 }
 
@@ -561,6 +565,7 @@ export default function ClinicPortalPage() {
     (context: PlanEnquiryContext) => {
       const params = new URLSearchParams();
       params.set('intent', context.isSwitch ? 'plan_switch' : 'plan_enquiry');
+      if (context.planId) params.set('planId', context.planId);
       params.set('planName', context.planName);
       if (context.planCode) params.set('planCode', context.planCode);
       if (context.billingCycle) params.set('billingCycle', context.billingCycle);

@@ -15,6 +15,7 @@ from app.models import (
     ClinicRegistration,
     PatientAccount,
     QueueBooking,
+    SubscriptionPlan,
     SubscriptionPlanTopupPack,
     SupportTicket,
     SupportTicketReply,
@@ -275,6 +276,68 @@ def _extract_topup_request(ticket: SupportTicket) -> dict[str, Any] | None:
     return None
 
 
+def _extract_plan_request(ticket: SupportTicket) -> dict[str, Any] | None:
+    raw_meta = ticket.metadata_json if isinstance(ticket.metadata_json, dict) else {}
+    plan_req = raw_meta.get("planRequest")
+    if not isinstance(plan_req, dict) or not plan_req.get("requestedPlanId"):
+        return None
+
+    req_type = str(plan_req.get("requestType") or "").strip().lower()
+    if req_type not in ("plan_switch", "plan_enquiry"):
+        req_type = "plan_switch" if plan_req.get("currentPlanId") else "plan_enquiry"
+
+    billing_cycle = str(plan_req.get("billingCycle") or "monthly").strip().lower()
+    if billing_cycle not in ("monthly", "quarterly", "yearly"):
+        billing_cycle = "monthly"
+
+    pricing_model = str(plan_req.get("pricingModel") or "per_patient_tiered").strip().lower()
+    if pricing_model not in ("per_patient_tiered", "fixed_monthly_quota"):
+        pricing_model = "per_patient_tiered"
+
+    clinic_current_plan_id: str | None = None
+    if ticket.requester_clinic is not None and ticket.requester_clinic.subscription_plan_id is not None:
+        clinic_current_plan_id = str(ticket.requester_clinic.subscription_plan_id)
+
+    return {
+        "requestType": req_type,
+        "requestedPlanId": str(plan_req["requestedPlanId"]),
+        "requestedPlanName": str(plan_req.get("requestedPlanName") or "Subscription Plan"),
+        "requestedPlanCode": plan_req.get("requestedPlanCode"),
+        "billingCycle": billing_cycle,
+        "pricingModel": pricing_model,
+        "currency": str(plan_req.get("currency") or "INR"),
+        "baseAmount": (
+            round(float(plan_req["baseAmount"]), 2)
+            if plan_req.get("baseAmount") is not None
+            else None
+        ),
+        "monthlySmsQuota": (
+            int(plan_req["monthlySmsQuota"])
+            if plan_req.get("monthlySmsQuota") is not None
+            else None
+        ),
+        "monthlyEmailQuota": (
+            int(plan_req["monthlyEmailQuota"])
+            if plan_req.get("monthlyEmailQuota") is not None
+            else None
+        ),
+        "currentPlanId": plan_req.get("currentPlanId"),
+        "currentPlanName": plan_req.get("currentPlanName"),
+        "currentPlanCode": plan_req.get("currentPlanCode"),
+        "clinicCurrentPlanId": clinic_current_plan_id,
+        "status": "assigned" if plan_req.get("status") == "assigned" else "pending",
+        "assignedPlanId": plan_req.get("assignedPlanId"),
+        "assignedPlanName": plan_req.get("assignedPlanName"),
+        "assignedPlanCode": plan_req.get("assignedPlanCode"),
+        "assignedAt": plan_req.get("assignedAt"),
+        "assignedByAdminId": plan_req.get("assignedByAdminId"),
+        "assignedByLabel": plan_req.get("assignedByLabel"),
+        "assignedPlanStartedAt": plan_req.get("assignedPlanStartedAt"),
+        "assignedPlanExpiresAt": plan_req.get("assignedPlanExpiresAt"),
+        "assignedPlanExpiryDisplay": plan_req.get("assignedPlanExpiryDisplay"),
+    }
+
+
 def serialize_ticket(ticket: SupportTicket, *, include_replies: bool = False) -> dict[str, Any]:
     replies = list(ticket.replies or [])
     requester_name = "Unknown"
@@ -337,6 +400,7 @@ def serialize_ticket(ticket: SupportTicket, *, include_replies: bool = False) ->
         },
         "booking": booking_summary,
         "topupRequest": _extract_topup_request(ticket),
+        "planRequest": _extract_plan_request(ticket),
         "replyCount": len(replies),
         "unreadAdminReplyCount": _unread_admin_reply_count_for_ticket(ticket),
         "lastReplyAt": _iso(ticket.last_reply_at),
@@ -999,10 +1063,63 @@ def create_clinic_system_ticket(
     subject: str,
     description: str,
     metadata: dict[str, Any] | None = None,
+    requested_plan_id_raw: str | None = None,
+    plan_request_type: str | None = None,
 ) -> dict[str, Any]:
     clean_cat_key, clean_cat_label = _validate_category("clinic_to_system", category_key)
     clean_subject = _validate_text(subject, field_label="Subject", min_len=3, max_len=200)
     clean_description = _validate_text(description, field_label="Message", min_len=5, max_len=4000)
+
+    resolved_metadata: dict[str, Any] = dict(metadata) if metadata else {}
+    requested_plan_uuid = _parse_uuid(requested_plan_id_raw, field_name="requestedPlanId")
+    if requested_plan_uuid is not None:
+        requested_plan = db.get(SubscriptionPlan, requested_plan_uuid)
+        if requested_plan is None:
+            raise SupportTicketError(
+                "Requested subscription plan was not found.",
+                status_code=404,
+                code="PLAN_NOT_FOUND",
+            )
+        if requested_plan.status != "active":
+            raise SupportTicketError(
+                f"Subscription plan '{requested_plan.name}' is inactive and cannot be requested.",
+                status_code=400,
+                code="PLAN_INACTIVE",
+            )
+
+        current_plan: SubscriptionPlan | None = None
+        if clinic.subscription_plan_id is not None:
+            current_plan = db.get(SubscriptionPlan, clinic.subscription_plan_id)
+
+        req_type = (plan_request_type or "").strip().lower()
+        if req_type not in ("plan_switch", "plan_enquiry"):
+            req_type = "plan_switch" if current_plan is not None else "plan_enquiry"
+
+        resolved_metadata["planRequest"] = {
+            "requestType": req_type,
+            "requestedPlanId": str(requested_plan.id),
+            "requestedPlanName": requested_plan.name,
+            "requestedPlanCode": requested_plan.plan_code,
+            "billingCycle": requested_plan.billing_cycle,
+            "pricingModel": requested_plan.pricing_model,
+            "currency": requested_plan.currency,
+            "baseAmount": round(float(requested_plan.base_amount), 2),
+            "monthlySmsQuota": requested_plan.monthly_sms_quota,
+            "monthlyEmailQuota": requested_plan.monthly_email_quota,
+            "currentPlanId": str(current_plan.id) if current_plan else None,
+            "currentPlanName": current_plan.name if current_plan else None,
+            "currentPlanCode": current_plan.plan_code if current_plan else None,
+            "status": "pending",
+            "assignedPlanId": None,
+            "assignedPlanName": None,
+            "assignedPlanCode": None,
+            "assignedAt": None,
+            "assignedByAdminId": None,
+            "assignedByLabel": None,
+            "assignedPlanStartedAt": None,
+            "assignedPlanExpiresAt": None,
+            "assignedPlanExpiryDisplay": None,
+        }
 
     ticket = SupportTicket(
         ticket_number=_generate_ticket_number(db),
@@ -1016,7 +1133,7 @@ def create_clinic_system_ticket(
         requester_clinic_id=clinic.id,
         requester_branch_id=branch.id if branch else None,
         clinic_last_read_at=utcnow(),
-        metadata_json=dict(metadata) if metadata else {},
+        metadata_json=resolved_metadata,
     )
     db.add(ticket)
     db.flush()
@@ -2050,5 +2167,349 @@ def credit_admin_ticket_topup(
         "message": (
             f"Credited +{credit.quantity:,} {ch_label} messages to {clinic.clinic_name} "
             f"for {month_label}{action_suffix}."
+        ),
+    }
+
+
+def assign_admin_ticket_plan(
+    db: Session,
+    *,
+    admin_user: AdminUser,
+    ticket_id_raw: str,
+    plan_id: str | None = None,
+    plan_started_at: str | None = None,
+    plan_expires_at: str | None = None,
+    reply_message: str | None = None,
+    resolve_ticket: bool = True,
+    can_reply: bool = True,
+    can_resolve: bool = True,
+    ip_address: str | None = None,
+    user_agent: str | None = None,
+    scoped_clinic_ids: set[uuid.UUID] | None = None,
+) -> dict[str, Any]:
+    """Assign or switch a clinic's subscription plan directly from a plan-switch/enquiry Support Ticket."""
+    ticket = _get_admin_system_ticket_or_404(
+        db, ticket_id_raw=ticket_id_raw, scoped_clinic_ids=scoped_clinic_ids
+    )
+    if ticket.requester_type != "clinic" or ticket.requester_clinic_id is None:
+        raise SupportTicketError(
+            "This support ticket is not associated with a clinic account.",
+            status_code=400,
+            code="NOT_A_PLAN_TICKET",
+        )
+
+    plan_req = _extract_plan_request(ticket)
+    target_plan_id_raw = (plan_id or "").strip() or (
+        plan_req.get("requestedPlanId") if plan_req else ""
+    )
+    if not target_plan_id_raw:
+        raise SupportTicketError(
+            "This support ticket does not contain a requested subscription plan.",
+            status_code=400,
+            code="NOT_A_PLAN_TICKET",
+        )
+
+    if plan_req is not None and plan_req.get("status") == "assigned" and plan_req.get("assignedAt"):
+        raise SupportTicketError(
+            "A subscription plan has already been assigned from this ticket.",
+            status_code=409,
+            code="PLAN_ALREADY_ASSIGNED",
+        )
+
+    clean_reply = (reply_message or "").strip()
+    if clean_reply:
+        if not can_reply:
+            raise SupportTicketError(
+                "You do not have permission to reply to support tickets.",
+                status_code=403,
+                code="FORBIDDEN",
+            )
+        clean_reply = _validate_text(clean_reply, field_label="Reply", min_len=1, max_len=4000)
+
+    should_resolve = bool(resolve_ticket and ticket.status != "resolved")
+    if should_resolve and not can_resolve:
+        raise SupportTicketError(
+            "You do not have permission to resolve support tickets.",
+            status_code=403,
+            code="FORBIDDEN",
+        )
+
+    clinic = db.get(ClinicRegistration, ticket.requester_clinic_id)
+    if clinic is None:
+        raise SupportTicketError(
+            "Requesting clinic was not found.",
+            status_code=404,
+            code="CLINIC_NOT_FOUND",
+        )
+
+    parsed_plan_id = _parse_uuid(target_plan_id_raw, field_name="planId")
+    if parsed_plan_id is None:
+        raise SupportTicketError(
+            "Invalid subscription plan ID format.",
+            status_code=400,
+            code="INVALID_PLAN_ID",
+        )
+
+    plan = db.get(SubscriptionPlan, parsed_plan_id)
+    if plan is None:
+        raise SupportTicketError(
+            "Subscription plan not found.",
+            status_code=404,
+            code="PLAN_NOT_FOUND",
+        )
+    if plan.status != "active":
+        raise SupportTicketError(
+            f"Subscription plan '{plan.name}' is inactive and cannot be assigned.",
+            status_code=400,
+            code="PLAN_INACTIVE",
+        )
+
+    from app.services.clinic_quota_service import (
+        add_billing_cycle,
+        evaluate_clinic_quota_alerts_for_month,
+        format_date_ist,
+        get_clinic_quota_usage,
+        parse_plan_datetime_input,
+    )
+
+    now = utcnow()
+    try:
+        started_at = (
+            parse_plan_datetime_input(
+                plan_started_at, field_name="planStartedAt", end_of_day_ist=False
+            )
+            or now
+        )
+        expires_at = (
+            parse_plan_datetime_input(
+                plan_expires_at, field_name="planExpiresAt", end_of_day_ist=True
+            )
+            or add_billing_cycle(started_at, plan.billing_cycle)
+        )
+    except HTTPException as exc:
+        detail = exc.detail
+        err_msg = detail.get("error") if isinstance(detail, dict) else str(detail)
+        err_code = detail.get("code") if isinstance(detail, dict) else "INVALID_PLAN_DATE"
+        raise SupportTicketError(
+            err_msg or "Invalid plan start or expiry date.",
+            status_code=exc.status_code,
+            code=err_code or "INVALID_PLAN_DATE",
+        ) from exc
+
+    if expires_at <= started_at:
+        raise SupportTicketError(
+            "Plan expiry date must be after the plan start date.",
+            status_code=400,
+            code="INVALID_PLAN_EXPIRY",
+        )
+
+    previous_plan_id = clinic.subscription_plan_id
+    clinic.subscription_plan_id = plan.id
+    clinic.plan_assigned_at = now
+    clinic.plan_started_at = started_at
+    clinic.plan_expires_at = expires_at
+    if clinic.trial_status in ("active", "expired"):
+        clinic.trial_status = "converted"
+    clinic.updated_at = now
+    db.flush()
+
+    evaluate_clinic_quota_alerts_for_month(db, clinic=clinic, now=now)
+
+    actor_label = admin_user.name or "DigiQ Support"
+    expiry_display = format_date_ist(expires_at)
+
+    record_audit_log(
+        db,
+        action="CLINIC_PLAN_ASSIGNED",
+        status="success",
+        admin_user_id=admin_user.id,
+        description=(
+            f"Assigned subscription plan '{plan.name}' ({plan.pricing_model}) to clinic "
+            f"'{clinic.clinic_name}' via Support Ticket {ticket.ticket_number} "
+            f"(valid until {expiry_display})."
+        ),
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+
+    updated_plan_req = dict(plan_req) if plan_req else {
+        "requestType": "plan_switch" if previous_plan_id is not None else "plan_enquiry",
+        "requestedPlanId": str(plan.id),
+        "requestedPlanName": plan.name,
+        "requestedPlanCode": plan.plan_code,
+        "billingCycle": plan.billing_cycle,
+        "pricingModel": plan.pricing_model,
+        "currency": plan.currency,
+        "baseAmount": round(float(plan.base_amount), 2),
+        "monthlySmsQuota": plan.monthly_sms_quota,
+        "monthlyEmailQuota": plan.monthly_email_quota,
+        "currentPlanId": str(previous_plan_id) if previous_plan_id else None,
+        "currentPlanName": None,
+        "currentPlanCode": None,
+    }
+    updated_plan_req.pop("clinicCurrentPlanId", None)
+    updated_plan_req.update(
+        {
+            "status": "assigned",
+            "assignedPlanId": str(plan.id),
+            "assignedPlanName": plan.name,
+            "assignedPlanCode": plan.plan_code,
+            "assignedAt": _iso(now),
+            "assignedByAdminId": str(admin_user.id),
+            "assignedByLabel": actor_label,
+            "assignedPlanStartedAt": _iso(started_at),
+            "assignedPlanExpiresAt": _iso(expires_at),
+            "assignedPlanExpiryDisplay": expiry_display,
+        }
+    )
+    new_meta = dict(ticket.metadata_json or {})
+    new_meta["planRequest"] = updated_plan_req
+    ticket.metadata_json = new_meta
+    ticket.updated_at = now
+
+    posted_reply = False
+    if clean_reply and ticket.status != "resolved":
+        reply = SupportTicketReply(
+            ticket_id=ticket.id,
+            sender_type="super_admin",
+            sender_label=actor_label,
+            message=clean_reply,
+            created_at=now,
+        )
+        db.add(reply)
+        ticket.last_reply_at = now
+        posted_reply = True
+        if not should_resolve:
+            ticket.status = "replied"
+
+    if should_resolve:
+        ticket.status = "resolved"
+        ticket.resolved_at = now
+        ticket.resolved_by_type = "super_admin"
+        ticket.resolved_by_label = actor_label
+
+    link_target = "/clinic-portal/support"
+    req_branch = ticket.requester_branch
+    recipient_email = (
+        req_branch.email if req_branch is not None and req_branch.email else clinic.email
+    )
+    recipient_phone = (
+        req_branch.phone if req_branch is not None and req_branch.phone else clinic.phone
+    )
+    external_alert_kwargs: dict[str, Any] | None = None
+
+    if should_resolve:
+        notif_msg = (
+            f"Subscription plan '{plan.name}' has been assigned (valid until {expiry_display})."
+            + (f" Reply: \"{clean_reply[:140]}\"" if posted_reply else "")
+        )
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=clinic.id,
+            branch_id=ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_RESOLVED,
+            title=f"Plan '{plan.name}' assigned & {ticket.ticket_number} resolved",
+            message=notif_msg,
+            ticket=ticket,
+            link_target=link_target,
+            extra_metadata={
+                "clinicName": clinic.clinic_name,
+                "assignedPlanId": str(plan.id),
+                "assignedPlanName": plan.name,
+                "planExpiresAt": _iso(expires_at),
+            },
+        )
+        external_alert_kwargs = {
+            "event_type": EVENT_SUPPORT_TICKET_RESOLVED,
+            "owner_type": "clinic",
+            "recipient_name": _clinic_actor_label(clinic, req_branch),
+            "recipient_email": recipient_email,
+            "recipient_phone": recipient_phone,
+            "responder_name": actor_label,
+            "ticket_number": ticket.ticket_number,
+            "ticket_subject": ticket.subject,
+            "category_label": ticket.category_label,
+            "link_target": link_target,
+        }
+    elif posted_reply:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=clinic.id,
+            branch_id=ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REPLIED,
+            title=f"Plan '{plan.name}' assigned on {ticket.ticket_number}",
+            message=(
+                f"Subscription plan '{plan.name}' has been assigned (valid until {expiry_display}). "
+                f"Reply: \"{clean_reply[:140]}\""
+            ),
+            ticket=ticket,
+            link_target=link_target,
+            extra_metadata={
+                "clinicName": clinic.clinic_name,
+                "assignedPlanId": str(plan.id),
+                "assignedPlanName": plan.name,
+                "planExpiresAt": _iso(expires_at),
+            },
+        )
+        external_alert_kwargs = {
+            "event_type": EVENT_SUPPORT_TICKET_REPLIED,
+            "owner_type": "clinic",
+            "recipient_name": _clinic_actor_label(clinic, req_branch),
+            "recipient_email": recipient_email,
+            "recipient_phone": recipient_phone,
+            "responder_name": actor_label,
+            "ticket_number": ticket.ticket_number,
+            "ticket_subject": ticket.subject,
+            "category_label": ticket.category_label,
+            "link_target": link_target,
+            "reply_message": clean_reply,
+        }
+    else:
+        _notify_ticket_event(
+            db,
+            recipient_scope=SCOPE_CLINIC,
+            clinic_id=clinic.id,
+            branch_id=ticket.requester_branch_id,
+            event_type=EVENT_SUPPORT_TICKET_REPLIED,
+            title=f"Plan '{plan.name}' assigned on {ticket.ticket_number}",
+            message=(
+                f"Subscription plan '{plan.name}' has been assigned to your clinic "
+                f"(valid until {expiry_display})."
+            ),
+            ticket=ticket,
+            link_target=link_target,
+            extra_metadata={
+                "clinicName": clinic.clinic_name,
+                "assignedPlanId": str(plan.id),
+                "assignedPlanName": plan.name,
+                "planExpiresAt": _iso(expires_at),
+            },
+        )
+
+    db.commit()
+    db.refresh(clinic)
+    if external_alert_kwargs is not None:
+        enqueue_support_ticket_external_alerts(**external_alert_kwargs)
+
+    loaded = db.scalar(_ticket_query_with_relations().where(SupportTicket.id == ticket.id))
+    action_suffix = " and ticket resolved" if should_resolve else ""
+    return {
+        "ticket": serialize_ticket(loaded, include_replies=True),
+        "plan": {
+            "id": str(plan.id),
+            "name": plan.name,
+            "planCode": plan.plan_code,
+            "billingCycle": plan.billing_cycle,
+            "pricingModel": plan.pricing_model,
+            "planStartedAt": _iso(started_at),
+            "planExpiresAt": _iso(expires_at),
+            "planExpiryDateDisplay": expiry_display,
+        },
+        "quotaUsage": get_clinic_quota_usage(db, clinic),
+        "message": (
+            f"Assigned '{plan.name}' to {clinic.clinic_name} "
+            f"(valid until {expiry_display}){action_suffix}."
         ),
     }

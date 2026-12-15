@@ -36,6 +36,7 @@ from app.models import (  # noqa: E402
     InAppNotification,
     PatientAccount,
     PatientSession,
+    SubscriptionPlan,
     SupportTicket,
     utcnow,
 )
@@ -1838,3 +1839,272 @@ def test_reopen_ticket_authorization_and_permission_enforcement():
             db.execute(delete(AdminRole).where(AdminRole.id == created_role_id))
         db.commit()
         db.close()
+
+
+def test_plan_switch_ticket_metadata_and_admin_direct_plan_assignment():
+    clinic = _seed_clinic(
+        phone=f"{CLINIC_PHONE_PREFIX}9101",
+        email="plan-switch-ticket@digiq.local",
+        clinic_name="Plan Switch Test Clinic",
+        slug="plan-switch-test-clinic",
+    )
+
+    db = SessionLocal()
+    created_plan_ids = []
+    created_role_id = None
+    created_admin_id = None
+    try:
+        current_plan = SubscriptionPlan(
+            name="Starter Plan Switch Test",
+            plan_code="STR-SWT-TEST",
+            target_type="both",
+            pricing_model="fixed_monthly_quota",
+            billing_cycle="monthly",
+            currency="INR",
+            base_amount=999,
+            monthly_sms_quota=500,
+            monthly_email_quota=1000,
+            status="active",
+        )
+        target_plan = SubscriptionPlan(
+            name="Pro Plan Switch Test",
+            plan_code="PRO-SWT-TEST",
+            target_type="both",
+            pricing_model="fixed_monthly_quota",
+            billing_cycle="quarterly",
+            currency="INR",
+            base_amount=4999,
+            monthly_sms_quota=3000,
+            monthly_email_quota=10000,
+            status="active",
+        )
+        inactive_plan = SubscriptionPlan(
+            name="Archived Plan Switch Test",
+            plan_code="ARC-SWT-TEST",
+            target_type="both",
+            pricing_model="per_patient_tiered",
+            billing_cycle="monthly",
+            currency="INR",
+            base_amount=0,
+            status="inactive",
+        )
+        db.add_all([current_plan, target_plan, inactive_plan])
+        db.flush()
+        created_plan_ids = [current_plan.id, target_plan.id, inactive_plan.id]
+
+        db_clinic = db.get(ClinicRegistration, clinic.id)
+        assert db_clinic is not None
+        db_clinic.subscription_plan_id = current_plan.id
+        db_clinic.trial_status = "active"
+        db.commit()
+
+        current_plan_id = str(current_plan.id)
+        target_plan_id = str(target_plan.id)
+        inactive_plan_id = str(inactive_plan.id)
+    finally:
+        db.close()
+
+    try:
+        c_client, c_hdr = _clinic_login(clinic.phone)
+        a_tok, a_csrf = _create_superadmin_session()
+        a_client, a_hdr = _admin_client(a_tok, a_csrf)
+
+        # Inactive plan ID is rejected when raising ticket
+        r_inactive = c_client.post(
+            "/api/clinic-portal/support/system-tickets",
+            headers=c_hdr,
+            json={
+                "categoryKey": "onboarding_billing",
+                "subject": "Plan Switch Request: Archived Plan",
+                "description": "Please switch us to the archived plan.",
+                "requestedPlanId": inactive_plan_id,
+                "planRequestType": "plan_switch",
+            },
+        )
+        assert r_inactive.status_code == 400
+        assert r_inactive.json()["code"] == "PLAN_INACTIVE"
+
+        # Regular system ticket without requestedPlanId has planRequest=None
+        r_plain = c_client.post(
+            "/api/clinic-portal/support/system-tickets",
+            headers=c_hdr,
+            json={
+                "categoryKey": "other",
+                "subject": "General billing question",
+                "description": "Can we receive GST invoices via email?",
+            },
+        )
+        assert r_plain.status_code == 201, r_plain.text
+        plain_ticket = r_plain.json()["ticket"]
+        assert plain_ticket["planRequest"] is None
+
+        # Assigning a plan on a non-plan ticket without explicit planId returns 400
+        r_non_plan = a_client.post(
+            f"/api/admin/support/tickets/{plain_ticket['id']}/assign-plan",
+            headers=a_hdr,
+            json={},
+        )
+        assert r_non_plan.status_code == 400
+        assert r_non_plan.json()["code"] == "NOT_A_PLAN_TICKET"
+
+        # Clinic raises a plan-switch ticket with structured requestedPlanId metadata
+        r_create = c_client.post(
+            "/api/clinic-portal/support/system-tickets",
+            headers=c_hdr,
+            json={
+                "categoryKey": "onboarding_billing",
+                "subject": "Plan Switch Request: Pro Plan Switch Test (PRO-SWT-TEST) (Quarterly)",
+                "description": "We would like to switch our clinic to the Pro Plan Switch Test plan.",
+                "requestedPlanId": target_plan_id,
+                "planRequestType": "plan_switch",
+            },
+        )
+        assert r_create.status_code == 201, r_create.text
+        ticket = r_create.json()["ticket"]
+        plan_req = ticket["planRequest"]
+        assert plan_req is not None
+        assert plan_req["requestType"] == "plan_switch"
+        assert plan_req["requestedPlanId"] == target_plan_id
+        assert plan_req["requestedPlanName"] == "Pro Plan Switch Test"
+        assert plan_req["requestedPlanCode"] == "PRO-SWT-TEST"
+        assert plan_req["billingCycle"] == "quarterly"
+        assert plan_req["pricingModel"] == "fixed_monthly_quota"
+        assert plan_req["baseAmount"] == 4999.0
+        assert plan_req["monthlySmsQuota"] == 3000
+        assert plan_req["monthlyEmailQuota"] == 10000
+        assert plan_req["currentPlanId"] == current_plan_id
+        assert plan_req["currentPlanName"] == "Starter Plan Switch Test"
+        assert plan_req["clinicCurrentPlanId"] == current_plan_id
+        assert plan_req["status"] == "pending"
+
+        # Super Admin sees planRequest in ticket list and detail
+        r_detail = a_client.get(f"/api/admin/support/tickets/{ticket['id']}")
+        assert r_detail.status_code == 200
+        assert r_detail.json()["ticket"]["planRequest"]["requestedPlanId"] == target_plan_id
+
+        # Admin without clinics:edit permission gets 403
+        db = SessionLocal()
+        try:
+            role = AdminRole(
+                role_name="support_no_clinic_edit_plan_test",
+                description="Can view tickets but cannot edit clinics",
+            )
+            db.add(role)
+            db.flush()
+            created_role_id = role.id
+            db.add(
+                AdminRolePermission(
+                    role_id=role.id,
+                    module_key="support_tickets",
+                    can_view=True,
+                    can_add=False,
+                    can_edit=True,
+                    can_status=True,
+                    can_download=False,
+                )
+            )
+            limited_admin = AdminUser(
+                name="Support Only Admin",
+                email="support-no-plan-assign@digiq.local",
+                password_hash=hash_password(STRONG_PW),
+                role_id=role.id,
+                status="active",
+            )
+            db.add(limited_admin)
+            db.flush()
+            created_admin_id = limited_admin.id
+            raw_tok = generate_session_token()
+            csrf_tok = generate_csrf_token()
+            db.add(
+                AdminSession(
+                    admin_user_id=limited_admin.id,
+                    session_token_hash=hash_session_token(raw_tok),
+                    csrf_token=csrf_tok,
+                    device_name="pytest",
+                    browser="pytest",
+                    operating_system="Linux",
+                    ip_address="127.0.0.1",
+                    expires_at=utcnow() + timedelta(hours=2),
+                    status="active",
+                )
+            )
+            db.commit()
+            limited_client, limited_hdr = _admin_client(raw_tok, csrf_tok)
+            r_forbid = limited_client.post(
+                f"/api/admin/support/tickets/{ticket['id']}/assign-plan",
+                headers=limited_hdr,
+                json={"resolveTicket": True},
+            )
+            assert r_forbid.status_code == 403
+        finally:
+            db.close()
+
+        # Super Admin assigns the requested plan directly from the ticket (reply + resolve)
+        r_assign = a_client.post(
+            f"/api/admin/support/tickets/{ticket['id']}/assign-plan",
+            headers=a_hdr,
+            json={
+                "replyMessage": "Switched your clinic to Pro Plan Switch Test.",
+                "resolveTicket": True,
+            },
+        )
+        assert r_assign.status_code == 200, r_assign.text
+        assign_body = r_assign.json()
+        updated_ticket = assign_body["ticket"]
+        assert updated_ticket["status"] == "resolved"
+        assert len(updated_ticket["replies"]) == 1
+        assert "Pro Plan Switch Test" in updated_ticket["replies"][0]["message"]
+        updated_req = updated_ticket["planRequest"]
+        assert updated_req["status"] == "assigned"
+        assert updated_req["assignedPlanId"] == target_plan_id
+        assert updated_req["assignedPlanName"] == "Pro Plan Switch Test"
+        assert updated_req["assignedAt"] is not None
+        assert updated_req["assignedPlanExpiryDisplay"] is not None
+        assert updated_req["clinicCurrentPlanId"] == target_plan_id
+
+        # Verify clinic record in DB was actually updated
+        db = SessionLocal()
+        try:
+            refreshed_clinic = db.get(ClinicRegistration, clinic.id)
+            assert refreshed_clinic is not None
+            assert str(refreshed_clinic.subscription_plan_id) == target_plan_id
+            assert refreshed_clinic.plan_assigned_at is not None
+            assert refreshed_clinic.plan_expires_at is not None
+            assert refreshed_clinic.trial_status == "converted"
+        finally:
+            db.close()
+
+        # Double assignment returns 409 PLAN_ALREADY_ASSIGNED
+        r_dup = a_client.post(
+            f"/api/admin/support/tickets/{ticket['id']}/assign-plan",
+            headers=a_hdr,
+            json={"resolveTicket": False},
+        )
+        assert r_dup.status_code == 409
+        assert r_dup.json()["code"] == "PLAN_ALREADY_ASSIGNED"
+    finally:
+        db = SessionLocal()
+        try:
+            if created_admin_id is not None:
+                db.execute(
+                    delete(AdminSession).where(AdminSession.admin_user_id == created_admin_id)
+                )
+                db.execute(delete(AdminUser).where(AdminUser.id == created_admin_id))
+            if created_role_id is not None:
+                db.execute(
+                    delete(AdminRolePermission).where(
+                        AdminRolePermission.role_id == created_role_id
+                    )
+                )
+                db.execute(delete(AdminRole).where(AdminRole.id == created_role_id))
+            db_clinic = db.get(ClinicRegistration, clinic.id)
+            if db_clinic is not None:
+                db_clinic.subscription_plan_id = None
+                db.flush()
+            if created_plan_ids:
+                db.execute(
+                    delete(SubscriptionPlan).where(SubscriptionPlan.id.in_(created_plan_ids))
+                )
+            db.commit()
+        finally:
+            db.close()

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Coins,
+  Layers,
   LifeBuoy,
   Loader2,
   MessageSquare,
@@ -78,6 +79,27 @@ function parseTicketIdParam(searchString: string): string | null {
   const params = new URLSearchParams(searchString);
   const raw = params.get('ticket')?.trim();
   return raw ? raw : null;
+}
+
+function computeDefaultPlanExpiryInput(
+  billingCycle: 'monthly' | 'quarterly' | 'yearly' | undefined,
+): string {
+  const now = new Date();
+  const monthsToAdd = billingCycle === 'yearly' ? 12 : billingCycle === 'quarterly' ? 3 : 1;
+  const totalMonth = now.getMonth() + monthsToAdd;
+  const targetYear = now.getFullYear() + Math.floor(totalMonth / 12);
+  const targetMonth = totalMonth % 12;
+  const lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const targetDay = Math.min(now.getDate(), lastDay);
+  const mm = String(targetMonth + 1).padStart(2, '0');
+  const dd = String(targetDay).padStart(2, '0');
+  return `${targetYear}-${mm}-${dd}`;
+}
+
+function planBillingCycleLabel(cycle: string | undefined): string {
+  if (cycle === 'yearly') return 'Yearly';
+  if (cycle === 'quarterly') return 'Quarterly';
+  return 'Monthly';
 }
 
 export default function SupportTicketsPage() {
@@ -157,6 +179,14 @@ export default function SupportTicketsPage() {
   const [topupResolve, setTopupResolve] = useState(true);
   const [creditingTopup, setCreditingTopup] = useState(false);
   const [topupError, setTopupError] = useState<string | null>(null);
+
+  // Assign Plan modal state
+  const [assignPlanModalOpen, setAssignPlanModalOpen] = useState(false);
+  const [assignPlanExpiry, setAssignPlanExpiry] = useState('');
+  const [assignPlanReply, setAssignPlanReply] = useState('');
+  const [assignPlanResolve, setAssignPlanResolve] = useState(true);
+  const [assigningPlan, setAssigningPlan] = useState(false);
+  const [assignPlanError, setAssignPlanError] = useState<string | null>(null);
 
   const loadTickets = useCallback(
     async (silent = false) => {
@@ -373,6 +403,59 @@ export default function SupportTicketsPage() {
       setTopupError(err?.message || 'Unable to credit top-up.');
     } finally {
       setCreditingTopup(false);
+    }
+  }
+
+  function openAssignPlanDialog(ticket: SupportTicketItem) {
+    const req = ticket.planRequest;
+    if (!req) return;
+    const cycleLabel = planBillingCycleLabel(req.billingCycle);
+    const planLabel = req.requestedPlanCode
+      ? `${req.requestedPlanName} (${req.requestedPlanCode})`
+      : req.requestedPlanName;
+    setAssignPlanExpiry(computeDefaultPlanExpiryInput(req.billingCycle));
+    setAssignPlanReply(
+      canReplyTickets && ticket.status !== 'resolved'
+        ? req.requestType === 'plan_switch'
+          ? `Your clinic has been switched to the ${planLabel} plan (${cycleLabel} billing cycle). Your new plan is now active.`
+          : `The ${planLabel} plan (${cycleLabel} billing cycle) has been assigned and activated for your clinic.`
+        : '',
+    );
+    setAssignPlanResolve(canResolveTickets && ticket.status !== 'resolved');
+    setAssignPlanError(null);
+    setAssignPlanModalOpen(true);
+  }
+
+  async function handleAssignPlanSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedTicket?.planRequest) return;
+    setAssigningPlan(true);
+    setAssignPlanError(null);
+    try {
+      const res = await adminSupportApi.assignTicketPlan(selectedTicket.id, {
+        planId: selectedTicket.planRequest.requestedPlanId,
+        planExpiresAt: assignPlanExpiry.trim() || undefined,
+        replyMessage:
+          canReplyTickets && selectedTicket.status !== 'resolved' && assignPlanReply.trim()
+            ? assignPlanReply.trim()
+            : undefined,
+        resolveTicket:
+          canResolveTickets && selectedTicket.status !== 'resolved' && assignPlanResolve,
+      });
+      setSelectedTicket(res.ticket);
+      setAssignPlanModalOpen(false);
+      toast({
+        title:
+          selectedTicket.planRequest.requestType === 'plan_switch'
+            ? 'Plan switched'
+            : 'Plan assigned',
+        description: res.message,
+      });
+      await loadTickets(true);
+    } catch (err: any) {
+      setAssignPlanError(err?.message || 'Unable to assign subscription plan.');
+    } finally {
+      setAssigningPlan(false);
     }
   }
 
@@ -716,6 +799,31 @@ export default function SupportTicketsPage() {
                         </span>
                       </div>
                     )}
+                    {t.planRequest && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span
+                          data-testid={`admin-ticket-plan-badge-${t.id}`}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold',
+                            t.planRequest.status === 'assigned'
+                              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                              : 'bg-[#EAF3FF] text-[#172C83] ring-1 ring-[#C7DBFA]',
+                          )}
+                        >
+                          {t.planRequest.status === 'assigned' ? (
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                          ) : (
+                            <Layers className="h-2.5 w-2.5" />
+                          )}
+                          {t.planRequest.status === 'assigned'
+                            ? 'Plan Assigned'
+                            : t.planRequest.requestType === 'plan_switch'
+                              ? 'Plan Switch'
+                              : 'Plan Enquiry'}{' '}
+                          · {t.planRequest.requestedPlanName}
+                        </span>
+                      </div>
+                    )}
                     <div className="mt-2 flex items-center justify-between text-[11px] text-[#718096]">
                       <span className="inline-flex items-center gap-1">
                         <MessageSquare className="h-3 w-3" />
@@ -751,9 +859,11 @@ export default function SupportTicketsPage() {
               canReopen={canResolveTickets}
               canCreditTopup={canCreditTopup}
               onOpenCreditTopup={() => openCreditTopupDialog(selectedTicket)}
+              canAssignPlan={canCreditTopup}
+              onOpenAssignPlan={() => openAssignPlanDialog(selectedTicket)}
               clinicQuotaHref={
                 canViewClinics &&
-                selectedTicket.topupRequest &&
+                (selectedTicket.topupRequest || selectedTicket.planRequest) &&
                 selectedTicket.requester.type === 'clinic' &&
                 selectedTicket.requester.id
                   ? `/clinics/${encodeURIComponent(selectedTicket.requester.id)}?tab=plan-quota`
@@ -923,6 +1033,156 @@ export default function SupportTicketsPage() {
                   {topupResolve && selectedTicket.status !== 'resolved' && canResolveTickets
                     ? 'Credit Top-Up & Resolve'
                     : 'Credit Top-Up'}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Assign / Switch Plan Confirmation Modal */}
+      <Dialog
+        open={assignPlanModalOpen}
+        onOpenChange={(open) => !assigningPlan && setAssignPlanModalOpen(open)}
+      >
+        <DialogContent className="sm:max-w-lg" data-testid="dialog-assign-ticket-plan">
+          {selectedTicket?.planRequest && (
+            <form onSubmit={handleAssignPlanSubmit} className="space-y-4">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-base font-extrabold text-[#172B4D]">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#EAF3FF] text-[#172C83]">
+                    <Layers className="h-4 w-4" />
+                  </span>
+                  {selectedTicket.planRequest.requestType === 'plan_switch'
+                    ? 'Switch Clinic Subscription Plan'
+                    : 'Assign Clinic Subscription Plan'}
+                </DialogTitle>
+                <DialogDescription className="text-xs text-[#5F6F86]">
+                  Assign {selectedTicket.planRequest.requestedPlanName} to{' '}
+                  {selectedTicket.requester.name} directly from ticket {selectedTicket.ticketNumber}
+                  .
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-[#172B4D]">
+                    {selectedTicket.requester.name}
+                    {selectedTicket.requester.branchName
+                      ? ` · ${selectedTicket.requester.branchName}`
+                      : ''}
+                  </span>
+                  <span className="rounded-md bg-[#EAF3FF] px-2 py-0.5 font-mono text-[11px] font-bold text-[#172C83]">
+                    {planBillingCycleLabel(selectedTicket.planRequest.billingCycle)}
+                  </span>
+                </div>
+                <div className="mt-1 text-[#5F6F86]">
+                  Requested Plan:{' '}
+                  <span className="font-semibold text-[#172B4D]">
+                    {selectedTicket.planRequest.requestedPlanName}
+                    {selectedTicket.planRequest.requestedPlanCode
+                      ? ` (${selectedTicket.planRequest.requestedPlanCode})`
+                      : ''}
+                  </span>
+                </div>
+                {selectedTicket.planRequest.currentPlanName && (
+                  <div className="mt-0.5 text-[#5F6F86]">
+                    Current Plan:{' '}
+                    <span className="font-semibold text-[#172B4D]">
+                      {selectedTicket.planRequest.currentPlanName}
+                      {selectedTicket.planRequest.currentPlanCode
+                        ? ` (${selectedTicket.planRequest.currentPlanCode})`
+                        : ''}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {assignPlanError && (
+                <div
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700"
+                  data-testid="assign-plan-error"
+                >
+                  {assignPlanError}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <Label htmlFor="ticket-plan-expiry" className="text-xs font-bold text-[#172B4D]">
+                  Plan Expiry Date{' '}
+                  <span className="font-normal text-[#718096]">
+                    (leave blank for default {planBillingCycleLabel(selectedTicket.planRequest.billingCycle).toLowerCase()} cycle)
+                  </span>
+                </Label>
+                <Input
+                  id="ticket-plan-expiry"
+                  type="date"
+                  value={assignPlanExpiry}
+                  onChange={(e) => setAssignPlanExpiry(e.target.value)}
+                  className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                  data-testid="input-assign-plan-expiry"
+                />
+              </div>
+
+              {selectedTicket.status !== 'resolved' && canReplyTickets && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="ticket-plan-reply" className="text-xs font-bold text-[#172B4D]">
+                    Reply to Clinic <span className="font-normal text-[#718096]">(optional)</span>
+                  </Label>
+                  <Textarea
+                    id="ticket-plan-reply"
+                    rows={3}
+                    maxLength={4000}
+                    value={assignPlanReply}
+                    onChange={(e) => setAssignPlanReply(e.target.value)}
+                    placeholder="Leave blank to assign plan without posting a reply..."
+                    className="resize-none rounded-xl border-[#DCE6F7] text-xs"
+                    data-testid="input-assign-plan-reply"
+                  />
+                </div>
+              )}
+
+              {selectedTicket.status !== 'resolved' && canResolveTickets && (
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[#DCE6F7] bg-[#F8FAFE] px-3 py-2.5">
+                  <Checkbox
+                    checked={assignPlanResolve}
+                    onCheckedChange={(checked) => setAssignPlanResolve(Boolean(checked))}
+                    data-testid="checkbox-assign-plan-resolve"
+                  />
+                  <span className="text-xs font-semibold text-[#172B4D]">
+                    Mark ticket as resolved after assigning plan
+                  </span>
+                </label>
+              )}
+
+              <DialogFooter className="gap-2 sm:gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={assigningPlan}
+                  onClick={() => setAssignPlanModalOpen(false)}
+                  className="h-9 rounded-xl border-[#DCE6F7] text-xs font-semibold"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={assigningPlan}
+                  data-testid="button-confirm-assign-plan"
+                  className="h-9 rounded-xl bg-gradient-to-r from-[#172C83] via-[#315CEB] to-[#087DE5] px-4 text-xs font-bold text-white hover:opacity-95"
+                >
+                  {assigningPlan ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Layers className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  {assignPlanResolve && selectedTicket.status !== 'resolved' && canResolveTickets
+                    ? selectedTicket.planRequest.requestType === 'plan_switch'
+                      ? 'Switch Plan & Resolve'
+                      : 'Assign Plan & Resolve'
+                    : selectedTicket.planRequest.requestType === 'plan_switch'
+                      ? 'Switch Plan'
+                      : 'Assign Plan'}
                 </Button>
               </DialogFooter>
             </form>

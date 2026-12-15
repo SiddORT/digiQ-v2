@@ -12,6 +12,7 @@ from app.routers.patient_booking import PatientAuthContext, require_patient_sess
 from app.services.rbac_service import get_scoped_clinic_ids
 from app.services.support_ticket_service import (
     SupportTicketError,
+    assign_admin_ticket_plan,
     create_clinic_system_ticket,
     create_patient_ticket,
     credit_admin_ticket_topup,
@@ -53,6 +54,8 @@ class CreateClinicSystemTicketInput(BaseModel):
     categoryKey: str = Field(..., min_length=1, max_length=64)
     subject: str = Field(..., min_length=3, max_length=200)
     description: str = Field(..., min_length=5, max_length=4000)
+    requestedPlanId: str | None = Field(default=None, max_length=64)
+    planRequestType: Literal["plan_switch", "plan_enquiry"] | None = Field(default=None)
 
 
 class TicketReplyInput(BaseModel):
@@ -63,6 +66,14 @@ class CreditTicketTopupInput(BaseModel):
     quantity: int | None = Field(default=None, ge=1, le=10_000_000)
     amount: float | None = Field(default=None, ge=0, le=100_000_000)
     note: str | None = Field(default=None, max_length=500)
+    replyMessage: str | None = Field(default=None, max_length=4000)
+    resolveTicket: bool = Field(default=True)
+
+
+class AssignTicketPlanInput(BaseModel):
+    planId: str | None = Field(default=None, max_length=64)
+    planStartedAt: str | None = Field(default=None, max_length=40)
+    planExpiresAt: str | None = Field(default=None, max_length=40)
     replyMessage: str | None = Field(default=None, max_length=4000)
     resolveTicket: bool = Field(default=True)
 
@@ -271,6 +282,8 @@ def clinic_create_system_ticket(
             category_key=payload.categoryKey,
             subject=payload.subject,
             description=payload.description,
+            requested_plan_id_raw=payload.requestedPlanId,
+            plan_request_type=payload.planRequestType,
         )
         return {"ticket": ticket, "message": f"Support ticket {ticket['ticketNumber']} created."}
     except SupportTicketError as exc:
@@ -495,6 +508,42 @@ def admin_credit_ticket_topup(
             quantity=payload.quantity,
             amount=payload.amount,
             note=payload.note,
+            reply_message=payload.replyMessage,
+            resolve_ticket=payload.resolveTicket,
+            can_reply=ctx.can("support_tickets", "edit"),
+            can_resolve=ctx.can("support_tickets", "status"),
+            ip_address=ctx.metadata.ip_address,
+            user_agent=ctx.metadata.user_agent,
+            scoped_clinic_ids=scoped_ids,
+        )
+    except SupportTicketError as exc:
+        return _error_response(exc)
+
+
+@router.post("/admin/support/tickets/{ticket_id}/assign-plan")
+def admin_assign_ticket_plan(
+    ticket_id: str,
+    payload: AssignTicketPlanInput,
+    ctx: AuthContext = Depends(require_permission("clinics", "edit")),
+    db: Session = Depends(get_db),
+):
+    if not ctx.can("support_tickets", "view"):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": "You do not have permission to view support tickets.",
+                "code": "FORBIDDEN",
+            },
+        )
+    try:
+        scoped_ids = get_scoped_clinic_ids(db, ctx.user)
+        return assign_admin_ticket_plan(
+            db,
+            admin_user=ctx.user,
+            ticket_id_raw=ticket_id,
+            plan_id=payload.planId,
+            plan_started_at=payload.planStartedAt,
+            plan_expires_at=payload.planExpiresAt,
             reply_message=payload.replyMessage,
             resolve_ticket=payload.resolveTicket,
             can_reply=ctx.can("support_tickets", "edit"),

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Headphones,
+  Layers,
   LifeBuoy,
   Loader2,
   MessageSquare,
@@ -9,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Users,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -52,6 +54,9 @@ export interface SupportTicketPrefill {
   categoryKey?: string;
   subject: string;
   description: string;
+  requestedPlanId?: string | null;
+  requestedPlanName?: string | null;
+  planRequestType?: 'plan_switch' | 'plan_enquiry';
 }
 
 interface ClinicSupportViewProps {
@@ -98,6 +103,11 @@ export function ClinicSupportView({
   const [categoryKey, setCategoryKey] = useState('');
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
+  const [requestedPlanId, setRequestedPlanId] = useState<string | null>(null);
+  const [requestedPlanName, setRequestedPlanName] = useState<string | null>(null);
+  const [planRequestType, setPlanRequestType] = useState<'plan_switch' | 'plan_enquiry' | undefined>(
+    undefined,
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const lastAppliedPrefillKeyRef = useRef<string | null>(null);
@@ -203,6 +213,9 @@ export function ClinicSupportView({
     }
     setSubject(initialTicketPrefill.subject);
     setDescription(initialTicketPrefill.description);
+    setRequestedPlanId(initialTicketPrefill.requestedPlanId ?? null);
+    setRequestedPlanName(initialTicketPrefill.requestedPlanName ?? null);
+    setPlanRequestType(initialTicketPrefill.planRequestType);
     setFormError(null);
     setCreateOpen(true);
     onConsumeTicketPrefill?.();
@@ -240,10 +253,16 @@ export function ClinicSupportView({
         categoryKey: effectiveCategoryKey,
         subject: subject.trim(),
         description: description.trim(),
+        ...(requestedPlanId
+          ? { requestedPlanId, planRequestType }
+          : {}),
       });
       setCreateOpen(false);
       setSubject('');
       setDescription('');
+      setRequestedPlanId(null);
+      setRequestedPlanName(null);
+      setPlanRequestType(undefined);
       setActiveSubTab('system');
       await loadData(true);
       setSelectedTicketId(res.ticket.id);
@@ -338,6 +357,9 @@ export function ClinicSupportView({
             onClick={() => {
               setSubject('');
               setDescription('');
+              setRequestedPlanId(null);
+              setRequestedPlanName(null);
+              setPlanRequestType(undefined);
               setFormError(null);
               setCreateOpen(true);
             }}
@@ -579,6 +601,35 @@ export function ClinicSupportView({
             </div>
           ) : (
             <form onSubmit={handleCreateSystemTicket} className="space-y-4">
+              {requestedPlanId && (
+                <div
+                  data-testid="clinic-ticket-linked-plan-badge"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[#C7DBFA] bg-[#EAF3FF]/70 px-3 py-2 text-xs text-[#172C83]"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Layers className="h-3.5 w-3.5 shrink-0 text-[#315CEB]" />
+                    <span className="truncate font-semibold">
+                      {planRequestType === 'plan_switch' ? 'Requested Plan Switch:' : 'Requested Plan:'}{' '}
+                      <span className="font-extrabold">
+                        {requestedPlanName || 'Selected Plan'}
+                      </span>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRequestedPlanId(null);
+                      setRequestedPlanName(null);
+                      setPlanRequestType(undefined);
+                    }}
+                    aria-label="Remove linked plan"
+                    className="rounded-md p-0.5 text-[#5F6F86] transition-colors hover:bg-white/70 hover:text-[#172B4D]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <Label className="text-xs font-bold text-[#172B4D]">Category *</Label>
                 {systemCategories.length > 0 ? (

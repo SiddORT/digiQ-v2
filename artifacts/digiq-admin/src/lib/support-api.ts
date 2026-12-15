@@ -64,6 +64,56 @@ export interface CreditTicketTopupResponse {
   message: string;
 }
 
+export interface SupportTicketPlanRequest {
+  requestType: 'plan_switch' | 'plan_enquiry';
+  requestedPlanId: string;
+  requestedPlanName: string;
+  requestedPlanCode: string | null;
+  billingCycle: 'monthly' | 'quarterly' | 'yearly';
+  pricingModel: 'per_patient_tiered' | 'fixed_monthly_quota';
+  currency: string;
+  baseAmount: number | null;
+  monthlySmsQuota: number | null;
+  monthlyEmailQuota: number | null;
+  currentPlanId: string | null;
+  currentPlanName: string | null;
+  currentPlanCode: string | null;
+  clinicCurrentPlanId: string | null;
+  status: 'pending' | 'assigned';
+  assignedPlanId: string | null;
+  assignedPlanName: string | null;
+  assignedPlanCode: string | null;
+  assignedAt: string | null;
+  assignedByAdminId: string | null;
+  assignedByLabel: string | null;
+  assignedPlanStartedAt: string | null;
+  assignedPlanExpiresAt: string | null;
+  assignedPlanExpiryDisplay: string | null;
+}
+
+export interface AssignTicketPlanPayload {
+  planId?: string;
+  planStartedAt?: string;
+  planExpiresAt?: string;
+  replyMessage?: string;
+  resolveTicket?: boolean;
+}
+
+export interface AssignTicketPlanResponse {
+  ticket: SupportTicketItem;
+  plan: {
+    id: string;
+    name: string;
+    planCode: string | null;
+    billingCycle: 'monthly' | 'quarterly' | 'yearly';
+    pricingModel: 'per_patient_tiered' | 'fixed_monthly_quota';
+    planStartedAt: string | null;
+    planExpiresAt: string | null;
+    planExpiryDateDisplay: string | null;
+  };
+  message: string;
+}
+
 export interface SupportTicketItem {
   id: string;
   ticketNumber: string;
@@ -97,6 +147,7 @@ export interface SupportTicketItem {
     doctorName: string | null;
   } | null;
   topupRequest?: SupportTicketTopupRequest | null;
+  planRequest?: SupportTicketPlanRequest | null;
   replyCount: number;
   unreadAdminReplyCount?: number;
   lastReplyAt: string | null;
@@ -311,7 +362,13 @@ export const clinicSupportApi = {
     );
   },
 
-  createSystemTicket: (payload: { categoryKey: string; subject: string; description: string }) =>
+  createSystemTicket: (payload: {
+    categoryKey: string;
+    subject: string;
+    description: string;
+    requestedPlanId?: string | null;
+    planRequestType?: 'plan_switch' | 'plan_enquiry';
+  }) =>
     supportFetch<{ ticket: SupportTicketItem; message: string }>('clinic', '/system-tickets', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -403,6 +460,16 @@ export const adminSupportApi = {
     supportFetch<CreditTicketTopupResponse>(
       'admin',
       `/tickets/${encodeURIComponent(ticketId)}/credit-topup`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  assignTicketPlan: (ticketId: string, payload: AssignTicketPlanPayload) =>
+    supportFetch<AssignTicketPlanResponse>(
+      'admin',
+      `/tickets/${encodeURIComponent(ticketId)}/assign-plan`,
       {
         method: 'POST',
         body: JSON.stringify(payload),
